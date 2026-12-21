@@ -303,5 +303,6 @@
   "err.profile.maxTransfers": "同时传输数必须在 1 到 10 之间",
   "err.clipboard.invalid": "剪贴板历史条目无效",
   "err.clipboard.pinLimit": "最多可固定 50 个条目（总计 2 MiB）。请先取消固定一个。",
-  "err.git.commitMessage": "请输入提交说明"
+  "err.git.commitMessage": "请输入提交说明",
+  "err.drag.folder": "文件只能拖放到此计算机上的文件夹中。"
 }

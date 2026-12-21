@@ -303,5 +303,6 @@
   "err.profile.maxTransfers": "As transferências simultâneas devem estar entre 1 e 10",
   "err.clipboard.invalid": "Entrada inválida no histórico da área de transferência",
   "err.clipboard.pinLimit": "Você pode fixar até 50 entradas (2 MiB no total). Desafixe uma primeiro.",
-  "err.git.commitMessage": "Digite uma mensagem de commit"
+  "err.git.commitMessage": "Digite uma mensagem de commit",
+  "err.drag.folder": "Os arquivos só podem ser soltos em uma pasta deste computador."
 }

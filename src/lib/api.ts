@@ -823,6 +823,8 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
+export type DirectDrag = { status: "unsupported" | "cancelled" } | { status: "dropped"; dir: string };
+
 /** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutReady, then api.dragOutDone */
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>("drag-out-fetch", (e) => cb(e.payload));
@@ -1334,6 +1336,8 @@ export const api = {
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
   dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
+  /** KDE: starts a drag at once and returns the local folder it was dropped on; "unsupported" on every other desktop */
+  dragOutDirect: () => invoke<DirectDrag>("drag_out_direct"),
   /** Answers onDragOutFetch with every dropped item (each folder before its contents), before they download into
    * the drag cache; false if the drop has ended and nothing should download */
   dragOutReady: (id: string, entries: DragOutEntry[]) => invoke<boolean>("drag_out_ready", { id, entries }),

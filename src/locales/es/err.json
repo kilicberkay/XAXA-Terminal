@@ -303,5 +303,6 @@
   "err.profile.maxTransfers": "Las transferencias simultáneas deben estar entre 1 y 10",
   "err.clipboard.invalid": "Entrada del historial del portapapeles no válida",
   "err.clipboard.pinLimit": "Puedes fijar hasta 50 entradas (2 MiB en total). Desfija una primero.",
-  "err.git.commitMessage": "Escribe un mensaje de commit"
+  "err.git.commitMessage": "Escribe un mensaje de commit",
+  "err.drag.folder": "Los archivos solo se pueden soltar en una carpeta de este equipo."
 }

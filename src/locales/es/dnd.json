@@ -18,5 +18,8 @@
   "dnd.desktopDrag": "Arrastra los archivos al escritorio",
   "dnd.desktopFailed": "No se pudo preparar. Revisa la cola de transferencias.",
   "dnd.desktopHide": "Ocultar barra de arrastre",
-  "dnd.desktopHold": "Preparando los elementos. Mantén pulsado el botón del ratón en el borde de la ventana."
+  "dnd.desktopHold": "Preparando los elementos. Mantén pulsado el botón del ratón en el borde de la ventana.",
+  "dnd.toDesktop": "Descargar al escritorio",
+  "dnd.toFolder": "Descargar en carpeta…",
+  "dnd.saveToFolder": "Guardar en carpeta…"
 }

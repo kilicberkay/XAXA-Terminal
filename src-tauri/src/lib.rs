@@ -953,6 +953,7 @@ pub fn run() {
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
             drag_out::drag_out_start,
+            drag_out::drag_out_direct,
             drag_out::drag_out_ready,
             drag_out::drag_out_done,
             sftp::sftp_upload,

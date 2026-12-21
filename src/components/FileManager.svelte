@@ -96,7 +96,8 @@
 
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
-  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { desktopDir } from "@tauri-apps/api/path";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutEnd, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
@@ -743,6 +744,34 @@
     }
   }
 
+  // KDE tells where the items were dropped, so they download straight there; the other desktops need the staged copies
+  let directDrag = isTauri() && /Linux/i.test(navigator.userAgent);
+
+  async function startDesktopEdgeDrag(entries: FileEntry[], signal: AbortSignal) {
+    if (!directDrag) return prepareDesktop(entries, signal);
+    if (draggingOut || !entries.length) return;
+    draggingOut = true;
+    try {
+      const drop = await api.dragOutDirect();
+      if (drop.status === "dropped") await transfer("download", entries, drop.dir);
+      else if (drop.status === "unsupported") {
+        directDrag = false;
+        if (!signal.aborted) void prepareDesktop(entries, signal);
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      draggingOut = false;
+    }
+  }
+
+  /** Staged copies are only good for dragging: drop them and download into a folder the user picks */
+  function saveStagedTo(batch: DesktopBatch) {
+    desktopBatch = null;
+    stopDownloads(batch.items.map(({ transfer }) => transfer));
+    void downloadIntoFolder(batch.items.map(({ source }) => source));
+  }
+
   function answerFetch(id: string, ok: boolean) {
     api.dragOutDone(id, ok).catch((e) => toast(errorText(e), "error"));
   }
@@ -856,6 +885,16 @@
       if (!dest) return;
       writeStore(LAST_DOWNLOAD_DIR, dest);
       await transfer("download", sources, dest, held, move);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  /** Straight to the desktop, or to a folder the user picks (context menu) */
+  async function downloadTo(sources: Source[], desktop: boolean) {
+    if (!desktop) return downloadIntoFolder(sources);
+    try {
+      await transfer("download", sources, await desktopDir());
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -1192,7 +1231,8 @@
         ontransfer={download}
         onupload={pickUpload}
         ondesktop={prepareDesktop}
-        ondesktopdrag={virtualDrag ? startVirtualDrag : prepareDesktop}
+        ondesktopdrag={virtualDrag ? startVirtualDrag : startDesktopEdgeDrag}
+        ondownloadto={downloadTo}
         ondropfrom={layout === "dual" ? onDropFrom : undefined}
         onentries={(entries) => (remoteEntries = entries)}
         onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}
@@ -1224,6 +1264,12 @@
         </button>
       {:else}
         <span class="text-xs text-muted" role="status">{t(failedDesktop ? "dnd.desktopFailed" : desktopGesture ? "dnd.desktopHold" : "dnd.desktopPreparing")}</span>
+      {/if}
+      {#if desktopBatch && !desktopGesture}
+        {@const batch = desktopBatch}
+        <button type="button" class="btn btn-xs" onclick={() => saveStagedTo(batch)}>
+          <Icon name="folder" size={14} />{t("dnd.saveToFolder")}
+        </button>
       {/if}
       <button type="button" class="btn-icon size-6 ms-auto" aria-label={t("dnd.desktopHide")} title={t("dnd.desktopHide")}
         disabled={preparingDesktop} onclick={() => (desktopBatch = null)}>

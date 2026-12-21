@@ -238,7 +238,7 @@ Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full
 | **WebView** | WebKitGTK 4.1 | Edge WebView2 | WKWebView |
 | **Local shells** | `/etc/shells` | Bundled ConPTY, PowerShell, `cmd`, Git Bash, WSL | `/etc/shells` (+ Homebrew `PATH`) |
 | **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | IronRDP (official `.dmg` does not bundle the FreeRDP 3 bridge; external FreeRDP launcher supported) |
-| **Remote file drag-out** | Download-first (GTK) | Virtual COM streaming (`IDataObject`) | Download-first (`drag`) |
+| **Remote file drag-out** | Direct to the drop folder on KDE, download-first elsewhere (GTK) | Virtual COM streaming (`IDataObject`) | Download-first (`drag`) |
 | **Screenshot protection** | Not enforced by Linux compositors | Supported | Supported |
 | **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Self-hosted Win11 UI E2E + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
 

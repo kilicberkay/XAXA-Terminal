@@ -2,7 +2,8 @@
 //! until the drop target asks for the items (see `win`). The file manager then lists them (`drag_out_ready`), which
 //! is all the target needs to start, and downloads them through the normal transfer queue into the drag cache. The
 //! target reads each file while it downloads (`Contents`), so the copy dialog the user sees is the download itself.
-//! Linux and macOS keep the "hold until downloaded" drag in `sftp.rs`.
+//! On KDE the drop target names the folder and the items download straight into it (`drag_out_direct`, see `linux`).
+//! Other Linux desktops and macOS keep the "hold until downloaded" drag in `sftp.rs`.
 
 use crate::sftp::{
     MAX_RECURSIVE_ENTRIES, drag_root, io_err, safe_name, too_many, validate_drag_names,
@@ -20,6 +21,8 @@ use std::{
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 #[cfg(windows)]
 mod win;
 
@@ -334,6 +337,57 @@ async fn run_drag(
     _: impl FnOnce(),
 ) -> CmdResult<bool> {
     Err(crate::err!("err.drag.start", error = "Windows only"))
+}
+
+/// How a drag that asks the target for its folder ended.
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum DirectDrag {
+    /// This desktop does not report the drop folder: drag downloaded copies instead.
+    #[cfg_attr(windows, allow(dead_code))]
+    Unsupported,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Cancelled,
+    /// Dropped on this folder: the items can download into it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Dropped { dir: String },
+}
+
+/// Starts a drag that carries no files and returns the local folder it was dropped on (KDE only).
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn drag_out_direct(app: AppHandle, window: tauri::Window) -> CmdResult<DirectDrag> {
+    use tauri::Manager;
+    if !linux::supported(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
+        return Ok(DirectDrag::Unsupported);
+    }
+    let desktop = app.path().desktop_dir().ok();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(linux::drag(&window, desktop));
+    })
+    .map_err(|e| crate::err!("err.drag.start", error = e))?;
+    let dropped = rx
+        .await
+        .map_err(|e| crate::err!("err.drag.start", error = e))??;
+    match dropped
+        .await
+        .map_err(|e| crate::err!("err.drag.start", error = e))??
+    {
+        Some(dir) => Ok(DirectDrag::Dropped {
+            dir: dir
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "err.fs.notUtf8".to_string())?,
+        }),
+        None => Ok(DirectDrag::Cancelled),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+pub async fn drag_out_direct() -> CmdResult<DirectDrag> {
+    Ok(DirectDrag::Unsupported)
 }
 
 /// The file manager's answer to `drag-out-fetch`: the dropped items, listed before they download into the drag cache

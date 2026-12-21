@@ -8,6 +8,12 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
 
+- **Download to desktop / Download to folder…** in the remote file menu.
+
+### Fixed
+
+- **Dragging remote files out on KDE**: files dropped on the desktop or a Dolphin folder now download straight into that folder. Before, releasing the mouse before the download finished left them in the app's cache. Other Linux desktops cannot report the drop folder; there the drag bar now offers **Save to folder…**.
+
 ### Changed
 
 - **Projects stay in place when their last terminal closes**: the project remains as a dimmed row until the app closes; a click or **+** opens a new terminal in it. Closing a project terminal shows another terminal of the same project first, then one of another project.

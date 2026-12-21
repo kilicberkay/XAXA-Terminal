@@ -297,6 +297,58 @@ describe("FileManager: dual panel", () => {
     expect(screen.getByRole("button", { name: "Drag files to desktop" })).toBeTruthy();
   });
 
+  describe("Linux drag to the desktop", () => {
+    async function dragOut(reply: Handler) {
+      osDrop.tauri = true;
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+      onTestFinished(() => ua.mockRestore());
+      const { ipc } = await setup({}, {
+        drag_out_direct: reply,
+        sftp_drag_prepare: () => "/tmp/cache",
+        sftp_download: () => new Promise<void>(() => {}),
+      });
+      const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+      await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+      await flush();
+      return ipc;
+    }
+
+    it("KDE: the items download straight into the folder they were dropped on", async () => {
+      local["/home/me/Desktop"] = [];
+      const ipc = await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }));
+      expect(ipc.called("sftp_drag_prepare")).toBe(false);
+      expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
+    });
+
+    it("KDE: a cancelled drag downloads nothing", async () => {
+      const ipc = await dragOut(() => ({ status: "cancelled" }));
+      expect(ipc.called("sftp_drag_prepare") || ipc.called("sftp_download")).toBe(false);
+    });
+
+    it("other desktops stage the items; released early, they can be saved to a folder instead", async () => {
+      local["/home/me/Desktop"] = [];
+      dialogOpen.mockResolvedValueOnce("/home/me/Desktop");
+      const ipc = await dragOut(() => ({ status: "unsupported" }));
+      expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/tmp/cache/b.txt" }]);
+      expect(screen.queryByRole("button", { name: "Save to folder…" })).toBeNull();
+      await fireEvent.pointerUp(document.body, { pointerId: 1, pointerType: "mouse", button: 0, buttons: 0 });
+      await fireEvent.click(screen.getByRole("button", { name: "Save to folder…" }));
+      await flush();
+      expect(ipc.called("transfer_cancel")).toBe(true);
+      expect(transfers.some((x) => x.to === "/home/me/Desktop/b.txt")).toBe(true);
+    });
+  });
+
+  it("the context menu downloads to the desktop", async () => {
+    local["/home/me/Desktop"] = [];
+    const { ipc } = await setup({}, { "plugin:path|resolve_directory": () => "/home/me/Desktop", sftp_download: () => undefined });
+    await fireEvent.contextMenu(rowIn("Remote", "b.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Download to desktop" }));
+    await flush();
+    expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
+  });
+
   describe("Windows drag to the desktop", () => {
     async function dragOut(protocol: "sftp" | "ftp", download: Handler, row = "b.txt") {
       osDrop.tauri = true;

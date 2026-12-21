@@ -303,5 +303,6 @@
   "err.profile.maxTransfers": "Gleichzeitige Übertragungen müssen zwischen 1 und 10 liegen",
   "err.clipboard.invalid": "Ungültiger Eintrag im Zwischenablage-Verlauf",
   "err.clipboard.pinLimit": "Du kannst bis zu 50 Einträge anheften (insgesamt 2 MiB). Löse zuerst einen.",
-  "err.git.commitMessage": "Geben Sie eine Commit-Nachricht ein"
+  "err.git.commitMessage": "Geben Sie eine Commit-Nachricht ein",
+  "err.drag.folder": "Dateien können nur in einem Ordner auf diesem Computer abgelegt werden."
 }

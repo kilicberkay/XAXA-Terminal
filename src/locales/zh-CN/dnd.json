@@ -16,5 +16,8 @@
   "dnd.desktopDrag": "将文件拖到桌面",
   "dnd.desktopFailed": "准备失败。请检查传输队列。",
   "dnd.desktopHide": "隐藏拖动栏",
-  "dnd.desktopHold": "正在准备项目。请在窗口边缘按住鼠标按钮。"
+  "dnd.desktopHold": "正在准备项目。请在窗口边缘按住鼠标按钮。",
+  "dnd.toDesktop": "下载到桌面",
+  "dnd.toFolder": "下载到文件夹…",
+  "dnd.saveToFolder": "保存到文件夹…"
 }

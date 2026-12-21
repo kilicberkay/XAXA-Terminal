@@ -4485,6 +4485,7 @@ pub async fn sftp_drag_start(
         .map_err(|e| crate::err!("err.drag.start", error = e))?
 }
 
+#[cfg(not(target_os = "linux"))]
 const DRAG_ICON: &[u8] = include_bytes!("../icons/32x32.png");
 
 #[cfg(not(target_os = "linux"))]
@@ -4505,56 +4506,23 @@ fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
 
 #[cfg(target_os = "linux")]
 fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
-    use gtk::prelude::*;
-    use std::{cell::Cell, rc::Rc};
-
     // GTK receivers read file names as URIs; space, percent and # must be escaped.
     let uris: Vec<_> = paths
         .iter()
         .map(tauri::Url::from_file_path)
         .collect::<Result<_, _>>()
         .map_err(|_| "err.fs.invalidPath".to_string())?;
-    let widget = window
-        .gtk_window()
-        .map_err(|e| crate::err!("err.drag.start", error = e))?;
     let targets = gtk::TargetList::new(&[]);
     targets.add_uri_targets(0);
-    let data_handler = widget.connect_drag_data_get(move |_, _, selection, _, _| {
-        let uris: Vec<_> = uris.iter().map(tauri::Url::as_str).collect();
-        selection.set_uris(&uris);
-    });
-    let event = gtk::current_event();
-    let ctx = widget.drag_begin_with_coordinates(
+    crate::drag_out::linux::begin(
+        window,
         &targets,
-        gtk::gdk::DragAction::COPY,
-        1,
-        event.as_ref(),
-        -1,
-        -1,
-    );
-    let Some(ctx) = ctx else {
-        widget.disconnect(data_handler);
-        return Err(crate::err!("err.drag.start", error = "GTK"));
-    };
-    let end = Rc::new(Cell::new(None));
-    let cleanup = end.clone();
-    let data_handler = Cell::new(Some(data_handler));
-    end.set(Some(widget.connect_drag_end(move |widget, _| {
-        if let Some(id) = data_handler.take() {
-            widget.disconnect(id);
-        }
-        if let Some(id) = cleanup.take() {
-            widget.disconnect(id);
-        }
-    })));
-    let loader = gtk::gdk_pixbuf::PixbufLoader::new();
-    if loader.write(DRAG_ICON).is_ok()
-        && loader.close().is_ok()
-        && let Some(icon) = loader.pixbuf()
-    {
-        ctx.drag_set_icon_pixbuf(&icon, 0, 0);
-    }
-    Ok(())
+        move |selection| {
+            let uris: Vec<_> = uris.iter().map(tauri::Url::as_str).collect();
+            selection.set_uris(&uris);
+        },
+        |_| {},
+    )
 }
 
 /// For e2e tests: number of registered (in-progress) transfers.

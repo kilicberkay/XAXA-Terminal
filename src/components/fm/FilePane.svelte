@@ -53,6 +53,7 @@
     onupload,
     ondesktop,
     ondesktopdrag,
+    ondownloadto,
     ondropfrom,
     oncd,
     editScope = "",
@@ -81,6 +82,8 @@
     onupload?: (directory: boolean) => void;
     ondesktop?: (entries: FileEntry[]) => void;
     ondesktopdrag?: (entries: FileEntry[], signal: AbortSignal) => void;
+    /** Remote panel: downloads to the desktop, or to a folder the user picks */
+    ondownloadto?: (entries: FileEntry[], desktop: boolean) => void;
     /** Drag and drop from the other pane */
     ondropfrom?: (from: Side) => void;
     /** Remote: cd to this folder in the terminal */
@@ -1001,6 +1004,10 @@
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
+      if (ondownloadto && sel.length) {
+        items.push({ label: t("dnd.toDesktop"), icon: "download", run: () => ondownloadto(sel, true) });
+        items.push({ label: t("dnd.toFolder"), icon: "download", run: () => ondownloadto(sel, false) });
+      }
       if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
