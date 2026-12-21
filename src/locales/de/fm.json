@@ -239,5 +239,7 @@
     "other": "{count} Elemente kopiert"
   },
   "fm.mirrorExclude": "Ausschließen",
-  "fm.mirrorExcludeHelp": "Auszulassende Namen, durch Kommas oder Leerzeichen getrennt. * und ? stehen für beliebige Zeichen; anderer Text passt auf einen Teil des Namens. Ausgeschlossene Elemente werden weder kopiert noch gelöscht."
+  "fm.mirrorExcludeHelp": "Auszulassende Namen, durch Kommas oder Leerzeichen getrennt. * und ? stehen für beliebige Zeichen; anderer Text passt auf einen Teil des Namens. Ausgeschlossene Elemente werden weder kopiert noch gelöscht.",
+  "fm.chmodProgress": "Rechte werden geändert … {done}/{count}",
+  "fm.chmodStop": "Rechteänderung stoppen"
 }

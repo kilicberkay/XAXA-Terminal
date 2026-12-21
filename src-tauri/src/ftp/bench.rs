@@ -600,6 +600,7 @@ async fn transfer_throughput() {
                 "warm".into(),
                 false,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -629,6 +630,7 @@ async fn transfer_throughput() {
                                 id,
                                 false,
                                 Some(FolderPolicy::Overwrite),
+                                None,
                             )
                             .await;
                         } else {

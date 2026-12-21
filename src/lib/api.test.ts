@@ -221,6 +221,7 @@ const cases: Case[] = [
   ["sftpList", ["c1", "/"], "sftp_list", { connId: "c1", path: "/" }],
   ["sftpMkdir", ["c1", "/d"], "sftp_mkdir", { connId: "c1", path: "/d" }],
   ["sftpRename", ["c1", "/a", "/b"], "sftp_rename", { connId: "c1", from: "/a", to: "/b" }],
+  ["opCancel", ["o1"], "op_cancel", { id: "o1" }],
   ["sftpRemove", ["c1", "/d", true], "sftp_remove", { connId: "c1", path: "/d", recursive: true }],
   ["sftpChmod", ["c1", "/f", 0o644], "sftp_chmod", { connId: "c1", path: "/f", mode: 0o644 }],
   ["sftpChmod", ["c1", "/d", 0o755, true], "sftp_chmod", { connId: "c1", path: "/d", mode: 0o755, recursive: true }],

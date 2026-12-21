@@ -890,7 +890,7 @@ describe("FTP", () => {
     // The backend pools transfer connections, so FTP follows the same per-connection limit as SFTP (2 by default)
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "queued", "running"]);
     expect(io.of("ftp_upload")[0]).toEqual({
-      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false,
+      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false, parallel: 2,
     });
     expect(io.of("ftp_download")).toEqual([
       { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite", resume: false, parallel: 2 },

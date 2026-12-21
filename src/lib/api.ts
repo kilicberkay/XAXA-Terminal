@@ -778,6 +778,9 @@ export const onSshWarning = (cb: (e: SshWarningEvent) => void): Promise<Unlisten
   listen<SshWarningEvent>("ssh-warning", (e) => cb(e.payload));
 export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
+/** Entries a long remote operation has finished (see opCancel) */
+export const onOpProgress = (cb: (e: { id: string; done: number }) => void): Promise<UnlistenFn> =>
+  listen<{ id: string; done: number }>("op-progress", (e) => cb(e.payload));
 export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<UnlistenFn> =>
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
@@ -1302,12 +1305,14 @@ export const api = {
   sftpList: (connId: string, path: string) => invoke<FileEntry[]>("sftp_list", { connId, path }),
   sftpMkdir: (connId: string, path: string) => invoke<void>("sftp_mkdir", { connId, path }),
   sftpRename: (connId: string, from: string, to: string) => invoke<void>("sftp_rename", { connId, from, to }),
-  sftpRemove: (connId: string, path: string, recursive: boolean) =>
-    invoke<void>("sftp_remove", { connId, path, recursive }),
-  sftpChmod: (connId: string, path: string, mode: number, recursive?: boolean) =>
-    invoke<void>("sftp_chmod", recursive ? { connId, path, mode, recursive } : { connId, path, mode }),
-  sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false) =>
-    invoke<void>("sftp_chown", { connId, path, uid, gid, recursive }),
+  /** Stops a remove, chmod, chown or rename started with this `opId`: it fails with "err.sftp.cancelled" */
+  opCancel: (id: string) => invoke<void>("op_cancel", { id }),
+  sftpRemove: (connId: string, path: string, recursive: boolean, opId?: string) =>
+    invoke<void>("sftp_remove", { connId, path, recursive, opId }),
+  sftpChmod: (connId: string, path: string, mode: number, recursive?: boolean, opId?: string) =>
+    invoke<void>("sftp_chmod", recursive ? { connId, path, mode, recursive, opId } : { connId, path, mode }),
+  sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false, opId?: string) =>
+    invoke<void>("sftp_chown", { connId, path, uid, gid, recursive, opId }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   /** Metadata of these paths; paths that cannot be read are left out */
   sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
@@ -1385,8 +1390,8 @@ export const api = {
   ftpList: (connId: string, path: string) => invoke<FileEntry[]>("ftp_list", { connId, path }),
   ftpMkdir: (connId: string, path: string) => invoke<void>("ftp_mkdir", { connId, path }),
   ftpRename: (connId: string, from: string, to: string) => invoke<void>("ftp_rename", { connId, from, to }),
-  ftpRemove: (connId: string, path: string, recursive: boolean) =>
-    invoke<void>("ftp_remove", { connId, path, recursive }),
+  ftpRemove: (connId: string, path: string, recursive: boolean, opId?: string) =>
+    invoke<void>("ftp_remove", { connId, path, recursive, opId }),
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
   ftpReadBytes: (connId: string, path: string) => invoke<string>("ftp_read_bytes", { connId, path }),
@@ -1397,7 +1402,7 @@ export const api = {
    * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
    * cut-off transfer keeps its part, transferDiscard deletes it
    */
-  /** `parallel`: transfer sessions a folder download may use for its small files (one if not given) */
+  /** `parallel`: transfer sessions a folder transfer may use for its small files (one if not given) */
   ftpDownload: (
     connId: string,
     remotePath: string,
@@ -1407,8 +1412,15 @@ export const api = {
     resume = false,
     parallel?: number,
   ) => invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume, parallel }),
-  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
-    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
+  ftpUpload: (
+    connId: string,
+    localPath: string,
+    remotePath: string,
+    transferId: string,
+    policy: FtpConflict = "overwrite",
+    resume = false,
+    parallel?: number,
+  ) => invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume, parallel }),
   /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */
   ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
   /** The transfer returns with "err.transfer.paused" and keeps its part for resuming */
@@ -1422,8 +1434,10 @@ export const api = {
   s3Home: (connId: string) => invoke<string>("s3_home", { connId }),
   s3List: (connId: string, path: string) => invoke<FileEntry[]>("s3_list", { connId, path }),
   s3Mkdir: (connId: string, path: string) => invoke<void>("s3_mkdir", { connId, path }),
-  s3Delete: (connId: string, path: string, isDir: boolean) => invoke<void>("s3_delete", { connId, path, isDir }),
-  s3Rename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("s3_rename", { connId, from, to, isDir }),
+  s3Delete: (connId: string, path: string, isDir: boolean, opId?: string) =>
+    invoke<void>("s3_delete", { connId, path, isDir, opId }),
+  s3Rename: (connId: string, from: string, to: string, isDir: boolean, opId?: string) =>
+    invoke<void>("s3_rename", { connId, from, to, isDir, opId }),
   s3ReadText: (connId: string, path: string) => invoke<string>("s3_read_text", { connId, path }),
   /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
   s3ReadBytes: (connId: string, path: string) => invoke<string>("s3_read_bytes", { connId, path }),

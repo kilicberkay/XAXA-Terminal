@@ -26,9 +26,17 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
 - **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
 - **S3 endpoints** typed without `https://` are saved as HTTPS.
+- **FTP drops reconnect by themselves** and the queue goes on, like SSH. One slow command no longer ends the running transfers.
+- **FTP uploads into restricted folders** work when the server allows writing a file but not creating the temporary one next to it, and servers that allow a single login can transfer again.
+- **FTP resume** waits until the server has stored what was still on its way, continues the files an interrupted folder transfer stopped in and skips the ones already finished.
+- **FTP dates** of servers that list them in their own time zone are converted, so "newer" rules and sync compare correctly.
+- **FTP names** that Latin-1 cannot hold are reported instead of being sent as `?`.
+- **Deleting a folder and changing permissions** go on past an entry the server refuses and name it at the end. They show their progress and **Stop** ends them in the middle.
+- **Recursive permission changes** keep folders accessible: a folder gets the execute bit wherever it is readable, so 644 no longer locks its files away.
 
 ### Changed
 
+- **FTP folder uploads** send small files over several sessions, like downloads.
 - **Projects stay in place when their last terminal closes**: the project remains as a dimmed row until the app closes; a click or **+** opens a new terminal in it. Closing a project terminal shows another terminal of the same project first, then one of another project.
 - **Audible bell**: it is louder and longer (it was barely audible at half volume), also sounds with desktop notifications, and plays once when chosen in Settings.
 - **Shorter terminal rows in Projects**: a shell title that repeats the project folder is reduced to the program name, and Resume is an icon.

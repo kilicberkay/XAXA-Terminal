@@ -20,6 +20,7 @@
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
+  import { beginOp, endOp, opDone } from "../../lib/ops.svelte";
   import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
   import { compareChecksum, enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
@@ -37,6 +38,8 @@
   import type { OverwritePolicy } from "../../lib/settings.svelte";
 
   type Side = "local" | "remote";
+  /** A stopped operation is no failure */
+  const CANCELLED = "err.sftp.cancelled";
 
   let {
     side,
@@ -1242,15 +1245,27 @@
       if (remote) {
         // FTP/S3 renames replace an existing target: check a fresh listing, the shown one may be stale
         if (validateName(name, baseDir, r.entry.name, await list(baseDir))) throw "err.fs.exists";
-        await rfs.rename(r.entry.path, to, r.entry.kind === "dir");
+        await renameRemote(r.entry, to);
       } else await api.fsRename(r.entry.path, to);
       if (!destroyed && path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
-      if (destroyed) return;
+      if (destroyed || err === CANCELLED) return;
       // The typed name is not lost: the box opens again with the server's error
       if (path === baseDir && !renaming && view.some((en) => en.path === r.entry.path))
         renaming = { entry: r.entry, value: name, error: errorText(err) };
       else toast(`${r.entry.name}: ${errorText(err)}`, "error");
+    }
+  }
+
+  /** An S3 folder is renamed by copying every object in it, which takes a while: with progress and Stop */
+  async function renameRemote(entry: FileEntry, to: string): Promise<void> {
+    const dir = entry.kind === "dir";
+    if (protocol !== "s3" || !dir) return rfs.rename(entry.path, to, dir);
+    opStarted("move", 1);
+    try {
+      await runOp("move", (id) => rfs.rename(entry.path, to, dir, id));
+    } finally {
+      opFinished("move", 1);
     }
   }
 
@@ -1484,17 +1499,16 @@
   let deletePermanent = $state(true);
   let trashFailed = $state(false);
   /** Items queued and finished so far per operation (all running ones of a kind together); Stop skips the items not started yet */
-  type OpKind = "delete" | "copy" | "move";
+  type OpKind = "delete" | "copy" | "move" | "chmod";
   const OP_TEXT = {
     delete: ["fm.deletingProgress", "fm.deleteStop", "fm.deleteStopTitle"],
     copy: ["fm.copyingProgress", "fm.copyStop", "fm.copyStopTitle"],
     move: ["fm.movingProgress", "fm.moveStop", "fm.moveStopTitle"],
+    chmod: ["fm.chmodProgress", "fm.chmodStop", "fm.chmodStop"],
   } as const;
-  const ops = $state<Record<OpKind, { total: number; done: number; cancelled: boolean }>>({
-    delete: { total: 0, done: 0, cancelled: false },
-    copy: { total: 0, done: 0, cancelled: false },
-    move: { total: 0, done: 0, cancelled: false },
-  });
+  /** running: the item being worked on now, if the server side reports and stops it (see runOp) */
+  const newOp = () => ({ total: 0, done: 0, cancelled: false, running: null as string | null });
+  const ops = $state<Record<OpKind, ReturnType<typeof newOp>>>({ delete: newOp(), copy: newOp(), move: newOp(), chmod: newOp() });
   function opStarted(kind: OpKind, count: number) {
     if (!ops[kind].total) ops[kind].cancelled = false;
     ops[kind].total += count;
@@ -1503,6 +1517,22 @@
     const op = ops[kind];
     op.done += count;
     if (op.done >= op.total) op.total = op.done = 0;
+  }
+  /** One item of a long remote operation: `work` passes the id to its command, Stop ends it in the middle */
+  async function runOp(kind: OpKind, work: (opId: string) => Promise<void>): Promise<void> {
+    const id = beginOp();
+    ops[kind].running = id;
+    try {
+      await work(id);
+    } finally {
+      endOp(id);
+      if (ops[kind].running === id) ops[kind].running = null;
+    }
+  }
+  function stopOp(kind: OpKind) {
+    ops[kind].cancelled = true;
+    const id = ops[kind].running;
+    if (id) void api.opCancel(id).catch((e) => toast(errorText(e), "error"));
   }
   const deleteHasDir = $derived(deleteTargets.some((e) => e.kind === "dir"));
 
@@ -1548,11 +1578,11 @@
       }
       try {
         // A symlink is not deleted recursively: only the link is removed
-        if (remote) await rfs.remove(en.path, en.kind === "dir");
+        if (remote) await runOp("delete", (id) => rfs.remove(en.path, en.kind === "dir", id));
         else await api.fsRemove(en.path, en.kind === "dir");
         removed++;
       } catch (err) {
-        failed.push(`${en.name}: ${errorText(err)}`);
+        if (err !== CANCELLED) failed.push(`${en.name}: ${errorText(err)}`);
       } finally {
         opFinished("delete", 1);
       }
@@ -1786,12 +1816,13 @@
           failed.push(t("dnd.moveExists", { name }));
           continue;
         }
-        const move = () => renameOne(it.path, to, it.kind === "dir");
+        const move = () =>
+          remote ? runOp("move", (id) => rfs.rename(it.path, to, it.kind === "dir", id)) : renameOne(it.path, to, it.kind === "dir");
         // An S3 rename replaces the target in one step
         await (replace && !(remote && protocol === "s3") ? replaceFile(dir, replace, move) : move());
         moved++;
       } catch (e) {
-        failed.push(`${it.name}: ${errorText(e)}`);
+        if (e !== CANCELLED) failed.push(`${it.name}: ${errorText(e)}`);
       } finally {
         opFinished("move", 1);
       }
@@ -2230,9 +2261,9 @@
       {#if op.total > 0}
         <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2" role="status">
           <Icon name="refresh" size={11} class="animate-spin" />
-          {t(progress, { done: op.done, count: op.total })}
+          {t(progress, { done: op.done, count: op.total })}{#if opDone(op.running)}{` · ${t("fm.itemCount", { count: opDone(op.running) })}`}{/if}
         </span>
-        <button type="button" class="btn-icon size-5 shrink-0" aria-label={t(stop)} title={t(stopTitle)} onclick={() => (op.cancelled = true)}>
+        <button type="button" class="btn-icon size-5 shrink-0" aria-label={t(stop)} title={t(op.running ? stop : stopTitle)} onclick={() => stopOp(kind as OpKind)}>
           <Icon name="x" size={11} />
         </button>
       {/if}
@@ -2365,7 +2396,22 @@
 </Modal>
 
 {#if remote && caps.canChmod}
-  <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
+  <ChmodDialog
+    bind:open={chmodOpen}
+    {connId}
+    ftp={isFtp}
+    entries={chmodTargets}
+    onstart={(count) => opStarted("chmod", count)}
+    run={async (work) => {
+      try {
+        if (ops.chmod.cancelled) throw CANCELLED;
+        await runOp("chmod", work);
+      } finally {
+        opFinished("chmod", 1);
+      }
+    }}
+    ondone={refresh}
+  />
 {/if}
 <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
   {#if preview?.url}

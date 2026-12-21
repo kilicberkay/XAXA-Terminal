@@ -103,6 +103,7 @@
   import { baseName, caseInsensitiveLocal, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
+  import ReconnectBar from "./ReconnectBar.svelte";
   import Modal from "./Modal.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
@@ -343,18 +344,6 @@
     seenSearchSeq = pane.searchSeq;
     void showSearch();
   });
-
-  // ---- Reconnect countdown ----
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!tab.reconnect) return;
-    now = Date.now();
-    const t = setInterval(() => (now = Date.now()), 500);
-    return () => clearInterval(t);
-  });
-  const reconnectSecs = $derived(
-    tab.reconnect?.at ? Math.max(0, Math.ceil((tab.reconnect.at - now) / 1000)) : null,
-  );
 
   function refit(): void {
     if (disposed || !term || !fit || !host.offsetWidth || !host.offsetHeight) return;
@@ -2243,25 +2232,7 @@
     </div>
   {:else if tab.reconnect && !ownSource}
     <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
-      <div class="toast max-w-full flex-wrap items-center py-2 pe-2 text-fg-2">
-        <Icon name="refresh" size={14} class="animate-spin text-muted" />
-        <span role="status">
-          {tab.reconnect.offline ? t("terminal.waitingNetwork") : t("terminal.reconnecting")} ({t("terminal.attempt", {
-            attempt: tab.reconnect.attempt,
-            total: RECONNECT_TRIES,
-          })}<span aria-hidden="true">{reconnectSecs !== null ? t("terminal.inSeconds", { count: reconnectSecs }) : ""}</span
-          >)
-        </span>
-        <button
-          type="button"
-          class="btn btn-primary btn-sm ms-1"
-          disabled={tab.connecting || tab.reconnect.offline}
-          onclick={() => reconnectNow(tab)}
-        >
-          {t("terminal.retryNow")}
-        </button>
-        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("common.cancel")}</button>
-      </div>
+      <ReconnectBar {tab} />
     </div>
   {:else if tab.connecting && tab.connId && !ownSource}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">

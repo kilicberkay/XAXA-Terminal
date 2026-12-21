@@ -310,6 +310,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 "ftp-normal".into(),
                 false,
                 None,
+                None,
             ),
         )
         .await
@@ -694,13 +695,28 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
         );
 
         assert_eq!(
-            ftp::ftp_remove(app().state(), conn.clone(), "/site/.git".into(), false).await,
+            ftp::ftp_remove(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                "/site/.git".into(),
+                false,
+                None
+            )
+            .await,
             Err("err.fs.notEmpty".into())
         );
         // Recursive delete sees the dotfiles, so the folder is empty when it is removed.
-        ftp::ftp_remove(app().state(), conn.clone(), "/site".into(), true)
-            .await
-            .unwrap();
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/site".into(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(!fs.lock().unwrap().keys().any(|p| p.starts_with("/site")));
 
         if !mlsd {
@@ -843,6 +859,7 @@ async fn ftp_transfers_follow_the_speed_limit() {
         "ftp-limit-up".into(),
         false,
         None,
+        None,
     );
     let result = tokio::time::timeout(WAIT, upload).await;
     let took = t.elapsed();
@@ -871,6 +888,7 @@ async fn ftp_cancelled_upload_removes_partial_file() {
         "/stall.bin".into(),
         "ftp-upload-cancel".into(),
         false,
+        None,
         None,
     ));
     wait_until("STOR started", || {
@@ -928,6 +946,7 @@ fn ftp_put(
         args.1,
         args.2,
         resume,
+        None,
         None,
     )
 }
@@ -1339,6 +1358,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             "ftp-folder".into(),
             false,
             policy,
+            None,
         )
     };
     let remote = |p: &str| fs.lock().unwrap().get(p).cloned();
@@ -2106,12 +2126,14 @@ async fn sftp_chmod_and_modes() {
         s.mkdir(&deep).await.unwrap();
         s.write(&format!("{deep}/note.txt"), "x").await.unwrap();
         sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o600,
             Some(true),
+            None,
         )
         .await
         .unwrap();
@@ -2122,12 +2144,14 @@ async fn sftp_chmod_and_modes() {
             b.name
         );
         sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o700,
             Some(true),
+            None,
         )
         .await
         .unwrap();
@@ -2160,12 +2184,14 @@ async fn sftp_recursive_ops_report_unreadable_names() {
         let s = Sftp(c.clone());
         let dir = format!("{}/e2e-latin1", s.home().await.trim_end_matches('/'));
         let chmod = sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o700,
             Some(true),
+            None,
         )
         .await;
         assert!(chmod.unwrap_err().starts_with("err.fs.unreadableNames|"));
@@ -2750,12 +2776,14 @@ async fn sftp_recursive_operations_run_in_parallel() {
 
     let t = Instant::now();
     sftp::sftp_chmod(
+        app().clone(),
         app().state(),
         app().state(),
         c.clone(),
         "/tree".into(),
         0o751,
         Some(true),
+        None,
     )
     .await
     .unwrap();

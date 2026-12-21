@@ -885,10 +885,11 @@ describe("FilePane: create folder / rename / delete", () => {
     expectAccessibleNames(document.body);
     await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
     await flush();
+    const opId = expect.any(String);
     expect(ipc.argsOf("sftp_remove")).toEqual([
-      { connId: "c1", path: "/home/u/docs", recursive: true },
-      { connId: "c1", path: "/home/u/a.txt", recursive: false },
-      { connId: "c1", path: "/home/u/link", recursive: false },
+      { connId: "c1", path: "/home/u/docs", recursive: true, opId },
+      { connId: "c1", path: "/home/u/a.txt", recursive: false, opId },
+      { connId: "c1", path: "/home/u/link", recursive: false, opId },
     ]);
     expect((dlg as HTMLDialogElement).open).toBe(false);
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
@@ -2066,7 +2067,7 @@ describe("FilePane: columns, filter patterns and links", () => {
 describe("FilePane: delete progress, rename errors and archive status", () => {
   it("remote delete shows progress; Stop skips the items not started yet", async () => {
     let finish!: () => void;
-    const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => (finish = r)) });
+    const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => (finish = r)), op_cancel: () => {} });
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
     await key("Delete");
@@ -2078,6 +2079,20 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     await flush();
     expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
     expect(screen.queryByText(/Deleting…/)).toBeNull();
+  });
+
+  it("Stop ends the item being deleted on the server, which is no failure", async () => {
+    let fail!: (e: string) => void;
+    const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((_, r) => (fail = r)), op_cancel: () => fail("err.sftp.cancelled") });
+    await fireEvent.click(row("docs"));
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 1 item" }));
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Stop deleting" }));
+    await flush();
+    expect(ipc.argsOf("op_cancel")).toEqual([{ id: ipc.argsOf("sftp_remove")[0].opId }]);
+    expect(screen.queryByText(/Deleting…/)).toBeNull();
+    expect(toasts).toEqual([]);
   });
 
   it("a permanent delete of several items ends with one success toast; a single item stays silent", async () => {

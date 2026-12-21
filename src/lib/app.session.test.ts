@@ -1059,6 +1059,32 @@ describe("automatic reconnect", () => {
     expect(tab().connId).toBe("c2");
   });
 
+  it("a dropped FTP tab reconnects by itself; a server that wants a password ends the attempts", async () => {
+    a.io.handlers.ftp_connect = () => "f1";
+    a.io.handlers.ftp_disconnect = () => null;
+    await a.openProfile({ ...prof("p1"), protocol: "ftp" });
+    const t = tab();
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.connectFailed");
+    a.handleFtpClosed({ connId: "f1", reason: "err.sftp.timeout" });
+    expect(t.reconnect).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f1", reconnect: { attempt: 2 } });
+    a.io.handlers.ftp_connect = () => "f2";
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f2", reconnect: null, lastError: null });
+    expect(a.toasts.filter((x) => x.kind === "error")).toEqual([]);
+
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.auth");
+    a.handleFtpClosed({ connId: "f2", reason: "err.sftp.timeout" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f2", reconnect: null });
+    expect(a.prompt.current).toBeNull();
+    expect(a.tabStatus(t)).toBe("closed");
+  });
+
   it("closing the tab that retries hands the reconnect to another tab on the connection", async () => {
     const t = await connectedTab();
     await a.openProfile(prof("p1"), "sftp");

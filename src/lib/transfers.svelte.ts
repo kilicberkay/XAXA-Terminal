@@ -439,7 +439,7 @@ async function run(t: Transfer): Promise<void> {
     }
     if (proto === "ftp") {
       const policy = t.policy ?? "overwrite";
-      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
+      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume, connLimit(t.connId));
       else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, connLimit(t.connId));
     } else if (proto === "s3") {
       if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);

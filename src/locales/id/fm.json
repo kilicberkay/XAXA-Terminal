@@ -226,5 +226,7 @@
     "other": "{count} item disalin"
   },
   "fm.mirrorExclude": "Kecualikan",
-  "fm.mirrorExcludeHelp": "Nama yang dilewati, dipisahkan koma atau spasi. * dan ? cocok dengan karakter apa pun; teks lain cocok dengan sebagian nama. Item yang dikecualikan tidak disalin maupun dihapus."
+  "fm.mirrorExcludeHelp": "Nama yang dilewati, dipisahkan koma atau spasi. * dan ? cocok dengan karakter apa pun; teks lain cocok dengan sebagian nama. Item yang dikecualikan tidak disalin maupun dihapus.",
+  "fm.chmodProgress": "Mengubah izin… {done}/{count}",
+  "fm.chmodStop": "Hentikan perubahan izin"
 }

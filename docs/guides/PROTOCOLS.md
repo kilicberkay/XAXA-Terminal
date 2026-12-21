@@ -43,7 +43,7 @@ Verified against `src/components/fm/capabilities.ts`:
 | Single-file upload & download | Yes | Yes | Yes | Yes |
 | Recursive folder transfers | Yes (12-worker small-file pool) | Yes (pooled connections) | No (single files only) | No (single files only) |
 | Multi-channel large transfers | Yes (1, 2, or 4 channels ≥ 64 MiB) | Yes (up to 10 parallel) | Multipart upload/copy | Nextcloud chunked upload |
-| Pause & resume transfers | Yes (`sftp-parts.json`) | Pause supported | No | No |
+| Pause & resume transfers | Yes (`sftp-parts.json`) | Yes (`REST`/`APPE`) | No | No |
 | Speed limits & retry queue | Yes | Yes | Yes | Yes |
 | SHA-256 integrity verification | Yes (via remote `sha256sum`/`shasum`) | Yes (if server supports `HASH`) | No | No |
 | Built-in text editor & diff | Yes (+ Save with sudo) | Yes | Yes | Yes (ETag `If-Match`) |

@@ -121,6 +121,7 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 id,
                 false,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -160,6 +161,7 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 format!("lab-denied-{protocol:?}-{round}"),
                 false,
                 None,
+                None,
             )
             .await;
             assert!(
@@ -169,13 +171,20 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 "{case}: {denied:?}"
             );
 
-            ftp::ftp_remove(app().state(), conn.clone(), b, false)
+            ftp::ftp_remove(app().clone(), app().state(), conn.clone(), b, false, None)
                 .await
                 .unwrap();
             assert!(ftp_entries(&conn, &dir).await.is_empty(), "{case}");
-            ftp::ftp_remove(app().state(), conn.clone(), dir.clone(), false)
-                .await
-                .unwrap();
+            ftp::ftp_remove(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                dir.clone(),
+                false,
+                None,
+            )
+            .await
+            .unwrap();
             let names = ftp_entries(&conn, &home).await;
             assert!(
                 !names.iter().any(|(n, _)| dir.ends_with(n.as_str())),
@@ -584,6 +593,7 @@ async fn lab_ftp_edge_case_files() {
                 id,
                 false,
                 None,
+                None,
             )
             .await
             .unwrap_or_else(|e| panic!("{case}: upload {n:?}: {e}"));
@@ -637,16 +647,25 @@ async fn lab_ftp_edge_case_files() {
         assert_edge_download(case, &all, res);
         // A recursive delete skips backslash names (a path separator on Windows servers): delete that one by itself.
         ftp::ftp_remove(
+            app().clone(),
             app().state(),
             conn.clone(),
             format!("{dir}/back\\slash"),
             false,
+            None,
         )
         .await
         .unwrap();
-        ftp::ftp_remove(app().state(), conn.clone(), dir.clone(), true)
-            .await
-            .unwrap();
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            dir.clone(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
 
         let started = std::time::Instant::now();
         assert_eq!(
@@ -779,6 +798,7 @@ async fn lab_ftps_data_connection_certificate() {
             "ftps-cert-up".into(),
             false,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -805,10 +825,17 @@ async fn lab_ftps_data_connection_certificate() {
             data,
             "{case}: download content"
         );
-        ftp::ftp_remove(app().state(), conn.clone(), remote, false)
-            .await
-            .unwrap();
-        ftp::ftp_remove(app().state(), conn.clone(), dir, false)
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            remote,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        ftp::ftp_remove(app().clone(), app().state(), conn.clone(), dir, false, None)
             .await
             .unwrap();
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();

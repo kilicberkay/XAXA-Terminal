@@ -11,8 +11,19 @@
     connId,
     ftp = false,
     entries,
+    onstart,
+    run,
     ondone,
-  }: { open?: boolean; connId: string; ftp?: boolean; entries: FileEntry[]; ondone: () => void } = $props();
+  }: {
+    open?: boolean;
+    connId: string;
+    ftp?: boolean;
+    entries: FileEntry[];
+    /** The pane shows the progress: number of items, then `run` around each one with the id for its commands */
+    onstart?: (count: number) => void;
+    run?: (work: (opId?: string) => Promise<void>) => Promise<void>;
+    ondone: () => void;
+  } = $props();
 
   const WHO = ["fmChmod.owner", "fmChmod.group", "fmChmod.other"];
   const WHAT = ["fmChmod.read", "fmChmod.write", "fmChmod.execute"];
@@ -94,22 +105,29 @@
     const applyMode = !ownerChanged || modeChanged;
     open = false;
     const failed: string[] = [];
+    let stopped = false;
+    const applyOne = async (en: FileEntry, opId?: string) => {
+      if (applyMode) {
+        const applyTo = modeFor(en);
+        if (targetFtp) await api.ftpChmod(targetConn, en.path, applyTo);
+        else await api.sftpChmod(targetConn, en.path, applyTo, targetRecursive && en.kind === "dir" ? true : undefined, opId);
+      }
+      if (ownerChanged)
+        await api.sftpChown(targetConn, en.path, newUid, newGid, targetRecursive && en.kind === "dir", opId);
+    };
+    const runOne = run ?? ((work: (opId?: string) => Promise<void>) => work());
+    onstart?.(targets.length);
     for (const en of targets) {
       try {
-        if (applyMode) {
-          const applyTo = modeFor(en);
-          if (targetFtp) await api.ftpChmod(targetConn, en.path, applyTo);
-          else await api.sftpChmod(targetConn, en.path, applyTo, targetRecursive && en.kind === "dir" ? true : undefined);
-        }
-        if (ownerChanged)
-          await api.sftpChown(targetConn, en.path, newUid, newGid, targetRecursive && en.kind === "dir");
+        await runOne((opId) => applyOne(en, opId));
       } catch (err) {
-        failed.push(`${en.name}: ${errorText(err)}`);
+        if (err === "err.sftp.cancelled") stopped = true;
+        else failed.push(`${en.name}: ${errorText(err)}`);
       }
     }
     toastFailures(failed, targets.length);
     // A single item needs no toast: the refreshed list shows its new permissions
-    if (!failed.length && targets.length > 1) toast(t("fmChmod.changedCount", { count: targets.length }), "success");
+    if (!failed.length && !stopped && targets.length > 1) toast(t("fmChmod.changedCount", { count: targets.length }), "success");
     if (!destroyed) ondone();
   }
 </script>

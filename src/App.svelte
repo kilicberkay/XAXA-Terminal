@@ -90,6 +90,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import TabBar from "./components/TabBar.svelte";
+  import ReconnectBar from "./components/ReconnectBar.svelte";
   import SaveOffer from "./components/SaveOffer.svelte";
   import TerminalTab from "./components/TerminalTab.svelte";
   import Toasts from "./components/Toasts.svelte";
@@ -552,7 +553,9 @@
               </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
-                {#if tab.connecting}
+                {#if tab.reconnect}
+                  <ReconnectBar {tab} />
+                {:else if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
                   {@const profile = app.profiles.find((p) => p.id === tab.req?.profileId)}
@@ -603,7 +606,9 @@
               </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
-                {#if tab.connecting}
+                {#if tab.reconnect}
+                  <ReconnectBar {tab} />
+                {:else if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
                   {@const profile = app.profiles.find((p) => p.id === fmProfileId)}

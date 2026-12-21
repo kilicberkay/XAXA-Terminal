@@ -226,5 +226,7 @@
     "other": "已复制 {count} 个项目"
   },
   "fm.mirrorExclude": "排除",
-  "fm.mirrorExcludeHelp": "要跳过的名称，用逗号或空格分隔。* 和 ? 匹配任意字符；其他文本匹配名称的一部分。被排除的项目既不会复制也不会删除。"
+  "fm.mirrorExcludeHelp": "要跳过的名称，用逗号或空格分隔。* 和 ? 匹配任意字符；其他文本匹配名称的一部分。被排除的项目既不会复制也不会删除。",
+  "fm.chmodProgress": "正在更改权限… {done}/{count}",
+  "fm.chmodStop": "停止更改权限"
 }

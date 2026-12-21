@@ -1319,8 +1319,8 @@ describe("FileManager: FTP", () => {
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
     await dragTo("Local", ["a.txt", "proj"], "Remote");
     expect(ipc.argsOf("ftp_upload").map(({ transferId, ...rest }) => (expect(typeof transferId).toBe("string"), rest))).toEqual([
-      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer", resume: false },
-      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false },
+      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer", resume: false, parallel: 2 },
+      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false, parallel: 2 },
     ]);
     expect(ipc.called("sftp_upload")).toBe(false);
     expect(transfers.map((t) => [t.name, t.protocol, t.status])).toEqual([["proj", "ftp", "done"], ["a.txt", "ftp", "done"]]);

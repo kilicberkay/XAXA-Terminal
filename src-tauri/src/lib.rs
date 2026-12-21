@@ -12,6 +12,7 @@ mod known_hosts;
 mod launch;
 mod local;
 mod net;
+mod ops;
 mod ports;
 mod profiles;
 mod rdp;
@@ -942,6 +943,7 @@ pub fn run() {
             sftp::sftp_stat,
             sftp::sftp_mkdir,
             sftp::sftp_rename,
+            ops::op_cancel,
             sftp::sftp_remove,
             sftp::sftp_chmod,
             sftp::sftp_chown,

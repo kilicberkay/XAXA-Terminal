@@ -254,5 +254,7 @@
     "other": "{count} elementos copiados"
   },
   "fm.mirrorExclude": "Excluir",
-  "fm.mirrorExcludeHelp": "Nombres que se omiten, separados por comas o espacios. * y ? equivalen a cualquier carácter; el resto del texto coincide con parte del nombre. Los elementos excluidos no se copian ni se eliminan."
+  "fm.mirrorExcludeHelp": "Nombres que se omiten, separados por comas o espacios. * y ? equivalen a cualquier carácter; el resto del texto coincide con parte del nombre. Los elementos excluidos no se copian ni se eliminan.",
+  "fm.chmodProgress": "Cambiando permisos… {done}/{count}",
+  "fm.chmodStop": "Detener el cambio de permisos"
 }

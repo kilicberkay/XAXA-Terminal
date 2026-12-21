@@ -252,5 +252,7 @@
     "other": "{count} itens copiados"
   },
   "fm.mirrorExclude": "Excluir da sincronização",
-  "fm.mirrorExcludeHelp": "Nomes a ignorar, separados por vírgulas ou espaços. * e ? correspondem a quaisquer caracteres; outro texto corresponde a parte do nome. Itens ignorados não são copiados nem excluídos."
+  "fm.mirrorExcludeHelp": "Nomes a ignorar, separados por vírgulas ou espaços. * e ? correspondem a quaisquer caracteres; outro texto corresponde a parte do nome. Itens ignorados não são copiados nem excluídos.",
+  "fm.chmodProgress": "Alterando permissões… {done}/{count}",
+  "fm.chmodStop": "Parar alteração de permissões"
 }

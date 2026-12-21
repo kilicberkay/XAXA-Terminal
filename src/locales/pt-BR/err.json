@@ -305,5 +305,8 @@
   "err.clipboard.pinLimit": "Você pode fixar até 50 entradas (2 MiB no total). Desafixe uma primeiro.",
   "err.git.commitMessage": "Digite uma mensagem de commit",
   "err.drag.folder": "Os arquivos só podem ser soltos em uma pasta deste computador.",
-  "err.vault.conflictKey": "A cópia em conflito não pode ser aberta com a chave deste cofre: ela foi salva com outra senha mestra. Nada foi alterado."
+  "err.vault.conflictKey": "A cópia em conflito não pode ser aberta com a chave deste cofre: ela foi salva com outra senha mestra. Nada foi alterado.",
+  "err.ftp.nameEncoding": "O nome tem caracteres que não existem em Latin-1. Renomeie-o ou desative a codificação Latin-1 desta conexão",
+  "err.fs.removePartial": "{count} item(ns) não puderam ser excluídos ({names}); o restante foi excluído. Primeiro motivo: {error}",
+  "err.fs.changePartial": "{count} item(ns) não puderam ser alterados ({names}); o restante foi alterado. Primeiro motivo: {error}"
 }

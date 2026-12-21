@@ -17,6 +17,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::keygen::shell_quote;
+use crate::ops::Op;
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
@@ -872,15 +873,18 @@ pub async fn sftp_rename(
 
 #[tauri::command]
 pub async fn sftp_remove(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     path: String,
     recursive: bool,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     if is_protected_remove_path(&path) {
         return Err("err.fs.protected".into());
     }
+    let op = Op::begin(&app, op_id);
     let s = session(&ssh, &st, &conn_id).await?;
     let err = |e| session_err(&st, &conn_id, &s, e);
     if !s.symlink_metadata(&path).await.map_err(err)?.is_dir() {
@@ -892,15 +896,30 @@ pub async fn sftp_remove(
         }
         return s.remove_dir(path).await.map_err(err);
     }
+    op.until_cancelled(remove_tree(&st, &conn_id, &s, path, &op))
+        .await
+}
+
+/// Deletes a folder with everything in it. An entry the server refuses is reported at the end; the rest is deleted.
+async fn remove_tree(
+    st: &SftpState,
+    conn_id: &str,
+    s: &Arc<SftpSession>,
+    path: String,
+    op: &Arc<Op>,
+) -> CmdResult<()> {
+    let err = |e| session_err(st, conn_id, s, e);
+    let root = path.clone();
     // Folders are walked level by level (each level in parallel); deleting the levels in reverse order removes
     // children before parents.
     let mut levels = vec![vec![path]];
-    let mut touched = 0usize;
     let mut unreadable = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let entries = list_level(&s, levels.last().unwrap(), None)
+        let (entries, refused) = list_level(s, levels.last().unwrap(), None)
             .await
             .map_err(err)?;
+        failed.extend(refused);
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
@@ -909,53 +928,74 @@ pub async fn sftp_remove(
                 unreadable += 1;
                 continue;
             }
-            touched += 1;
-            if touched > MAX_RECURSIVE_ENTRIES {
-                return Err(too_many());
-            }
             found.push((join(&dir, &name), e.file_type()));
         }
-        let next: Vec<String> = run_bounded(
-            found
-                .into_iter()
-                .map(|(p, ft)| {
-                    let s = s.clone();
-                    async move {
-                        if real_type(&s, &p, ft).await? == FileType::Dir {
-                            return Ok(Some(p));
-                        }
-                        s.remove_file(p).await.map(|()| None)
+        let mut next = Vec::new();
+        let jobs = found.into_iter().map(|(p, ft)| {
+            let (s, op) = (s.clone(), op.clone());
+            async move {
+                let result = async {
+                    if real_type(&s, &p, ft).await? == FileType::Dir {
+                        return Ok(true);
                     }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?
-        .into_iter()
-        .flatten()
-        .collect();
+                    s.remove_file(p.as_str()).await.map(|()| false)
+                }
+                .await;
+                op.step();
+                entry_result(p, result)
+            }
+        });
+        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            match result {
+                Ok(true) => next.push(p),
+                Ok(false) => {}
+                Err(e) => failed.push((p, e)),
+            }
+        }
         if next.is_empty() {
             break;
         }
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        let removed = run_bounded(
-            level
-                .into_iter()
-                .map(|d| {
-                    let s = s.clone();
-                    async move { s.remove_dir(d).await }
-                })
-                .collect(),
-        )
-        .await;
-        // The folders holding an unreadable name cannot be emptied: remove the rest and report the names.
-        if unreadable == 0 {
-            removed.map_err(err)?;
+        let jobs = level.into_iter().map(|d| {
+            let s = s.clone();
+            async move {
+                let result = s.remove_dir(d.as_str()).await;
+                entry_result(d, result)
+            }
+        });
+        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            // A folder still holding a failed or unreadable entry cannot be deleted: that entry is what is reported.
+            let inside = format!("{}/", d.trim_end_matches('/'));
+            if let Err(e) = result
+                && unreadable == 0
+                && !failed
+                    .iter()
+                    .any(|(p, _)| *p == d || p.starts_with(&inside))
+            {
+                failed.push((d, e));
+            }
         }
     }
+    crate::ops::partial("err.fs.removePartial", &failed, &root)?;
     unreadable_names(unreadable)
+}
+
+/// Splits an entry's own refusal (no permission, vanished) from an error of the connection, which ends the walk.
+fn entry_result<T>(
+    path: String,
+    result: Result<T, SftpError>,
+) -> Result<(String, CmdResult<T>), SftpError> {
+    match result {
+        Ok(v) => Ok((path, Ok(v))),
+        Err(e) if entry_refused(&e) => Ok((path, Err(sftp_err(e)))),
+        Err(e) => Err(e),
+    }
+}
+
+fn entry_refused(e: &SftpError) -> bool {
+    matches!(e, SftpError::Status(s) if !matches!(s.status_code, StatusCode::NoConnection | StatusCode::ConnectionLost))
 }
 
 /// Recursive delete and chmod skip entries whose names are not valid UTF-8 (russh-sftp decodes them lossily, so
@@ -992,32 +1032,41 @@ where
     }
 }
 
-/// Lists the folders of one walk level in parallel: (folder, entry) pairs. `open`: attributes set on each folder
-/// before it is listed.
+type LevelEntries = Vec<(String, russh_sftp::client::fs::DirEntry)>;
+
+/// Lists the folders of one walk level in parallel: (folder, entry) pairs, and the folders the server refused to list.
+/// `open`: attributes set on each folder before it is listed.
 async fn list_level(
     s: &Arc<SftpSession>,
     dirs: &[String],
     open: Option<FileAttributes>,
-) -> Result<Vec<(String, russh_sftp::client::fs::DirEntry)>, SftpError> {
+) -> Result<(LevelEntries, Vec<(String, String)>), SftpError> {
     let listed = run_bounded(
         dirs.iter()
             .map(|d| {
                 let (s, d, open) = (s.clone(), d.clone(), open.clone());
                 async move {
-                    if let Some(open) = open {
-                        s.set_metadata(d.as_str(), open).await?;
+                    let entries = async {
+                        if let Some(open) = open {
+                            s.set_metadata(d.as_str(), open).await?;
+                        }
+                        s.read_dir(d.as_str()).await
                     }
-                    let entries = s.read_dir(d.as_str()).await?;
-                    Ok::<_, SftpError>((d, entries))
+                    .await;
+                    entry_result(d, entries)
                 }
             })
             .collect(),
     )
     .await?;
-    Ok(listed
-        .into_iter()
-        .flat_map(|(d, entries)| entries.map(move |e| (d.clone(), e)))
-        .collect())
+    let (mut entries, mut refused) = (Vec::new(), Vec::new());
+    for (d, listing) in listed {
+        match listing {
+            Ok(list) => entries.extend(list.map(|e| (d.clone(), e))),
+            Err(e) => refused.push((d, e)),
+        }
+    }
+    Ok((entries, refused))
 }
 
 pub(crate) const MAX_RECURSIVE_ENTRIES: usize = 100_000;
@@ -1057,6 +1106,7 @@ async fn apply_metadata_recursive(
     path: String,
     attrs: FileAttributes,
     recursive: bool,
+    op: &Arc<Op>,
 ) -> CmdResult<()> {
     let err = |e| session_err(st, conn_id, s, e);
     if !recursive {
@@ -1076,13 +1126,20 @@ async fn apply_metadata_recursive(
         permissions: Some(m | 0o700),
         ..Default::default()
     });
+    // A folder needs x wherever it is readable, or nothing in it can be opened: 0644 for files means 0755 for folders.
+    let dir_attrs = FileAttributes {
+        permissions: attrs.permissions.map(|m| m | ((m & 0o444) >> 2)),
+        ..attrs.clone()
+    };
+    let root = path.clone();
     let mut levels = vec![vec![path]];
-    let mut touched = 1usize;
     let mut unreadable = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let entries = list_level(s, levels.last().unwrap(), open.clone())
+        let (entries, refused) = list_level(s, levels.last().unwrap(), open.clone())
             .await
             .map_err(err)?;
+        failed.extend(refused);
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
@@ -1090,72 +1147,83 @@ async fn apply_metadata_recursive(
                 unreadable += 1;
                 continue;
             }
-            touched += 1;
-            if touched > MAX_RECURSIVE_ENTRIES {
-                return Err(too_many());
-            }
             found.push((join(&dir, &name), e.file_type()));
         }
-        let next: Vec<String> = run_bounded(
-            found
-                .into_iter()
-                .map(|(p, ft)| {
-                    let (s, attrs) = (s.clone(), attrs.clone());
-                    async move {
-                        match real_type(&s, &p, ft).await? {
-                            FileType::Symlink => Ok(None),
-                            FileType::Dir => Ok(Some(p)),
-                            _ => set_meta(&s, p, attrs).await.map(|()| None),
-                        }
+        let mut next = Vec::new();
+        let jobs = found.into_iter().map(|(p, ft)| {
+            let (s, attrs, op) = (s.clone(), attrs.clone(), op.clone());
+            async move {
+                let result = async {
+                    match real_type(&s, &p, ft).await? {
+                        FileType::Symlink => Ok(false),
+                        FileType::Dir => Ok(true),
+                        _ => set_meta(&s, p.clone(), attrs).await.map(|()| false),
                     }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?
-        .into_iter()
-        .flatten()
-        .collect();
+                }
+                .await;
+                op.step();
+                entry_result(p, result)
+            }
+        });
+        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            match result {
+                Ok(true) => next.push(p),
+                Ok(false) => {}
+                Err(e) => failed.push((p, e)),
+            }
+        }
         if next.is_empty() {
             break;
         }
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        run_bounded(
-            level
-                .into_iter()
-                .map(|d| {
-                    let (s, attrs) = (s.clone(), attrs.clone());
-                    async move { set_meta(&s, d, attrs).await }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?;
+        let jobs = level.into_iter().map(|d| {
+            let (s, attrs) = (s.clone(), dir_attrs.clone());
+            async move {
+                let result = set_meta(&s, d.clone(), attrs).await;
+                entry_result(d, result)
+            }
+        });
+        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            if let Err(e) = result
+                && !failed.iter().any(|(p, _)| *p == d)
+            {
+                failed.push((d, e));
+            }
+        }
     }
+    crate::ops::partial("err.fs.changePartial", &failed, &root)?;
     unreadable_names(unreadable)
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_chmod(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     path: String,
     mode: u32,
     recursive: Option<bool>,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     let attrs = FileAttributes {
         permissions: Some(mode & 0o7777),
         ..Default::default()
     };
     let s = session(&ssh, &st, &conn_id).await?;
-    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+    let op = Op::begin(&app, op_id);
+    let recursive = recursive.unwrap_or(false);
+    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    op.until_cancelled(work).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_chown(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
@@ -1163,6 +1231,7 @@ pub async fn sftp_chown(
     uid: Option<u32>,
     gid: Option<u32>,
     recursive: Option<bool>,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     if uid.is_none() && gid.is_none() {
         return Ok(());
@@ -1173,7 +1242,10 @@ pub async fn sftp_chown(
         ..Default::default()
     };
     let s = session(&ssh, &st, &conn_id).await?;
-    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+    let op = Op::begin(&app, op_id);
+    let recursive = recursive.unwrap_or(false);
+    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    op.until_cancelled(work).await
 }
 
 #[tauri::command]
@@ -2264,6 +2336,16 @@ struct ScanProgress<'a> {
 const PLANNED_PATHS: usize = 100;
 
 /// Final file count of a folder transfer with its first remote paths, sent once planning is done.
+/// Files found so far while a folder is scanned.
+pub(crate) fn emit_scanned(app: &AppHandle, transfer_id: &str, files: usize) {
+    let p = ScanProgress {
+        transfer_id,
+        files,
+        paths: None,
+    };
+    let _ = app.emit("transfer-scan", p);
+}
+
 pub(crate) fn emit_planned<'a>(
     app: &AppHandle,
     transfer_id: &str,
@@ -2337,12 +2419,7 @@ impl Progress<'_> {
     fn scanned(&mut self, files: usize) {
         if self.last.elapsed() >= Duration::from_millis(100) {
             self.last = Instant::now();
-            let p = ScanProgress {
-                transfer_id: self.id,
-                files,
-                paths: None,
-            };
-            let _ = self.app.emit("transfer-scan", p);
+            emit_scanned(self.app, self.id, files);
         }
     }
 
@@ -4339,14 +4416,26 @@ pub async fn transfer_discard(
     ftp: State<'_, crate::ftp::FtpState>,
     transfer_id: String,
 ) -> CmdResult<()> {
-    let part = st.parts.lock().unwrap().remove(&transfer_id);
-    if let Some(part) = part {
-        st.persist_parts();
+    ftp.forget(&transfer_id);
+    // Also what the extra sessions of an FTP folder upload left.
+    let mine = |key: &str| key.split(crate::ftp::EXTRA_PART).next() == Some(&transfer_id);
+    let parts: Vec<Part> = {
+        let mut parts = st.parts.lock().unwrap();
+        parts
+            .extract_if(|key, _| mine(key))
+            .map(|(_, p)| p)
+            .collect()
+    };
+    if parts.is_empty() {
+        return Ok(());
+    }
+    st.persist_parts();
+    for part in parts {
         // An FTP upload's part is deleted over its FTP connection.
         if let Part::Remote { conn_id, path, .. } = &part
             && ftp.remove_part(conn_id, path).await
         {
-            return Ok(());
+            continue;
         }
         cleanup_part(&ssh, &st, part, None).await;
     }
@@ -5475,7 +5564,7 @@ mod tests {
             uid: Some(42),
             ..Default::default()
         };
-        apply_metadata_recursive(&st, "c", &s, "/d".into(), uid_only, true)
+        apply_metadata_recursive(&st, "c", &s, "/d".into(), uid_only, true, &Op::detached())
             .await
             .unwrap();
         let mut owners: Vec<(String, Option<u32>, Option<u32>)> = setstat

@@ -86,9 +86,10 @@ export interface RemoteFsAdapter {
   home(): Promise<string>;
   list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
-  remove(path: string, isDir: boolean): Promise<void>;
+  /** `opId` (see ops.svelte.ts) makes it cancellable and reports its progress; WebDAV deletes and renames in one request */
+  remove(path: string, isDir: boolean, opId?: string): Promise<void>;
   /** `isDir` matters for S3, where a file `a` and a folder `a/` can share a name, and for WebDAV servers that want a folder's URL to end in `/` */
-  rename(from: string, to: string, isDir: boolean): Promise<void>;
+  rename(from: string, to: string, isDir: boolean, opId?: string): Promise<void>;
   readText(path: string): Promise<string>;
   writeText(path: string, content: string, expectedBaseline?: string | null): Promise<void>;
   readBytes?(path: string): Promise<string>;
@@ -100,7 +101,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
       home: () => api.ftpHome(connId),
       list: (path) => api.ftpList(connId, path),
       mkdir: (path) => api.ftpMkdir(connId, path),
-      remove: (path, isDir) => api.ftpRemove(connId, path, isDir),
+      remove: (path, isDir, opId) => api.ftpRemove(connId, path, isDir, opId),
       rename: (from, to) => api.ftpRename(connId, from, to),
       readText: (path) => api.ftpReadText(connId, path),
       writeText: (path, content) => api.ftpWriteText(connId, path, content),
@@ -112,8 +113,8 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
       home: () => api.s3Home(connId),
       list: (path) => api.s3List(connId, path),
       mkdir: (path) => api.s3Mkdir(connId, path),
-      remove: (path, isDir) => api.s3Delete(connId, path, isDir),
-      rename: (from, to, isDir) => api.s3Rename(connId, from, to, isDir),
+      remove: (path, isDir, opId) => api.s3Delete(connId, path, isDir, opId),
+      rename: (from, to, isDir, opId) => api.s3Rename(connId, from, to, isDir, opId),
       readText: (path) => api.s3ReadText(connId, path),
       writeText: (path, content) => api.s3WriteText(connId, path, content),
       readBytes: (path) => api.s3ReadBytes(connId, path),
@@ -160,7 +161,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     home: () => api.sftpHome(connId),
     list: (path) => api.sftpList(connId, path),
     mkdir: (path) => api.sftpMkdir(connId, path),
-    remove: (path, isDir) => api.sftpRemove(connId, path, isDir),
+    remove: (path, isDir, opId) => api.sftpRemove(connId, path, isDir, opId),
     rename: (from, to) => api.sftpRename(connId, from, to),
     readText: (path) => api.sftpReadText(connId, path),
     writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline ?? undefined),

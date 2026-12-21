@@ -3481,7 +3481,31 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
   record("conn.lost", connection.label, { target: errorText(reason) });
   reportLost(connection.label, message);
-  for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
+  for (const tab of app.tabs) {
+    if (tab.connId !== connId) continue;
+    noteTabError(tab.id, message);
+    if (settings.autoReconnect && !tab.connecting && !tab.reconnect) void autoReconnect(tab, () => reconnectFtpQuiet(tab));
+  }
+}
+
+/** An automatic FTP attempt: without dialogs, so a question (password, new certificate) ends the loop */
+async function reconnectFtpQuiet(tab: Tab): Promise<QuietResult> {
+  if (!tab.ftpReq) return "user";
+  const req = currentReq(tab.ftpReq, isFtpProtocol);
+  let connId: string;
+  try {
+    connId = await api.ftpConnect({ ...req, secret: null, saveSecret: false });
+  } catch (e) {
+    const raw = typeof e === "string" ? e : String(e);
+    return raw.includes("err.ftp.auth") || tlsCertInfo(raw) ? "user" : "retry";
+  }
+  return {
+    adopt: () => {
+      adoptOwnConn(tab, "ftp", connId, req, () => { tab.ftpReq = { ...req, secret: null, saveSecret: false }; });
+      return true;
+    },
+    drop: () => void api.ftpDisconnect(connId).catch(() => {}),
+  };
 }
 
 /** Error toasts of own-connection tabs (FTP drop, failed (re)connects): a connect that works takes them back */
@@ -3529,6 +3553,7 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, req: N
 /** Sets up the FTP / FTPS / FTPES connection (first connection or reconnect) */
 export async function connectFtpTab(tab: Tab): Promise<void> {
   if (!tab.ftpReq || tab.connecting) return;
+  if (tab.reconnect) cancelReconnect(tab);
   tab.connecting = true;
   tab.lastError = null;
   const base = currentReq(tab.ftpReq, isFtpProtocol);
@@ -4209,7 +4234,7 @@ function reconnectShared(connId: string, c: Connection, lostMsg: string): void {
     app.tabs.find((t) => t.kind === "sftp" && t.connId === connId);
   if (owner) {
     const connecting = app.tabs.some((tab) => tab.connId === connId && tab.connecting);
-    if (!owner.reconnect && !connecting) void autoReconnect(owner, lostMsg);
+    if (!owner.reconnect && !connecting) void autoReconnect(owner, () => reconnectSshQuiet(owner, lostMsg));
   } else if (c.profileId) {
     const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === connId);
     if (usedByPane) void autoReconnectPaneConn(connId, c.profileId, lostMsg);
@@ -4379,9 +4404,25 @@ async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "
   }
 }
 
-async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
-  let req = tab.req;
-  if (!req) return;
+/** A new connection the tab can take over (false: it closed meanwhile) or drop */
+type QuietResult = { adopt: () => boolean; drop: () => void } | "user" | "retry";
+
+async function reconnectSshQuiet(tab: Tab, lostMsg: string): Promise<QuietResult> {
+  if (!tab.req) return "user";
+  const req = currentReq(tab.req, (p) => p === "ssh");
+  const res = await connectQuiet(req);
+  if (typeof res !== "object") return res;
+  return {
+    adopt: () => {
+      if (!attachConn(tab, res.connId, req)) return false;
+      dropLostToast(lostMsg);
+      return true;
+    },
+    drop: () => void api.sshDisconnect(res.connId).catch(() => {}),
+  };
+}
+
+async function autoReconnect(tab: Tab, attempt: () => Promise<QuietResult>): Promise<void> {
   tab.reconnect = { attempt: 0, at: null, offline: false };
   const r = tab.reconnect; // reactive proxy: its identity tells cancel from a new loop
   // Cancel or closing the tab sets tab.reconnect to null
@@ -4397,16 +4438,14 @@ async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
     if (!alive()) return;
     Object.assign(r, { at: null, offline: false });
     tab.connecting = true;
-    req = currentReq(req, (p) => p === "ssh");
-    const res = await connectQuiet(req);
+    const res = await attempt();
     tab.connecting = false;
     if (!alive()) {
-      if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
+      if (typeof res === "object") res.drop();
       return;
     }
-    if (typeof res === "object" && attachConn(tab, res.connId, req)) {
+    if (typeof res === "object" && res.adopt()) {
       tab.reconnect = null;
-      dropLostToast(lostMsg);
       return;
     }
     if (res === "user") break;

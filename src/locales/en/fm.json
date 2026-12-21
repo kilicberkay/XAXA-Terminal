@@ -239,5 +239,7 @@
     "other": "Copied {count} items"
   },
   "fm.mirrorExclude": "Exclude",
-  "fm.mirrorExcludeHelp": "Names to leave out, separated by commas or spaces. * and ? match any characters; other text matches part of a name. Excluded items are neither copied nor deleted."
+  "fm.mirrorExcludeHelp": "Names to leave out, separated by commas or spaces. * and ? match any characters; other text matches part of a name. Excluded items are neither copied nor deleted.",
+  "fm.chmodProgress": "Changing permissions… {done}/{count}",
+  "fm.chmodStop": "Stop changing permissions"
 }

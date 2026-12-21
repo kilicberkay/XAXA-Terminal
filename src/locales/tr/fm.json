@@ -226,5 +226,7 @@
     "other": "{count} öğe kopyalandı"
   },
   "fm.mirrorExclude": "Hariç tut",
-  "fm.mirrorExcludeHelp": "Atlanacak adlar, virgül veya boşlukla ayrılır. * ve ? herhangi bir karakterle eşleşir; diğer metinler adın bir kısmıyla eşleşir. Hariç tutulan öğeler ne kopyalanır ne silinir."
+  "fm.mirrorExcludeHelp": "Atlanacak adlar, virgül veya boşlukla ayrılır. * ve ? herhangi bir karakterle eşleşir; diğer metinler adın bir kısmıyla eşleşir. Hariç tutulan öğeler ne kopyalanır ne silinir.",
+  "fm.chmodProgress": "İzinler değiştiriliyor… {done}/{count}",
+  "fm.chmodStop": "İzin değiştirmeyi durdur"
 }

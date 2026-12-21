@@ -552,11 +552,13 @@ impl Sftp {
 
     async fn remove(&self, p: &str, recursive: bool) -> CmdResult<()> {
         sftp::sftp_remove(
+            app().clone(),
             app().state(),
             app().state(),
             self.0.clone(),
             p.into(),
             recursive,
+            None,
         )
         .await
     }
@@ -564,11 +566,13 @@ impl Sftp {
     #[cfg(unix)] // only used by a unix-only test
     async fn chmod(&self, p: &str, mode: u32) -> CmdResult<()> {
         sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             self.0.clone(),
             p.into(),
             mode,
+            None,
             None,
         )
         .await
@@ -1518,13 +1522,29 @@ async fn sftp_operations() {
             names(list(base.clone()).await.unwrap()),
             ["payload.bin", "renamed.txt"]
         );
-        sftp::sftp_remove(ssh.clone(), st.clone(), c.clone(), remote, false)
-            .await
-            .unwrap();
+        sftp::sftp_remove(
+            app().clone(),
+            ssh.clone(),
+            st.clone(),
+            c.clone(),
+            remote,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(names(list(base.clone()).await.unwrap()), ["renamed.txt"]);
-        sftp::sftp_remove(ssh.clone(), st.clone(), c.clone(), base.clone(), true)
-            .await
-            .unwrap();
+        sftp::sftp_remove(
+            app().clone(),
+            ssh.clone(),
+            st.clone(),
+            c.clone(),
+            base.clone(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(!names(list(home.clone()).await.unwrap()).contains(&dir_name));
         disconnect(&c).await;
     }

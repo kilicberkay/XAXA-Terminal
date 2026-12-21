@@ -305,5 +305,8 @@
   "err.clipboard.pinLimit": "Vous pouvez épingler jusqu’à 50 entrées (2 Mio au total). Désépinglez-en une d’abord.",
   "err.git.commitMessage": "Saisissez un message de commit",
   "err.drag.folder": "Les fichiers ne peuvent être déposés que dans un dossier de cet ordinateur.",
-  "err.vault.conflictKey": "La copie en conflit ne s'ouvre pas avec la clé de ce coffre : elle a été enregistrée avec un autre mot de passe principal. Rien n'a été modifié."
+  "err.vault.conflictKey": "La copie en conflit ne s'ouvre pas avec la clé de ce coffre : elle a été enregistrée avec un autre mot de passe principal. Rien n'a été modifié.",
+  "err.ftp.nameEncoding": "Le nom contient des caractères absents de Latin-1. Renommez-le ou désactivez l'encodage Latin-1 de cette connexion",
+  "err.fs.removePartial": "{count} élément(s) n'ont pas pu être supprimés ({names}) ; le reste a été supprimé. Première raison : {error}",
+  "err.fs.changePartial": "{count} élément(s) n'ont pas pu être modifiés ({names}) ; le reste a été modifié. Première raison : {error}"
 }

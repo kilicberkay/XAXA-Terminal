@@ -27,6 +27,7 @@ export interface FailedItem {
 const KINDS: Record<string, ErrorKind> = {
   "err.ftp.denied": "permission",
   "err.ftp.nameRefused": "nameRefused",
+  "err.ftp.nameEncoding": "unsafeName",
   "err.fs.denied": "permission",
   "err.ftp.unavailable": "notFound",
   "err.fs.notFound": "notFound",
