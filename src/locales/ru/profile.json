@@ -244,5 +244,7 @@
   "profile.fromGroup": "Из группы: {value}",
   "profile.maxTransfers": "Одновременные передачи",
   "profile.maxTransfersHelp": "Пусто — настройка приложения. Уменьшите для серверов, ограничивающих число подключений.",
-  "profile.maxTransfersRange": "Введите целое число от 1 до 10."
+  "profile.maxTransfersRange": "Введите целое число от 1 до 10.",
+  "profile.jumpDirect": "Подключаться напрямую (без сервера группы)",
+  "profile.secretDrops": "Сохранённый пароль будет удалён: он относится к прежнему способу входа."
 }

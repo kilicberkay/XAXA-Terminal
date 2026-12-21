@@ -244,5 +244,7 @@
   "profile.fromGroup": "From group: {value}",
   "profile.maxTransfers": "Simultaneous transfers",
   "profile.maxTransfersHelp": "Empty = the app setting. Lower it for servers that limit connections.",
-  "profile.maxTransfersRange": "Enter a whole number between 1 and 10."
+  "profile.maxTransfersRange": "Enter a whole number between 1 and 10.",
+  "profile.jumpDirect": "Connect directly (ignore the group's)",
+  "profile.secretDrops": "The saved password will be removed: it belongs to the previous sign-in method."
 }

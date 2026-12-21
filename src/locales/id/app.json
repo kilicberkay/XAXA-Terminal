@@ -3,5 +3,8 @@
   "app.connecting": "Menyambungkan…",
   "app.disconnected": "Koneksi terputus",
   "app.reconnect": "Sambungkan ulang",
-  "app.editProfile": "Edit profil"
+  "app.editProfile": "Edit profil",
+  "app.vaultConflict": "Alat sinkronisasi Anda meninggalkan salinan konflik brankas: perubahan dari perangkat lain ada di sana dan belum ada di brankas ini.",
+  "app.vaultConflictMerge": "Gabungkan",
+  "app.vaultConflictMerged": "Salinan konflik digabungkan: {count}"
 }

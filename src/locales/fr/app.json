@@ -3,5 +3,8 @@
   "app.connecting": "Connexion…",
   "app.disconnected": "Connexion perdue",
   "app.reconnect": "Se reconnecter",
-  "app.editProfile": "Modifier le profil"
+  "app.editProfile": "Modifier le profil",
+  "app.vaultConflict": "Votre outil de synchronisation a laissé une copie en conflit du coffre : elle contient des modifications d'un autre appareil absentes d'ici.",
+  "app.vaultConflictMerge": "Fusionner",
+  "app.vaultConflictMerged": "Copies en conflit fusionnées : {count}"
 }

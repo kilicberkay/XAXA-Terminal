@@ -244,5 +244,7 @@
   "profile.fromGroup": "Gruptan: {value}",
   "profile.maxTransfers": "Eşzamanlı aktarım",
   "profile.maxTransfersHelp": "Boş = uygulama ayarı. Bağlantı sayısını sınırlayan sunucular için düşür.",
-  "profile.maxTransfersRange": "1 ile 10 arasında bir tam sayı gir."
+  "profile.maxTransfersRange": "1 ile 10 arasında bir tam sayı gir.",
+  "profile.jumpDirect": "Doğrudan bağlan (gruptakini kullanma)",
+  "profile.secretDrops": "Kayıtlı parola silinecek: önceki giriş yöntemine ait."
 }

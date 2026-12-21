@@ -3,5 +3,8 @@
   "app.connecting": "正在连接…",
   "app.disconnected": "连接已断开",
   "app.reconnect": "重新连接",
-  "app.editProfile": "编辑配置文件"
+  "app.editProfile": "编辑配置文件",
+  "app.vaultConflict": "同步工具留下了保管库的冲突副本：其中有另一台设备的更改，尚未合并到此保管库。",
+  "app.vaultConflictMerge": "合并",
+  "app.vaultConflictMerged": "已合并冲突副本：{count}"
 }

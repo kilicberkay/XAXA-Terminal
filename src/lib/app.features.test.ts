@@ -474,6 +474,7 @@ describe("quick connect", () => {
     ["u@[2001:db8::1]", "u", "2001:db8::1", 22],
     ["u@h:65535", "u", "h", 65535],
     ["u@h:1", "u", "h", 1],
+    ["admin@corp.local@192.0.2.5", "admin@corp.local", "192.0.2.5", 22],
     ["ssh user@host -p 2222", "user", "host", 2222],
     ["ssh -p 2222 user@host", "user", "host", 2222],
     ["ssh -p2222 user@host", "user", "host", 2222],
@@ -510,7 +511,6 @@ describe("quick connect", () => {
     "u@h:123456",
     "u @h",
     "u@h:abc",
-    "u@h@x",
     "u@::1",
     "u@[::1",
     "ssh",
@@ -766,6 +766,35 @@ describe("quick connect", () => {
     expect(a.app.editor).not.toBeNull();
     a.closeTab(t.id);
     expect(a.app.editor).toBeNull();
+  });
+
+  it.each([
+    ["telnet://h:2323", { protocol: "telnet", host: "h", port: 2323 }],
+    ["ftp://u@h:2121", { protocol: "ftp", host: "h", port: 2121, username: "u" }],
+    ["webdavs://u@h/dav", { protocol: "webdavs", host: "h", port: 443, username: "u" }],
+    ["vnc://h:5901", { protocol: "vnc", host: "h", port: 5901 }],
+    ["rdp://u@h", { protocol: "rdp", host: "h", port: 3389, username: "u" }],
+  ])("saveTabAsProfile: %s fills the form with its own connection and links the tab", async (text, draft) => {
+    for (const k of ["ftp", "webdav", "vnc", "rdp"]) a.io.handlers[`${k}_connect`] = () => ({ status: "connected", connId: "c1", width: 800, height: 600, name: "" });
+    expect(a.quickConnect(text)).toBe(true);
+    await settle();
+    a.saveTabAsProfile(tab());
+    expect(a.app.editor?.draft).toMatchObject(draft);
+    const p = prof("p7", { ...draft, name: "New" } as Partial<Profile>);
+    a.app.editor!.onSaved!(p);
+    const t = tab();
+    expect(t.title).toBe("New");
+    expect((t.telnet ?? t.ftpReq ?? t.webdavReq ?? t.vncReq ?? t.rdpReq)?.profileId).toBe("p7");
+  });
+
+  it("a user name that matches a saved session opens that session", async () => {
+    a.app.profiles = [prof("p1", { host: "web.example", username: "root", auth: "key", keyPath: "/k" })];
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.quickConnect("root@web.example");
+    expect(tab().req).toMatchObject({ profileId: "p1", auth: "key", keyPath: "/k" });
+    a.quickConnect("other@web.example");
+    expect(tab().req).toMatchObject({ profileId: null, username: "other" });
+    await settle();
   });
 
   it("saveTabAsProfile: no effect on a tab without a request", () => {

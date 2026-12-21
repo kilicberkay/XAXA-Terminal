@@ -192,6 +192,10 @@ export interface Tab {
   lastError?: string | null;
   /** Agent notifications are off for this tab (Projects view menu); not saved */
   muted?: boolean;
+  /** Reopened from the saved session and never connected yet; "kept": its server could not be reached (see keepsFailed) */
+  restored?: "connecting" | "kept";
+  /** Remote desktop switches the user changed in the toolbar: they outlive a reconnect with the profile's settings */
+  desktopOverrides?: { viewOnly?: boolean; clipboard?: boolean };
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -207,6 +211,8 @@ export interface Connection {
   status: Status;
   /** Negotiated SSH key exchange (e.g. mlkem768x25519-sha256) */
   kex?: string;
+  /** Server and login the connection was made to (see connAddress) */
+  address?: string;
 }
 
 /** Hybrid ML-KEM / Streamlined NTRU Prime key exchanges protect recorded traffic against a future quantum computer */
@@ -838,9 +844,147 @@ function profileReq(raw: Profile): ConnectRequest {
   };
 }
 
+/** The server and login of a request: a profile edited to another server must not use the old one's connection */
+function connAddress(req: ReturnType<typeof tabReq>): string | undefined {
+  if (!req) return undefined;
+  if ("endpoint" in req) return JSON.stringify([req.endpoint, req.bucket || null, req.accessKey, req.credentialsProfile ?? null]);
+  const { host, port } = req;
+  return JSON.stringify([
+    host.toLowerCase(),
+    port,
+    "username" in req ? req.username : null,
+    ("jumpProfileId" in req && req.jumpProfileId) || null,
+    "protocol" in req ? req.protocol : "tls" in req ? !!req.tls : null,
+    ("basePath" in req && req.basePath) || null,
+  ]);
+}
+
 /** The profile's open connection (if any); SFTP tabs and panes use it without re-authenticating */
-const liveConn = (profileId: string): string | null =>
-  Object.entries(app.connections).find(([, c]) => c.profileId === profileId && c.status === "connected")?.[0] ?? null;
+function liveConn(profileId: string): string | null {
+  const p = app.profiles.find((x) => x.id === profileId);
+  const address = p && connAddress(profileRequest(p));
+  return (
+    Object.entries(app.connections).find(
+      ([, c]) => c.profileId === profileId && c.status === "connected" && (!address || !c.address || c.address === address),
+    )?.[0] ?? null
+  );
+}
+
+const isFtpProtocol = (p: Protocol | undefined): p is FtpConnectRequest["protocol"] => p === "ftp" || p === "ftps" || p === "ftpes";
+const isWebDavProtocol = (p: Protocol | undefined): p is "webdav" | "webdavs" => p === "webdav" || p === "webdavs";
+
+function ftpProfileReq(p: Profile): FtpConnectRequest {
+  return {
+    host: p.host,
+    port: p.port,
+    protocol: isFtpProtocol(p.protocol) ? p.protocol : "ftp",
+    username: p.username,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+    ...(p.ftpActive ? { ftpActive: true } : {}),
+    ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
+  };
+}
+
+function s3ProfileReq(p: Profile): S3ConnectRequest {
+  return {
+    endpoint: p.s3?.endpoint || p.host,
+    region: p.s3?.region || "us-east-1",
+    bucket: p.s3?.bucket ?? null,
+    pathStyle: !!p.s3?.pathStyle,
+    accessKey: p.username,
+    credentialsProfile: p.s3?.credentialsProfile,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+  };
+}
+
+function webdavProfileReq(p: Profile): WebDavConnectRequest {
+  return {
+    host: p.host,
+    port: p.port,
+    tls: p.protocol === "webdavs",
+    basePath: p.webdavPath ?? null,
+    username: p.username,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+  };
+}
+
+function vncProfileReq(p: Profile): VncConnectRequest {
+  return {
+    ...(p.vncTls ? { tls: true } : {}),
+    host: p.host,
+    port: p.port,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: p.jumpProfileId ?? null,
+    viewOnly: p.rdpViewOnly ?? undefined,
+  };
+}
+
+/** FreeRDP 3 options, the same for the embedded and the native engine (IronRDP ignores them) */
+const rdpAdvanced = (p: Profile) => ({
+  gateway: p.rdpGateway ?? undefined,
+  printers: p.rdpPrinters ?? undefined,
+  smartcards: p.rdpSmartcards ?? undefined,
+  adminSession: p.rdpAdminSession ?? undefined,
+  startProgram: p.rdpStartProgram ?? undefined,
+  loadBalanceInfo: p.rdpLoadBalanceInfo ?? undefined,
+});
+
+function rdpProfileReq(p: Profile): RdpConnectRequest {
+  return {
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    domain: p.rdpDomain ?? null,
+    width: p.rdpWidth ?? undefined,
+    height: p.rdpHeight ?? undefined,
+    scaleFactor: p.rdpScaleFactor ?? undefined,
+    quality: p.rdpQuality ?? undefined,
+    security: p.rdpSecurity ?? undefined,
+    legacyTls: p.rdpLegacyTls ?? undefined,
+    ...rdpAdvanced(p),
+    clipboard: p.rdpClipboard ?? undefined,
+    audio: p.rdpAudio ?? undefined,
+    microphone: p.rdpMicrophone ?? undefined,
+    sharedFolder: p.rdpSharedFolder ?? undefined,
+    keyboardLayout: p.rdpKeyboardLayout ?? undefined,
+    viewOnly: p.rdpViewOnly ?? undefined,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: p.jumpProfileId ?? null,
+  };
+}
+
+/** The request the profile connects with now; null for protocols without a connection of their own (Telnet, serial) */
+function profileRequest(raw: Profile): ReturnType<typeof tabReq> {
+  const p = resolveProfile(raw);
+  const proto = p.protocol ?? "ssh";
+  if (proto === "ssh") return profileReq(p);
+  if (isFtpProtocol(proto)) return ftpProfileReq(p);
+  if (proto === "s3") return s3ProfileReq(p);
+  if (isWebDavProtocol(proto)) return webdavProfileReq(p);
+  if (proto === "vnc") return vncProfileReq(p);
+  if (proto === "rdp") return rdpProfileReq(p);
+  return null;
+}
+
+/**
+ * The request a (re)connect uses: built from the profile as it is now, so an edit (new port, host, login) takes effect.
+ * Kept as it was without a profile (quick connection, vault locked, deleted) and after a change to another protocol.
+ */
+function currentReq<T extends NonNullable<ReturnType<typeof tabReq>>>(req: T, ok: (p: Protocol) => boolean): T {
+  const p = req.profileId ? app.profiles.find((x) => x.id === req.profileId) : undefined;
+  if (!p || !ok(p.protocol ?? "ssh")) return req;
+  return { ...(profileRequest(p) as T), secret: req.secret, saveSecret: req.saveSecret };
+}
 
 /** Resolves when the connection attempt ends (to connect sequentially during session restore) */
 export function openProfile(
@@ -852,96 +996,24 @@ export function openProfile(
   // A linked identity and the group defaults are applied now, so their latest values are used
   p = resolveProfile(p);
   const proto = p.protocol ?? "ssh";
-  if (proto === "ftp" || proto === "ftps" || proto === "ftpes") {
-    const ftpReq: FtpConnectRequest = {
-      host: p.host,
-      port: p.port,
-      protocol: proto,
-      username: p.username,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-      ...(p.ftpActive ? { ftpActive: true } : {}),
-      ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
-    };
+  if (isFtpProtocol(proto)) {
+    const ftpReq = ftpProfileReq(p);
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq, ...(fmPaths ? { fmPaths } : {}) }));
   }
   if (proto === "s3") {
-    const s3Req: S3ConnectRequest = {
-      endpoint: p.s3?.endpoint || p.host,
-      region: p.s3?.region || "us-east-1",
-      bucket: p.s3?.bucket ?? null,
-      pathStyle: !!p.s3?.pathStyle,
-      accessKey: p.username,
-      credentialsProfile: p.s3?.credentialsProfile,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-    };
+    const s3Req = s3ProfileReq(p);
     return connectS3Tab(addTab({ kind: "s3", title: p.name, s3Req, ...(fmPaths ? { fmPaths } : {}) }));
   }
   if (proto === "webdav" || proto === "webdavs") {
-    const webdavReq: WebDavConnectRequest = {
-      host: p.host,
-      port: p.port,
-      tls: proto === "webdavs",
-      basePath: p.webdavPath ?? null,
-      username: p.username,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-    };
+    const webdavReq = webdavProfileReq(p);
     return connectWebDavTab(addTab({ kind: "webdav", title: p.name, webdavReq, ...(fmPaths ? { fmPaths } : {}) }));
   }
   if (proto === "vnc") {
-    const vncReq: VncConnectRequest = {
-      ...(p.vncTls ? { tls: true } : {}),
-      host: p.host,
-      port: p.port,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-      jumpProfileId: p.jumpProfileId ?? null,
-      viewOnly: p.rdpViewOnly ?? undefined,
-    };
+    const vncReq = vncProfileReq(p);
     return connectVncTab(addTab({ kind: "vnc", title: p.name, vncReq }));
   }
   if (proto === "rdp") {
-    // FreeRDP 3 options, the same for the embedded and the native engine (IronRDP ignores them)
-    const advanced = {
-      gateway: p.rdpGateway ?? undefined,
-      printers: p.rdpPrinters ?? undefined,
-      smartcards: p.rdpSmartcards ?? undefined,
-      adminSession: p.rdpAdminSession ?? undefined,
-      startProgram: p.rdpStartProgram ?? undefined,
-      loadBalanceInfo: p.rdpLoadBalanceInfo ?? undefined,
-    };
-    const openEmbedded = () => {
-      const rdpReq: RdpConnectRequest = {
-        host: p.host,
-        port: p.port,
-        username: p.username,
-        domain: p.rdpDomain ?? null,
-        width: p.rdpWidth ?? undefined,
-        height: p.rdpHeight ?? undefined,
-        scaleFactor: p.rdpScaleFactor ?? undefined,
-        quality: p.rdpQuality ?? undefined,
-        security: p.rdpSecurity ?? undefined,
-        legacyTls: p.rdpLegacyTls ?? undefined,
-        ...advanced,
-        clipboard: p.rdpClipboard ?? undefined,
-        audio: p.rdpAudio ?? undefined,
-        microphone: p.rdpMicrophone ?? undefined,
-        sharedFolder: p.rdpSharedFolder ?? undefined,
-        keyboardLayout: p.rdpKeyboardLayout ?? undefined,
-        viewOnly: p.rdpViewOnly ?? undefined,
-        profileId: p.id,
-        secret: null,
-        saveSecret: false,
-        jumpProfileId: p.jumpProfileId ?? null,
-      };
-      return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
-    };
+    const openEmbedded = () => connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq: rdpProfileReq(p) }));
     if (p.rdpEngine === "freerdp" && !p.rdpViewOnly && !p.rdpKeyboardLayout) {
       return (async () => {
         const outcome = await launchNativeRdp({
@@ -964,7 +1036,7 @@ export function openProfile(
           sharedFolder: p.rdpSharedFolder ?? undefined,
           security: p.rdpSecurity ?? undefined,
           legacyTls: p.rdpLegacyTls ?? undefined,
-          ...advanced,
+          ...rdpAdvanced(p),
         });
         if (outcome === "launched" || outcome === "cancelled") return;
         await openEmbedded();
@@ -1085,11 +1157,16 @@ export function quickConnect(text: string): boolean {
     return true;
   }
 
+  // A typed user name opens the saved session with that login: its key, jump host and password apply
+  const sameUser = (p: Profile) => !username || resolveProfile(p).username === username;
   if (protocol === "rdp") {
+    const saved = findSaved(parsed, (p) => p.protocol === "rdp" && sameUser(p));
+    if (saved) {
+      void openProfile(saved, "ssh");
+      return true;
+    }
     if (!username) {
-      const saved = findSaved(parsed, (p) => p.protocol === "rdp");
-      if (saved) void openProfile(saved, "ssh");
-      else app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
+      app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
       return true;
     }
     const hostPort = portGiven && port !== 3389 ? `${bracketHost(host)}:${port}` : host;
@@ -1104,13 +1181,16 @@ export function quickConnect(text: string): boolean {
   if (protocol === "s3") {
     const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
     const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
+    const h = host.toLowerCase();
+    const saved = app.profiles.find(
+      (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h) && (!username || p.username === username),
+    );
+    if (saved) {
+      void openProfile(saved, "ssh", remote);
+      return true;
+    }
     if (!username) {
-      const h = host.toLowerCase();
-      const saved = app.profiles.find(
-        (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h),
-      );
-      if (saved) void openProfile(saved, "ssh", remote);
-      else app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
+      app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
       return true;
     }
     const s3Req: S3ConnectRequest = {
@@ -1128,10 +1208,13 @@ export function quickConnect(text: string): boolean {
   }
 
   if (protocol === "webdav" || protocol === "webdavs") {
+    const saved = findSaved(parsed, (p) => p.protocol === protocol && sameUser(p));
+    if (saved) {
+      void openProfile(saved, "ssh", remote);
+      return true;
+    }
     if (!username) {
-      const saved = findSaved(parsed, (p) => p.protocol === protocol);
-      if (saved) void openProfile(saved, "ssh", remote);
-      else app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
+      app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
       return true;
     }
     const webdavReq: WebDavConnectRequest = {
@@ -1149,20 +1232,27 @@ export function quickConnect(text: string): boolean {
   }
 
   if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") {
+    const saved = findSaved(parsed, (p) => p.protocol === protocol && sameUser(p));
+    if (saved) {
+      void openProfile(saved, "ssh", remote);
+      return true;
+    }
     if (!username) {
-      const saved = findSaved(parsed, (p) => p.protocol === protocol);
-      if (saved) void openProfile(saved, "ssh", remote);
-      else app.editor = { profile: null, draft: { name: host, protocol, host, port } };
+      app.editor = { profile: null, draft: { name: host, protocol, host, port } };
       return true;
     }
     openQuickFtp(protocol, host, port, username, remote);
     return true;
   }
 
+  // A key file given with -i is meant to be used instead of the saved login
+  const saved = findSaved(parsed, (p) => (!p.protocol || p.protocol === "ssh") && sameUser(p) && !(username && keyPath));
+  if (saved) {
+    void openProfile(saved, sftp ? "sftp" : "ssh", sftp ? remote : undefined);
+    return true;
+  }
   if (!username) {
-    const saved = findSaved(parsed, (p) => !p.protocol || p.protocol === "ssh");
-    if (saved) void openProfile(saved, sftp ? "sftp" : "ssh", sftp ? remote : undefined);
-    else app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
+    app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
     return true;
   }
   openQuickSsh(host, port, username, keyPath, sftp, sftp ? remote : undefined);
@@ -1238,17 +1328,56 @@ export async function drainLaunchRequests(): Promise<void> {
   for (const r of reqs) applyLaunchRequest(r);
 }
 
+/** The profile fields of an unsaved tab's connection; null when it has none */
+function tabDraft(tab: Tab): Partial<Profile> | null {
+  if (tab.req) {
+    const { host, port, username, auth, keyPath } = tab.req;
+    return { host, port, username, auth, keyPath };
+  }
+  if (tab.ftpReq) {
+    const { protocol, host, port, username } = tab.ftpReq;
+    return { protocol, host, port, username };
+  }
+  if (tab.s3Req) {
+    const { endpoint, region, bucket, pathStyle, accessKey } = tab.s3Req;
+    return { protocol: "s3", host: endpoint, username: accessKey, s3: { endpoint, region, bucket: bucket ?? null, pathStyle: !!pathStyle } };
+  }
+  if (tab.webdavReq) {
+    const { tls, host, port, username, basePath } = tab.webdavReq;
+    return { protocol: tls ? "webdavs" : "webdav", host, port, username, ...(basePath ? { webdavPath: basePath } : {}) };
+  }
+  if (tab.vncReq) return { protocol: "vnc", host: tab.vncReq.host, port: tab.vncReq.port };
+  if (tab.rdpReq) {
+    const { host, port, username, domain } = tab.rdpReq;
+    return { protocol: "rdp", host, port, username, ...(domain ? { rdpDomain: domain } : {}) };
+  }
+  return tab.telnet ? { protocol: "telnet", host: tab.telnet.host, port: tab.telnet.port } : null;
+}
+
+/** Reconnects use the saved profile from now on */
+function linkTabToProfile(tab: Tab, p: Profile): void {
+  if (tab.telnet) {
+    if (p.protocol === "telnet") tab.telnet = { host: p.host, port: p.port, profileId: p.id };
+    return;
+  }
+  const field: ReqField | null = tab.req ? "req" : tab.ftpReq ? "ftpReq" : tab.s3Req ? "s3Req" : tab.webdavReq ? "webdavReq" : tab.vncReq ? "vncReq" : tab.rdpReq ? "rdpReq" : null;
+  if (field) Object.assign(tab, { [field]: currentReq({ ...tab[field]!, profileId: p.id }, (proto) => sameKind(field, proto)) });
+}
+
+const sameKind = (field: ReqField, p: Protocol): boolean =>
+  field === "ftpReq" ? isFtpProtocol(p) : field === "webdavReq" ? isWebDavProtocol(p) : p === (field === "req" ? "ssh" : field.slice(0, -3));
+
 /** Dialog to save a quick connection tab; once saved, the tab and connection are linked to the new profile */
 export function saveTabAsProfile(tab: Tab): void {
-  if (!tab.req) return;
-  const { host, port, username, auth, keyPath } = tab.req;
+  const draft = tabDraft(tab);
+  if (!draft) return;
   app.editor = {
     profile: null,
     tabId: tab.id,
-    draft: { name: tab.title, host, port, username, auth, keyPath },
+    draft: { name: tab.title, ...draft },
     onSaved: (p) => {
       tab.offerSave = false;
-      tab.req = profileReq(p); // reconnect uses the saved profile
+      linkTabToProfile(tab, p);
       tab.autoTitle = p.name;
       if (!tab.renamed) tab.title = p.name;
       const c = tab.connId ? app.connections[tab.connId] : undefined;
@@ -1345,6 +1474,8 @@ export const otherWindows = new SvelteMap<
     error?: number;
     done?: number;
     projects?: { key: string; name: string; path?: string; branch?: string | null }[];
+    /** Its tabs for the saved session: they reopen in the main window */
+    tabs?: SavedTab[];
   }
 >();
 
@@ -1414,8 +1545,10 @@ export async function requestQuit(): Promise<void> {
     const agent = hasAgentTabs(app.tabs) || others.some((w) => w.agent || w.waiting || w.working);
     if (!(await confirmLive(live, work, agent, api.appShow))) return;
     await settleBeforeQuit();
+    session.closing = true; // the tab windows go first: their tabs stay in the record
     await api.appQuit();
   } catch (e) {
+    session.closing = false;
     toast(errorText(e), "error");
   } finally {
     quitting = false;
@@ -1720,6 +1853,7 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
         label: tab.title,
         profileId: tabReq(tab)?.profileId ?? null,
         status: "connected",
+        address: connAddress(tabReq(tab)),
       };
     }
     await reattachDesktopTab(tab);
@@ -2001,6 +2135,7 @@ export const isPaneMuted = (tab: Tab, pane?: Pane): boolean => !!(pane?.muted ||
 // Desktop tab state changes go through here: a component mutating its `tab` prop in place
 // triggers Svelte's ownership_invalid_mutation warning.
 export function setDesktopViewOnly(tab: Tab, viewOnly: boolean): void {
+  tab.desktopOverrides = { ...tab.desktopOverrides, viewOnly };
   if (tab.rdpReq) tab.rdpReq.viewOnly = viewOnly;
   if (tab.vncReq) tab.vncReq.viewOnly = viewOnly;
   if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, viewOnly };
@@ -2011,6 +2146,7 @@ export function setDesktopSize(tab: Tab, width: number, height: number): void {
 }
 
 export function setRdpClipboard(tab: Tab, on: boolean): void {
+  tab.desktopOverrides = { ...tab.desktopOverrides, clipboard: on };
   if (tab.rdpReq) tab.rdpReq.clipboard = on;
 }
 
@@ -2865,8 +3001,9 @@ async function connectProfile(p: Profile): Promise<string | null> {
   if (pending) return pending;
   const run = (async () => {
     try {
-      const connId = await connectSsh(profileReq(p), p.name);
-      return connId && registerSsh(connId, p.name, p.id) ? connId : null;
+      const req = profileReq(p);
+      const connId = await connectSsh(req, p.name);
+      return connId && registerSsh(connId, p.name, req) ? connId : null;
     } finally {
       inflightProfiles.delete(p.id);
     }
@@ -3301,6 +3438,15 @@ export function reconnectTab(tab: Tab): void {
   else for (const p of tab.panes) if (p.exited) restartPane(tab, p);
 }
 
+/**
+ * A restored tab whose server cannot be reached stays open to retry: closing it would also drop it from the saved
+ * session. Cancelling its prompt still closes it.
+ */
+function keepsFailed(tab: Tab): boolean {
+  if (tab.restored === "connecting" && tab.lastError) tab.restored = "kept";
+  return tab.restored === "kept";
+}
+
 /** Sets up the tab's connection (first connection or reconnect) */
 export async function connectTab(tab: Tab): Promise<void> {
   if (!tab.req || tab.connecting) return;
@@ -3308,15 +3454,17 @@ export async function connectTab(tab: Tab): Promise<void> {
   if (peers.some((peer) => peer.connecting)) return;
   for (const peer of peers) if (peer.reconnect) cancelReconnect(peer);
   tab.connecting = true;
-  const connId = await connectSsh(tab.req, tab.title, tab.id);
+  tab.lastError = null;
+  const req = currentReq(tab.req, (p) => p === "ssh");
+  const connId = await connectSsh(req, tab.title, tab.id);
   tab.connecting = false;
   if (!app.tabs.some((t) => t.id === tab.id)) {
     // The tab was closed while connecting
     if (connId) api.sshDisconnect(connId).catch(() => {});
     return;
   }
-  if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
-    if (!tab.connId) closeTab(tab.id, false); // don't leave a tab that never connected
+  if (!connId || !attachConn(tab, connId, req)) {
+    if (!tab.connId && !keepsFailed(tab)) closeTab(tab.id, false); // don't leave a tab that never connected
   } else {
     record("conn.open", tab.title, { target: paneTarget(tab) });
   }
@@ -3350,14 +3498,16 @@ const askTargetSecret = (tab: Tab, profileId: string | null, error: string | nul
  * After an own-connection connect attempt: a tab closed meanwhile drops the new connection and a tab that never
  * connected closes; otherwise setup() stores the tab's secret-free request, the tab takes connId and the old one goes.
  */
-function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profileId: string | null, setup: () => void): void {
+function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, req: NonNullable<ReturnType<typeof tabReq>>, setup: () => void): void {
   if (!app.tabs.some((t) => t.id === tab.id)) {
     if (connId) OWN_CONN_DISCONNECT[kind](connId).catch(() => {});
     return;
   }
   if (!connId) {
     // vncMeta: a desktop tab that was connected and then disconnected by the user or the idle timeout
-    if (!tab.connId && !tab.vncMeta) closeTab(tab.id, false);
+    // A remote desktop that failed stays with its error (wake the host, edit the profile, retry); a cancelled one closes
+    const keepError = (kind === "vnc" || kind === "rdp") && tab.lastError;
+    if (!tab.connId && !tab.vncMeta && !keepError && !keepsFailed(tab)) closeTab(tab.id, false);
     return;
   }
   const old = tab.connId;
@@ -3366,7 +3516,7 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profil
   tabErrorToasts.delete(tab.id);
   setup();
   tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId, status: "connected" };
+  app.connections[connId] = { label: tab.title, profileId: req.profileId ?? null, status: "connected", address: connAddress(req) };
   record("conn.open", tab.title, { target: paneTarget(tab) });
   if (old && old !== connId) {
     delete app.connections[old];
@@ -3380,7 +3530,8 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profil
 export async function connectFtpTab(tab: Tab): Promise<void> {
   if (!tab.ftpReq || tab.connecting) return;
   tab.connecting = true;
-  const base = tab.ftpReq;
+  tab.lastError = null;
+  const base = currentReq(tab.ftpReq, isFtpProtocol);
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let askedSecret = false;
@@ -3433,14 +3584,15 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "ftp", connId, base.profileId, () => { tab.ftpReq = { ...base, secret: null, saveSecret: false }; });
+  adoptOwnConn(tab, "ftp", connId, base, () => { tab.ftpReq = { ...base, secret: null, saveSecret: false }; });
 }
 
 /** Sets up an S3 / S3-compatible connection (first connection or reconnect) */
 export async function connectS3Tab(tab: Tab): Promise<void> {
   if (!tab.s3Req || tab.connecting) return;
   tab.connecting = true;
-  const base = tab.s3Req;
+  tab.lastError = null;
+  const base = currentReq(tab.s3Req, (p) => p === "s3");
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
@@ -3475,14 +3627,15 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "s3", connId, base.profileId, () => { tab.s3Req = { ...base, secret: null, saveSecret: false }; });
+  adoptOwnConn(tab, "s3", connId, base, () => { tab.s3Req = { ...base, secret: null, saveSecret: false }; });
 }
 
 /** Sets up a WebDAV / WebDAVS connection (first connection or reconnect) */
 export async function connectWebDavTab(tab: Tab): Promise<void> {
   if (!tab.webdavReq || tab.connecting) return;
   tab.connecting = true;
-  const base = tab.webdavReq;
+  tab.lastError = null;
+  const base = currentReq(tab.webdavReq, isWebDavProtocol);
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
@@ -3515,7 +3668,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "webdav", connId, base.profileId, () => { tab.webdavReq = { ...base, secret: null, saveSecret: false }; });
+  adoptOwnConn(tab, "webdav", connId, base, () => { tab.webdavReq = { ...base, secret: null, saveSecret: false }; });
 }
 
 // ---- VNC / RDP Remote Desktop ----
@@ -3656,11 +3809,14 @@ export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: Vnc
   for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
 }
 
+const pickViewOnly = ({ desktopOverrides: o }: Tab) => (o?.viewOnly === undefined ? {} : { viewOnly: o.viewOnly });
+
 /** Sets up a VNC remote desktop connection (first connection or reconnect) */
 export async function connectVncTab(tab: Tab): Promise<void> {
   if (!tab.vncReq || tab.connecting) return;
   tab.connecting = true;
-  const base = tab.vncReq;
+  tab.lastError = null;
+  const base = { ...currentReq(tab.vncReq, (p) => p === "vnc"), ...pickViewOnly(tab) };
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
@@ -3700,7 +3856,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "vnc", connId, base.profileId, () => {
+  adoptOwnConn(tab, "vnc", connId, base, () => {
     tab.vncReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
@@ -3724,8 +3880,9 @@ export function rdpMonitorInputs(chosen: MonitorInfo[]): RdpMonitorInput[] {
 export async function connectRdpTab(tab: Tab): Promise<void> {
   if (!tab.rdpReq || tab.connecting) return;
   tab.connecting = true;
+  tab.lastError = null;
   await ensureRdpCapsListener();
-  const base = tab.rdpReq;
+  const base = { ...currentReq(tab.rdpReq, (p) => p === "rdp"), ...tab.desktopOverrides };
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
@@ -3786,7 +3943,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "rdp", connId, base.profileId, () => {
+  adoptOwnConn(tab, "rdp", connId, base, () => {
     tab.rdpReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
@@ -3840,14 +3997,15 @@ export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"lau
 // The event may arrive before the IPC response that returns the connection.
 const earlySshClosures = new Set<string>();
 
-function registerSsh(connId: string, label: string, profileId: string | null): boolean {
+function registerSsh(connId: string, label: string, req: ConnectRequest): boolean {
+  const { profileId } = req;
   const kex = connKex.get(connId);
   connKex.delete(connId);
   if (earlySshClosures.delete(connId)) {
     connWarnings.delete(connId);
     return false;
   }
-  app.connections[connId] = { label, profileId, status: "connected", ...(kex ? { kex } : {}) };
+  app.connections[connId] = { label, profileId, status: "connected", ...(kex ? { kex } : {}), address: connAddress(req) };
   for (const w of connWarnings.get(connId) ?? []) {
     // The same profile reconnecting doesn't repeat a warning already shown this session
     const seen = `${profileId ?? label}|${w}`;
@@ -3860,8 +4018,9 @@ function registerSsh(connId: string, label: string, profileId: string | null): b
 }
 
 /** Binds a new connection to the tab: shells reopen, the file panel (keyed by connId) refreshes */
-function attachConn(tab: Tab, connId: string, profileId: string | null): boolean {
-  if (!registerSsh(connId, tab.title, profileId)) return false;
+function attachConn(tab: Tab, connId: string, req: ConnectRequest): boolean {
+  if (!registerSsh(connId, tab.title, req)) return false;
+  tab.req = req;
   const old = tab.connId;
   tab.connId = connId;
   tab.lastError = null;
@@ -3931,7 +4090,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
   // Take the request now: if the vault locks while waiting, app.profiles empties
   const profile = app.profiles.find((p) => p.id === profileId);
   if (!profile) return;
-  const req = profileReq(profile);
+  let req = profileReq(profile);
   const epoch = reconnectEpoch;
   paneReconnecting.set(oldConnId, () => {});
   try {
@@ -3942,13 +4101,14 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
       // No attempt is used up while offline or while the vault is locked
       while (stillUsed() && (!navigator.onLine || vaultClosed())) await paneWait(oldConnId, 5000, true);
       if (!stillUsed()) return;
+      req = currentReq(req, (p) => p === "ssh");
       const res = await connectQuiet(req);
       if (!stillUsed()) {
         if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
         return;
       }
       if (typeof res === "object") {
-        if (!registerSsh(res.connId, profile.name, profile.id)) continue;
+        if (!registerSsh(res.connId, profile.name, req)) continue;
         for (const p of allPanes()) {
           if (p.source?.kind === "ssh" && p.source.connId === oldConnId) {
             p.source.connId = res.connId;
@@ -4220,7 +4380,7 @@ async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "
 }
 
 async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
-  const req = tab.req;
+  let req = tab.req;
   if (!req) return;
   tab.reconnect = { attempt: 0, at: null, offline: false };
   const r = tab.reconnect; // reactive proxy: its identity tells cancel from a new loop
@@ -4237,13 +4397,14 @@ async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
     if (!alive()) return;
     Object.assign(r, { at: null, offline: false });
     tab.connecting = true;
+    req = currentReq(req, (p) => p === "ssh");
     const res = await connectQuiet(req);
     tab.connecting = false;
     if (!alive()) {
       if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
       return;
     }
-    if (typeof res === "object" && attachConn(tab, res.connId, req.profileId)) {
+    if (typeof res === "object" && attachConn(tab, res.connId, req)) {
       tab.reconnect = null;
       dropLostToast(lostMsg);
       return;
@@ -4406,7 +4567,7 @@ async function restoreQueue(vault: string, gen: number) {
 const SESSION_KEY = "xaxa.session";
 
 /** Only the profile id and local shell path are stored: no host, user name or secrets */
-interface SavedTab {
+export interface SavedTab {
   projectSpace?: boolean;
   focused?: number;
   kind: TabKind;
@@ -4456,7 +4617,7 @@ interface SavedSession {
 }
 
 /** Nothing is written until restore finishes (an empty initial list must not overwrite the previous session) */
-const session = $state({ restored: false });
+const session = $state({ restored: false, closing: false });
 function newRestoreProgress() {
   return {
     started: false,
@@ -4507,8 +4668,12 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(t.pinned ? { pinned: true } : {}),
     });
   }
+  for (const w of otherWindows.values()) out.tabs.push(...(w.tabs ?? []));
   return out;
 }
+
+/** This window's tabs as the session record stores them: a tab window reports them to the main window, which saves them */
+export const sessionTabs = (): SavedTab[] => snapshot().tabs;
 
 const previousOutput = new Map<string, string>();
 export function takePreviousOutput(id: string) {
@@ -4579,7 +4744,7 @@ function clearPendingSessionSave(): void {
 }
 function flushSession(): void {
   clearPendingSessionSave();
-  if (tabWindow || !settings.restoreTabs || !session.restored) return;
+  if (tabWindow || !settings.restoreTabs || !session.restored || session.closing) return;
   const next = JSON.stringify(snapshot());
   lastScheduled = next;
   if (next === lastSaved) return;
@@ -4670,6 +4835,13 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
   });
 }
 
+const RESTORE_WAIT_MS = 5_000;
+/** Resolves once the tab has been connecting for a while with no dialog open for it */
+async function restoreGiveUp(tabId: string): Promise<void> {
+  do await new Promise((r) => setTimeout(r, RESTORE_WAIT_MS));
+  while (prompt.current?.owner === tabId || promptQueue.some((p) => p.owner === tabId));
+}
+
 /** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
 async function openSavedTabs(
   saved: SavedSession,
@@ -4694,9 +4866,14 @@ async function openSavedTabs(
         if (!profile) {
           pane.connecting = false;
           resetPane(pane);
-        } else if (!(await openInPane(tab, pane, { kind: "ssh", profile })) && interrupted()) {
-          pane.connecting = true;
-          return false;
+        } else if (!(await openInPane(tab, pane, { kind: "ssh", profile }))) {
+          if (interrupted()) {
+            pane.connecting = true;
+            return false;
+          }
+          // Shown as a lost connection with Reconnect: falling back to the tab's shell would forget the pane's server
+          if (tab.panes.includes(pane) && !pane.source)
+            setSource(pane, { kind: "ssh", connId: `unconnected-${crypto.randomUUID()}`, profileId: profile.id, title: profile.name });
         }
       }
       progress.pending.shift();
@@ -4719,13 +4896,16 @@ async function openSavedTabs(
       const port = typeof s.serial?.port === "string" ? s.serial.port : "";
       const baud = Number(s.serial?.baud);
       if (!port || !Number.isInteger(baud) || baud <= 0) continue;
+      const profile = app.profiles.find((x) => x.id === s.serial?.profileId && x.protocol === "serial");
       ports ??= await api.serialPorts().catch(() => []);
       if (interrupted()) {
         progress.next = i;
         return true;
       }
-      if (!ports.includes(port)) continue;
-      openSerial(port, baud, savedSerialSettings(s.serial));
+      if (!ports.includes(profile?.host ?? port)) continue;
+      // The profile also carries automatic logging and the expect rules
+      if (profile) pending = openProfile(profile);
+      else openSerial(port, baud, savedSerialSettings(s.serial));
     } else if (s.kind === "ssh" || s.kind === "sftp") {
       const p = app.profiles.find((x) => x.id === s.profileId);
       if (!p) continue;
@@ -4753,6 +4933,7 @@ async function openSavedTabs(
       tab = created();
     }
     if (!tab) continue;
+    if (!tab.connId && tab.connecting) tab.restored = "connecting";
     if (tab.kind === "local" || tab.kind === "ssh") {
       let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
       const valid = validLayout(s.layout);
@@ -4801,7 +4982,10 @@ async function openSavedTabs(
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
     if (s.pinned === true && !tab.pinned) toggleTabPin(tab.id); // to the end of the pinned group, like adoptTab
     if (i === saved.active) progress.activeId = tab.id;
-    await pending;
+    // A server that does not answer must not keep the next tabs waiting; a question to the user does (one at a time)
+    let slow = false;
+    await Promise.race([pending, restoreGiveUp(tab.id).then(() => (slow = true))]);
+    if (slow) tab.restored = "kept";
     if (interrupted() && !app.tabs.some((t) => t.id === tab.id)) {
       progress.next = i;
       return true;
@@ -5115,6 +5299,8 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
           } else if (res.status === "needSecret") kinds[keyOf(hop)] = res.kind;
           // Rejected after 2FA: no password to ask again for key/agent
           else if (auth(hop) === "agent" || (interactive && auth(hop) !== "password")) {
+            const tab = app.tabs.find((t) => t.id === owner);
+            if (tab) tab.lastError = errorText(res.message);
             toast(tr("session.labeledError", { label: label(hop), error: errorText(res.message) }), "error");
             return null;
           }

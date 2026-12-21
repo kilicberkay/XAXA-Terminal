@@ -30,6 +30,7 @@ fn profile(name: &str) -> ProfileInput {
         auth: AuthMethod::Password,
         key_path: None,
         jump_profile_id: None,
+        no_jump: false,
         color: None,
         favorite: false,
         startup_command: None,
@@ -1411,6 +1412,57 @@ fn external_changes_merged_or_never_overwritten() {
         .unwrap_err();
     assert_eq!(e, EXTERNAL_CHANGED);
     assert_eq!(fs::read(b.path()).unwrap(), on_disk);
+}
+
+#[test]
+fn conflict_copies_are_found_merged_and_kept() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let base = fs::read(a.path()).unwrap();
+    let add = |v: &mut Vault, id: &str| {
+        v.update(|d| {
+            d.snippets.push(Snippet {
+                id: id.into(),
+                name: id.into(),
+                command: "echo hi".into(),
+                execute: false,
+            });
+            Ok(())
+        })
+        .unwrap()
+    };
+    // The other device's version, put aside by the sync tool
+    add(&mut a, "theirs");
+    let copy = a
+        .path()
+        .with_file_name("vault.sync-conflict-20260101-120000-ABCDEFG.xaxa");
+    fs::rename(a.path(), &copy).unwrap();
+    fs::write(a.path(), &base).unwrap();
+    // Neither an export nor the backup is a conflict copy
+    fs::write(a.path().with_file_name("vault-export.xaxa"), b"XAXAEXP\0x").unwrap();
+
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    add(&mut b, "ours");
+    assert_eq!(b.conflict_copies(), vec![copy.clone()]);
+    assert_eq!(b.merge_conflicts().unwrap(), 1);
+    let mut ids: Vec<_> = b
+        .data()
+        .unwrap()
+        .snippets
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["ours", "theirs"]);
+    assert!(b.conflict_copies().is_empty());
+    assert!(!copy.exists() && copy.with_extension("xaxa.merged").exists());
+
+    // A copy sealed with another key stays where it is
+    fs::write(&copy, [&VAULT_MAGIC[..], &[0u8; 200]].concat()).unwrap();
+    assert_eq!(b.merge_conflicts().unwrap_err(), CONFLICT_KEY);
+    assert!(copy.exists());
 }
 
 #[test]

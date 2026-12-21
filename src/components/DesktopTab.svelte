@@ -73,6 +73,7 @@
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
   import Icon from "./Icon.svelte";
   import ScreenshotAnnotator from "./ScreenshotAnnotator.svelte";
@@ -2578,6 +2579,7 @@
     <div class="toolbar">
       <Icon name="monitor" size={14} class="shrink-0 text-muted" />
       <span class="min-w-0 truncate font-mono text-xs text-fg-2" title={target} dir="ltr">{target}</span>
+      {#if tab.offerSave && connected}<SaveOffer {tab} />{/if}
 
       {#if fbWidth > 0 && fbHeight > 0}
         {#if canResize}

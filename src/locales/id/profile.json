@@ -244,5 +244,7 @@
   "profile.fromGroup": "Dari grup: {value}",
   "profile.maxTransfers": "Transfer bersamaan",
   "profile.maxTransfersHelp": "Kosong = pengaturan aplikasi. Turunkan untuk server yang membatasi koneksi.",
-  "profile.maxTransfersRange": "Masukkan bilangan bulat antara 1 dan 10."
+  "profile.maxTransfersRange": "Masukkan bilangan bulat antara 1 dan 10.",
+  "profile.jumpDirect": "Sambungkan langsung (abaikan milik grup)",
+  "profile.secretDrops": "Kata sandi tersimpan akan dihapus: milik metode masuk sebelumnya."
 }

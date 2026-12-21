@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Quick connect ([user@]host[:port] or profile name)",
   "sidebar.quickHelp": "Quick connect: tries the SSH agent first, then asks for a password. ssh -p, -i and -l options also work",
-  "sidebar.quickFormat": "Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host",
+  "sidebar.quickFormat": "Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Session list",
   "sidebar.ungrouped": "Ungrouped",
   "sidebar.rowHelp": "{name} — double-click or Enter: SSH terminal",
@@ -246,5 +246,9 @@
   "sidebar.exited": "Exited",
   "sidebar.clearRecent": "Clear",
   "sidebar.clearFilter": "Clear filter",
-  "sidebar.clearAgentStatus": "Clear status"
+  "sidebar.clearAgentStatus": "Clear status",
+  "sidebar.usernameSkipped": {
+    "one": "User name left as it was in {count} session (S3, a linked identity or no login)",
+    "other": "User name left as it was in {count} sessions (S3, a linked identity or no login)"
+  }
 }

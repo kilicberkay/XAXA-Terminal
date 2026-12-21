@@ -519,13 +519,13 @@ describe("Sidebar — quick connect", () => {
       await submit(bad);
       expect(quick().getAttribute("aria-invalid")).toBe("true");
       expect(quick().getAttribute("aria-describedby")).toBe("quick-error");
-      expect(screen.getByText("Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host")).toBeTruthy();
+      expect(screen.getByText("Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host · IPv6: user@[::1]:22")).toBeTruthy();
       expect(quick().value).toBe(bad);
     }
     expect(app.tabs).toHaveLength(0);
     await fireEvent.input(quick(), { target: { value: "u@h" } });
     expect(quick().getAttribute("aria-invalid")).toBe("false");
-    expect(screen.queryByText("Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host")).toBeNull();
+    expect(screen.queryByText("Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host · IPv6: user@[::1]:22")).toBeNull();
   });
 
   it("empty input does nothing", async () => {
@@ -1323,6 +1323,23 @@ describe("Sidebar — bulk actions and copy", () => {
       { id: "p2", tags: ["keep", "web"] },
       { id: "p4", tags: ["web", "KEEP"] },
     ]);
+  });
+
+  it("bulk edit of the user name leaves S3 access keys and identity logins alone and says so", async () => {
+    app.profiles = app.profiles.map((p) =>
+      p.id === "p4" ? { ...p, protocol: "s3", username: "AKIAEXAMPLE", s3: { endpoint: "https://s3.example", region: "us-east-1", bucket: null, pathStyle: false } } : p,
+    );
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit fields…" }));
+    const dlg = screen.getByRole("dialog", { name: "Edit 2 sessions" });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Username" }));
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Username" }), { target: { value: "deploy" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(saves().find((p) => (p as { id: string }).id === "p2")).toMatchObject({ username: "deploy" });
+    for (const p of saves().filter((p) => (p as { id: string }).id === "p4")) expect(p).toMatchObject({ username: "AKIAEXAMPLE" });
+    expect(toasts.map((t) => t.message)).toContain("User name left as it was in 1 session (S3, a linked identity or no login)");
   });
 
   it("bulk edit applies only the ticked fields; SSH-only fields skip FTP profiles", async () => {

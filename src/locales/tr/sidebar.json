@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "kullanıcı@sunucu:22",
   "sidebar.quickLabel": "Hızlı bağlan ([kullanıcı@]sunucu[:port] veya profil adı)",
   "sidebar.quickHelp": "Hızlı bağlan: önce SSH agent denenir, olmazsa parola sorulur. ssh -p, -i ve -l seçenekleri de kullanılabilir",
-  "sidebar.quickFormat": "Biçim: [kullanıcı@]sunucu[:port] veya ssh [-p port] [-i anahtar] [-l kullanıcı] sunucu",
+  "sidebar.quickFormat": "Biçim: [kullanıcı@]sunucu[:port] veya ssh [-p port] [-i anahtar] [-l kullanıcı] sunucu · IPv6: kullanıcı@[::1]:22",
   "sidebar.sessionList": "Oturum listesi",
   "sidebar.ungrouped": "Grupsuz",
   "sidebar.rowHelp": "{name} — çift tıkla veya Enter: SSH terminali",
@@ -238,5 +238,8 @@
   "sidebar.exited": "Çıktı",
   "sidebar.clearRecent": "Temizle",
   "sidebar.clearFilter": "Filtreyi temizle",
-  "sidebar.clearAgentStatus": "Durumu temizle"
+  "sidebar.clearAgentStatus": "Durumu temizle",
+  "sidebar.usernameSkipped": {
+    "other": "{count} oturumda kullanıcı adı değişmedi (S3, bağlı kimlik veya girişsiz protokol)"
+  }
 }

@@ -244,5 +244,7 @@
   "profile.fromGroup": "来自分组：{value}",
   "profile.maxTransfers": "同时传输数",
   "profile.maxTransfersHelp": "留空 = 使用应用设置。对限制连接数的服务器可调低。",
-  "profile.maxTransfersRange": "请输入 1 到 10 之间的整数。"
+  "profile.maxTransfersRange": "请输入 1 到 10 之间的整数。",
+  "profile.jumpDirect": "直接连接（忽略分组设置）",
+  "profile.secretDrops": "已保存的密码将被删除：它属于之前的登录方式。"
 }

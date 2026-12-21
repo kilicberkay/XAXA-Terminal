@@ -244,5 +244,7 @@
   "profile.fromGroup": "من المجموعة: {value}",
   "profile.maxTransfers": "عمليات النقل المتزامنة",
   "profile.maxTransfersHelp": "فارغ = إعداد التطبيق. اخفضه للخوادم التي تحدّ من عدد الاتصالات.",
-  "profile.maxTransfersRange": "أدخل عددًا صحيحًا بين 1 و10."
+  "profile.maxTransfersRange": "أدخل عددًا صحيحًا بين 1 و10.",
+  "profile.jumpDirect": "اتصال مباشر (تجاهل خادم المجموعة)",
+  "profile.secretDrops": "ستُحذف كلمة المرور المحفوظة: فهي تخص طريقة تسجيل الدخول السابقة."
 }

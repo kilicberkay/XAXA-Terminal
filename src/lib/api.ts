@@ -71,6 +71,8 @@ export interface Profile {
   keyPath: string | null;
   /** Connect to this server by jumping through this profile (ProxyJump). The jump profile itself can't use a jump. */
   jumpProfileId: string | null;
+  /** Connects directly: the group's jump host is not used */
+  noJump?: boolean;
   /** Environment color tag (red, amber, green, blue, purple) */
   color?: ProfileColor | null;
   /** Pinned to favorites in the sidebar */
@@ -981,6 +983,8 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** A sync tool left a conflict copy of the vault file in its folder (main window only) */
+export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("vault-conflict", () => cb());
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
 /** Another window unlocked the vault (the backend only announces locking) */
@@ -1050,6 +1054,8 @@ export interface ClipEdit {
 export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  /** Merges the conflict copies in the vault folder; the number merged */
+  vaultMergeConflicts: () => invoke<number>("vault_merge_conflicts"),
   /** First-run setup; at least 10 characters. Imports and deletes an old profiles.json if present. Returns with the vault unlocked. */
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */

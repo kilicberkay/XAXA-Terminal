@@ -244,5 +244,7 @@
   "profile.fromGroup": "Du groupe : {value}",
   "profile.maxTransfers": "Transferts simultanés",
   "profile.maxTransfersHelp": "Vide = réglage de l’application. Réduisez-le pour les serveurs qui limitent les connexions.",
-  "profile.maxTransfersRange": "Saisissez un nombre entier entre 1 et 10."
+  "profile.maxTransfersRange": "Saisissez un nombre entier entre 1 et 10.",
+  "profile.jumpDirect": "Connexion directe (ignorer celui du groupe)",
+  "profile.secretDrops": "Le mot de passe enregistré sera supprimé : il appartient à la méthode de connexion précédente."
 }

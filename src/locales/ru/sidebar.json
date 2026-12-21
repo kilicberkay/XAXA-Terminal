@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Быстрое подключение ([user@]host[:port] или имя профиля)",
   "sidebar.quickHelp": "Быстрое подключение: сначала SSH-агент, затем запрос пароля. Поддерживаются ssh -p, -i и -l",
-  "sidebar.quickFormat": "Формат: [user@]host[:port] или ssh [-p port] [-i ключ] [-l user] host",
+  "sidebar.quickFormat": "Формат: [user@]host[:port] или ssh [-p port] [-i ключ] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Список сеансов",
   "sidebar.ungrouped": "Без группы",
   "sidebar.rowHelp": "{name} — двойной щелчок или Enter: терминал SSH",
@@ -265,5 +265,11 @@
   "sidebar.exited": "Завершён",
   "sidebar.clearRecent": "Очистить",
   "sidebar.clearFilter": "Сбросить фильтр",
-  "sidebar.clearAgentStatus": "Сбросить статус"
+  "sidebar.clearAgentStatus": "Сбросить статус",
+  "sidebar.usernameSkipped": {
+    "one": "Имя пользователя не изменено, сеансов: {count} (S3, связанное удостоверение или без входа)",
+    "few": "Имя пользователя не изменено, сеансов: {count} (S3, связанное удостоверение или без входа)",
+    "many": "Имя пользователя не изменено, сеансов: {count} (S3, связанное удостоверение или без входа)",
+    "other": "Имя пользователя не изменено, сеансов: {count} (S3, связанное удостоверение или без входа)"
+  }
 }

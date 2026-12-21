@@ -3,5 +3,8 @@
   "app.connecting": "Connecting…",
   "app.disconnected": "Connection lost",
   "app.reconnect": "Reconnect",
-  "app.editProfile": "Edit profile"
+  "app.editProfile": "Edit profile",
+  "app.vaultConflict": "Your sync tool left a conflict copy of the vault: another device's changes are in it and not in this vault yet.",
+  "app.vaultConflictMerge": "Merge",
+  "app.vaultConflictMerged": "Conflict copies merged: {count}"
 }

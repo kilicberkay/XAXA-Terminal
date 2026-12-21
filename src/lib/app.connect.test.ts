@@ -338,6 +338,40 @@ describe("connected", () => {
     expect(tab.connId).toBe("r1");
   });
 
+  it("a profile edited to another server neither uses the old connection nor reconnects to the old address", async () => {
+    let n = 0;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: `c${++n}` });
+    const p: Profile = { ...jump, id: "p1", host: "old.example" };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    await a.openProfile(p, "sftp");
+    expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c1"]);
+
+    const edited = { ...p, host: "new.example", port: 2222 };
+    a.app.profiles = [edited];
+    await a.openProfile(edited, "sftp");
+    expect(a.app.tabs[2].connId).toBe("c2");
+    expect(a.io.of("ssh_connect").at(-1)!.req).toMatchObject({ host: "new.example", port: 2222 });
+
+    const first = a.app.tabs[0]!;
+    a.app.connections.c1.status = "closed";
+    await a.connectTab(first);
+    expect(a.io.of("ssh_connect").at(-1)!.req).toMatchObject({ host: "new.example", port: 2222 });
+  });
+
+  it("the toolbar's view-only choice outlives a reconnect with the profile's settings", async () => {
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "" });
+    a.io.handlers.rdp_disconnect = () => null;
+    const p: Profile = { ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    const tab = a.app.tabs[0]!;
+    a.setDesktopViewOnly(tab, true);
+    a.app.profiles = [{ ...p, port: 3390 }];
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ port: 3390, viewOnly: true });
+  });
+
   it("a disconnected desktop tab stays open when its reconnect fails", async () => {
     a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp.example.com" });
     await a.openProfile({ ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 });
@@ -348,9 +382,10 @@ describe("connected", () => {
     expect(a.app.tabs).toContain(tab);
     expect(tab).toMatchObject({ connId: null, connecting: false, lastError: "host unreachable" });
 
-    // One that never connected still closes
+    // Also one that never connected: it offers a retry, Wake-on-LAN and editing the profile
     await a.openProfile({ ...jump, id: "p2", protocol: "rdp", host: "rdp2.example.com", port: 3389 });
-    expect(a.app.tabs).toEqual([tab]);
+    expect(a.app.tabs).toHaveLength(2);
+    expect(a.app.tabs[1]).toMatchObject({ connId: null, lastError: "host unreachable" });
   });
 
   it("native FreeRDP pins an untrusted certificate only after the prompt, then launches again", async () => {
@@ -930,7 +965,7 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
     expect(a.tabStatus(tab)).toBe("connected");
     expect(tab).toMatchObject({ connId: "x1", lastError: null });
     expect(reqOf(tab)).toMatchObject({ profileId: "j", secret: null, saveSecret: false });
-    expect(a.app.connections.x1).toEqual({ label: "bastion", profileId: "j", status: "connected" });
+    expect(a.app.connections.x1).toEqual({ label: "bastion", profileId: "j", status: "connected", address: expect.any(String) });
     if (kind === "vnc" || kind === "rdp") expect(tab.vncMeta).toEqual({ ...screen, viewOnly: undefined });
     await settle();
     expect(a.io.of("profiles_list")).toHaveLength(1);
@@ -949,8 +984,11 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
   it.each(kinds)("$kind: a connect error is a toast; a failed reconnect keeps the tab with its error", async ({ kind, protocol, port, ok }) => {
     serve(kind, [new Error("Connection refused by 192.0.2.10")]);
     await a.openProfile(profile(protocol, port));
-    expect(a.app.tabs).toEqual([]);
+    // A desktop tab stays: its screen offers a retry and Wake-on-LAN
+    const desktop = kind === "vnc" || kind === "rdp";
+    expect(a.app.tabs.map((t) => t.lastError)).toEqual(desktop ? ["Connection refused by 192.0.2.10"] : []);
     expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "bastion: Connection refused by 192.0.2.10" });
+    for (const t of [...a.app.tabs]) a.closeTab(t.id);
 
     serve(kind, [ok("x1"), new Error("Network unreachable")]);
     await a.openProfile(profile(protocol, port));

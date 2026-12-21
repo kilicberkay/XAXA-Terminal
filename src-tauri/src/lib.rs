@@ -868,6 +868,7 @@ pub fn run() {
             vault::vault_reset,
             vault::vault_export,
             vault::vault_import,
+            vault::vault_merge_conflicts,
             vault::vault_location_get,
             vault::vault_location_set,
             vault::vault_use_default_folder,

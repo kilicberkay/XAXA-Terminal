@@ -9,10 +9,23 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
 
 - **Download to desktop / Download to folder…** in the remote file menu.
+- **Vault conflict copies**: when a sync tool leaves a conflict copy next to `vault.xaxa`, the app says so and offers to merge it. The merged copy is kept as `*.merged`.
+- **Connect directly**: a session can skip its group's jump host.
+- **Save session for every protocol**: quick FTP, S3, WebDAV, VNC, RDP and Telnet connections can be saved from their tab.
 
 ### Fixed
 
 - **Dragging remote files out on KDE**: files dropped on the desktop or a Dolphin folder now download straight into that folder. Before, releasing the mouse before the download finished left them in the app's cache. Other Linux desktops cannot report the drop folder; there the drag bar now offers **Save to folder…**.
+
+- **Restoring tabs offline**: tabs whose server cannot be reached stay open with **Reconnect** instead of disappearing from the saved session, and a server that does not answer no longer holds up the others.
+- **Edited sessions**: opening SFTP or a pane after changing a session's server no longer uses the old server's connection, and Reconnect uses the edited settings.
+- **Saved passwords** are dropped when a session's protocol or sign-in method changes, so a key passphrase or SSH password is never sent somewhere else.
+- **RDP gateway in a group with a jump host** connects again; VNC and RDP sessions keep the inherited jump host when they leave the group.
+- **Serial tabs** keep automatic logging and expect rules after a restart; tabs in other windows are restored too.
+- **Quick connect** with `user@host` opens the matching saved session and accepts user names that contain `@`.
+- **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
+- **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
+- **S3 endpoints** typed without `https://` are saved as HTTPS.
 
 ### Changed
 

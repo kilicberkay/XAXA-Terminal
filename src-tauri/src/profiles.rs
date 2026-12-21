@@ -117,6 +117,9 @@ pub struct ProfileInput {
     /// ProxyJump: this profile is reached through another profile used as the jump host
     #[serde(default)]
     pub jump_profile_id: Option<String>,
+    /// Connects directly: the group's jump host is not used
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_jump: bool,
     /// Profile color tag ("red", "amber", "green", "blue", "purple")
     #[serde(default)]
     pub color: Option<String>,
@@ -370,6 +373,7 @@ pub(crate) fn validate_with_embedded_key(
     p.key_path = p.key_path.take().filter(|k| !k.trim().is_empty());
     p.cert_path = p.cert_path.take().filter(|c| !c.trim().is_empty());
     p.jump_profile_id = p.jump_profile_id.take().filter(|j| !j.is_empty());
+    p.no_jump &= p.jump_profile_id.is_none();
     p.color = trimmed(&p.color);
     p.startup_command = trimmed(&p.startup_command);
     p.proxy_command = trimmed(&p.proxy_command);
@@ -733,7 +737,8 @@ pub(crate) fn resolve(d: &vault::Payload, mut p: ProfileInput) -> ProfileInput {
     {
         p.username = u;
     }
-    if p.jump_profile_id.is_none() {
+    // A gateway replaces the jump host: the two cannot be combined
+    if p.jump_profile_id.is_none() && !p.no_jump && p.rdp_gateway.is_none() {
         // A deleted or non-SSH jump host, or the profile itself, is skipped
         p.jump_profile_id = inherited(d, group, |g| g.jump_profile_id.clone()).filter(|j| {
             *j != p.id
@@ -949,6 +954,17 @@ fn list(d: &vault::Payload) -> Vec<Profile> {
     profiles.into_iter().map(|p| listed(d, p)).collect()
 }
 
+/// What a saved password is sent to: the protocol (its TLS variants count as the same) and, for SSH, the login method (a
+/// key's passphrase must not go out as the account password).
+fn secret_use(p: &ProfileInput) -> (Protocol, Option<AuthMethod>) {
+    match p.protocol {
+        Protocol::Ssh => (Protocol::Ssh, Some(p.auth)),
+        Protocol::Ftps | Protocol::Ftpes => (Protocol::Ftp, None),
+        Protocol::WebDavs => (Protocol::WebDav, None),
+        other => (other, None),
+    }
+}
+
 /// `profile` must already be validated (see validate).
 fn save(d: &mut vault::Payload, mut profile: ProfileInput) -> CmdResult<Profile> {
     check_jump(&d.profiles, &profile)?;
@@ -972,6 +988,9 @@ fn save(d: &mut vault::Payload, mut profile: ProfileInput) -> CmdResult<Profile>
                 .is_some_and(|(a, b)| same_proxy(a, b));
             if !keep {
                 d.proxy_secrets.remove(&profile.id);
+            }
+            if secret_use(existing) != secret_use(&profile) {
+                d.secrets.remove(&profile.id);
             }
             *existing = profile.clone();
         }
@@ -1425,6 +1444,7 @@ mod tests {
             auth: AuthMethod::Password,
             key_path: None,
             jump_profile_id: None,
+            no_jump: false,
             color: None,
             favorite: false,
             startup_command: None,
@@ -1988,6 +2008,59 @@ mod tests {
         delete(&mut d, &p.id).unwrap();
         assert_eq!(d.trash.len(), vault::TRASH_MAX);
         assert!(d.trash.iter().all(|t| t.profile.name != "P5"));
+    }
+
+    #[test]
+    fn a_saved_password_is_dropped_when_its_use_changes() {
+        let mut d = vault::Payload::empty();
+        let p = valid("P");
+        let mut after = |change: fn(&mut ProfileInput)| {
+            save(&mut d, p.clone()).unwrap();
+            d.secrets
+                .insert(p.id.clone(), vault::Secret("s3cret".into()));
+            let mut changed = p.clone();
+            change(&mut changed);
+            save(&mut d, changed).unwrap().has_secret
+        };
+        assert!(after(|p| p.name = "Renamed".into()));
+        assert!(after(|p| p.host = "198.51.100.7".into()));
+        assert!(!after(|p| {
+            p.auth = AuthMethod::Key;
+            p.key_path = Some("/k".into());
+        }));
+        assert!(!after(|p| p.protocol = Protocol::Ftp));
+
+        // Turning TLS on or off keeps the account and its password
+        let mut ftp = p.clone();
+        ftp.protocol = Protocol::Ftp;
+        save(&mut d, ftp.clone()).unwrap();
+        d.secrets
+            .insert(p.id.clone(), vault::Secret("s3cret".into()));
+        ftp.protocol = Protocol::Ftpes;
+        assert!(save(&mut d, ftp).unwrap().has_secret);
+    }
+
+    #[test]
+    fn a_direct_or_gateway_profile_does_not_inherit_the_group_jump() {
+        let mut d = vault::Payload::empty();
+        let jump = valid("Jump");
+        save(&mut d, jump.clone()).unwrap();
+        d.group_defaults.insert(
+            "G".into(),
+            GroupDefaults {
+                jump_profile_id: Some(jump.id.clone()),
+                ..Default::default()
+            },
+        );
+        let mut p = valid("P");
+        p.group = Some("G".into());
+        assert_eq!(resolve(&d, p.clone()).jump_profile_id, Some(jump.id));
+        let mut direct = p.clone();
+        direct.no_jump = true;
+        assert_eq!(resolve(&d, direct).jump_profile_id, None);
+        p.protocol = Protocol::Rdp;
+        p.rdp_gateway = Some("gw.example.com".into());
+        assert_eq!(resolve(&d, p).jump_profile_id, None);
     }
 
     #[test]

@@ -304,5 +304,6 @@
   "err.clipboard.invalid": "Entri riwayat papan klip tidak valid",
   "err.clipboard.pinLimit": "Anda dapat menyematkan hingga 50 entri (total 2 MiB). Lepas sematan salah satunya terlebih dahulu.",
   "err.git.commitMessage": "Masukkan pesan commit",
-  "err.drag.folder": "File hanya dapat dilepas ke folder di komputer ini."
+  "err.drag.folder": "File hanya dapat dilepas ke folder di komputer ini.",
+  "err.vault.conflictKey": "Salinan konflik tidak dapat dibuka dengan kunci brankas ini: disimpan dengan kata sandi utama lain. Tidak ada yang diubah."
 }

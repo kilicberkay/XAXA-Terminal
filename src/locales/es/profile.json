@@ -244,5 +244,7 @@
   "profile.fromGroup": "Del grupo: {value}",
   "profile.maxTransfers": "Transferencias simultáneas",
   "profile.maxTransfersHelp": "Vacío = ajuste de la aplicación. Redúcelo en servidores que limitan las conexiones.",
-  "profile.maxTransfersRange": "Introduce un número entero entre 1 y 10."
+  "profile.maxTransfersRange": "Introduce un número entero entre 1 y 10.",
+  "profile.jumpDirect": "Conectar directamente (ignorar el del grupo)",
+  "profile.secretDrops": "La contraseña guardada se eliminará: pertenece al método de inicio de sesión anterior."
 }

@@ -367,7 +367,7 @@ describe("connection lifecycle", () => {
       jumpSecrets: {},
     });
     expect(t).toMatchObject({ title: "server-p1", connId: "c1", connecting: false });
-    expect(a.app.connections.c1).toEqual({ label: "server-p1", profileId: "p1", status: "connected" });
+    expect(a.app.connections.c1).toEqual({ label: "server-p1", profileId: "p1", status: "connected", address: expect.any(String) });
     expect(a.liveConnections()).toEqual([{ connId: "c1", label: "server-p1" }]);
   });
 

@@ -104,6 +104,7 @@ const versionInput: FileVersionInput = {
 const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
 const cases: Case[] = [
   ["vaultStatus", [], "vault_status", {}],
+  ["vaultMergeConflicts", [], "vault_merge_conflicts", {}],
   ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
   ["vaultUnlock", ["test-password"], "vault_unlock", { password: "test-password" }],
   ["vaultLock", [], "vault_lock", {}],

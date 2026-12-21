@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Schnellverbindung ([user@]host[:port] oder Profilname)",
   "sidebar.quickHelp": "Schnellverbindung: versucht zuerst den SSH-Agent, fragt dann nach dem Passwort. ssh -p, -i und -l funktionieren ebenfalls",
-  "sidebar.quickFormat": "Format: [user@]host[:port] oder ssh [-p port] [-i schlüssel] [-l user] host",
+  "sidebar.quickFormat": "Format: [user@]host[:port] oder ssh [-p port] [-i schlüssel] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Sitzungsliste",
   "sidebar.ungrouped": "Ohne Gruppe",
   "sidebar.rowHelp": "{name} – Doppelklick oder Eingabetaste: SSH-Terminal",
@@ -246,5 +246,9 @@
   "sidebar.exited": "Beendet",
   "sidebar.clearRecent": "Leeren",
   "sidebar.clearFilter": "Filter zurücksetzen",
-  "sidebar.clearAgentStatus": "Status zurücksetzen"
+  "sidebar.clearAgentStatus": "Status zurücksetzen",
+  "sidebar.usernameSkipped": {
+    "one": "Benutzername in {count} Sitzung unverändert (S3, verknüpfte Identität oder keine Anmeldung)",
+    "other": "Benutzername in {count} Sitzungen unverändert (S3, verknüpfte Identität oder keine Anmeldung)"
+  }
 }

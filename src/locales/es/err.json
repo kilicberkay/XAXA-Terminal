@@ -304,5 +304,6 @@
   "err.clipboard.invalid": "Entrada del historial del portapapeles no válida",
   "err.clipboard.pinLimit": "Puedes fijar hasta 50 entradas (2 MiB en total). Desfija una primero.",
   "err.git.commitMessage": "Escribe un mensaje de commit",
-  "err.drag.folder": "Los archivos solo se pueden soltar en una carpeta de este equipo."
+  "err.drag.folder": "Los archivos solo se pueden soltar en una carpeta de este equipo.",
+  "err.vault.conflictKey": "La copia en conflicto no se puede abrir con la clave de esta bóveda: se guardó con otra contraseña maestra. No se cambió nada."
 }

@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -90,6 +90,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import TabBar from "./components/TabBar.svelte";
+  import SaveOffer from "./components/SaveOffer.svelte";
   import TerminalTab from "./components/TerminalTab.svelte";
   import Toasts from "./components/Toasts.svelte";
 
@@ -254,6 +255,19 @@
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
       onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
       onVaultLocked(vaultLocked),
+      onVaultConflict(() =>
+        toast(t("app.vaultConflict"), "info", 0, {
+          label: t("app.vaultConflictMerge"),
+          run: () =>
+            void api.vaultMergeConflicts().then(
+              (count) => {
+                void reloadVaultData();
+                toast(t("app.vaultConflictMerged", { count }), "success");
+              },
+              (e) => toast(errorText(e), "error"),
+            ),
+        }),
+      ),
       onVaultSynced(() => {
         if (!locked) void reloadVaultData();
       }),
@@ -522,15 +536,20 @@
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}
-              {#key tab.connId}
-                <FileManager
-                  connId={tab.connId}
-                  bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")}
-                  layout="dual"
-                  initialPaths={tab.fmPaths}
-                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
-                />
-              {/key}
+              <div class="flex h-full flex-col">
+                {#if tab.offerSave}<div class="toolbar"><SaveOffer {tab} /></div>{/if}
+                <div class="min-h-0 flex-1">
+                  {#key tab.connId}
+                    <FileManager
+                      connId={tab.connId}
+                      bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")}
+                      layout="dual"
+                      initialPaths={tab.fmPaths}
+                      onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
+                    />
+                  {/key}
+                </div>
+              </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
                 {#if tab.connecting}
@@ -567,16 +586,21 @@
                     ? JSON.stringify([tab.webdavReq.tls ? "webdavs" : "webdav", tab.webdavReq.host, tab.webdavReq.port, tab.webdavReq.basePath ?? "", tab.webdavReq.username])
                     : "")}
             {#if tab.connId && tabStatus(tab) === "connected"}
-              {#key tab.connId}
-                <FileManager
-                  connId={tab.connId}
-                  protocol={fmProto}
-                  bookmarkScope={fmScope}
-                  layout="dual"
-                  initialPaths={tab.fmPaths}
-                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
-                />
-              {/key}
+              <div class="flex h-full flex-col">
+                {#if tab.offerSave}<div class="toolbar"><SaveOffer {tab} /></div>{/if}
+                <div class="min-h-0 flex-1">
+                  {#key tab.connId}
+                    <FileManager
+                      connId={tab.connId}
+                      protocol={fmProto}
+                      bookmarkScope={fmScope}
+                      layout="dual"
+                      initialPaths={tab.fmPaths}
+                      onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
+                    />
+                  {/key}
+                </div>
+              </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
                 {#if tab.connecting}

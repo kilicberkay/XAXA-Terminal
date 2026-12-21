@@ -33,6 +33,7 @@ const WRONG_FILE_PASSWORD: &str = "err.vault.wrongFilePassword";
 const UNKNOWN_FORMAT: &str = "err.vault.unknownFormat";
 const REMEMBER_STALE: &str = "err.vault.rememberStale";
 const EXTERNAL_CHANGED: &str = "err.vault.externalChanged";
+const CONFLICT_KEY: &str = "err.vault.conflictKey";
 
 /// Whether the vault is unlocked: kept separately so the IPC guard (lib.rs) never waits on the vault lock held during Argon2.
 static UNLOCKED: AtomicBool = AtomicBool::new(false);
@@ -1333,6 +1334,65 @@ impl Vault {
         Ok(true)
     }
 
+    /// Copies a sync tool put next to the vault when two devices changed it at once, e.g.
+    /// `vault.sync-conflict-20260101-120000-ABCDEFG.xaxa`, `vault (conflicted copy).xaxa` or `vault-LAPTOP.xaxa`.
+    fn conflict_copies(&self) -> Vec<PathBuf> {
+        let is_vault = |path: &Path| {
+            use io::Read;
+            let mut magic = [0u8; VAULT_MAGIC.len()];
+            fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut magic).is_ok())
+                && magic == *VAULT_MAGIC
+        };
+        let mut found: Vec<PathBuf> = fs::read_dir(&self.vault_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name != "vault.xaxa"
+                    && name.starts_with("vault")
+                    && name.ends_with(".xaxa")
+                    && e.file_type().is_ok_and(|t| t.is_file())
+            })
+            .map(|e| e.path())
+            .filter(|p| is_vault(p))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Merges the conflict copies into the vault. A merged copy is kept under a `.merged` name, never deleted.
+    fn merge_conflicts(&mut self) -> CmdResult<usize> {
+        let mut count = 0;
+        for path in self.conflict_copies() {
+            let bytes =
+                read_vault_file(&path).map_err(|e| crate::err!("err.vault.read", error = e))?;
+            let mut merged = self.with_external_changes()?;
+            let u = self.open.as_mut().ok_or(LOCKED)?;
+            let (_, copy) = unseal_with(
+                VAULT_MAGIC,
+                &bytes,
+                |_, _| Ok(u.sealer.key.clone()),
+                CONFLICT_KEY,
+            )
+            .map_err(|_| CONFLICT_KEY)?;
+            sync::sync_merge(&mut merged, &copy, user_known_hosts().as_deref());
+            let u = self.open.as_ref().ok_or(LOCKED)?;
+            self.write(&u.sealer, &merged)?;
+            self.last_stamp = self.disk_stamp();
+            if let Some(u) = self.open.as_mut() {
+                u.data = merged;
+            }
+            CHANGED.store(true, Ordering::SeqCst);
+            let mut kept = path.clone().into_os_string();
+            kept.push(".merged");
+            fs::rename(&path, kept).map_err(|e| crate::err!("err.vault.write", error = e))?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
     fn create(&mut self, password: &str) -> CmdResult<()> {
         check_password(password)?;
         self.require_folder()?;
@@ -2043,10 +2103,23 @@ fn start_sync_watcher(app: AppHandle) {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         interval.tick().await; // skip immediate tick at startup
+        let mut announced = Vec::new();
         loop {
             interval.tick().await;
             if !is_unlocked() {
+                announced.clear();
                 continue;
+            }
+            let copies = tokio::task::spawn_blocking(|| {
+                vault().map(|v| v.conflict_copies()).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            if copies != announced {
+                if copies.iter().any(|c| !announced.contains(c)) {
+                    let _ = app.emit_to("main", "vault-conflict", ());
+                }
+                announced = copies;
             }
             let synced = tokio::task::spawn_blocking(|| {
                 vault().ok().and_then(|mut v| v.sync_from_disk().ok())
@@ -2137,6 +2210,14 @@ fn attempt<T>(
         _ => Duration::ZERO,
     };
     (result, delay)
+}
+
+/// Merges the conflict copies a sync tool left in the vault folder; returns how many.
+#[tauri::command]
+pub async fn vault_merge_conflicts() -> CmdResult<usize> {
+    tokio::task::spawn_blocking(|| vault()?.merge_conflicts())
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
 #[tauri::command]

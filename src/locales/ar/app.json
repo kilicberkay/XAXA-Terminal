@@ -3,5 +3,8 @@
   "app.connecting": "جارٍ الاتصال…",
   "app.disconnected": "انقطع الاتصال",
   "app.reconnect": "إعادة الاتصال",
-  "app.editProfile": "تعديل الملف الشخصي"
+  "app.editProfile": "تعديل الملف الشخصي",
+  "app.vaultConflict": "تركت أداة المزامنة نسخة متعارضة من الخزنة: فيها تغييرات من جهاز آخر ليست في هذه الخزنة بعد.",
+  "app.vaultConflictMerge": "دمج",
+  "app.vaultConflictMerged": "النسخ المتعارضة المدمجة: {count}"
 }

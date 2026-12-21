@@ -70,6 +70,8 @@
     destHost: string;
     destPort: string;
   }
+  /** Jump host choice that skips the group's; never saved as an id */
+  const NO_JUMP = "-";
   const DEFAULT_PORT: Record<Protocol, number> = {
     ssh: 22,
     ftp: 21,
@@ -157,7 +159,7 @@
     proxyUsername: src?.proxy?.username ?? "",
     proxyCommand: src?.proxyCommand ?? "",
     /** "" = no jump host */
-    jump: src?.jumpProfileId ?? "",
+    jump: src?.jumpProfileId ?? (src?.noJump ? NO_JUMP : ""),
     /** "" = no color */
     color: (src?.color ?? "") as ProfileColor | "",
     favorite: src?.favorite ?? false,
@@ -302,6 +304,13 @@
   );
   let rdpFileInput = $state<HTMLInputElement>();
   let hasSecret = $state(init?.hasSecret ?? false);
+  /** Like profiles::secret_use: the back end drops a saved password when the protocol or SSH login method changes */
+  const secretUse = (protocol: Protocol, auth: AuthMethod) =>
+    protocol === "ssh" ? `ssh-${auth}` : protocol.startsWith("ftp") ? "ftp" : protocol.startsWith("webdav") ? "webdav" : protocol;
+  const secretDrops = $derived.by(() => {
+    const old = f.id ? app.profiles.find((p) => p.id === f.id) : undefined;
+    return !!old && secretUse(old.protocol ?? "ssh", old.auth) !== secretUse(f.protocol, f.protocol === "ssh" && !groupIdentity ? f.auth : "password");
+  });
   let saveSecret = $state(false);
   let secret = $state("");
   // Like `secret`: never part of the form kept through a lock; empty = keep the saved one
@@ -553,7 +562,7 @@
 
   // Same rules as the backend; the final check is still server-side
   const errors = $derived({
-    rdpGateway: isRdp && f.rdpGateway.trim() && f.jump ? t("err.rdp.gatewayJump") : "",
+    rdpGateway: isRdp && f.rdpGateway.trim() && f.jump && f.jump !== NO_JUMP ? t("err.rdp.gatewayJump") : "",
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
     host: isS3
       ? !f.s3Endpoint.trim()
@@ -905,7 +914,8 @@
           ...(isS3
             ? {
                 s3: {
-                  endpoint: s3EndpointTrim,
+                  // The back end needs the scheme; the form reads an address without one as HTTPS
+                  endpoint: /^https?:\/\//i.test(s3EndpointTrim) ? s3EndpointTrim : `https://${s3EndpointTrim}`,
                   ...(f.awsProfile.trim() ? { credentialsProfile: f.awsProfile.trim() } : {}),
                   region: f.s3Region.trim() || "us-east-1",
                   bucket: f.s3Bucket.trim() || null,
@@ -958,7 +968,8 @@
             : {}),
           proxy,
           ...(isSsh && f.proxyCommand.trim() ? { proxyCommand: f.proxyCommand.trim() } : {}),
-          jumpProfileId: isSsh || isDesktop ? f.jump || null : null,
+          jumpProfileId: (isSsh || isDesktop) && f.jump !== NO_JUMP ? f.jump || null : null,
+          ...((isSsh || isDesktop) && f.jump === NO_JUMP ? { noJump: true } : {}),
           color: f.color || null,
           favorite: f.favorite,
           startupCommand: isSsh ? f.startupCommand.trim() || null : null,
@@ -1737,6 +1748,7 @@
         <label class="label" for="pf-jump">{t("profile.jump")}</label>
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
           <option value="">{inheritedJump ? t("profile.fromGroup", { value: inheritedJump.name }) : t("profile.jumpNone")}</option>
+          {#if inheritedJump || f.jump === NO_JUMP}<option value={NO_JUMP}>{t("profile.jumpDirect")}</option>{/if}
           {#each jumpOptions as p (p.id)}
             <option value={p.id}>{p.name} ({profileTarget(p)})</option>
           {/each}
@@ -1889,7 +1901,11 @@
             </div>
           {:else}
             <div class="flex items-center justify-between gap-2">
-              <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
+              {#if secretDrops && !secret}
+                <span class="text-xs text-warning" role="status">{t("profile.secretDrops")}</span>
+              {:else}
+                <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
+              {/if}
               <button type="button" class="btn btn-danger-ghost btn-sm" onclick={() => (confirmClearSecret = true)}>
                 {t("profile.clearSecret")}
               </button>

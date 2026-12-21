@@ -49,7 +49,8 @@ export function resolveProfile(p: Profile): Profile {
   } else if (inheritsLogin(p.protocol) && !p.username.trim()) {
     r.username = inherited(p.group, "username") ?? p.username;
   }
-  if (!p.jumpProfileId) {
+  // A gateway replaces the jump host: the two cannot be combined
+  if (!p.jumpProfileId && !p.noJump && !p.rdpGateway) {
     const j = inherited(p.group, "jumpProfileId");
     // The jump host itself, a deleted or a non-SSH one is skipped (like the backend)
     const ok = j && j !== p.id && app.profiles.some((x) => x.id === j && (x.protocol ?? "ssh") === "ssh");

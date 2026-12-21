@@ -3,5 +3,8 @@
   "app.connecting": "Verbindung wird hergestellt …",
   "app.disconnected": "Verbindung getrennt",
   "app.reconnect": "Erneut verbinden",
-  "app.editProfile": "Profil bearbeiten"
+  "app.editProfile": "Profil bearbeiten",
+  "app.vaultConflict": "Dein Sync-Tool hat eine Konfliktkopie des Tresors angelegt: Änderungen eines anderen Geräts stehen nur darin.",
+  "app.vaultConflictMerge": "Zusammenführen",
+  "app.vaultConflictMerged": "Zusammengeführte Konfliktkopien: {count}"
 }

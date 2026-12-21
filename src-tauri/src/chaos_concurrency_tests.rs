@@ -101,6 +101,7 @@ fn sample_profile(id: &str, name: &str) -> ProfileInput {
         auth: AuthMethod::Password,
         key_path: None,
         jump_profile_id: None,
+        no_jump: false,
         color: None,
         favorite: false,
         startup_command: None,

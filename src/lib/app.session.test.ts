@@ -779,6 +779,73 @@ describe("restore", () => {
     expect(a.app.activeId).toBe(tab().id);
   });
 
+  it("a tab whose server cannot be reached stays, keeps its place in the record and connects on retry", async () => {
+    store([
+      { kind: "ssh", profileId: "p1", panes: 1 },
+      { kind: "ftp", profileId: "f1", panes: 1 },
+      { kind: "local", shell: null, panes: 1 },
+    ]);
+    a.io.handlers.ssh_connect = () => Promise.reject("Network unreachable");
+    a.io.handlers.ftp_connect = () => Promise.reject("Network unreachable");
+    await unlock([prof("p1"), { ...prof("f1"), protocol: "ftp", port: 21 }]);
+    expect(a.app.tabs.map((t) => [t.kind, t.connId, t.lastError])).toEqual([
+      ["ssh", null, "Network unreachable"],
+      ["ftp", null, "Network unreachable"],
+      ["local", null, undefined],
+    ]);
+    await persist();
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["ssh", "ftp", "local"]);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.connectTab(a.app.tabs[0]);
+    expect(a.app.tabs[0]).toMatchObject({ connId: "c1", lastError: null });
+  });
+
+  it("a server that does not answer keeps the next tabs waiting for a few seconds only", async () => {
+    store([
+      { kind: "ssh", profileId: "p1", panes: 1 },
+      { kind: "ssh", profileId: "p2", panes: 1 },
+    ]);
+    const slow = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = ({ req }) =>
+      (req as { profileId: string }).profileId === "p1" ? slow.promise : { status: "connected", connId: "c2" };
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.app.tabs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual([null, "c2"]);
+    slow.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c2"]);
+  });
+
+  it("the tabs of other windows are saved too, also while quitting closes those windows", async () => {
+    await unlock();
+    a.openLocal(null);
+    const other = { live: true, work: 0, waiting: 0, tabs: [{ kind: "ssh", shell: null, profileId: "p1", panes: 1, layout: a.app.tabs[0].layout, sidePanel: false }] };
+    a.otherWindows.set("tab-1", other as never);
+    await persist();
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["local", "ssh"]);
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    a.io.handlers.app_quit = () => {
+      a.otherWindows.delete("tab-1");
+      return null;
+    };
+    await a.requestQuit();
+    await persist(2000);
+    expect(a.io.of("app_quit")).toHaveLength(1);
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["local", "ssh"]);
+  });
+
+  it("a serial tab keeps its profile (automatic logging and expect rules)", async () => {
+    const serial = { ...prof("s1"), name: "Console", protocol: "serial" as const, host: "/dev/ttyUSB0", port: 115200, autoLog: true };
+    store([{ kind: "serial", profileId: null, panes: 1, serial: { port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" } }]);
+    a.io.handlers.serial_ports = () => ["/dev/ttyUSB0"];
+    await unlock([serial as Profile]);
+    expect(tab()).toMatchObject({ kind: "serial", title: "Console" });
+    expect(tab().serial).toMatchObject({ port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" });
+  });
+
   it("a restore interrupted by a lock continues on unlock where it left off; opened tabs are not duplicated", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },
@@ -1166,7 +1233,7 @@ describe("automatic reconnect", () => {
     await settle();
     expect(t).toMatchObject({ connId: "c2", connecting: false, reconnect: null });
     expect(t.panes.map((p) => [p.key, p.termId])).toEqual(keys.map((k) => [k + 1, null]));
-    expect(a.app.connections).toEqual({ c2: { label: "server-p1", profileId: "p1", status: "connected" } });
+    expect(a.app.connections).toEqual({ c2: { label: "server-p1", profileId: "p1", status: "connected", address: expect.any(String) } });
     expect(a.io.of("ssh_disconnect")).toEqual([]); // the old connection was already closed
   });
 
