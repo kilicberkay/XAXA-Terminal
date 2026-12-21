@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "La copia en conflicto no se puede abrir con la clave de esta bóveda: se guardó con otra contraseña maestra. No se cambió nada.",
   "err.ftp.nameEncoding": "El nombre tiene caracteres que no existen en Latin-1. Cámbialo o desactiva la codificación Latin-1 de esta conexión",
   "err.fs.removePartial": "No se pudieron eliminar {count} elemento(s) ({names}); el resto se eliminó. Primer motivo: {error}",
-  "err.fs.changePartial": "No se pudieron cambiar {count} elemento(s) ({names}); el resto se cambió. Primer motivo: {error}"
+  "err.fs.changePartial": "No se pudieron cambiar {count} elemento(s) ({names}); el resto se cambió. Primer motivo: {error}",
+  "err.fs.sourceChanged": "El archivo cambió mientras se subía",
+  "err.s3.clock": "El servidor rechazó la solicitud porque el reloj de este equipo es incorrecto. Corrige la fecha y la hora e inténtalo de nuevo.",
+  "err.s3.sessionExpired": "Las credenciales temporales han caducado. Renuévalas y vuelve a conectar.",
+  "err.s3.bucketNeeded": "Esta clave no puede listar buckets. Escribe el nombre del bucket en los ajustes de la sesión.",
+  "err.s3.accessDenied": "La clave no tiene acceso a este bucket ({error}). Comprueba el nombre del bucket, la clave de acceso y sus permisos.",
+  "err.s3.copiesLeft": "No se cambió el nombre de la carpeta: {error}. No se pudieron eliminar las copias ya hechas; elimina {path} antes de volver a intentarlo.",
+  "err.webdav.digestOnly": "El servidor solo acepta un método de inicio de sesión que esta aplicación no admite (como Digest). Activa la autenticación Basic en el servidor.",
+  "err.webdav.needUsername": "El servidor pide iniciar sesión. Escribe un nombre de usuario en los ajustes de la sesión.",
+  "err.webdav.pathMismatch": "El servidor lista los archivos en una ruta distinta de la solicitada. Revisa la ruta base de la sesión o los ajustes de ruta del proxy inverso."
 }

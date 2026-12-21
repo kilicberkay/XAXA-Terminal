@@ -1462,8 +1462,8 @@ export const api = {
     invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
-  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string) =>
-    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string, retry?: boolean) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag, retry }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>

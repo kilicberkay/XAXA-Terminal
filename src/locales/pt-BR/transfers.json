@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "Falha na transferência",
   "transfers.kind.unknown.hint": "Copie os detalhes e compartilhe-os se o problema continuar.",
   "transfers.kind.specialEntry.title": "Links e arquivos especiais ignorados",
-  "transfers.kind.specialEntry.hint": "Links simbólicos, sockets e arquivos especiais não podem ser transferidos diretamente."
+  "transfers.kind.specialEntry.hint": "Links simbólicos, sockets e arquivos especiais não podem ser transferidos diretamente.",
+  "transfers.kind.exists.title": "Já existe no destino",
+  "transfers.kind.exists.hint": "Um arquivo com este nome surgiu ou mudou depois que a transferência entrou na fila. Substitua-o ou renomeie um deles."
 }

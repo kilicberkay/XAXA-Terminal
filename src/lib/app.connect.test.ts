@@ -290,6 +290,26 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
+  it.each([
+    ["s3", "s3_connect", { s3: { endpoint: "https://nas:9000", region: "us-east-1", bucket: null, pathStyle: true } }],
+    ["webdavs", "webdav_connect", {}],
+  ] as const)("a self-signed %s server connects once its certificate is trusted", async (protocol, cmd, extra) => {
+    const fingerprint = Array(32).fill("AB").join(":");
+    const answers = [`err.ftp.certUntrusted|${JSON.stringify({ host: "nas", port: "9000", fingerprint, reason: "unknownCa", previous: "" })}`, "h1"];
+    a.io.handlers[cmd] = () => {
+      const r = answers.shift()!;
+      return r === "h1" ? { status: "connected", connId: r } : Promise.reject(r);
+    };
+    a.io.handlers.ftp_trust_cert = () => null;
+    const opened = a.openProfile({ ...jump, protocol, host: "nas", port: 9000, ...extra } as Profile);
+    await reply({ type: "tlsCert", info: { host: "nas", port: 9000, fingerprint, reason: "unknownCa", previous: "" } }, true);
+    await opened;
+    expect(a.io.of("ftp_trust_cert")).toEqual([{ host: "nas", port: 9000, fingerprint }]);
+    expect(a.app.tabs[0]!.connId).toBe("h1");
+    // Renewed keys are read by a new connection: it is offered while the old one still looks alive.
+    expect(a.reconnectState(a.app.tabs[0]!)).toBe("force");
+  });
+
   it("saves the VNC certificate only after approval and retries with TLS", async () => {
     const info = { host: "vnc.example.com", port: 5900, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
     const results = [{ status: "certUntrusted", ...info }, { status: "connected", connId: "v1", width: 800, height: 600, name: "vnc" }];

@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "Échec du transfert",
   "transfers.kind.unknown.hint": "Copiez les détails et partagez-les si le problème persiste.",
   "transfers.kind.specialEntry.title": "Liens et fichiers spéciaux ignorés",
-  "transfers.kind.specialEntry.hint": "Les liens symboliques, sockets et fichiers spéciaux ne peuvent pas être transférés directement."
+  "transfers.kind.specialEntry.hint": "Les liens symboliques, sockets et fichiers spéciaux ne peuvent pas être transférés directement.",
+  "transfers.kind.exists.title": "Existe déjà à la destination",
+  "transfers.kind.exists.hint": "Un fichier de ce nom est apparu ou a changé après la mise en file. Remplacez-le ou renommez l'un des deux."
 }

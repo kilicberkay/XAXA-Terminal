@@ -1,8 +1,9 @@
 //! S3 / S3-compatible object storage backend (AWS S3, Cloudflare R2, MinIO, Backblaze B2, DO Spaces, Hetzner).
 //! Uses pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) over `reqwest` + `rustls`.
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::atomic::AtomicU8;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +23,7 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::net::CONNECT_TIMEOUT;
+use crate::ops::Op;
 use crate::profiles::Protocol;
 use crate::secrets;
 use crate::sftp::{
@@ -88,11 +90,93 @@ struct S3ConfigInternal {
 struct S3Connection {
     client: Client,
     cfg: S3ConfigInternal,
+    /// Regions of buckets that are not in the connection's own region, learned from their replies.
+    regions: StdMutex<HashMap<String, String>>,
+    uploads: Arc<UploadLog>,
 }
 
 #[derive(Default)]
 pub struct S3Manager {
     sessions: StdMutex<HashMap<String, Arc<S3Connection>>>,
+    uploads: Arc<UploadLog>,
+}
+
+/// A started multipart upload. Its parts take (paid) space in the bucket, unlisted, until it is completed or aborted.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+struct StartedUpload {
+    endpoint: String,
+    bucket: String,
+    key: String,
+    id: String,
+}
+
+/// Multipart uploads not finished yet, kept in `<app_cache_dir>/s3-uploads.json`: one that the app could not abort
+/// (it quit, or the network was gone) is aborted by the next connection to its endpoint.
+#[derive(Default)]
+struct UploadLog {
+    file: StdMutex<Option<PathBuf>>,
+    /// All of them, and the ids of those running now
+    uploads: StdMutex<(Vec<StartedUpload>, HashSet<String>)>,
+}
+
+impl UploadLog {
+    fn open(&self, path: PathBuf) {
+        let mut file = self.file.lock().unwrap();
+        if file.is_some() {
+            return;
+        }
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Ok(list) = serde_json::from_slice::<Vec<StartedUpload>>(&bytes)
+        {
+            self.uploads.lock().unwrap().0.extend(list);
+        }
+        *file = Some(path);
+    }
+
+    fn save(&self) {
+        let file = self.file.lock().unwrap();
+        let Some(path) = file.as_ref() else {
+            return;
+        };
+        let list = self.uploads.lock().unwrap().0.clone();
+        if list.is_empty() {
+            let _ = std::fs::remove_file(path);
+        } else if let Ok(json) = serde_json::to_vec(&list) {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    fn started(&self, upload: &StartedUpload) {
+        {
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.0.push(upload.clone());
+            uploads.1.insert(upload.id.clone());
+        }
+        self.save();
+    }
+
+    /// `gone`: completed or aborted; otherwise it stays for a later connection.
+    fn ended(&self, upload: &StartedUpload, gone: bool) {
+        {
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.1.remove(&upload.id);
+            if gone {
+                uploads.0.retain(|u| u != upload);
+            }
+        }
+        if gone {
+            self.save();
+        }
+    }
+
+    fn abandoned(&self, endpoint: &str) -> Vec<StartedUpload> {
+        let uploads = self.uploads.lock().unwrap();
+        let left = |u: &&StartedUpload| u.endpoint == endpoint && !uploads.1.contains(&u.id);
+        uploads.0.iter().filter(left).cloned().collect()
+    }
 }
 
 impl S3Manager {
@@ -864,16 +948,48 @@ pub(crate) fn parse_list_objects_v2_xml(
 
 const PART_SIZE: u64 = 64 * 1024 * 1024;
 
-struct UploadFile<'a> {
-    file: tokio::fs::File,
-    app: &'a AppHandle,
-    id: &'a str,
-    name: &'a str,
-    total: u64,
+/// Parts of one upload sent at the same time: one slow or lost part does not hold up the others.
+const PARALLEL_PARTS: usize = 4;
+
+/// Server-side copies of a folder rename running at the same time.
+const PARALLEL_COPIES: usize = 8;
+
+/// Waits before a part (or a single PUT) is sent again after a dropped connection or a 429/5xx reply.
+pub(crate) fn upload_retries() -> [Duration; 5] {
+    #[cfg(test)]
+    if !REAL_TIMEOUTS.load(std::sync::atomic::Ordering::Acquire) {
+        return [Duration::from_millis(20); 5];
+    }
+    [1, 2, 5, 10, 20].map(Duration::from_secs)
 }
 
-enum PartSource<'a> {
-    File(UploadFile<'a>),
+struct UploadFile<'a, R: tauri::Runtime> {
+    path: &'a Path,
+    /// Size and time when the upload started: every part opens the file again and must find the same one.
+    size: u64,
+    modified: Option<SystemTime>,
+    app: &'a AppHandle<R>,
+    id: &'a str,
+    name: &'a str,
+    /// Bytes sent so far by all parts
+    sent: Arc<AtomicU64>,
+}
+
+impl<R: tauri::Runtime> UploadFile<'_, R> {
+    async fn open(&self) -> CmdResult<tokio::fs::File> {
+        let (file, meta) = open_upload_file(self.path).await?;
+        if (meta.len(), meta.modified().ok()) != (self.size, self.modified) {
+            return Err("err.fs.sourceChanged".into());
+        }
+        Ok(file)
+    }
+}
+
+enum PartSource<'a, R: tauri::Runtime> {
+    File {
+        upload: UploadFile<'a, R>,
+        metadata: &'a [(&'a str, &'a str)],
+    },
     Copy {
         source: &'a str,
         etag: &'a str,
@@ -884,30 +1000,21 @@ enum PartSource<'a> {
 
 struct PendingUpload {
     conn: Arc<S3Connection>,
-    bucket: String,
-    key: String,
-    id: String,
+    upload: StartedUpload,
+    completed: bool,
 }
 
 impl Drop for PendingUpload {
     fn drop(&mut self) {
-        if self.id.is_empty() {
+        if self.completed {
+            self.conn.uploads.ended(&self.upload, true);
             return;
         }
-        let conn = self.conn.clone();
-        let (bucket, key, id) = (self.bucket.clone(), self.key.clone(), self.id.clone());
+        let (conn, upload) = (self.conn.clone(), self.upload.clone());
         // A cancel drops the transfer future; the cleanup request completes independently of it.
         tokio::spawn(async move {
-            let _ = conn
-                .send_bytes(
-                    Method::DELETE,
-                    Some(&bucket),
-                    &key,
-                    &[("uploadId", &id)],
-                    &[],
-                    vec![],
-                )
-                .await;
+            let gone = conn.abort_upload(&upload).await;
+            conn.uploads.ended(&upload, gone);
         });
     }
 }
@@ -960,7 +1067,64 @@ async fn s3_xml(resp: reqwest::Response, root: &str) -> CmdResult<String> {
 
 // ---------- Signed HTTP execution ----------
 
+/// The host of `region` for an AWS endpoint; other providers have one host for every region.
+fn aws_region_host(host: &str, from: &str, to: &str) -> Option<String> {
+    let rest = host.strip_suffix(".amazonaws.com")?;
+    let rest = match rest {
+        "s3" => format!("s3.{to}"),
+        _ => format!("{}.{to}", rest.strip_suffix(&format!(".{from}"))?),
+    };
+    Some(format!("{rest}.amazonaws.com"))
+}
+
 impl S3Connection {
+    /// The connection's settings with the region (and AWS host) the bucket was found in.
+    fn cfg_for(&self, bucket: Option<&str>) -> Cow<'_, S3ConfigInternal> {
+        let region = bucket.and_then(|b| self.regions.lock().unwrap().get(b).cloned());
+        let Some(region) = region else {
+            return Cow::Borrowed(&self.cfg);
+        };
+        let mut cfg = self.cfg.clone();
+        if let Some(host) = cfg.endpoint.host_str()
+            && let Some(host) = aws_region_host(host, &cfg.region, &region)
+        {
+            let _ = cfg.endpoint.set_host(Some(&host));
+        }
+        cfg.region = region;
+        Cow::Owned(cfg)
+    }
+
+    /// Whether the reply named another region for the bucket: the request is worth sending again, to that one.
+    fn learn_region(&self, bucket: Option<&str>, resp: &reqwest::Response) -> bool {
+        if !matches!(resp.status().as_u16(), 301 | 307 | 400 | 403) {
+            return false;
+        }
+        let region = resp
+            .headers()
+            .get("x-amz-bucket-region")
+            .and_then(|v| v.to_str().ok());
+        let (Some(bucket), Some(region)) = (bucket, region) else {
+            return false;
+        };
+        let valid = (1..=40).contains(&region.len())
+            && region
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if !valid || self.cfg_for(Some(bucket)).region == region {
+            return false;
+        }
+        let mut regions = self.regions.lock().unwrap();
+        regions.insert(bucket.into(), region.into()).is_none()
+    }
+
+    async fn abort_upload(&self, upload: &StartedUpload) -> bool {
+        let query = [("uploadId", upload.id.as_str())];
+        let bucket = Some(upload.bucket.as_str());
+        self.send_bytes(Method::DELETE, bucket, &upload.key, &query, &[], vec![])
+            .await
+            .is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND)
+    }
+
     fn signed_request(
         &self,
         method: Method,
@@ -970,12 +1134,12 @@ impl S3Connection {
         extra_headers: &[(&str, &str)],
         payload_hash: &str,
     ) -> CmdResult<reqwest::RequestBuilder> {
+        let cfg = self.cfg_for(bucket);
         let mut extra_headers = extra_headers.to_vec();
-        if let Some(token) = &self.cfg.session_token {
+        if let Some(token) = &cfg.session_token {
             extra_headers.push(("x-amz-security-token", token.as_str()));
         }
-        let (url, host_header, canonical_uri) =
-            build_request_target(&self.cfg, bucket, key, query)?;
+        let (url, host_header, canonical_uri) = build_request_target(&cfg, bucket, key, query)?;
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -988,9 +1152,9 @@ impl S3Connection {
             host_header: &host_header,
             extra_headers: &extra_headers,
             payload_hash,
-            access_key: &self.cfg.access_key,
-            secret_key: &self.cfg.secret_key,
-            region: &self.cfg.region,
+            access_key: &cfg.access_key,
+            secret_key: &cfg.secret_key,
+            region: &cfg.region,
             amz_date: &amz_date,
             date_stamp: &date_stamp,
         });
@@ -1039,12 +1203,18 @@ impl S3Connection {
         let slow = body.len() > SMALL_BODY
             || extra_headers.iter().any(|(k, _)| *k == "x-amz-copy-source")
             || (method == Method::POST && query.iter().any(|(k, _)| *k == "uploadId"));
-        let request = self
-            .signed_request(method, bucket, key, query, extra_headers, &hash)?
-            .body(body);
+        let sign = || {
+            self.signed_request(method.clone(), bucket, key, query, extra_headers, &hash)
+                .map(|request| request.body(body.clone()))
+        };
+        let mut request = sign()?;
         for delay in [100, 200, 400] {
             let response =
                 send_timed(request.try_clone().ok_or("err.fs.invalidPath")?, slow).await?;
+            if self.learn_region(bucket, &response) {
+                request = sign()?;
+                continue;
+            }
             if !matches!(response.status().as_u16(), 429 | 503) {
                 return Ok(response);
             }
@@ -1054,61 +1224,120 @@ impl S3Connection {
         send_timed(request, slow).await
     }
 
-    async fn send_stream(
+    /// PUTs a byte range of the file, again after a dropped connection or a 429/5xx reply: only this range starts over.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_stream<R: tauri::Runtime>(
         &self,
         bucket: &str,
         key: &str,
         query: &[(&str, &str)],
-        upload: &mut UploadFile<'_>,
+        headers: &[(&str, &str)],
+        upload: &UploadFile<'_, R>,
         offset: u64,
         length: u64,
     ) -> CmdResult<reqwest::Response> {
-        let mut delay = 100;
+        let mut waits = upload_retries().into_iter();
         loop {
-            upload
-                .file
-                .seek(std::io::SeekFrom::Start(offset))
+            let mut file = upload.open().await?;
+            file.seek(std::io::SeekFrom::Start(offset))
                 .await
                 .map_err(crate::sftp::io_err)?;
-            let file = upload.file.try_clone().await.map_err(crate::sftp::io_err)?;
             let dog = Watchdog::new();
+            let part = Arc::new(AtomicU64::new(0));
             let body = progress_range(
                 upload.app,
                 upload.id,
                 upload.name,
                 file.take(length),
-                upload.total,
-                offset,
+                upload.size,
+                [upload.sent.clone(), part.clone()],
                 &dog,
             );
             let request = self
-                .signed_request(Method::PUT, Some(bucket), key, query, &[], UNSIGNED_PAYLOAD)?
+                .signed_request(
+                    Method::PUT,
+                    Some(bucket),
+                    key,
+                    query,
+                    headers,
+                    UNSIGNED_PAYLOAD,
+                )?
                 .header(CONTENT_LENGTH, length)
                 .body(body);
-            let response = dog.watch(request.send()).await?.map_err(net_err)?;
-            if !matches!(response.status().as_u16(), 429 | 503) || delay > 400 {
-                return Ok(response);
-            }
-            drop(response);
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-            delay *= 2;
+            let result = match dog.watch(request.send()).await {
+                Ok(response) => response.map_err(net_err),
+                Err(stalled) => Err(stalled),
+            };
+            let again = match &result {
+                Ok(response) => {
+                    let status = response.status();
+                    status == StatusCode::TOO_MANY_REQUESTS
+                        || (status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED)
+                }
+                Err(_) => true,
+            };
+            let Some(wait) = again.then(|| waits.next()).flatten() else {
+                return result;
+            };
+            drop(result);
+            upload
+                .sent
+                .fetch_sub(part.load(Ordering::Relaxed), Ordering::Relaxed);
+            tokio::time::sleep(wait).await;
         }
     }
 
-    async fn multipart(
+    /// Metadata for an upload: an existing object keeps its own (type, caching, x-amz-meta-*), which a plain PUT would
+    /// drop; a new one gets its type from the name.
+    async fn upload_metadata(
+        &self,
+        bucket: &str,
+        key: &str,
+        local: &Path,
+    ) -> CmdResult<Vec<(String, String)>> {
+        let head = self
+            .send_bytes(Method::HEAD, Some(bucket), key, &[], &[], vec![])
+            .await?;
+        let mut metadata: Vec<(String, String)> = Vec::new();
+        if head.status().is_success() {
+            let kept = object_metadata(head.headers()).into_iter();
+            metadata.extend(kept.map(|(k, v)| (k.to_string(), v.to_string())));
+            // Only gzip can be recognised: any other encoding would describe the old content, not this file.
+            let mut magic = [0u8; 2];
+            let gzip = match tokio::fs::File::open(local).await {
+                Ok(mut file) => file.read_exact(&mut magic).await.is_ok() && magic == [0x1f, 0x8b],
+                Err(_) => false,
+            };
+            metadata
+                .retain(|(name, value)| name != "content-encoding" || (gzip && value == "gzip"));
+        }
+        let known = metadata.iter().any(|(name, value)| {
+            name == "content-type"
+                && !matches!(
+                    value.as_str(),
+                    "binary/octet-stream" | "application/octet-stream"
+                )
+        });
+        if !known && let Some(guess) = content_type(key) {
+            metadata.retain(|(name, _)| name != "content-type");
+            metadata.push(("content-type".into(), guess.into()));
+        }
+        Ok(metadata)
+    }
+
+    async fn multipart<R: tauri::Runtime>(
         self: &Arc<Self>,
         bucket: &str,
         key: &str,
         total: u64,
-        mut source: PartSource<'_>,
+        source: PartSource<'_, R>,
     ) -> CmdResult<()> {
         let size = PART_SIZE.max(total.div_ceil(10_000));
         if size > 5 * 1024 * 1024 * 1024 || total == 0 {
             return Err("err.fs.tooBig".into());
         }
         let metadata = match &source {
-            PartSource::File(_) => &[],
-            PartSource::Copy { metadata, .. } => *metadata,
+            PartSource::File { metadata, .. } | PartSource::Copy { metadata, .. } => *metadata,
         };
         let start = self
             .send_bytes(
@@ -1123,52 +1352,31 @@ impl S3Connection {
         let xml = s3_xml(start, "InitiateMultipartUploadResult").await?;
         let mut pending = PendingUpload {
             conn: self.clone(),
-            bucket: bucket.into(),
-            key: key.into(),
-            id: result_field(&xml, "UploadId")?,
+            upload: StartedUpload {
+                endpoint: self.cfg.endpoint.to_string(),
+                bucket: bucket.into(),
+                key: key.into(),
+                id: result_field(&xml, "UploadId")?,
+            },
+            completed: false,
         };
-        let mut manifest = String::from("<CompleteMultipartUpload>");
+        self.uploads.started(&pending.upload);
+        let upload_id = pending.upload.id.clone();
+        let mut parts = Vec::new();
         for index in 0..total.div_ceil(size) {
             let offset = index * size;
             let len = size.min(total - offset);
-            let number = (index + 1).to_string();
-            let query = [
-                ("partNumber", number.as_str()),
-                ("uploadId", pending.id.as_str()),
-            ];
-            let tag = match &mut source {
-                PartSource::File(upload) => {
-                    let resp = self
-                        .send_stream(bucket, key, &query, upload, offset, len)
-                        .await?;
-                    if !resp.status().is_success() {
-                        return Err(format_http_error(
-                            resp.status(),
-                            &read_listing(resp, "S3").await.unwrap_or_default(),
-                        ));
-                    }
-                    resp.headers()
-                        .get(reqwest::header::ETAG)
-                        .and_then(|v| v.to_str().ok())
-                        .filter(|s| !s.is_empty())
-                        .ok_or("err.fs.invalidPath")?
-                        .to_owned()
-                }
-                PartSource::Copy { source, etag, .. } => {
-                    let range = format!("bytes={offset}-{}", offset + len - 1);
-                    let headers = [
-                        ("x-amz-copy-source", *source),
-                        ("x-amz-copy-source-if-match", *etag),
-                        ("x-amz-copy-source-range", &range),
-                    ];
-                    let resp = self
-                        .send_bytes(Method::PUT, Some(bucket), key, &query, &headers, vec![])
-                        .await?;
-                    result_field(&s3_xml(resp, "CopyPartResult").await?, "ETag")?
-                }
-            };
+            parts.push(self.put_part(bucket, key, &upload_id, &source, index + 1, offset, len));
+        }
+        let tags: Vec<String> = futures_util::TryStreamExt::try_collect(
+            futures_util::stream::iter(parts).buffered(PARALLEL_PARTS),
+        )
+        .await?;
+        let mut manifest = String::from("<CompleteMultipartUpload>");
+        for (index, tag) in tags.iter().enumerate() {
             manifest.push_str(&format!(
-                "<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>",
+                "<Part><PartNumber>{}</PartNumber><ETag>{}</ETag></Part>",
+                index + 1,
                 quick_xml::escape::escape(tag)
             ));
         }
@@ -1178,17 +1386,72 @@ impl S3Connection {
                 Method::POST,
                 Some(bucket),
                 key,
-                &[("uploadId", &pending.id)],
+                &[("uploadId", &upload_id)],
                 &[("content-type", "application/xml")],
                 manifest.into_bytes(),
             )
             .await?;
         s3_xml(resp, "CompleteMultipartUploadResult").await?;
-        pending.id.clear();
+        pending.completed = true;
         Ok(())
     }
 
-    async fn delete_many(&self, bucket: &str, keys: &[String]) -> CmdResult<()> {
+    /// Uploads (or copies on the server) one part and returns its ETag.
+    #[allow(clippy::too_many_arguments)]
+    async fn put_part<R: tauri::Runtime>(
+        &self,
+        bucket: &str,
+        key: &str,
+        upload_id: &str,
+        source: &PartSource<'_, R>,
+        number: u64,
+        offset: u64,
+        len: u64,
+    ) -> CmdResult<String> {
+        let number = number.to_string();
+        let query = [("partNumber", number.as_str()), ("uploadId", upload_id)];
+        match source {
+            PartSource::File { upload, .. } => {
+                let resp = self
+                    .send_stream(bucket, key, &query, &[], upload, offset, len)
+                    .await?;
+                if !resp.status().is_success() {
+                    return Err(format_http_error(
+                        resp.status(),
+                        &read_listing(resp, "S3").await.unwrap_or_default(),
+                    ));
+                }
+                let tag = resp.headers().get(reqwest::header::ETAG);
+                let tag = tag.and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty());
+                Ok(tag.ok_or("err.fs.invalidPath")?.to_owned())
+            }
+            PartSource::Copy { source, etag, .. } => {
+                let range = format!("bytes={offset}-{}", offset + len - 1);
+                let headers = [
+                    ("x-amz-copy-source", *source),
+                    ("x-amz-copy-source-if-match", *etag),
+                    ("x-amz-copy-source-range", &range),
+                ];
+                let mut waits = upload_retries().into_iter();
+                loop {
+                    let result = self
+                        .send_bytes(Method::PUT, Some(bucket), key, &query, &headers, vec![])
+                        .await;
+                    let again = match &result {
+                        Ok(resp) => resp.status().is_server_error(),
+                        Err(_) => true,
+                    };
+                    let Some(wait) = again.then(|| waits.next()).flatten() else {
+                        return result_field(&s3_xml(result?, "CopyPartResult").await?, "ETag");
+                    };
+                    drop(result);
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        }
+    }
+
+    async fn delete_many(&self, bucket: &str, keys: &[String], op: &Op) -> CmdResult<()> {
         for group in keys.chunks(1000) {
             let mut xml =
                 String::from("<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
@@ -1217,11 +1480,13 @@ impl S3Connection {
             if matches!(status.as_u16(), 405 | 501) {
                 for key in group {
                     self.delete_object(bucket, key).await?;
+                    op.add(1);
                 }
                 continue;
             }
             let body = read_listing(response, "S3").await?;
             check_s3_result(status, &body, "DeleteResult")?;
+            op.add(group.len());
         }
         Ok(())
     }
@@ -1310,7 +1575,7 @@ impl S3Connection {
                     dst_bucket,
                     dst_key,
                     length,
-                    PartSource::Copy {
+                    PartSource::<tauri::Wry>::Copy {
                         source: &copy_source,
                         etag,
                         metadata: &object_metadata(head.headers()),
@@ -1338,7 +1603,13 @@ impl S3Connection {
 
     /// `is_dir` comes from the listing: a file `a` and a folder `a/` can both exist, so the
     /// presence of keys under `a/` does not tell which one the user picked.
-    async fn rename(self: &Arc<Self>, from: &str, to: &str, is_dir: bool) -> CmdResult<()> {
+    async fn rename(
+        self: &Arc<Self>,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        op: &Op,
+    ) -> CmdResult<()> {
         let (src_bucket, src_key) = require_bucket_path(from)?;
         let (dst_bucket, dst_key) = require_bucket_path(to)?;
         if src_key.is_empty() || dst_key.is_empty() {
@@ -1357,13 +1628,46 @@ impl S3Connection {
                 return Err("err.fs.invalidPath".into());
             }
             let folder_keys = self.list_all_keys(&src_bucket, &src_prefix).await?;
-            for k in &folder_keys {
-                let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
-                let new_key = format!("{dst_prefix}{suffix}");
-                self.copy_object(&src_bucket, k, &dst_bucket, &new_key)
-                    .await?;
+            // Nothing is replaced, so on an error everything under the new name is a copy that can go again.
+            if !self
+                .list_all_keys(&dst_bucket, &dst_prefix)
+                .await?
+                .is_empty()
+            {
+                return Err("err.fs.exists".into());
             }
-            return self.delete_many(&src_bucket, &folder_keys).await;
+            let copies: Vec<(String, String)> = folder_keys
+                .iter()
+                .map(|k| {
+                    let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
+                    (k.clone(), format!("{dst_prefix}{suffix}"))
+                })
+                .collect();
+            let started = StdMutex::new(Vec::new());
+            let mut jobs = Vec::new();
+            for (from, to) in copies {
+                let (started, src_bucket, dst_bucket) = (&started, &src_bucket, &dst_bucket);
+                jobs.push(async move {
+                    started.lock().unwrap().push(to.clone());
+                    self.copy_object(src_bucket, &from, dst_bucket, &to).await?;
+                    op.add(1);
+                    Ok::<_, String>(())
+                });
+            }
+            let copying = futures_util::TryStreamExt::try_collect::<()>(
+                futures_util::stream::iter(jobs).buffer_unordered(PARALLEL_COPIES),
+            );
+            if let Err(e) = op.until_cancelled(copying).await {
+                let started = started.into_inner().unwrap();
+                return match self.delete_many(&dst_bucket, &started, &Op::silent()).await {
+                    Ok(()) => Err(e),
+                    // The copies left there would make the next try say "already exists".
+                    Err(_) => Err(crate::err!("err.s3.copiesLeft", path = to, error = e)),
+                };
+            }
+            return self
+                .delete_many(&src_bucket, &folder_keys, &Op::silent())
+                .await;
         }
 
         self.copy_object(&src_bucket, &src_key, &dst_bucket, &dst_key)
@@ -1382,6 +1686,46 @@ impl S3Connection {
         }
         Ok(())
     }
+}
+
+/// The type browsers need to show a file served from the bucket; unknown names are left to the server's default.
+fn content_type(key: &str) -> Option<&'static str> {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    let (_, ext) = name.rsplit_once('.')?;
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "xml" => "application/xml",
+        "txt" | "log" => "text/plain; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "pdf" => "application/pdf",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "zip" => "application/zip",
+        "gz" | "tgz" => "application/gzip",
+        "tar" => "application/x-tar",
+        _ => return None,
+    })
 }
 
 /// The headers of a HEAD reply that are the object's own metadata: a new PUT must send them again or they are gone.
@@ -1441,8 +1785,27 @@ fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
     Err(format_http_error(status, xml))
 }
 
+/// The `<Code>` of an S3 error reply
+fn s3_error_code(message: &str) -> &str {
+    message.split(':').next().unwrap_or(message).trim()
+}
+
+/// Refusals a new secret key cannot fix, under their own keys
+fn s3_access_err(code: &str) -> Option<String> {
+    Some(match code {
+        "RequestTimeTooSkewed" => "err.s3.clock".into(),
+        "ExpiredToken" | "ExpiredTokenException" | "InvalidToken" | "TokenRefreshRequired" => {
+            "err.s3.sessionExpired".into()
+        }
+        _ => return None,
+    })
+}
+
 fn format_http_error(status: StatusCode, body: &str) -> String {
     let msg = extract_s3_error_message(body);
+    if let Some(e) = msg.as_deref().and_then(|m| s3_access_err(s3_error_code(m))) {
+        return e;
+    }
     status_err(status, msg.as_deref()).unwrap_or_else(|| match msg {
         Some(msg) => format!("S3 error ({}): {msg}", status.as_u16()),
         None => format!("S3 error: HTTP {}", status.as_u16()),
@@ -1622,6 +1985,7 @@ pub async fn s3_connect(
         }
         let id = req.profile_id.clone().ok_or("err.s3.credentials")?;
         let endpoint = endpoint_str.to_owned();
+        let app = app.clone();
         let mut credentials = tokio::task::spawn_blocking(move || {
             let profile = crate::profiles::get(&id)?;
             let cfg = profile.s3.ok_or("err.s3.credentials")?;
@@ -1664,14 +2028,21 @@ pub async fn s3_connect(
         return Ok(S3ConnectResult::NeedSecret);
     };
 
-    let client = Client::builder()
+    let trust = crate::tls::HttpTrust::load(&endpoint).await;
+    let client = trust
+        .client_builder()?
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+    if let Ok(cache) = app.path().app_cache_dir() {
+        state.uploads.open(cache.join("s3-uploads.json"));
+    }
 
     let conn = Arc::new(S3Connection {
         client,
+        regions: StdMutex::default(),
+        uploads: state.uploads.clone(),
         cfg: S3ConfigInternal {
             endpoint,
             region,
@@ -1694,12 +2065,16 @@ pub async fn s3_connect(
                 &[],
                 Vec::new(),
             )
-            .await?
+            .await
         }
         None => {
             conn.send_bytes(Method::GET, None, "", &[], &[], Vec::new())
-                .await?
+                .await
         }
+    };
+    let resp = match resp {
+        Ok(resp) => resp,
+        Err(e) => return Err(trust.explain(e).await),
     };
 
     let status = resp.status();
@@ -1707,6 +2082,18 @@ pub async fn s3_connect(
         let body = read_listing(resp, "S3").await.unwrap_or_default();
         let message = extract_s3_error_message(&body)
             .unwrap_or_else(|| format!("Authentication failed (HTTP {})", status.as_u16()));
+        // The key itself was accepted (or never checked): asking for it again would go round in circles.
+        let code = s3_error_code(&message);
+        if let Some(e) = s3_access_err(code) {
+            return Err(e);
+        }
+        if code == "AccessDenied" {
+            return Err(if bucket.is_none() {
+                crate::err!("err.s3.bucketNeeded")
+            } else {
+                crate::err!("err.s3.accessDenied", error = message)
+            });
+        }
         return Ok(S3ConnectResult::AuthFailed { message });
     }
     if !status.is_success() {
@@ -1720,6 +2107,19 @@ pub async fn s3_connect(
         && !secret.is_empty()
     {
         crate::ssh::save_secret(Some(id), Some(Zeroizing::new(secret))).await;
+    }
+
+    // Uploads an earlier run could not abort
+    let abandoned = state.uploads.abandoned(conn.cfg.endpoint.as_str());
+    if !abandoned.is_empty() {
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            for upload in abandoned {
+                if conn.abort_upload(&upload).await {
+                    conn.uploads.ended(&upload, true);
+                }
+            }
+        });
     }
 
     let conn_id = Uuid::new_v4().to_string();
@@ -1843,12 +2243,15 @@ pub async fn s3_mkdir(state: State<'_, S3Manager>, conn_id: String, path: String
 
 #[tauri::command]
 pub async fn s3_delete(
+    app: AppHandle,
     state: State<'_, S3Manager>,
     conn_id: String,
     path: String,
     is_dir: bool,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     let conn = state.get(&conn_id)?;
+    let op = Op::begin(&app, op_id);
     let (bucket, key) = require_bucket_path(&path)?;
 
     if key.is_empty() {
@@ -1868,22 +2271,29 @@ pub async fn s3_delete(
     }
 
     let prefix = format!("{}/", key.trim_end_matches('/'));
-    let mut keys = conn.list_all_keys(&bucket, &prefix).await?;
-    if !keys.iter().any(|k| k == &prefix) {
-        keys.push(prefix);
-    }
-    conn.delete_many(&bucket, &keys).await
+    op.until_cancelled(async {
+        let mut keys = conn.list_all_keys(&bucket, &prefix).await?;
+        if !keys.iter().any(|k| k == &prefix) {
+            keys.push(prefix);
+        }
+        conn.delete_many(&bucket, &keys, &op).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn s3_rename(
+    app: AppHandle,
     state: State<'_, S3Manager>,
     conn_id: String,
     from: String,
     to: String,
     is_dir: bool,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
-    state.get(&conn_id)?.rename(&from, &to, is_dir).await
+    let op = Op::begin(&app, op_id);
+    let conn = state.get(&conn_id)?;
+    conn.rename(&from, &to, is_dir, &op).await
 }
 
 #[tauri::command]
@@ -2040,12 +2450,20 @@ async fn read_capped(resp: reqwest::Response, proto: &str, limit: u64) -> CmdRes
     Ok(buf)
 }
 
+/// The server's modification time of the body it sends
+pub(crate) fn last_modified(resp: &reqwest::Response) -> Option<i64> {
+    let value = resp.headers().get(reqwest::header::LAST_MODIFIED)?;
+    crate::webdav::parse_http_date(value.to_str().ok()?)
+}
+
 /// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
-/// transfer leaves an existing file untouched and removes the part. Reports `(done, total)` progress at most every
+/// transfer leaves an existing file untouched and removes the part. `mtime` is given to the file, as SFTP and FTP do:
+/// otherwise a comparison by date sees every downloaded file as changed. Reports `(done, total)` progress at most every
 /// `PROGRESS_INTERVAL`.
 pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: Into<Box<dyn std::error::Error>>>(
     mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
     total: u64,
+    mtime: Option<i64>,
     local: &Path,
     limit: &Limiter,
     progress: impl Fn(u64, u64),
@@ -2082,6 +2500,11 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: Into<Box<dyn std::error:
             }
         }
         file.flush().await.map_err(crate::sftp::io_err)?;
+        if let Some(secs) = mtime.and_then(|m| u64::try_from(m).ok()) {
+            let std = file.into_std().await;
+            let _ = std.set_modified(UNIX_EPOCH + Duration::from_secs(secs));
+            file = tokio::fs::File::from_std(std);
+        }
         // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
         file.sync_all().await.map_err(crate::sftp::io_err)?;
         // Closed first: Windows cannot rename an open file.
@@ -2115,24 +2538,26 @@ pub(crate) fn progress_body(
     total: u64,
     dog: &Watchdog,
 ) -> Body {
-    progress_range(app, transfer_id, current, file, total, 0, dog)
+    let counters = [Arc::default(), Arc::default()];
+    progress_range(app, transfer_id, current, file, total, counters, dog)
 }
 
-fn progress_range(
-    app: &AppHandle,
+/// `sent` counts the whole transfer's bytes (its parts share it), `part` this body's.
+pub(crate) fn progress_range<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     transfer_id: &str,
     current: &str,
     file: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     total: u64,
-    offset: u64,
+    [sent, part]: [Arc<AtomicU64>; 2],
     dog: &Watchdog,
 ) -> Body {
     let app_clone = app.clone();
     let tid = transfer_id.to_string();
     let cur = current.to_string();
-    let stream = futures_util::stream::try_unfold(
-        (file, offset, Instant::now()),
-        move |(mut f, mut sent, mut last_emit)| {
+    let stream =
+        futures_util::stream::try_unfold((file, Instant::now()), move |(mut f, mut last_emit)| {
+            let (sent, part) = (sent.clone(), part.clone());
             let app_c = app_clone.clone();
             let tid_c = tid.clone();
             let cur_c = cur.clone();
@@ -2149,15 +2574,15 @@ fn progress_range(
                     .await
                     .map_err(std::io::Error::other)?;
                 buf.truncate(n);
-                sent += n as u64;
+                part.fetch_add(n as u64, Ordering::Relaxed);
+                let sent = sent.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
                 if last_emit.elapsed() >= PROGRESS_INTERVAL {
                     emit_progress(&app_c, &tid_c, sent, total, &cur_c);
                     last_emit = Instant::now();
                 }
-                Ok(Some((buf, (f, sent, last_emit))))
+                Ok(Some((buf, (f, last_emit))))
             }
-        },
-    );
+        });
     dog.body(stream)
 }
 
@@ -2189,10 +2614,12 @@ pub async fn s3_download(
         }
 
         let total = resp.content_length().unwrap_or(0);
+        let mtime = last_modified(&resp);
         let current = key.rsplit('/').next().unwrap_or(&key);
         download_to_file(
             resp.bytes_stream(),
             total,
+            mtime,
             &local,
             &transfers.down_limit,
             |done, total| emit_progress(&app, &transfer_id, done, total, current),
@@ -2220,7 +2647,7 @@ pub async fn s3_upload(
     }
 
     run_cancellable(&transfers, &transfer_id, async {
-        let (file, meta) = open_upload_file(&local).await?;
+        let (_, meta) = open_upload_file(&local).await?;
         let total = meta.len();
         let current = local
             .file_name()
@@ -2230,19 +2657,29 @@ pub async fn s3_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
-        let mut upload = UploadFile {
-            file,
+        let metadata = conn.upload_metadata(&bucket, &key, &local).await?;
+        let metadata: Vec<(&str, &str)> = metadata
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let upload = UploadFile {
+            path: &local,
+            size: total,
+            modified: meta.modified().ok(),
             app: &app,
             id: &transfer_id,
             name: &current,
-            total,
+            sent: Arc::default(),
         };
         if total > PART_SIZE {
-            conn.multipart(&bucket, &key, total, PartSource::File(upload))
-                .await?;
+            let source = PartSource::File {
+                upload,
+                metadata: &metadata,
+            };
+            conn.multipart(&bucket, &key, total, source).await?;
         } else {
             let resp = conn
-                .send_stream(&bucket, &key, &[], &mut upload, 0, total)
+                .send_stream(&bucket, &key, &[], &metadata, &upload, 0, total)
                 .await?;
             let status = resp.status();
             if !status.is_success() {
@@ -2354,6 +2791,7 @@ mod tests {
         conn.delete_many(
             "bucket",
             &(0..1001).map(|n| format!("a&{n}")).collect::<Vec<_>>(),
+            &Op::silent(),
         )
         .await
         .unwrap();
@@ -2423,6 +2861,8 @@ mod tests {
         install_rustls_provider();
         S3Connection {
             client: Client::new(),
+            regions: StdMutex::default(),
+            uploads: Arc::default(),
             cfg: S3ConfigInternal {
                 endpoint: Url::parse(base).unwrap(),
                 region: "us-east-1".into(),
@@ -2485,6 +2925,7 @@ mod tests {
         download_to_file(
             futures_util::stream::iter(chunks),
             11,
+            Some(1_700_000_000),
             &local,
             &Limiter::default(),
             |done, total| *last.lock().unwrap() = (done, total),
@@ -2505,6 +2946,7 @@ mod tests {
         let err = download_to_file(
             futures_util::stream::iter(chunks),
             100,
+            None,
             &local,
             &Limiter::default(),
             |_, _| {},
@@ -2524,7 +2966,7 @@ mod tests {
         let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
         let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
         let limit = Limiter::default();
-        let mut download = Box::pin(download_to_file(body, 100, &local, &limit, |_, _| {}));
+        let mut download = Box::pin(download_to_file(body, 100, None, &local, &limit, |_, _| {}));
         // Run the download until its part exists, then drop it mid-transfer.
         while part_files(dir.path()).is_empty() {
             tokio::select! {
@@ -2815,7 +3257,11 @@ mod tests {
         })
         .await;
         let conn = Arc::new(stub_connection(&base));
-        assert!(conn.rename("/bucket/a", "/bucket/b", false).await.is_err());
+        assert!(
+            conn.rename("/bucket/a", "/bucket/b", false, &Op::silent())
+                .await
+                .is_err()
+        );
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert!(requests[0].starts_with("HEAD /bucket/a "), "{requests:?}");
@@ -3225,7 +3671,7 @@ mod tests {
                     "bucket",
                     "key",
                     PART + 1,
-                    PartSource::Copy {
+                    PartSource::<tauri::Wry>::Copy {
                         source: "/src/obj",
                         etag: "\"src\"",
                         metadata: &[],
@@ -3240,8 +3686,10 @@ mod tests {
             } else {
                 result.unwrap();
             }
-            let requests = requests.lock().unwrap();
+            let mut requests = requests.lock().unwrap();
             assert_eq!(requests.len(), if fail { 5 } else { 4 });
+            // The two parts are copied at the same time.
+            requests[1..3].sort();
             assert!(requests[0].starts_with("POST /bucket/key?uploads= "));
             for (i, range) in [(1, "0-67108863"), (2, "67108864-67108864")] {
                 let request = &requests[i];
@@ -3257,5 +3705,233 @@ mod tests {
                 assert!(requests[4].starts_with("DELETE /bucket/key?uploadId=a%2Bb "));
             }
         }
+    }
+
+    #[test]
+    fn aws_hosts_follow_the_bucket_region() {
+        let host = |h: &str| aws_region_host(h, "us-east-1", "eu-central-1");
+        let eu = Some("s3.eu-central-1.amazonaws.com".to_string());
+        assert_eq!(host("s3.amazonaws.com"), eu);
+        assert_eq!(host("s3.us-east-1.amazonaws.com"), eu);
+        assert_eq!(
+            host("s3.dualstack.us-east-1.amazonaws.com").as_deref(),
+            Some("s3.dualstack.eu-central-1.amazonaws.com")
+        );
+        assert_eq!(host("minio.example.com"), None);
+    }
+
+    /// Answers requests with raw replies (headers included), one connection each.
+    async fn raw_stub(
+        reply: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> (String, Arc<StdMutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (seen, reply) = (Arc::new(StdMutex::new(Vec::new())), Arc::new(reply));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (log, reply) = (log.clone(), reply.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let mut byte = [0u8];
+                        if sock.read_exact(&mut byte).await.is_err() {
+                            return;
+                        }
+                        head.push(byte[0]);
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let length = head.lines().find_map(|l| {
+                        let (name, value) = l.split_once(": ")?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.parse::<usize>().unwrap())
+                    });
+                    let mut body = vec![0; length.unwrap_or(0)];
+                    sock.read_exact(&mut body).await.unwrap();
+                    let request = format!("{head}{}", String::from_utf8_lossy(&body));
+                    log.lock().unwrap().push(request.clone());
+                    let _ = sock.write_all(reply(&request).as_bytes()).await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    const OK: &str =
+        "HTTP/1.1 200 OK\r\nETag: \"e\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    #[tokio::test]
+    async fn a_bucket_in_another_region_is_asked_again_there() {
+        let (base, seen) = raw_stub(|request| {
+            if request.contains("/eu-central-1/s3/") {
+                OK.into()
+            } else {
+                "HTTP/1.1 400 Bad Request\r\nx-amz-bucket-region: eu-central-1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+        })
+        .await;
+        let conn = stub_connection(&base);
+        for requests in [2, 3] {
+            let resp = conn
+                .send_bytes(Method::HEAD, Some("bucket"), "a", &[], &[], vec![])
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            // The second time the region is known.
+            assert_eq!(seen.lock().unwrap().len(), requests);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_part_is_sent_again_and_counted_once() {
+        let tries = AtomicU64::new(0);
+        let (base, seen) = raw_stub(move |request| {
+            match (
+                request.contains("hello"),
+                tries.fetch_add(1, Ordering::Relaxed),
+            ) {
+                (true, 0) => {
+                    "HTTP/1.1 500 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                }
+                // The connection drops without a reply.
+                (true, 1) => String::new(),
+                _ => OK.into(),
+            }
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.html");
+        std::fs::write(&path, "--hello--").unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
+        let mut upload = UploadFile {
+            path: &path,
+            size: 9,
+            modified: std::fs::metadata(&path).unwrap().modified().ok(),
+            app: app.handle(),
+            id: "t",
+            name: "f.html",
+            sent: Arc::default(),
+        };
+        let conn = stub_connection(&base);
+        let headers = [("content-type", "text/html")];
+        let resp = conn
+            .send_stream("bucket", "f.html", &[], &headers, &upload, 2, 5)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(upload.sent.load(Ordering::Relaxed), 5);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 3);
+            assert!(
+                seen.iter().all(|r| r.ends_with("\r\n\r\nhello")),
+                "{seen:?}"
+            );
+            assert!(seen[2].contains("content-type: text/html\r\n"));
+        }
+        // Another file under the name: its parts do not mix with the ones sent before.
+        upload.size = 8;
+        let changed = conn
+            .send_stream("bucket", "f.html", &[], &[], &upload, 0, 5)
+            .await;
+        assert_eq!(changed.err().as_deref(), Some("err.fs.sourceChanged"));
+    }
+
+    #[tokio::test]
+    async fn uploads_keep_the_objects_metadata_or_guess_its_type() {
+        let (base, _) = raw_stub(|request| {
+            if request.starts_with("HEAD /bucket/old") {
+                "HTTP/1.1 200 OK\r\nContent-Type: text/x-own\r\nCache-Control: no-store\r\nContent-Encoding: br\r\nx-amz-meta-a: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else {
+                "HTTP/1.1 404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+        })
+        .await;
+        let conn = stub_connection(&base);
+        let local = Path::new("/nonexistent");
+        let mut kept = conn
+            .upload_metadata("bucket", "old.html", local)
+            .await
+            .unwrap();
+        kept.sort();
+        let kept: Vec<_> = kept.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            kept,
+            [
+                ("cache-control", "no-store"),
+                ("content-type", "text/x-own"),
+                ("x-amz-meta-a", "1")
+            ]
+        );
+        let new = conn.upload_metadata("bucket", "a/new.HTML", local).await;
+        assert_eq!(
+            new.unwrap(),
+            [(
+                "content-type".into(),
+                "text/html; charset=utf-8".to_string()
+            )]
+        );
+        assert_eq!(content_type("a.b/README"), None);
+    }
+
+    /// A folder rename that fails half-way deletes its copies and leaves the source alone.
+    #[tokio::test]
+    async fn a_failed_folder_rename_is_undone() {
+        let (base, seen) = raw_stub(|request| {
+            let xml = |status: &str, body: &str| {
+                format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+            };
+            if request.starts_with("GET /bucket?") && request.contains("prefix=a%2F") {
+                xml("200 OK", "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a/1</Key></Contents><Contents><Key>a/2</Key></Contents></ListBucketResult>")
+            } else if request.starts_with("GET /bucket?") {
+                xml("200 OK", "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>")
+            } else if request.starts_with("HEAD ") {
+                "HTTP/1.1 200 OK\r\nETag: \"e\"\r\nContent-Length: 1\r\nConnection: close\r\n\r\n".into()
+            } else if request.starts_with("PUT /bucket/b/1 ") {
+                xml("200 OK", "<CopyObjectResult><ETag>x</ETag></CopyObjectResult>")
+            } else if request.starts_with("PUT /bucket/b/2 ") {
+                std::thread::sleep(Duration::from_millis(100));
+                xml("403 X", "<Error><Code>AccessDenied</Code></Error>")
+            } else {
+                xml("200 OK", "<DeleteResult/>")
+            }
+        })
+        .await;
+        let conn = Arc::new(stub_connection(&base));
+        let e = conn
+            .rename("/bucket/a", "/bucket/b", true, &Op::silent())
+            .await;
+        assert!(e.unwrap_err().starts_with("err.ftp.denied|"));
+        let seen = seen.lock().unwrap();
+        let deletes: Vec<_> = seen.iter().filter(|r| r.starts_with("POST ")).collect();
+        assert_eq!(deletes.len(), 1, "{seen:?}");
+        assert!(deletes[0].contains("<Key>b/1</Key>") && !deletes[0].contains("<Key>a/"));
+    }
+
+    #[test]
+    fn unfinished_uploads_are_remembered_until_aborted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s3-uploads.json");
+        let upload = |id: &str| StartedUpload {
+            endpoint: "https://s3.example.com/".into(),
+            bucket: "b".into(),
+            key: "k".into(),
+            id: id.into(),
+        };
+        let log = UploadLog::default();
+        log.open(file.clone());
+        log.started(&upload("1"));
+        log.started(&upload("2"));
+        log.ended(&upload("1"), true);
+        // Running uploads are nobody else's to abort.
+        assert!(log.abandoned("https://s3.example.com/").is_empty());
+
+        let next_run = UploadLog::default();
+        next_run.open(file.clone());
+        assert_eq!(next_run.abandoned("https://s3.example.com/"), [upload("2")]);
+        assert!(next_run.abandoned("https://other.example.com/").is_empty());
+        next_run.ended(&upload("2"), true);
+        assert!(!file.exists());
     }
 }

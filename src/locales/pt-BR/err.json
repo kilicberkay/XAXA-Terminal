@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "A cópia em conflito não pode ser aberta com a chave deste cofre: ela foi salva com outra senha mestra. Nada foi alterado.",
   "err.ftp.nameEncoding": "O nome tem caracteres que não existem em Latin-1. Renomeie-o ou desative a codificação Latin-1 desta conexão",
   "err.fs.removePartial": "{count} item(ns) não puderam ser excluídos ({names}); o restante foi excluído. Primeiro motivo: {error}",
-  "err.fs.changePartial": "{count} item(ns) não puderam ser alterados ({names}); o restante foi alterado. Primeiro motivo: {error}"
+  "err.fs.changePartial": "{count} item(ns) não puderam ser alterados ({names}); o restante foi alterado. Primeiro motivo: {error}",
+  "err.fs.sourceChanged": "O arquivo mudou durante o envio",
+  "err.s3.clock": "O servidor recusou a solicitação porque o relógio deste computador está errado. Corrija a data e a hora e tente novamente.",
+  "err.s3.sessionExpired": "As credenciais temporárias expiraram. Renove-as e reconecte.",
+  "err.s3.bucketNeeded": "Esta chave não pode listar buckets. Informe o nome do bucket nas configurações da sessão.",
+  "err.s3.accessDenied": "A chave não tem acesso a este bucket ({error}). Verifique o nome do bucket, a chave de acesso e as permissões.",
+  "err.s3.copiesLeft": "A pasta não foi renomeada: {error}. As cópias já feitas não puderam ser excluídas; exclua {path} antes de tentar de novo.",
+  "err.webdav.digestOnly": "O servidor só aceita um método de login que este aplicativo não suporta (como Digest). Ative a autenticação Basic no servidor.",
+  "err.webdav.needUsername": "O servidor pede login. Informe um nome de usuário nas configurações da sessão.",
+  "err.webdav.pathMismatch": "O servidor lista os arquivos em um caminho diferente do solicitado. Verifique o caminho base da sessão ou as configurações de caminho do proxy reverso."
 }

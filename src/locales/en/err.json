@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "The conflict copy can't be opened with this vault's key: it was saved with another master password. Nothing was changed.",
   "err.ftp.nameEncoding": "The name has characters that Latin-1 cannot hold. Rename it, or turn off the Latin-1 character encoding of this connection",
   "err.fs.removePartial": "{count} item(s) could not be deleted ({names}); the rest was deleted. First reason: {error}",
-  "err.fs.changePartial": "{count} item(s) could not be changed ({names}); the rest was changed. First reason: {error}"
+  "err.fs.changePartial": "{count} item(s) could not be changed ({names}); the rest was changed. First reason: {error}",
+  "err.fs.sourceChanged": "The file changed while it was being uploaded",
+  "err.s3.clock": "The server refused the request because this computer's clock is wrong. Correct the date and time, then try again.",
+  "err.s3.sessionExpired": "The temporary credentials have expired. Renew them, then reconnect.",
+  "err.s3.bucketNeeded": "This key may not list buckets. Enter the bucket name in the session's settings.",
+  "err.s3.accessDenied": "The key has no access to this bucket ({error}). Check the bucket name, the access key and its permissions.",
+  "err.s3.copiesLeft": "The folder was not renamed: {error}. The copies made so far could not be deleted; delete {path} before you try again.",
+  "err.webdav.digestOnly": "The server only accepts a sign-in method this app does not support (such as Digest). Turn on Basic authentication on the server.",
+  "err.webdav.needUsername": "The server asks for a sign-in. Enter a user name in the session's settings.",
+  "err.webdav.pathMismatch": "The server lists files under a different path than the one asked for. Check the session's base path or the reverse proxy's path settings."
 }

@@ -1472,6 +1472,44 @@ describe("queue management", () => {
     }
   });
 
+  it("a WebDAV upload that finds its target taken can overwrite it; only a lost answer makes the retry check for its own file", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: { ok: () => void; fail: (e: string) => void }[] = [];
+      io.handlers.webdav_upload = () => new Promise<void>((ok, fail) => calls.push({ ok, fail }));
+      const sent = () => io.of("webdav_upload").map((x) => [x.etag, x.retry]);
+      const t = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
+      const next = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      // The second job for the same file may run now; it finds another file there
+      calls[1].fail("err.fs.exists");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sent()).toEqual([["", false], ["", false], ["", true]]);
+      expect(m.canOverwrite(next)).toBe(true);
+      expect(m.canOverwrite(t)).toBe(false);
+      calls[2].ok();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.status).toBe("done");
+      // The stored file has a new ETag: the job that waits for it does not check the old one
+      expect(next.etag).toBeUndefined();
+
+      const taken = m.enqueue({ ...up("x"), protocol: "webdav", etag: "e1" });
+      await vi.advanceTimersByTimeAsync(10);
+      calls[3].fail("err.fs.exists");
+      await vi.advanceTimersByTimeAsync(10);
+      m.overwriteTransfer(taken.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent().at(-1)).toEqual([undefined, false]);
+      calls[4].ok();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(taken.status).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("non-resumable S3/WebDAV transfers reset done and resume=false when paused on disconnect or retried", async () => {
     io.handlers.transfer_cancel = () => undefined;
     io.handlers.transfer_rebind_conn = () => undefined;

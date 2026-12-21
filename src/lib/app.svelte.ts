@@ -3417,10 +3417,14 @@ async function releaseConn(connId: string): Promise<void> {
   }
 }
 
-/** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
+/**
+ * "reconnect": the session ended; "force": still connected, a new connection replaces it (S3 and WebDAV never notice a
+ * dead one, and read renewed keys only when connecting); null: nothing to do
+ */
 export function reconnectState(tab: Tab): "reconnect" | "force" | null {
   const st = tabStatus(tab);
   if (tab.kind === "ssh" && tab.req) return st === "connected" ? "force" : st === "closed" ? "reconnect" : null;
+  if ((tab.kind === "s3" || tab.kind === "webdav") && st === "connected") return "force";
   if ((tab.kind === "sftp" || ownsConn(tab.kind)) && tabReq(tab)) return st === "closed" ? "reconnect" : null;
   if (tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial")
     return tab.panes.some((p) => p.exited) ? "reconnect" : null;
@@ -3550,6 +3554,19 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, req: N
   }
 }
 
+/**
+ * Asks about a server certificate that could not be verified: true once it is pinned (connect again), false if refused,
+ * null when the error is about something else. Only this exact certificate is pinned for host:port; any other one asks
+ * again (like an SSH host key).
+ */
+async function offerCertTrust(tab: Tab, raw: string): Promise<boolean | null> {
+  const cert = tlsCertInfo(raw);
+  if (!cert) return null;
+  if (!(await ask<boolean>({ type: "tlsCert", info: cert }, tab.id))) return false;
+  await api.ftpTrustCert(cert.host, cert.port, cert.fingerprint);
+  return true;
+}
+
 /** Sets up the FTP / FTPS / FTPES connection (first connection or reconnect) */
 export async function connectFtpTab(tab: Tab): Promise<void> {
   if (!tab.ftpReq || tab.connecting) return;
@@ -3570,19 +3587,15 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
       } catch (caught) {
         let e = caught;
         const raw = typeof e === "string" ? e : String(e);
-        const cert = tlsCertInfo(raw);
-        if (cert) {
-          // Only this exact certificate is pinned for host:port; any other one asks again (like an SSH host key)
-          if (!(await ask<boolean>({ type: "tlsCert", info: cert }, tab.id))) {
+        try {
+          const trusted = await offerCertTrust(tab, raw);
+          if (trusted) continue;
+          if (trusted === false) {
             connId = null;
             break;
           }
-          try {
-            await api.ftpTrustCert(cert.host, cert.port, cert.fingerprint);
-            continue;
-          } catch (err) {
-            e = err;
-          }
+        } catch (err) {
+          e = err;
         }
         if (raw.includes("err.ftp.auth")) {
           const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
@@ -3621,12 +3634,15 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
+  let confirmed = !base.credentialsProfile;
   try {
     for (;;) {
       try {
-        if (base.credentialsProfile && !await askDialog(tr("profile.awsConfirm", { name: base.credentialsProfile, endpoint: base.endpoint }), { kind: "warning" })) break;
+        confirmed ||= await askDialog(tr("profile.awsConfirm", { name: base.credentialsProfile ?? "", endpoint: base.endpoint }), { kind: "warning" });
+        if (!confirmed) break;
         const res = await api.s3Connect({ ...base, secret, saveSecret });
-        if (base.credentialsProfile && res.status !== "connected") throw "err.s3.credentials";
+        // The keys come from the AWS profile: there is no secret to ask for, only the server's reason to show
+        if (base.credentialsProfile && res.status !== "connected") throw res.status === "authFailed" ? res.message : "err.s3.credentials";
         if (res.status === "connected") {
           connId = res.connId;
           if (saveSecret) void loadProfiles();
@@ -3639,7 +3655,18 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
         }
         secret = a.secret;
         saveSecret = a.save;
-      } catch (e) {
+      } catch (caught) {
+        let e = caught;
+        try {
+          const trusted = await offerCertTrust(tab, String(caught));
+          if (trusted) continue;
+          if (trusted === false) {
+            connId = null;
+            break;
+          }
+        } catch (err) {
+          e = err;
+        }
         tab.lastError = errorText(e);
         const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
         toast(message, "error");
@@ -3680,7 +3707,18 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
         }
         secret = a.secret;
         saveSecret = a.save;
-      } catch (e) {
+      } catch (caught) {
+        let e = caught;
+        try {
+          const trusted = await offerCertTrust(tab, String(caught));
+          if (trusted) continue;
+          if (trusted === false) {
+            connId = null;
+            break;
+          }
+        } catch (err) {
+          e = err;
+        }
         tab.lastError = errorText(e);
         const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
         toast(message, "error");

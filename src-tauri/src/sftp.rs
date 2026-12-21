@@ -4910,7 +4910,14 @@ mod tests {
             run_cancellable(
                 &st,
                 "t1",
-                crate::s3::download_to_file(body, 100, &local, &Limiter::default(), |_, _| {}),
+                crate::s3::download_to_file(
+                    body,
+                    100,
+                    None,
+                    &local,
+                    &Limiter::default(),
+                    |_, _| {},
+                ),
             ),
         )
         .await
@@ -5564,9 +5571,17 @@ mod tests {
             uid: Some(42),
             ..Default::default()
         };
-        apply_metadata_recursive(&st, "c", &s, "/d".into(), uid_only, true, &Op::detached())
-            .await
-            .unwrap();
+        apply_metadata_recursive(
+            &st,
+            "c",
+            &s,
+            "/d".into(),
+            uid_only,
+            true,
+            &Arc::new(Op::silent()),
+        )
+        .await
+        .unwrap();
         let mut owners: Vec<(String, Option<u32>, Option<u32>)> = setstat
             .lock()
             .unwrap()

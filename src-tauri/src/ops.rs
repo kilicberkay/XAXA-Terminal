@@ -45,15 +45,15 @@ impl Op {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn detached() -> Arc<Op> {
-        Arc::new(Op {
+    /// Reports to nobody and is never cancelled.
+    pub(crate) fn silent() -> Op {
+        Op {
             app: None,
             id: None,
             cancel: watch::channel(false).0,
             done: AtomicU64::new(0),
             last: Mutex::new(Instant::now()),
-        })
+        }
     }
 
     pub(crate) fn cancel_signal(&self) -> &watch::Sender<bool> {
@@ -73,9 +73,13 @@ impl Op {
         }
     }
 
-    /// One more entry is done; the UI hears about it at most five times a second.
     pub(crate) fn step(&self) {
-        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        self.add(1);
+    }
+
+    /// `count` more entries are done; the UI hears about it at most five times a second.
+    pub(crate) fn add(&self, count: usize) {
+        let done = self.done.fetch_add(count as u64, Ordering::Relaxed) + count as u64;
         let (Some(app), Some(id)) = (&self.app, &self.id) else {
             return;
         };
@@ -122,7 +126,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_operation_stops_waiting() {
-        let op = Op::detached();
+        let op = Op::silent();
         assert_eq!(op.until_cancelled(async { Ok(1) }).await, Ok(1));
         op.cancel_signal().send_replace(true);
         let stuck = op.until_cancelled(std::future::pending::<CmdResult<()>>());

@@ -183,6 +183,9 @@ function record(t: Transfer) {
 }
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
+/** WebDAV uploads whose last try lost its answer: the server may have stored the file, so "already exists" can be ours */
+const maybeStored = new Set<string>();
+const LOST_REPLY = new Set<ErrorKind>(["connection", "server", "closed"]);
 const pauseRequested = new Set<string>();
 /** Paused by a disconnect, not by the user: resumed when the connection comes back (rebindConnTransfers) */
 const autoPaused = new SvelteSet<string>();
@@ -445,7 +448,7 @@ async function run(t: Transfer): Promise<void> {
       if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
       else await api.s3Download(t.connId, t.from, t.to, t.id);
     } else if (proto === "webdav") {
-      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag);
+      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag, maybeStored.has(t.id));
       else await api.webdavDownload(t.connId, t.from, t.to, t.id);
     } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     else if (t.direction === "remote") {
@@ -454,6 +457,10 @@ async function run(t: Transfer): Promise<void> {
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume, t.preserveLinks);
     } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
+    maybeStored.delete(t.id);
+    // The target is a new file now: waiting jobs for it were queued with the ETag of the old one
+    if (proto === "webdav" && t.direction === "upload")
+      for (const x of transfers) if (x !== t && x.etag !== undefined && x.status !== "running" && destKey(x) === destKey(t)) x.etag = undefined;
     for (const c of [undefined, ...connsOf(t)]) batchDone.get(c)?.add(t);
     if (t.total) t.done = t.total;
     doneCount++;
@@ -474,6 +481,8 @@ async function run(t: Transfer): Promise<void> {
       t.status = "error";
       t.error = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       failedAt.set(t.id, Date.now());
+      if (LOST_REPLY.has(classify(t.error).kind)) maybeStored.add(t.id);
+      else maybeStored.delete(t.id);
       const delay = RETRY_DELAYS[classify(t.error).kind]?.[t.attempt];
       if (delay === undefined) reportFailure(t);
       else scheduleRetry(t, delay);
@@ -609,6 +618,17 @@ export function resumeTransfer(id: string): void {
   if (t?.status !== "paused" && t?.status !== "error") return;
   t.attempt = 0;
   requeue(t);
+}
+
+/** A WebDAV upload that stopped because the target exists or changed: it can go again without that check */
+export const canOverwrite = (t: Transfer): boolean =>
+  t.status === "error" && t.etag !== undefined && classify(t.error ?? "").key === "err.fs.exists";
+
+export function overwriteTransfer(id: string): void {
+  const t = transfers.find((x) => x.id === id);
+  if (!t || !canOverwrite(t)) return;
+  t.etag = undefined;
+  resumeTransfer(id);
 }
 
 /** Runs a failed transfer now instead of waiting for its automatic retry */
@@ -752,6 +772,7 @@ function removeWhere(match: (t: Transfer) => boolean): void {
     onFinish.delete(t.id);
     autoPaused.delete(t.id);
     failedAt.delete(t.id);
+    maybeStored.delete(t.id);
     transfers.splice(i, 1);
   }
 }
@@ -866,6 +887,7 @@ export function dropConnTransfers(connId: string): Promise<void> {
     onFinish.delete(t.id);
     autoPaused.delete(t.id);
     failedAt.delete(t.id);
+    maybeStored.delete(t.id);
     // A failure waiting for its automatic retry was not logged yet
     if (t.retryAt !== null) record(t);
     cancelRetry(t);

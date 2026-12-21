@@ -26,6 +26,14 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
 - **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
 - **S3 endpoints** typed without `https://` are saved as HTTPS.
+- **S3 uploads keep the object's metadata** (type, caching, own `x-amz-meta-*`) when they replace it, and give a new object the type its name says.
+- **A dropped connection during an S3 upload** repeats only the 64 MiB part it hit, not the whole file. Several parts go at once, and parts an earlier run left in the bucket are removed on the next connection.
+- **Renaming an S3 folder** copies in parallel, shows its progress, can be stopped and removes its copies if it fails, so it can be tried again.
+- **S3 sign-in errors** say what is wrong: a missing bucket name, no access, a wrong computer clock or expired temporary keys, instead of asking for the secret again. Buckets in another region open.
+- **S3 and WebDAV servers with a certificate of their own** ask whether to trust it, like FTPS. Connected tabs can be reconnected, for example after renewing temporary keys.
+- **WebDAV sign-in** names a server that only accepts Digest or needs a user name instead of asking for the password forever, and a server that answers under another path no longer shows an empty folder.
+- **WebDAV uploads** whose answer was lost no longer end as "already exists". If the target really changed, **Overwrite** is offered. Nextcloud uploads show progress inside each 10 MB piece and repeat only a failed one.
+- **S3 and WebDAV downloads** keep the server's date, so comparing by date works.
 - **FTP drops reconnect by themselves** and the queue goes on, like SSH. One slow command no longer ends the running transfers.
 - **FTP uploads into restricted folders** work when the server allows writing a file but not creating the temporary one next to it, and servers that allow a single login can transfer again.
 - **FTP resume** waits until the server has stored what was still on its way, continues the files an interrupted folder transfer stopped in and skips the ones already finished.

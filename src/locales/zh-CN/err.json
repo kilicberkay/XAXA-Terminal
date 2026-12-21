@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "无法用此保管库的密钥打开冲突副本：它是用另一个主密码保存的。未做任何更改。",
   "err.ftp.nameEncoding": "名称包含 Latin-1 中没有的字符。请重命名，或关闭此连接的 Latin-1 字符编码",
   "err.fs.removePartial": "有 {count} 个项目无法删除（{names}），其余已删除。首个原因：{error}",
-  "err.fs.changePartial": "有 {count} 个项目无法更改（{names}），其余已更改。首个原因：{error}"
+  "err.fs.changePartial": "有 {count} 个项目无法更改（{names}），其余已更改。首个原因：{error}",
+  "err.fs.sourceChanged": "文件在上传过程中已更改",
+  "err.s3.clock": "由于此计算机的时钟不正确，服务器拒绝了请求。请校正日期和时间后重试。",
+  "err.s3.sessionExpired": "临时凭证已过期。请更新后重新连接。",
+  "err.s3.bucketNeeded": "此密钥无权列出存储桶。请在会话设置中填写存储桶名称。",
+  "err.s3.accessDenied": "该密钥无权访问此存储桶（{error}）。请检查存储桶名称、访问密钥及其权限。",
+  "err.s3.copiesLeft": "文件夹未重命名：{error}。已创建的副本无法删除；请先删除 {path} 再重试。",
+  "err.webdav.digestOnly": "服务器仅接受此应用不支持的登录方式（例如 Digest）。请在服务器上启用 Basic 认证。",
+  "err.webdav.needUsername": "服务器要求登录。请在会话设置中填写用户名。",
+  "err.webdav.pathMismatch": "服务器返回的文件路径与请求的路径不同。请检查会话的基础路径或反向代理的路径设置。"
 }

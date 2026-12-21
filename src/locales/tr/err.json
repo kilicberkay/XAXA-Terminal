@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "Çakışma kopyası bu kasanın anahtarıyla açılamıyor: başka bir ana parolayla kaydedilmiş. Hiçbir şey değiştirilmedi.",
   "err.ftp.nameEncoding": "Ad, Latin-1'de bulunmayan karakterler içeriyor. Yeniden adlandırın ya da bu bağlantının Latin-1 karakter kodlamasını kapatın",
   "err.fs.removePartial": "{count} öğe silinemedi ({names}); kalanı silindi. İlk neden: {error}",
-  "err.fs.changePartial": "{count} öğe değiştirilemedi ({names}); kalanı değiştirildi. İlk neden: {error}"
+  "err.fs.changePartial": "{count} öğe değiştirilemedi ({names}); kalanı değiştirildi. İlk neden: {error}",
+  "err.fs.sourceChanged": "Dosya yüklenirken değişti",
+  "err.s3.clock": "Bu bilgisayarın saati yanlış olduğu için sunucu isteği reddetti. Tarih ve saati düzeltip yeniden deneyin.",
+  "err.s3.sessionExpired": "Geçici kimlik bilgilerinin süresi doldu. Yenileyip yeniden bağlanın.",
+  "err.s3.bucketNeeded": "Bu anahtarın bucket'ları listeleme izni yok. Oturum ayarlarına bucket adını girin.",
+  "err.s3.accessDenied": "Anahtarın bu bucket'a erişimi yok ({error}). Bucket adını, erişim anahtarını ve izinlerini denetleyin.",
+  "err.s3.copiesLeft": "Klasörün adı değiştirilemedi: {error}. O ana kadar yapılan kopyalar silinemedi; yeniden denemeden önce {path} klasörünü silin.",
+  "err.webdav.digestOnly": "Sunucu yalnız bu uygulamanın desteklemediği bir oturum açma yöntemini (Digest gibi) kabul ediyor. Sunucuda Basic kimlik doğrulamasını açın.",
+  "err.webdav.needUsername": "Sunucu oturum açmanızı istiyor. Oturum ayarlarına kullanıcı adı girin.",
+  "err.webdav.pathMismatch": "Sunucu dosyaları istenenden farklı bir yolda listeliyor. Oturumun temel yolunu ya da ters vekilin yol ayarlarını denetleyin."
 }

@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "Übertragung fehlgeschlagen",
   "transfers.kind.unknown.hint": "Kopieren Sie die Details und teilen Sie sie, falls das Problem bestehen bleibt.",
   "transfers.kind.specialEntry.title": "Links und Spezialdateien übersprungen",
-  "transfers.kind.specialEntry.hint": "Symbolische Links, Sockets und Gerätedateien können nicht direkt übertragen werden."
+  "transfers.kind.specialEntry.hint": "Symbolische Links, Sockets und Gerätedateien können nicht direkt übertragen werden.",
+  "transfers.kind.exists.title": "Am Ziel bereits vorhanden",
+  "transfers.kind.exists.hint": "Eine Datei mit diesem Namen ist nach dem Einreihen entstanden oder wurde geändert. Überschreiben Sie sie oder benennen Sie eine von beiden um."
 }

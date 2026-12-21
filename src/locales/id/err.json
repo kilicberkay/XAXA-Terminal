@@ -308,5 +308,14 @@
   "err.vault.conflictKey": "Salinan konflik tidak dapat dibuka dengan kunci brankas ini: disimpan dengan kata sandi utama lain. Tidak ada yang diubah.",
   "err.ftp.nameEncoding": "Nama ini memuat karakter yang tidak ada di Latin-1. Ganti namanya, atau matikan encoding Latin-1 pada koneksi ini",
   "err.fs.removePartial": "{count} item tidak dapat dihapus ({names}); sisanya sudah dihapus. Alasan pertama: {error}",
-  "err.fs.changePartial": "{count} item tidak dapat diubah ({names}); sisanya sudah diubah. Alasan pertama: {error}"
+  "err.fs.changePartial": "{count} item tidak dapat diubah ({names}); sisanya sudah diubah. Alasan pertama: {error}",
+  "err.fs.sourceChanged": "Berkas berubah saat sedang diunggah",
+  "err.s3.clock": "Server menolak permintaan karena jam komputer ini salah. Perbaiki tanggal dan waktu, lalu coba lagi.",
+  "err.s3.sessionExpired": "Kredensial sementara sudah kedaluwarsa. Perbarui, lalu sambungkan ulang.",
+  "err.s3.bucketNeeded": "Kunci ini tidak boleh menampilkan daftar bucket. Masukkan nama bucket di pengaturan sesi.",
+  "err.s3.accessDenied": "Kunci ini tidak punya akses ke bucket ini ({error}). Periksa nama bucket, access key, dan izinnya.",
+  "err.s3.copiesLeft": "Folder tidak diganti namanya: {error}. Salinan yang sudah dibuat tidak dapat dihapus; hapus {path} sebelum mencoba lagi.",
+  "err.webdav.digestOnly": "Server hanya menerima metode masuk yang tidak didukung aplikasi ini (misalnya Digest). Aktifkan autentikasi Basic di server.",
+  "err.webdav.needUsername": "Server meminta masuk. Masukkan nama pengguna di pengaturan sesi.",
+  "err.webdav.pathMismatch": "Server menampilkan berkas di jalur yang berbeda dari yang diminta. Periksa jalur dasar sesi atau pengaturan jalur reverse proxy."
 }

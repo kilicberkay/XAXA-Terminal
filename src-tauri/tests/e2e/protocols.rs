@@ -749,22 +749,26 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     // Rename a file and a folder; the old paths disappear.
     let renamed_bin = join_remote(&nested, "yeniden.bin");
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         remote_bin.clone(),
         renamed_bin.clone(),
         false,
+        None,
     )
     .await
     .unwrap();
     assert_eq!(s3_names(&conn, &nested).await, ["yeniden.bin"]);
     let renamed_text = join_remote(&root, "taşındı.txt");
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         text_path.clone(),
         renamed_text.clone(),
         false,
+        None,
     )
     .await
     .unwrap();
@@ -795,11 +799,13 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     .await
     .unwrap();
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         folder_src.clone(),
         folder_dst.clone(),
         true,
+        None,
     )
     .await
     .unwrap();
@@ -820,27 +826,62 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     );
 
     // Delete a file and folders recursively, then remove the test root.
-    s3::s3_delete(app().state(), conn.clone(), renamed_bin, false)
-        .await
-        .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        renamed_bin,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert!(
         s3::s3_list(app().state(), conn.clone(), nested.clone())
             .await
             .unwrap()
             .is_empty()
     );
-    s3::s3_delete(app().state(), conn.clone(), nested, true)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), folder_dst, true)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), renamed_text, false)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), root.clone(), true)
-        .await
-        .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        nested,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        folder_dst,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        renamed_text,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        root.clone(),
+        true,
+        None,
+    )
+    .await
+    .unwrap();
     let root_name = root.rsplit('/').next().unwrap().to_string();
     assert!(
         !s3_names(&conn, &format!("/{bucket}"))
@@ -922,10 +963,12 @@ async fn lab_s3_pagination_and_folder_delete() {
     }
     for i in 0..COUNT {
         s3::s3_delete(
+            app().clone(),
             app().state(),
             conn.clone(),
             join_remote(&root, &format!("k{i:04}")),
             true,
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("delete k{i:04}: {e}"));
@@ -936,7 +979,7 @@ async fn lab_s3_pagination_and_folder_delete() {
             .unwrap()
             .is_empty()
     );
-    s3::s3_delete(app().state(), conn.clone(), root, true)
+    s3::s3_delete(app().clone(), app().state(), conn.clone(), root, true, None)
         .await
         .unwrap();
     s3::s3_disconnect(app().clone(), app().state(), conn)
@@ -1016,7 +1059,7 @@ async fn lab_s3_multipart_upload_and_download() {
         }
         assert_eq!(total, SIZE);
     }
-    s3::s3_delete(app().state(), conn.clone(), root, true)
+    s3::s3_delete(app().clone(), app().state(), conn.clone(), root, true, None)
         .await
         .unwrap();
     s3::s3_disconnect(app().clone(), app().state(), conn)
@@ -1159,7 +1202,15 @@ async fn lab_s3_stress_150k_objects() {
         "150k-object listing must fail with tooManyEntries: {:?}",
         list.map(|l| l.len())
     );
-    let delete = s3::s3_delete(app().state(), conn.clone(), remote_root.clone(), true).await;
+    let delete = s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        remote_root.clone(),
+        true,
+        None,
+    )
+    .await;
     assert!(
         delete.as_ref().is_err_and(|e| {
             e.starts_with("err.ftp.tooManyEntries") || e.starts_with("err.sftp.tooBig")
@@ -1206,9 +1257,16 @@ async fn lab_s3_stress_150k_objects() {
         out.status.success() || stderr.contains("unsupported characters"),
         "rclone purge failed: {stderr}"
     );
-    s3::s3_delete(app().state(), conn.clone(), remote_root.clone(), true)
-        .await
-        .expect("delete leftover stress root marker");
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        remote_root.clone(),
+        true,
+        None,
+    )
+    .await
+    .expect("delete leftover stress root marker");
     assert!(
         s3::s3_list(app().state(), conn.clone(), remote_root)
             .await
@@ -1348,6 +1406,7 @@ async fn lab_webdav_file_operations_encoding_conflict_cut_and_cleanup() {
         src.to_string_lossy().into_owned(),
         remote_bin.clone(),
         format!("dav-up-{}", uuid::Uuid::new_v4()),
+        None,
         None,
     )
     .await

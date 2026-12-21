@@ -37,6 +37,8 @@
     removeTransfers,
     restartTransfer,
     resumeAll,
+    canOverwrite,
+    overwriteTransfer,
     resumeTransfer,
     retryFailed,
     retryFailedItems,
@@ -427,6 +429,9 @@
       sel.length > 1 ? t("fmTransfers.forSelection", { action: label, count: fmtNumber(xs.length) }) : label;
     const items: MenuItem[] = [];
     const retryable = sel.filter(canRetry);
+    const replaceable = sel.filter(canOverwrite);
+    if (replaceable.length)
+      items.push({ label: many(t("fm.overwrite"), replaceable), icon: "upload", run: () => replaceable.forEach((y) => overwriteTransfer(y.id)) });
     if (retryable.length)
       items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
     if (sel.length === 1) {
@@ -1205,6 +1210,18 @@
         <Icon name="copy" size={14} />{t("fmTransfers.copyDetails")}
       </button>
       <button type="button" class="btn btn-sm" onclick={() => (detailsOpen = false)}>{t("common.close")}</button>
+      {#if canOverwrite(x)}
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => {
+            overwriteTransfer(x.id);
+            detailsOpen = false;
+          }}
+        >
+          <Icon name="upload" size={14} />{t("fm.overwrite")}
+        </button>
+      {/if}
       {#if x.status === "error"}
         <button
           type="button"

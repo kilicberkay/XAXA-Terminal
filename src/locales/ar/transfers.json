@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "فشل النقل",
   "transfers.kind.unknown.hint": "انسخ التفاصيل وشاركها إذا استمرت المشكلة.",
   "transfers.kind.specialEntry.title": "تم تخطي الروابط والملفات الخاصة",
-  "transfers.kind.specialEntry.hint": "لا يمكن نقل الروابط الرمزية والمآخذ والملفات الخاصة مباشرة."
+  "transfers.kind.specialEntry.hint": "لا يمكن نقل الروابط الرمزية والمآخذ والملفات الخاصة مباشرة.",
+  "transfers.kind.exists.title": "موجود بالفعل في الوجهة",
+  "transfers.kind.exists.hint": "ظهر ملف بهذا الاسم أو تغيّر بعد إضافة النقل إلى قائمة الانتظار. استبدله أو أعد تسمية أحدهما."
 }

@@ -1318,13 +1318,11 @@ fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, 
 /// a non-empty `previous` (the pinned fingerprint) means the certificate changed.
 fn cert_untrusted_err(params: &FtpParams, rejected: &RejectedSlot) -> Option<String> {
     let cert = rejected.lock().unwrap().take()?;
-    Some(crate::err!(
-        "err.ftp.certUntrusted",
-        host = params.host,
-        port = params.port,
-        fingerprint = cert.fingerprint,
-        reason = cert.reason,
-        previous = params.cert_pin.as_deref().unwrap_or(""),
+    Some(crate::tls::untrusted_err(
+        &params.host,
+        params.port,
+        &cert,
+        params.cert_pin.as_deref(),
     ))
 }
 
@@ -7607,7 +7605,7 @@ mod tests {
         let FtpStream::Plain(s) = &mut session.stream else {
             panic!("plain FTP");
         };
-        let op = Op::detached();
+        let op = Op::silent();
         let error = remove_path(s, &listing, &closed, "/d", true, &op)
             .await
             .unwrap_err();
