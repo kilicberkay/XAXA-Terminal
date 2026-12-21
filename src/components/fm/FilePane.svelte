@@ -22,7 +22,7 @@
   import { settings } from "../../lib/settings.svelte";
   import { beginOp, endOp, opDone } from "../../lib/ops.svelte";
   import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
-  import { compareChecksum, enqueue } from "../../lib/transfers.svelte";
+  import { compareChecksum, enqueue, TRANSFER_END, type TransferEnd } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DragChip from "../DragChip.svelte";
@@ -88,7 +88,8 @@
     /** Remote panel: downloads to the desktop, or to a folder the user picks */
     ondownloadto?: (entries: FileEntry[], desktop: boolean) => void;
     /** Drag and drop from the other pane */
-    ondropfrom?: (from: Side) => void;
+    /** dir: the folder row of this pane the items were dropped on, else null */
+    ondropfrom?: (from: Side, dir: string | null) => void;
     /** Remote: cd to this folder in the terminal */
     oncd?: ((path: string) => void) | null;
     /** Remote: the server's identity across reconnects; unsaved editor text survives a dropped connection under it */
@@ -511,8 +512,14 @@
     if (transferRefreshTimer) return;
     const run = () => {
       transferRefreshTimer = undefined;
+      if (destroyed) return;
+      // A listing slower than the interval would be thrown away by the next one, again and again: wait for it
+      if (loading) {
+        transferRefreshTimer = setTimeout(run, TRANSFER_REFRESH_MS);
+        return;
+      }
       lastTransferRefresh = Date.now();
-      if (!destroyed) refresh();
+      refresh();
     };
     const wait = lastTransferRefresh + TRANSFER_REFRESH_MS - Date.now();
     if (wait <= 0) run();
@@ -529,9 +536,20 @@
     const d = (e as CustomEvent<{ connId: string; dir: string }>).detail;
     if (remote && d.connId === connId && d.dir === path) refreshAfterTransfer();
   }
+  /** A transfer ended in this pane's folder, or moved into a folder it shows a part of */
+  function onTransferEnd(e: Event) {
+    const { connId: conn, to } = (e as CustomEvent<TransferEnd>).detail;
+    if (!path || conn !== (remote ? connId : null)) return;
+    const sep = !remote && isWinPath(to) ? "\\" : "/";
+    if (parentPath(to) === path || path === to || path.startsWith(to + sep)) refreshAfterTransfer();
+  }
   $effect(() => {
     window.addEventListener("xaxa:remote-saved", onRemoteSaved);
-    return () => window.removeEventListener("xaxa:remote-saved", onRemoteSaved);
+    window.addEventListener(TRANSFER_END, onTransferEnd);
+    return () => {
+      window.removeEventListener("xaxa:remote-saved", onRemoteSaved);
+      window.removeEventListener(TRANSFER_END, onTransferEnd);
+    };
   });
 
   /** focus: name of an item to select and scroll to once listed */
@@ -1011,7 +1029,7 @@
         items.push({ label: t("dnd.toDesktop"), icon: "download", run: () => ondownloadto(sel, true) });
         items.push({ label: t("dnd.toFolder"), icon: "download", run: () => ondownloadto(sel, false) });
       }
-      if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
+      if (ondesktop && canDragOut(sel)) {
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
@@ -1641,6 +1659,10 @@
   let drag = $state<{ x: number; y: number; items: FileEntry[] } | null>(null);
   let suppressClick = false;
 
+  /** S3 and WebDAV transfer single files only, so a folder cannot leave the window there */
+  const canDragOut = (items: FileEntry[]) =>
+    items.length > 0 && items.every((e) => e.kind === "file" || (e.kind === "dir" && caps.canFolderTransfer));
+
   /** If the folder is not one of the moved items or a subfolder of one */
   const canMoveInto = (items: FileEntry[], dir: string) => {
     const sep = !remote && isWinPath(dir) ? "\\" : "/";
@@ -1672,7 +1694,7 @@
       return dir && canMoveInto(items, dir) ? { pane, dir } : null;
     }
     const ok = pane.dataset.fmSide !== side && pane.dataset.fmConn === connId && pane.dataset.fmAccept === "1";
-    return ok ? { pane, dir: null } : null;
+    return ok ? { pane, dir: el?.closest<HTMLElement>("tr[data-dir]")?.dataset.dir ?? null } : null;
   }
 
   function leaveDesktopEdge() {
@@ -1729,7 +1751,7 @@
     if (target || viewportEdge > DESKTOP_EDGE) {
       leaveDesktopEdge();
     } else if (ondesktopdrag && e.pointerType === "mouse" && (e.buttons & 1) && !desktopEdge
-      && drag.items.length && drag.items.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
+      && canDragOut(drag.items)) {
       desktopEdge = new AbortController();
       ondesktopdrag(drag.items, desktopEdge.signal);
     }
@@ -1744,8 +1766,8 @@
     // The click that follows the drop must not reduce the selection to one item
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
-    if (target?.dir) void moveInto(d.items, target.dir);
-    else target?.pane.dispatchEvent(new CustomEvent("fmdrop", { detail: side }));
+    if (target?.dir && target.pane.dataset.fmPane === uid) void moveInto(d.items, target.dir);
+    else target?.pane.dispatchEvent(new CustomEvent("fmdrop", { detail: { from: side, dir: target.dir } }));
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
@@ -1760,8 +1782,8 @@
 
   function paneAttachment(el: HTMLElement) {
     const onDrop = (e: Event) => {
-      const from = (e as CustomEvent<Side>).detail;
-      if (from !== side) ondropfrom?.(from);
+      const { from, dir } = (e as CustomEvent<{ from: Side; dir: string | null }>).detail;
+      if (from !== side) ondropfrom?.(from, dir);
     };
     // Mouse back/forward buttons; default prevented so the webview itself does not navigate
     const onMouseNav = (e: MouseEvent) => {

@@ -6,6 +6,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Added
 
+- **Time elapsed** in the transfer list, next to the time left. It goes on after a pause instead of starting over.
+- **"Preparing"** is shown while a transfer is still listing, measuring or checking.
 - **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
 
 - **Download to desktop / Download to folder…** in the remote file menu.
@@ -26,6 +28,15 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
 - **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
 - **S3 endpoints** typed without `https://` are saved as HTTPS.
+- **Moving a folder to the other side** deletes only the files that were transferred. A file written to it, or changed, during the transfer stays.
+- **Dropping files on a screen with scaling** (Linux, macOS) reaches the pane and folder under the pointer.
+- **Dragging between the two panes** onto a folder row transfers into that folder, not into the open one.
+- **Transfer speed and time left** are right from the first second and fall when no data arrives.
+- **Sync preview** marks files that are newer at the destination and skips them unless you include them. A name that can't be synced is listed as skipped instead of stopping the whole preview.
+- **Transfer list**: running and waiting transfers stay visible above hundreds of finished ones, waiting ones can be resumed together, "Clear" leaves those that will be retried, and the log is there again after a restart.
+- **The status bar** also shows paused transfers and those waiting for their connection.
+- **File panes** refresh after an upload that ended on a reconnected session, and big folders no longer keep listing themselves during many transfers.
+- **S3 and WebDAV folders** no longer offer a drag to the desktop that could only fail.
 - **S3 uploads keep the object's metadata** (type, caching, own `x-amz-meta-*`) when they replace it, and give a new object the type its name says.
 - **A dropped connection during an S3 upload** repeats only the 64 MiB part it hit, not the whole file. Several parts go at once, and parts an earlier run left in the bucket are removed on the next connection.
 - **Renaming an S3 folder** copies in parallel, shows its progress, can be stopped and removes its copies if it fails, so it can be tried again.

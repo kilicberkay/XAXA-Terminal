@@ -228,5 +228,11 @@
   "fm.mirrorExclude": "Hariç tut",
   "fm.mirrorExcludeHelp": "Atlanacak adlar, virgül veya boşlukla ayrılır. * ve ? herhangi bir karakterle eşleşir; diğer metinler adın bir kısmıyla eşleşir. Hariç tutulan öğeler ne kopyalanır ne silinir.",
   "fm.chmodProgress": "İzinler değiştiriliyor… {done}/{count}",
-  "fm.chmodStop": "İzin değiştirmeyi durdur"
+  "fm.chmodStop": "İzin değiştirmeyi durdur",
+  "fm.preparing": "{name} aktarımı hazırlanıyor…",
+  "fm.transferDropped": "{name} aktarılmadı: aktarım sıraya alınmadan panel kapandı veya yeniden bağlandı. Yeniden başlatın.",
+  "fm.mirrorTargetNewer": "hedefteki daha yeni",
+  "fm.mirrorBadName": "bu ad eşitlenemez",
+  "fm.mirrorOverwriteNewer": "Hedefte daha yeni olan dosyaların da üzerine yaz ({count})",
+  "fm.mirrorDatesNotKept": "Bu sunucu dosyanın kendi tarihini değil yükleme zamanını saklar: yüklenen dosyalar orada daha yeni sayılır ve burada değiştirilene kadar atlanır."
 }

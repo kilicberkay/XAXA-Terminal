@@ -29,6 +29,7 @@
     cancelTransfer,
     clearTransfers,
     compareChecksum,
+    connScope,
     isAutoPaused,
     moveTransfer,
     pauseAll,
@@ -65,7 +66,7 @@
   const busy = $derived(sum.active + sum.queued);
   const failedN = $derived(sum.failed + sum.partial);
   const allFailed = $derived(sum.failed > 0 && !sum.partial && !sum.done && !busy && !sum.paused);
-  const finished = $derived(list.some(isFinished));
+  const finished = $derived(list.some((x) => isFinished(x) && x.retryAt === null));
   /** Paused by the user; the others wait for their connection to come back */
   const userPaused = $derived(list.some((x) => x.status === "paused" && !isAutoPaused(x.id)));
   const aggregate = $derived(
@@ -78,6 +79,7 @@
       .join(" · "),
   );
 
+  const ROW_ORDER: Filter[] = ["active", "queued", "failed", "done"];
   const FILTERS: Filter[] = ["all", "active", "queued", "failed", "done"];
   /** Filter bucket; a failure waiting for its automatic retry counts as queued (as in transferSummary) */
   function bucket(x: Transfer): Filter {
@@ -94,9 +96,11 @@
   let query = $state("");
   const view = $derived.by(() => {
     const q = list.length > 10 ? query.trim().toLowerCase() : "";
-    return list.filter(
+    const found = list.filter(
       (x) => (filter === "all" || bucket(x) === filter) && (!q || [x.name, x.from, x.to].some((s) => s.toLowerCase().includes(q))),
     );
+    // Not every row is drawn: the working ones must not be behind hundreds of finished ones
+    return found.length > MAX_ROWS ? found.sort((a, b) => ROW_ORDER.indexOf(bucket(a)) - ROW_ORDER.indexOf(bucket(b))) : found;
   });
 
   const shown = $derived(view.length > MAX_ROWS ? view.slice(0, MAX_ROWS) : view);
@@ -112,7 +116,8 @@
   }
 
   let logOpen = $state(false);
-  const log = $derived(transferLog.filter((x) => x.connId === connId || x.dstConnId === connId));
+  const scope = $derived(connScope(connId));
+  const log = $derived(transferLog.filter((x) => x.connId === connId || x.dstConnId === connId || (scope !== undefined && x.scopes?.includes(scope))));
   let detailsOpen = $state(false);
   let detailsId = $state("");
   const details = $derived(transfers.find((x) => x.id === detailsId));
@@ -133,10 +138,11 @@
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener?: HTMLElement } | null>(null);
   let moreButton = $state<HTMLButtonElement>();
 
-  // Countdown of automatic retries: ticks only while one is scheduled
+  // Countdown of automatic retries and time elapsed: ticks only while one is shown
   let now = $state(Date.now());
+  const ticking = $derived(list.some((x) => x.retryAt !== null || x.status === "running"));
   $effect(() => {
-    if (!list.some((x) => x.retryAt !== null)) return;
+    if (!ticking) return;
     now = Date.now();
     const id = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(id);
@@ -208,16 +214,24 @@
     x.status === "paused" ? t("transferQueue.status.paused") : t(`fmTransfers.status.${x.status}`);
 
   /** Seconds of the last run (running: so far); none for a paused, waiting or cancelled one */
-  function seconds(x: Stats): number | null {
+  function runSeconds(x: Stats): number | null {
     if (!x.startedAt) return null;
-    if (x.status === "running") return Math.max(0, (Date.now() - x.startedAt) / 1000);
+    if (x.status === "running") return Math.max(0, (now - x.startedAt) / 1000);
     if ((x.status === "done" || x.status === "error") && x.finishedAt) return Math.max(0, (x.finishedAt - x.startedAt) / 1000);
     return null;
   }
 
+  /** Seconds of all runs together: a pause in between is not counted, a resumed transfer does not start over */
+  function seconds(x: Stats): number | null {
+    const last = runSeconds(x);
+    if (last === null) return null;
+    // Once ended, elapsed already includes the last run (entries of older versions lack it)
+    return x.status === "running" ? last + (x.elapsed ?? 0) / 1000 : x.elapsed !== undefined ? x.elapsed / 1000 : last;
+  }
+
   /** Average bytes per second of the last run, counting only bytes it transferred itself (not resumed ones) */
   function rate(x: Stats): number | null {
-    const secs = seconds(x);
+    const secs = runSeconds(x);
     return secs !== null && secs > 0 ? Math.max(0, x.done - (x.resumedDone ?? 0)) / secs : null;
   }
 
@@ -288,10 +302,16 @@
     }
     if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
-    const speed = x.rate > 0 ? x.rate : (rate(x) ?? 0);
+    const speed = x.rate > 0 || x.stalled ? x.rate : (rate(x) ?? 0);
     const eta = speed > 0 ? Math.ceil(Math.max(0, x.total - x.done) / speed) : null;
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: speedText(speed) });
-    return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
+    return [
+      progress,
+      eta !== null ? t("status.transfersLeft", { time: formatEta(eta) }) : "",
+      t("fmTransfers.elapsed", { time: formatEta(Math.floor(seconds(x) ?? 0)) }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   /** 1-based place of each waiting transfer in this connection's queue (start order over the waiting transfers using
@@ -434,10 +454,16 @@
       items.push({ label: many(t("fm.overwrite"), replaceable), icon: "upload", run: () => replaceable.forEach((y) => overwriteTransfer(y.id)) });
     if (retryable.length)
       items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
+    const resumable = sel.filter((y) => stateOf(y) === "paused");
+    if (sel.length > 1) {
+      const running = sel.filter(pausable);
+      if (running.length) items.push({ label: many(t("transferQueue.pause"), running), icon: "pause", run: () => running.forEach((y) => void pauseTransfer(y.id)) });
+      if (resumable.length) items.push({ label: many(t("transferQueue.resume"), resumable), icon: "play", run: () => resumable.forEach((y) => resumeTransfer(y.id)) });
+    }
     if (sel.length === 1) {
       if (pausable(x))
         items.push({ label: t("transferQueue.pause"), icon: "pause", run: () => void pauseTransfer(x.id) });
-      if (stateOf(x) === "paused") items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
+      if (resumable.length) items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
       if (x.status === "queued")
         items.push({
           label: t("transferQueue.moveTop"),
@@ -480,7 +506,7 @@
   function clearItems(): MenuItem[] {
     const items: MenuItem[] = [];
     if (sum.done) items.push({ label: t("fmTransfers.clearDone"), icon: "check", run: () => clearTransfers(connId, "done") });
-    if (list.some((x) => x.status === "error"))
+    if (list.some((x) => x.status === "error" && x.retryAt === null))
       items.push({ label: t("fmTransfers.clearFailed"), icon: "alert", run: () => clearTransfers(connId, "failed") });
     items.push({ label: t("fmTransfers.clearFinished"), icon: "trash", run: () => clearTransfers(connId, "finished") });
     items[0].sep = true;
@@ -618,7 +644,7 @@
             <span class="hidden @min-[28rem]:inline">{t("transferQueue.retryFailed")}</span>
           </button>
         {/if}
-        <!-- One slot: pausing everything leaves only "Resume all" -->
+        <!-- Both while some run and others wait for the user (added with "Add to queue", or paused) -->
         {#if anyPausable}
           <button
             type="button"
@@ -629,7 +655,8 @@
           >
             <Icon name="pause" size={14} />
           </button>
-        {:else if userPaused}
+        {/if}
+        {#if userPaused}
           <button
             type="button"
             class="btn-icon size-6"

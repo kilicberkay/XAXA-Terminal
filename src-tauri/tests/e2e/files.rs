@@ -869,6 +869,34 @@ async fn ftp_transfers_follow_the_speed_limit() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_the_end_of_a_move_keeps_what_was_not_transferred() {
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/logs", None),
+        ("/logs/a", Some(b"a")),
+        ("/logs/old", None),
+        ("/logs/old/b", Some(b"b")),
+        ("/logs/new", Some(b"new")),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let end_move = async |files: &[&str]| {
+        let files = files.iter().map(|f| f.to_string()).collect();
+        let dirs = vec!["/logs".into(), "/logs/old".into()];
+        ftp::ftp_remove_moved(app().state(), conn.clone(), "/logs".into(), files, dirs).await
+    };
+    assert_eq!(end_move(&["/logs/a", "/logs/old/b"]).await, Ok(false));
+    assert_eq!(
+        fs.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+        ["/", "/logs", "/logs/new"]
+    );
+    assert_eq!(end_move(&["/logs/new"]).await, Ok(true));
+    assert!(!fs.lock().unwrap().contains_key("/logs"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 /// A cancelled upload does not leave a truncated file under the real name (where "skip" would keep it): it is
 /// deleted over a fresh login, and the session stays usable.
 #[tokio::test(flavor = "multi_thread")]

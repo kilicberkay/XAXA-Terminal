@@ -1424,8 +1424,8 @@ describe("FilePane: dragging", () => {
     Object.entries({ "data-fm-pane": "other", "data-fm-side": "local", "data-fm-conn": "c1", "data-fm-accept": "1", ...attrs }).forEach(
       ([k, v]) => el.setAttribute(k, v),
     );
-    const got: string[] = [];
-    el.addEventListener("fmdrop", (e) => got.push((e as CustomEvent<string>).detail));
+    const got: { from: string; dir: string | null }[] = [];
+    el.addEventListener("fmdrop", (e) => got.push((e as CustomEvent<{ from: string; dir: string | null }>).detail));
     return { el, got };
   }
 
@@ -1438,7 +1438,7 @@ describe("FilePane: dragging", () => {
     expect(target.got).toEqual([]);
     await dragRow("a.txt", target.el);
     expect(selectedNames()).toEqual(["a.txt"]);
-    expect(target.got).toEqual(["remote"]);
+    expect(target.got).toEqual([{ from: "remote", dir: null }]);
   });
 
   it("multi-selection is kept; no drop on another connection, the same side or a pane that does not accept drops", async () => {
@@ -1472,10 +1472,10 @@ describe("FilePane: dragging", () => {
     await remote({ ondropfrom });
     const region = screen.getByRole("region", { name: "Remote files" });
     expect(region.getAttribute("data-fm-accept")).toBe("1");
-    region.dispatchEvent(new CustomEvent("fmdrop", { detail: "remote" }));
+    region.dispatchEvent(new CustomEvent("fmdrop", { detail: { from: "remote", dir: null } }));
     expect(ondropfrom).not.toHaveBeenCalled();
-    region.dispatchEvent(new CustomEvent("fmdrop", { detail: "local" }));
-    expect(ondropfrom).toHaveBeenCalledWith("local");
+    region.dispatchEvent(new CustomEvent("fmdrop", { detail: { from: "local", dir: "/home/u/docs" } }));
+    expect(ondropfrom).toHaveBeenCalledWith("local", "/home/u/docs");
   });
 
   it("dropping on a folder in the same pane moves; skips names that already exist in the target", async () => {

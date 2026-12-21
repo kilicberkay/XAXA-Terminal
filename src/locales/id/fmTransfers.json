@@ -89,5 +89,6 @@
   "fmTransfers.selected": "Dipilih",
   "fmTransfers.waitingReconnect": "Menunggu sambungan ulang",
   "fmTransfers.retried": "{count} dicoba ulang",
-  "fmTransfers.resize": "Ubah ukuran daftar transfer"
+  "fmTransfers.resize": "Ubah ukuran daftar transfer",
+  "fmTransfers.elapsed": "{time} berlalu"
 }

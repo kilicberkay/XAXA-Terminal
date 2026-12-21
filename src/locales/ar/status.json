@@ -101,5 +101,6 @@
     "few": "{count} عمليات",
     "many": "{count} عملية",
     "other": "{count} عملية"
-  }
+  },
+  "status.transfersPaused": "متوقف مؤقتًا أو في الانتظار: {count}"
 }

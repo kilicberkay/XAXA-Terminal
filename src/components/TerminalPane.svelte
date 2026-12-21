@@ -95,6 +95,7 @@
   import { forgetLocalCwd, loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
+  import { dropPoint } from "../lib/dropPosition";
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -425,8 +426,7 @@
     if (getComputedStyle(root).visibility === "hidden") return false;
     const r = root.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
-    const dpr = window.devicePixelRatio || 1;
-    const pt = typeof position.toLogical === "function" ? position.toLogical(dpr) : { x: position.x / dpr, y: position.y / dpr };
+    const pt = dropPoint(position);
     return pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom;
   }
 

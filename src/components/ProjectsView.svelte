@@ -57,6 +57,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
+  import { dropPoint } from "../lib/dropPosition";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
   import {
@@ -854,8 +855,7 @@
     if (getComputedStyle(root).visibility === "hidden") return null;
     const r = root.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
-    const dpr = window.devicePixelRatio || 1;
-    const pt = typeof position.toLogical === "function" ? position.toLogical(dpr) : { x: position.x / dpr, y: position.y / dpr };
+    const pt = dropPoint(position);
     return pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom ? pt : null;
   }
 

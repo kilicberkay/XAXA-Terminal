@@ -1437,8 +1437,8 @@ describe("queue management", () => {
       await progress(run.id, 0, 10_000);
       vi.advanceTimersByTime(1_000);
       await progress(run.id, 1_000, 10_000);
-      const rate = (1 - Math.exp(-1_000 / 5_000)) * 1_000;
-      expect(run.rate).toBeCloseTo(rate);
+      // The real speed from the first second on, although the average runs over about five
+      expect(run.rate).toBeCloseTo(1_000);
       expect(byName("part").skippedByPolicy).toBe(2);
       expect(m.transferSummary()).toEqual({ active: 2, queued: 0, paused: 1, failed: 1, partial: 1, done: 1, pct: 10, rate: run.rate, eta: 9_000 / run.rate });
       expect(m.transferSummary("c1")).toMatchObject({ active: 2, failed: 0, done: 0 });
@@ -1448,6 +1448,61 @@ describe("queue management", () => {
       expect(m.transferSummary("c1")).toMatchObject({ rate: 0, eta: null });
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("the speed of a transfer that gets no data falls to zero; time elapsed adds up over a pause", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("slow"));
+      await vi.advanceTimersByTimeAsync(1);
+      await progress(t.id, 0, 10_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await progress(t.id, 1_000, 10_000);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.rate).toBeLessThan(500);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(t).toMatchObject({ rate: 0, stalled: true });
+      await progress(t.id, 2_000, 10_000);
+      expect(t.stalled).toBe(false);
+      expect(t.rate).toBeGreaterThan(0);
+
+      io.handlers.transfer_pause = () => undefined;
+      void m.pauseTransfer(t.id);
+      jobs.get(t.id)!.reject("err.transfer.paused");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.status).toBe("paused");
+      expect(t.elapsed).toBeGreaterThanOrEqual(19_000);
+      expect(t.elapsed).toBeLessThan(20_000);
+      m.resumeTransfer(t.id);
+      await vi.advanceTimersByTimeAsync(5_000);
+      jobs.get(t.id)!.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(t.elapsed).toBeGreaterThanOrEqual(24_000);
+      expect(t.elapsed).toBeLessThan(25_100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an ended transfer is announced to the panes; clearing leaves one that waits for its automatic retry", async () => {
+    const ended: unknown[] = [];
+    const listen = (e: Event) => ended.push((e as CustomEvent).detail);
+    window.addEventListener(m.TRANSFER_END, listen);
+    try {
+      m.enqueue(up("a"));
+      const b = m.enqueue(up("b"));
+      await settle();
+      m.transfers[0].connId = "c2"; // a reconnect moved it
+      jobs.get(m.transfers[0].id)!.resolve();
+      jobs.get(b.id)!.reject("err.ftp.busy");
+      await settle();
+      expect(ended[0]).toEqual({ connId: "c2", to: "/remote/a" });
+      expect(b.retryAt).not.toBeNull();
+      m.clearTransfers("c1", "finished");
+      expect(m.transfers.map((t) => t.name)).toEqual(["a", "b"]);
+    } finally {
+      window.removeEventListener(m.TRANSFER_END, listen);
     }
   });
 

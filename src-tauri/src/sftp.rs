@@ -900,6 +900,57 @@ pub async fn sftp_remove(
         .await
 }
 
+/// Whether every path is `root` or something in it, and `root` itself may be deleted
+pub(crate) fn all_inside(root: &str, paths: &[String]) -> bool {
+    let prefix = format!("{}/", root.trim_end_matches('/'));
+    !is_protected_remove_path(root)
+        && paths.iter().all(|p| {
+            (p == root || p.starts_with(&prefix))
+                && !p.contains('\0')
+                && !p.split('/').any(|s| s == "..")
+        })
+}
+
+/// The end of a move, see `fs_local::fs_remove_moved`.
+#[tauri::command]
+pub async fn sftp_remove_moved(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+    files: Vec<String>,
+    dirs: Vec<String>,
+) -> CmdResult<bool> {
+    if !all_inside(&path, &files) || !all_inside(&path, &dirs) {
+        return Err("err.fs.protected".into());
+    }
+    let s = session(&ssh, &st, &conn_id).await?;
+    let err = |e| session_err(&st, &conn_id, &s, e);
+    let jobs = files.into_iter().map(|f| {
+        let s = s.clone();
+        async move {
+            let result = s.remove_file(f.as_str()).await;
+            entry_result(f, result)
+        }
+    });
+    let results = run_bounded(jobs.collect()).await.map_err(err)?;
+    let failed: Vec<(String, String)> = results
+        .into_iter()
+        .filter_map(|(p, r)| Some((p, r.err()?)))
+        .collect();
+    let mut gone = false;
+    for dir in dirs.iter().rev() {
+        match s.remove_dir(dir.as_str()).await {
+            Ok(()) => gone = *dir == path,
+            // It holds something that was not moved
+            Err(e) if entry_refused(&e) => gone = false,
+            Err(e) => return Err(err(e)),
+        }
+    }
+    crate::ops::partial("err.fs.removePartial", &failed, &path)?;
+    Ok(gone)
+}
+
 /// Deletes a folder with everything in it. An entry the server refuses is reported at the end; the rest is deleted.
 async fn remove_tree(
     st: &SftpState,

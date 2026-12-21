@@ -222,6 +222,33 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     }
 }
 
+/// The end of a move: deletes the transferred `files` of the folder `path`, then those of its `dirs` (parents first,
+/// `path` among them) that are empty now. What appeared or changed meanwhile is not listed and stays.
+/// Returns whether `path` itself is gone.
+pub fn fs_remove_moved(path: String, files: Vec<String>, dirs: Vec<String>) -> CmdResult<bool> {
+    let root = require_abs(&path)?;
+    if is_root(root) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let inside = |p: &String| Ok::<_, String>(require_abs(p)?.starts_with(root));
+    for p in files.iter().chain(&dirs) {
+        if !inside(p)? {
+            return Err("err.fs.invalidPath".into());
+        }
+    }
+    let mut failed = Vec::new();
+    for file in files {
+        if let Err(e) = fs_remove(file.clone(), false) {
+            failed.push((file, e));
+        }
+    }
+    for dir in dirs.iter().rev() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    crate::ops::partial("err.fs.removePartial", &failed, &path)?;
+    Ok(std::fs::symlink_metadata(root).is_err())
+}
+
 /// Moves to the Recycle Bin / Trash (batched in one process). On failure it does not fall back to permanent deletion:
 /// items that cannot be moved stay in place, an error is returned and the UI asks separately about permanent deletion.
 pub fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
@@ -773,6 +800,15 @@ pub mod cmd {
     }
 
     #[tauri::command]
+    pub async fn fs_remove_moved(
+        path: String,
+        files: Vec<String>,
+        dirs: Vec<String>,
+    ) -> CmdResult<bool> {
+        blocking(move || super::fs_remove_moved(path, files, dirs)).await
+    }
+
+    #[tauri::command]
     pub async fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
         blocking(move || super::fs_trash(paths)).await
     }
@@ -848,6 +884,28 @@ mod tests {
             cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())
         );
+    }
+
+    #[test]
+    fn the_end_of_a_move_keeps_what_was_not_transferred() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("logs");
+        let at = |rel: &str| root.join(rel).display().to_string();
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        for rel in ["a", "old/b", "new"] {
+            std::fs::write(root.join(rel), rel).unwrap();
+        }
+        let path = root.display().to_string();
+        let dirs = vec![path.clone(), at("old")];
+        let gone = fs_remove_moved(path.clone(), vec![at("a"), at("old/b")], dirs.clone());
+        assert_eq!(gone, Ok(false));
+        assert!(root.join("new").exists() && !root.join("old").exists());
+        let outside = tmp.path().join("x").display().to_string();
+        std::fs::write(&outside, "x").unwrap();
+        assert!(fs_remove_moved(path.clone(), vec![outside.clone()], vec![]).is_err());
+        assert!(std::path::Path::new(&outside).exists());
+        assert_eq!(fs_remove_moved(path, vec![at("new")], dirs), Ok(true));
+        assert!(!root.exists());
     }
 
     #[test]

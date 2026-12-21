@@ -87,5 +87,6 @@
     "one": "{count} proceso",
     "many": "{count} de procesos",
     "other": "{count} procesos"
-  }
+  },
+  "status.transfersPaused": "En pausa o en espera: {count}"
 }

@@ -89,5 +89,6 @@
   "fmTransfers.selected": "Seçili",
   "fmTransfers.waitingReconnect": "Bağlantı bekleniyor",
   "fmTransfers.retried": "{count} yeniden denendi",
-  "fmTransfers.resize": "Aktarım listesini boyutlandır"
+  "fmTransfers.resize": "Aktarım listesini boyutlandır",
+  "fmTransfers.elapsed": "{time} geçti"
 }

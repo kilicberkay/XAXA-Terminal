@@ -89,5 +89,6 @@
   "fmTransfers.selected": "已选中",
   "fmTransfers.waitingReconnect": "等待重新连接",
   "fmTransfers.retried": "已重试 {count}",
-  "fmTransfers.resize": "调整传输列表大小"
+  "fmTransfers.resize": "调整传输列表大小",
+  "fmTransfers.elapsed": "已用 {time}"
 }

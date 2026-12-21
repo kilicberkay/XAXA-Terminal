@@ -228,5 +228,11 @@
   "fm.mirrorExclude": "Kecualikan",
   "fm.mirrorExcludeHelp": "Nama yang dilewati, dipisahkan koma atau spasi. * dan ? cocok dengan karakter apa pun; teks lain cocok dengan sebagian nama. Item yang dikecualikan tidak disalin maupun dihapus.",
   "fm.chmodProgress": "Mengubah izin… {done}/{count}",
-  "fm.chmodStop": "Hentikan perubahan izin"
+  "fm.chmodStop": "Hentikan perubahan izin",
+  "fm.preparing": "Menyiapkan transfer {name}…",
+  "fm.transferDropped": "{name} tidak ditransfer: panelnya ditutup atau tersambung ulang sebelum transfer masuk antrean. Mulai lagi.",
+  "fm.mirrorTargetNewer": "lebih baru di tujuan",
+  "fm.mirrorBadName": "nama ini tidak dapat disinkronkan",
+  "fm.mirrorOverwriteNewer": "Timpa juga berkas yang lebih baru di tujuan ({count})",
+  "fm.mirrorDatesNotKept": "Server ini menyimpan waktu unggah, bukan tanggal berkas: berkas yang diunggah dianggap lebih baru di sana dan dilewati sampai Anda mengubahnya di sini."
 }

@@ -1285,6 +1285,12 @@ export const api = {
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
+  /** End of a folder move: deletes the listed files, then the listed folders (parents first) that are empty; true once `path` is gone */
+  fsRemoveMoved: (path: string, files: string[], dirs: string[]) => invoke<boolean>("fs_remove_moved", { path, files, dirs }),
+  sftpRemoveMoved: (connId: string, path: string, files: string[], dirs: string[]) =>
+    invoke<boolean>("sftp_remove_moved", { connId, path, files, dirs }),
+  ftpRemoveMoved: (connId: string, path: string, files: string[], dirs: string[]) =>
+    invoke<boolean>("ftp_remove_moved", { connId, path, files, dirs }),
   /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
   /** Does not overwrite what exists at the target */

@@ -2066,6 +2066,34 @@ fn listed_name_ok(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\r', '\n', '\0'])
 }
 
+async fn remove_moved<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    root: &str,
+    files: &[String],
+    dirs: &[String],
+) -> CmdResult<bool> {
+    let mut failed: Vec<(String, String)> = Vec::new();
+    for file in files {
+        match ftp_step(closed, async { stream.rm(file).await.map_err(ftp_err) }).await {
+            Ok(()) => {}
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(e) => failed.push((file.clone(), e)),
+        }
+    }
+    let mut gone = false;
+    for dir in dirs.iter().rev() {
+        match ftp_step(closed, async { stream.rmdir(dir).await.map_err(ftp_err) }).await {
+            Ok(()) => gone = dir == root,
+            Err(e) if ends_session(&e) => return Err(e),
+            // It holds something that was not moved
+            Err(_) => gone = false,
+        }
+    }
+    crate::ops::partial("err.fs.removePartial", &failed, root)?;
+    Ok(gone)
+}
+
 /// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -4588,6 +4616,33 @@ pub async fn ftp_remove(
                         remove_path(s, listing, closed, &path, recursive, op).await
                     }
                 }
+            }
+        })
+        .await
+}
+
+/// The end of a move, see `fs_local::fs_remove_moved`.
+#[tauri::command]
+pub async fn ftp_remove_moved(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+    files: Vec<String>,
+    dirs: Vec<String>,
+) -> CmdResult<bool> {
+    if !crate::sftp::all_inside(&path, &files) || !crate::sftp::all_inside(&path, &dirs) {
+        return Err("err.fs.protected".into());
+    }
+    for p in files.iter().chain(&dirs) {
+        validate_ftp_arg(p, "err.fs.invalidPath")?;
+    }
+    state.forget_listing(&conn_id);
+    let op = Op::silent();
+    state
+        .on_pool(&conn_id, op.cancel_signal(), || {
+            async |session, closed| match &mut session.stream {
+                FtpStream::Plain(s) => remove_moved(s, closed, &path, &files, &dirs).await,
+                FtpStream::Tls(s) => remove_moved(s, closed, &path, &files, &dirs).await,
             }
         })
         .await

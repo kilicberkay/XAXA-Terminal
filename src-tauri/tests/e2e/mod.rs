@@ -1534,6 +1534,26 @@ async fn sftp_operations() {
         .await
         .unwrap();
         assert_eq!(names(list(base.clone()).await.unwrap()), ["renamed.txt"]);
+        // The end of a move: what was not transferred keeps its folder
+        let sub = format!("{base}/moved");
+        sftp::sftp_mkdir(ssh.clone(), st.clone(), c.clone(), sub.clone())
+            .await
+            .unwrap();
+        let end_move = async |files: Vec<String>| {
+            let dirs = vec![base.clone(), sub.clone()];
+            sftp::sftp_remove_moved(
+                ssh.clone(),
+                st.clone(),
+                c.clone(),
+                base.clone(),
+                files,
+                dirs,
+            )
+            .await
+        };
+        assert_eq!(end_move(vec![]).await, Ok(false));
+        assert_eq!(names(list(base.clone()).await.unwrap()), ["renamed.txt"]);
+        assert!(end_move(vec![format!("{base}/../x")]).await.is_err());
         sftp::sftp_remove(
             app().clone(),
             ssh.clone(),

@@ -96,7 +96,7 @@ describe("TransferList", { shuffle: false }, () => {
     expect(screen.queryByText("other.bin")).toBeNull();
     expect(screen.getByText("2 in progress")).toBeTruthy();
     // 4 MiB / 4 s = 1 MiB/s; 4 MiB left → 4s (numbers and units in en format)
-    expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4s")).toBeTruthy();
+    expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4s left · 4s elapsed")).toBeTruthy();
     expect(screen.getByText("Queued · #1")).toBeTruthy();
     expect(screen.getByText("Completed · 10 B")).toBeTruthy();
     expect(screen.getByText("Transfer failed")).toBeTruthy();
@@ -259,8 +259,8 @@ describe("TransferList", { shuffle: false }, () => {
 
     await fireEvent.click(btn("Pause all")!);
     expect(transfers.filter((t) => t.status === "queued")).toEqual([]);
-    // One slot: "Resume all" only once nothing is moving any more
-    expect(btn("Resume all")).toBeNull();
+    // Offered while others still run: "Add to queue" items wait for it too
+    expect(btn("Resume all")).toBeTruthy();
     for (const t of transfers) if (t.status === "running") t.status = "paused";
     await tick();
     expect(btn("Pause all")).toBeNull();
@@ -323,9 +323,11 @@ describe("TransferList", { shuffle: false }, () => {
       done: 8 * 1024 * 1024,
       resumedDone: 6 * 1024 * 1024,
       total: 10 * 1024 * 1024,
+      // The earlier runs took a minute: time elapsed goes on from there, the speed does not
+      elapsed: 60_000,
     });
     render(TransferList, { connId: "c1" });
-    expect(screen.getByText("8.0 MiB / 10 MiB · 512 KiB/s · 4s")).toBeTruthy();
+    expect(screen.getByText("8.0 MiB / 10 MiB · 512 KiB/s · 4s left · 1m 4s elapsed")).toBeTruthy();
   });
 
   it("ETA is human-readable and formatted per language (en: 3m 15s, 1h 2m)", () => {

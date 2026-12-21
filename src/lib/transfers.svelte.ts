@@ -49,6 +49,10 @@ export interface Transfer {
   /** Raw backend error ("err.key|{params}" or plain text): render with errorText / classify */
   error: string | null;
   startedAt: number;
+  /** Milliseconds all runs took so far, without the pauses between them (the running one is added when it ends) */
+  elapsed?: number;
+  /** Running, but no data has arrived for a while */
+  stalled?: boolean;
   /** Byte count at resume start (speed/ETA are computed only from newly transferred bytes) */
   resumedDone: number;
   /** Resume from the partial file on the next run (pause, retry, "Resume" rule) */
@@ -145,8 +149,12 @@ function loadLog(): TransferLogEntry[] {
 export const transfers = $state<Transfer[]>([]);
 export type TransferLogEntry = Pick<
   Transfer,
-  "connId" | "dstConnId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths" | "skippedByPolicy"
-> & { at: number };
+  "connId" | "dstConnId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "elapsed" | "done" | "resumedDone" | "total" | "files" | "paths" | "skippedByPolicy"
+> & {
+  at: number;
+  /** Its connections by profile or address: connection ids change with every connect */
+  scopes?: string[];
+};
 export const transferLog = $state<TransferLogEntry[]>(loadLog());
 
 /** Raised when the log is wiped: transfers started before that are not logged when they end */
@@ -157,11 +165,18 @@ export function clearTransferLog(): void {
   writeStore(LOG_KEY, null);
 }
 
+/** What a connection is recognised by after a reconnect or restart */
+export function connScope(connId: string): string | undefined {
+  const c = app.connections[connId];
+  return c && (c.profileId ?? c.address);
+}
+
 function record(t: Transfer) {
   t.finishedAt = Date.now();
   t.rate = 0;
-  const { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, skippedByPolicy } = t;
-  transferLog.unshift({ connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt });
+  const { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy } = t;
+  const scopes = connsOf(t).map(connScope).filter((x) => x !== undefined);
+  transferLog.unshift({ connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt, scopes });
   if (status === "done" || status === "error") {
     const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
     const b = historyBatch[status === "done" ? "done" : "fail"];
@@ -213,9 +228,29 @@ const startPending = new Set<string>();
 let progressListener: Promise<unknown> | null = null;
 let scanListener: Promise<unknown> | null = null;
 /** Last progress sample per running transfer, for the speed average */
-const samples = new Map<string, { at: number; done: number }>();
+const samples = new Map<string, { at: number; done: number; movedAt: number; avg: number; weight: number }>();
 /** Time constant of the speed average */
 const RATE_WINDOW_MS = 5_000;
+/** Without a progress event for this long, the time since counts as "nothing transferred" */
+const QUIET_MS = 2_000;
+const STALLED_MS = 15_000;
+
+function sample(t: Transfer, done: number, now: number): void {
+  const prev = samples.get(t.id);
+  if (!prev || done < prev.done) {
+    samples.set(t.id, { at: now, done, movedAt: now, avg: 0, weight: 0 });
+    return;
+  }
+  if (now <= prev.at) return;
+  const a = 1 - Math.exp(-(now - prev.at) / RATE_WINDOW_MS);
+  const avg = prev.avg + a * (((done - prev.done) * 1000) / (now - prev.at) - prev.avg);
+  // The average starts at 0: divided by the weight collected so far, the first seconds already show the real speed
+  const weight = prev.weight + a * (1 - prev.weight);
+  const movedAt = done > prev.done ? now : prev.movedAt;
+  samples.set(t.id, { at: now, done, movedAt, avg, weight });
+  t.stalled = now - movedAt >= STALLED_MS;
+  t.rate = t.stalled ? 0 : avg / weight;
+}
 /** Pending automatic retries */
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function cancelRetry(t: Transfer): void {
@@ -266,6 +301,19 @@ $effect.root(() => {
     notifyTransfer(doneCount === 1 ? doneName : tr("transfers.doneMany", { count: doneCount }), tr("settings.notifyTransfer"));
     doneCount = 0;
   });
+  // A transfer that gets no data sends no events either: its speed must still fall
+  const anyRunning = $derived(transfers.some((t) => t.status === "running"));
+  $effect(() => {
+    if (!anyRunning) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      for (const t of runningById.values()) {
+        const last = samples.get(t.id);
+        if (last && now - last.at >= QUIET_MS) sample(t, last.done, now);
+      }
+    }, 1_000);
+    return () => clearInterval(id);
+  });
   // When parallelism grows, waiting ones start at once (not on the first run: enqueueing already starts them)
   $effect(() => {
     const n = settings.transferParallel;
@@ -297,14 +345,7 @@ function listenProgress(): Promise<unknown> {
     const t = runningTransfer(p.transferId);
     if (!t) return;
     if (startPending.delete(t.id)) t.resumedDone = p.done;
-    const now = Date.now();
-    const prev = samples.get(t.id);
-    if (!prev || p.done < prev.done) samples.set(t.id, { at: now, done: p.done });
-    else if (now > prev.at) {
-      const inst = ((p.done - prev.done) * 1000) / (now - prev.at);
-      t.rate += (1 - Math.exp(-(now - prev.at) / RATE_WINDOW_MS)) * (inst - t.rate);
-      samples.set(t.id, { at: now, done: p.done });
-    }
+    sample(t, p.done, Date.now());
     t.done = p.done;
     t.total = p.total;
     t.current = p.current;
@@ -422,6 +463,7 @@ async function run(t: Transfer): Promise<void> {
   t.startedAt = Date.now();
   t.resumedDone = t.done;
   t.rate = 0;
+  t.stalled = false;
   t.retryAt = null;
   samples.delete(t.id);
   const proto = protocolOf(t);
@@ -490,6 +532,7 @@ async function run(t: Transfer): Promise<void> {
   } finally {
     runningById.delete(t.id);
     t.rate = 0;
+    t.elapsed = (t.elapsed ?? 0) + (Date.now() - t.startedAt);
     samples.delete(t.id);
     // A partial file may be at the target after cancel/error too: refresh the listing anyway
     // A paused transfer still gets the completion callback when resumed
@@ -498,6 +541,7 @@ async function run(t: Transfer): Promise<void> {
       // A failure waiting for its automatic retry is logged once its final attempt ends
       if (t.retryAt === null && gen === logGen) record(t);
       onFinish.get(t.id)?.();
+      announceEnd(t);
       // A failed or cancelled job may be retried/restarted and needs it again; removing it from the list drops it
       if (t.status === "done") onFinish.delete(t.id);
     }
@@ -509,6 +553,15 @@ async function run(t: Transfer): Promise<void> {
     pump();
   }
 }
+
+/** Panes showing the target refresh, also ones opened after the transfer began (a reconnect rebuilds them) */
+function announceEnd(t: Transfer): void {
+  const detail: TransferEnd = { connId: t.direction === "download" ? null : (t.dstConnId ?? t.connId), to: t.to };
+  window.dispatchEvent(new CustomEvent(TRANSFER_END, { detail }));
+}
+export const TRANSFER_END = "xaxa:transfer-end";
+/** connId: null for a local target */
+export type TransferEnd = { connId: string | null; to: string };
 
 function scheduleRetry(t: Transfer, delay: number): void {
   t.retryAt = Date.now() + delay;
@@ -642,7 +695,7 @@ export function restartTransfer(id: string): void {
   markBatch(connsOf(t));
   autoPaused.delete(t.id);
   cancelRetry(t);
-  Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0 });
+  Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0, elapsed: 0 });
   pump();
 }
 
@@ -753,7 +806,8 @@ export function removeTransfers(ids: string[]): void {
 
 /** Removes a connection's completed ("done"), failed ("failed") or all three kinds of ended ("finished") transfers */
 export function clearTransfers(connId: string, which: keyof typeof CLEARED): void {
-  removeWhere((t) => usesConn(t, connId) && CLEARED[which].includes(t.status));
+  // A failure waiting for its automatic retry is still in the queue
+  removeWhere((t) => usesConn(t, connId) && t.retryAt === null && CLEARED[which].includes(t.status));
 }
 
 export const clearFinished = (connId: string): void => clearTransfers(connId, "finished");

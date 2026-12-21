@@ -256,5 +256,11 @@
   "fm.mirrorExclude": "Excluir",
   "fm.mirrorExcludeHelp": "Nombres que se omiten, separados por comas o espacios. * y ? equivalen a cualquier carácter; el resto del texto coincide con parte del nombre. Los elementos excluidos no se copian ni se eliminan.",
   "fm.chmodProgress": "Cambiando permisos… {done}/{count}",
-  "fm.chmodStop": "Detener el cambio de permisos"
+  "fm.chmodStop": "Detener el cambio de permisos",
+  "fm.preparing": "Preparando la transferencia de {name}…",
+  "fm.transferDropped": "{name} no se transfirió: su panel se cerró o se reconectó antes de poner la transferencia en cola. Iníciala de nuevo.",
+  "fm.mirrorTargetNewer": "más reciente en el destino",
+  "fm.mirrorBadName": "este nombre no se puede sincronizar",
+  "fm.mirrorOverwriteNewer": "Sobrescribir también los archivos más recientes en el destino ({count})",
+  "fm.mirrorDatesNotKept": "Este servidor guarda la hora de subida, no la fecha del archivo: los archivos subidos cuentan allí como más recientes y se omiten hasta que los cambies aquí."
 }
