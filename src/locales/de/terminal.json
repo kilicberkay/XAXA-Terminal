@@ -8,6 +8,8 @@
   "terminal.recording": "Rec",
   "terminal.stopRecording": "Sitzungsaufzeichnung beenden",
   "terminal.stopRecordingShort": "Aufzeichnung beenden",
+  "terminal.closed": "Terminal geschlossen",
+  "terminal.reopenClosed": "Erneut öffnen",
   "terminal.closePane": "Bereich schließen",
   "terminal.searchPlaceholder": "Suchen",
   "terminal.search": "Im Terminal suchen",

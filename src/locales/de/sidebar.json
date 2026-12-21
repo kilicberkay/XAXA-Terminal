@@ -182,6 +182,7 @@
   "sidebar.showOnly": "Nur dieses anzeigen",
   "sidebar.moveToProjectTab": "In den Projekt-Tab verschieben",
   "sidebar.moveToNewTab": "In neuen Tab verschieben",
+  "sidebar.closeTerminal": "Terminal schließen",
   "sidebar.closeProjectTerminals": "Projektterminals schließen",
   "sidebar.moveToProject": "In Projekt verschieben",
   "sidebar.nextWaitingInProject": "Nächster wartender Agent im Projekt",

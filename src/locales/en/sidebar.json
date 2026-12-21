@@ -182,6 +182,7 @@
   "sidebar.showOnly": "Show only this",
   "sidebar.moveToProjectTab": "Move to project tab",
   "sidebar.moveToNewTab": "Move to new tab",
+  "sidebar.closeTerminal": "Close terminal",
   "sidebar.closeProjectTerminals": "Close project terminals",
   "sidebar.moveToProject": "Move to project",
   "sidebar.nextWaitingInProject": "Next waiting agent in project",

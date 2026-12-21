@@ -201,6 +201,7 @@
   "sidebar.showOnly": "Показать только этот",
   "sidebar.moveToProjectTab": "Переместить во вкладку проекта",
   "sidebar.moveToNewTab": "Переместить в новую вкладку",
+  "sidebar.closeTerminal": "Закрыть терминал",
   "sidebar.closeProjectTerminals": "Закрыть терминалы проекта",
   "sidebar.moveToProject": "Переместить в проект",
   "sidebar.nextWaitingInProject": "Следующий ожидающий агент в проекте",

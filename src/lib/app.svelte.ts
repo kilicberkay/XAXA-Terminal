@@ -49,7 +49,8 @@ import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
-import { dismiss, errorText, toast, toasts } from "./toast.svelte";
+import { projectDir } from "./projectContext";
+import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
 import { flushSettingsSave, settings } from "./settings.svelte";
 import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
@@ -1429,6 +1430,28 @@ export async function settleBeforeQuit(): Promise<void> {
   await persistNow();
 }
 
+/** The project folder of a local tab's focused pane, with its WSL distro; null when it is not known */
+function tabProject(tab: Tab): string | null {
+  const pane = focusedPane(tab) ?? tab.panes[0];
+  if (!pane?.localCwd || pane.remoteHost || !isLocalPane(tab, pane)) return null;
+  const shell = effectivePaneShell(tab, pane);
+  const distro = shell?.startsWith("wsl:") ? shell.slice(4) : null;
+  return `${distro ?? ""}\n${projectDir(pane.localCwd, distro)}`;
+}
+
+/** The tab shown once `tab` (was at `at` in the order) is gone: a project terminal stays in its project, then in Projects */
+function nextActive(tab: Tab, at: number): string | null {
+  const nearest = (ids: string[]): string | undefined => ids.find((id) => app.order.indexOf(id) >= at) ?? ids.at(-1);
+  if (inProjects(tab)) {
+    const open = app.tabs.filter(inProjects);
+    const own = tabProject(tab);
+    const idsOf = (tabs: Tab[]): string[] => app.order.filter((id) => tabs.some((x) => x.id === id));
+    const next = (own && nearest(idsOf(open.filter((x) => tabProject(x) === own)))) || nearest(idsOf(open));
+    if (next) return next;
+  }
+  return nearest(app.order) ?? null;
+}
+
 /** Takes the tab out of the window; its sessions and connections are left to the caller */
 function removeTab(id: string): Tab | undefined {
   const i = app.tabs.findIndex((t) => t.id === id);
@@ -1437,7 +1460,7 @@ function removeTab(id: string): Tab | undefined {
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
-  if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
+  if (app.activeId === id) app.activeId = nextActive(tab, Math.max(0, o));
   const retrying = !!tab.reconnect;
   if (retrying) cancelReconnect(tab);
   dismissPrompts(tab.id);
@@ -2091,6 +2114,11 @@ export function reopenClosedTab(): void {
   reopenTab(src);
 }
 
+/** After a terminal closed: a new shell in the same place (what ran in it is gone) */
+function offerReopen(run: () => void): void {
+  toast(tr("terminal.closed"), "info", UNDO_MS, { label: tr("terminal.reopenClosed"), run });
+}
+
 /** Opens a closed tab from its snapshot (reopen shortcut, History); secrets are asked for as usual */
 export function reopenTab(snapshot: ClosedTab): void {
   const src: ClosedTab = {
@@ -2321,8 +2349,8 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
-/** Closing the last pane asks as for closing the whole tab */
-export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
+/** Closing the last pane asks as for closing the whole tab. `reopenToast`: offer to open the closed terminal again */
+export async function requestClosePane(tab: Tab, paneId: string, reopenToast = inProjects(tab)): Promise<void> {
   const pane = tab.panes.find((p) => p.id === paneId);
   if (!pane) return;
   const ok =
@@ -2330,7 +2358,23 @@ export async function requestClosePane(tab: Tab, paneId: string): Promise<void> 
       ? await confirmCloseTabs([tab])
       : await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])), hasAgent(pane));
   // The tab or pane may have closed while waiting for confirmation
-  if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
+  if (!ok || !app.tabs.includes(tab) || !tab.panes.includes(pane)) return;
+  const cwd = isLocalPane(tab, pane) && !pane.remoteHost ? pane.localCwd : null;
+  const shell = effectivePaneShell(tab, pane);
+  const space = inProjects(tab);
+  closePane(tab, paneId);
+  if (!reopenToast) return;
+  if (!app.tabs.includes(tab)) {
+    const src = closedTabs.at(-1);
+    if (src)
+      offerReopen(() => {
+        // Ctrl+Shift+Y may have reopened it already, or the vault reset dropped it
+        const i = closedTabs.indexOf(src);
+        if (i < 0) return void toast(tr("tabs.noClosedTabs"));
+        closedTabs.splice(i, 1);
+        reopenTab(src);
+      });
+  } else if (cwd) offerReopen(() => openLocalIn(shell, cwd, space));
 }
 
 export function closePane(tab: Tab, paneId: string): void {

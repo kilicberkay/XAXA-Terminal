@@ -8,6 +8,8 @@
   "terminal.recording": "Enreg.",
   "terminal.stopRecording": "Arrêter l’enregistrement de la session",
   "terminal.stopRecordingShort": "Arrêter l’enregistrement",
+  "terminal.closed": "Terminal fermé",
+  "terminal.reopenClosed": "Rouvrir",
   "terminal.closePane": "Fermer le volet",
   "terminal.searchPlaceholder": "Rechercher",
   "terminal.search": "Rechercher dans le terminal",

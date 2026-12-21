@@ -8,6 +8,8 @@
   "terminal.recording": "Rek",
   "terminal.stopRecording": "Hentikan perekaman sesi",
   "terminal.stopRecordingShort": "Hentikan rekaman",
+  "terminal.closed": "Terminal ditutup",
+  "terminal.reopenClosed": "Buka lagi",
   "terminal.closePane": "Tutup panel",
   "terminal.searchPlaceholder": "Cari",
   "terminal.search": "Cari di terminal",

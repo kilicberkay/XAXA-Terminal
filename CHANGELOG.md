@@ -4,6 +4,16 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
+
+### Changed
+
+- **Projects stay in place when their last terminal closes**: the project remains as a dimmed row until the app closes; a click or **+** opens a new terminal in it. Closing a project terminal shows another terminal of the same project first, then one of another project.
+- **Audible bell**: it is louder and longer (it was barely audible at half volume), also sounds with desktop notifications, and plays once when chosen in Settings.
+- **Shorter terminal rows in Projects**: a shell title that repeats the project folder is reduced to the program name, and Resume is an icon.
+
 ## [0.9.34]
 
 ### Fixed

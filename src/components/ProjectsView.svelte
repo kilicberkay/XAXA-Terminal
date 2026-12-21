@@ -1,8 +1,16 @@
 <script lang="ts" module>
-  /** Module-level set so toggling the sidebar or switching tabs never re-records/shuffles recent projects */
-  const recordedRecent = new Set<string>();
+  import { SvelteMap } from "svelte/reactivity";
+
+  /** Open projects already recorded as recent, with their panes. Module-level so toggling the sidebar or switching tabs never re-records/shuffles recent projects */
+  const recordedRecent = new Map<string, string[]>();
+  /** Projects whose last terminal closed this session → their place in the list, where they stay as a dimmed row */
+  const closedProjects = new SvelteMap<string, number>();
+  /** Keys of the unfiltered list as last shown: a project that closes keeps its place in it */
+  let lastShown: string[] = [];
   export function resetRecordedRecent(): void {
     recordedRecent.clear();
+    lastShown = [];
+    closedProjects.clear();
   }
 </script>
 
@@ -40,6 +48,7 @@
     paneLabel,
     paneShell,
     readStore,
+    requestClosePane,
     restartPane,
     setPaneMuted,
     writeStore,
@@ -243,6 +252,19 @@
     return tab && pane && canReportCwd(tab, pane) ? { tab, pane } : null;
   });
 
+  /** The open projects with the ones closed this session (their keys) in their old places */
+  function withClosed(open: Project[]): (Project | string)[] {
+    const list: (Project | string)[] = [...open];
+    for (const [k, place] of [...closedProjects].sort((x, y) => x[1] - y[1])) {
+      if (openProjectKeys.has(k)) continue;
+      let at = Math.min(place, list.length);
+      // Not between a repository and its worktrees
+      for (let x = list[at]; typeof x === "object" && x.worktreeOf; x = list[at]) at++;
+      list.splice(at, 0, k);
+    }
+    return list;
+  }
+
   // Automatically record open local projects in the recent projects list once per session appearance
   // Uses module-level recordedRecent so sidebar unmount/remount does not shuffle recency, and waits for git root resolution.
   $effect(() => {
@@ -258,12 +280,23 @@
     untrack(() => {
       for (const g of open) {
         if (!g.cwd || recordedRecent.has(g.key)) continue;
-        recordedRecent.add(g.key);
+        recordedRecent.set(g.key, []);
         recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
       }
       // A project whose panes all closed is recorded again when it is reopened (its lastOpened moves up)
+      const livePanes = new Set(app.tabs.flatMap((x) => x.panes.map((p) => p.id)));
       const openAll = new Set(grouped.projects.map((g) => g.key));
-      for (const k of recordedRecent) if (!openAll.has(k)) recordedRecent.delete(k);
+      const gone = [...recordedRecent].filter(([k]) => !openAll.has(k));
+      for (const [k, panes] of gone) {
+        recordedRecent.delete(k);
+        // Its terminals closed; one that only left the folder (cd) leaves no row behind
+        if (!panes.some((id) => livePanes.has(id))) closedProjects.set(k, Math.max(0, lastShown.indexOf(k)));
+      }
+      for (const g of grouped.projects) {
+        closedProjects.delete(g.key);
+        if (recordedRecent.has(g.key)) recordedRecent.set(g.key, g.rows.map((r) => r.pane.id));
+      }
+      lastShown = withClosed(grouped.projects).map((x) => (typeof x === "string" ? x : x.key));
     });
   });
 
@@ -276,13 +309,23 @@
     const q = fold(filter.trim());
     return !q || fold(`${entry.name} ${entry.path ?? ""}`).includes(q);
   };
+  const entryKey = (p: PinnedProject): string => projectKey(p.path, p.distro ?? null);
   const inactivePinned = $derived(
-    pinnedProjects().filter((p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && matchesEntry(p)),
+    pinnedProjects().filter((p) => !openProjectKeys.has(entryKey(p)) && !closedProjects.has(entryKey(p)) && matchesEntry(p)),
   );
   const inactiveRecent = $derived(
     recentProjects().filter(
-      (p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && !isPinned(p.path, p.distro ?? null) && matchesEntry(p),
+      (p) => !openProjectKeys.has(entryKey(p)) && !closedProjects.has(entryKey(p)) && !isPinned(p.path, p.distro ?? null) && matchesEntry(p),
     ),
+  );
+  /** The list as drawn. A closed project is looked up in pinned and recent, so removing it there removes its row */
+  const shown = $derived(
+    withClosed(projects).flatMap((x): { key: string; g?: Project; entry?: PinnedProject; pinned?: boolean }[] => {
+      if (typeof x === "object") return [{ key: x.key, g: x }];
+      const pinned = pinnedProjects().find((p) => entryKey(p) === x);
+      const entry = pinned ?? recentProjects().find((p) => entryKey(p) === x);
+      return entry && matchesEntry(entry) ? [{ key: x, entry, pinned: !!pinned }] : [];
+    }),
   );
   /** Projects open only in tab windows (main window): a click focuses that window */
   const windowProjects = $derived.by(() => {
@@ -456,6 +499,37 @@
     for (const { tab, pane } of rows) if (app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, pane.id);
   }
 
+  /** The project's only terminal when it has no row of its own: its header takes the row's actions */
+  const soleRow = (g: Project): Project["rows"][number] | null =>
+    whole(g).rows.length === 1 && !isExpandableGroup(g) ? g.rows[0] : null;
+
+  const closeRow = (tab: Tab, pane: Pane): Promise<void> => requestClosePane(tab, pane.id, true);
+
+  /** Delete on a row: closes its terminal, the focus goes to the next row */
+  async function closeByKey(e: KeyboardEvent, tab: Tab, pane: Pane): Promise<void> {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    const rows = [...(nav?.querySelectorAll<HTMLElement>("[data-row], [data-header], [data-inactive-project]") ?? [])];
+    const i = rows.indexOf(el);
+    await closeRow(tab, pane);
+    await tick();
+    if (!el.isConnected) [rows[i + 1], rows[i - 1]].find((x) => x?.isConnected)?.focus();
+  }
+
+  const closeItem = (tab: Tab, pane: Pane): MenuItem => ({
+    label: t("sidebar.closeTerminal"),
+    icon: "x",
+    danger: true,
+    sep: true,
+    run: () => void closeRow(tab, pane),
+  });
+
+  /** A shell's title is often "~/path/to/project - fish": under its project only the program is news */
+  const shortLabel = (label: string, g: Project): string =>
+    label.replace(/^[~/](?:.*\/)?([^/]+) - (?=[^/]+ #\d+$)/, (title: string, folder: string) =>
+      folder === g.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ? "" : title,
+    );
+
   function projectMenu(g: Project): MenuItem[] {
     const allRows = whole(g).rows;
     const muted = allRows.every((r) => isPaneMuted(r.tab, r.pane));
@@ -543,7 +617,9 @@
           ...(anyClosed ? [{ label: t("sidebar.expandAll"), icon: "chevron-down", sep: !anyOpen, run: () => setAllCollapsed(false) } satisfies MenuItem] : []),
         ];
       })(),
-      ...(g.cwd
+      ...(allRows.length === 1
+        ? [closeItem(allRows[0].tab, allRows[0].pane)]
+        : g.cwd
         ? [{ label: t("sidebar.closeProjectTerminals"), icon: "x", danger: true, sep: true, run: () => void closeTerminals(g) } satisfies MenuItem]
         : []),
     ];
@@ -603,6 +679,7 @@
           setPaneMuted(pane, !muted);
         },
       },
+      closeItem(tab, pane),
     ];
   }
 
@@ -662,6 +739,8 @@
     } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && g.cwd) {
       e.preventDefault();
       newTerminal(g);
+    } else if (e.key === "Delete" && soleRow(g)) {
+      void closeByKey(e, g.rows[0].tab, g.rows[0].pane);
     } else if (!expandable) {
       return;
     } else if (e.key === back && expanded && !hasFilter) {
@@ -684,6 +763,8 @@
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       menuAt(tabMenu(g, tab, pane), e.currentTarget);
+    } else if (e.key === "Delete") {
+      void closeByKey(e, tab, pane);
     } else if (e.key === (isRtl() ? "ArrowRight" : "ArrowLeft")) {
       // Back to the project row
       e.preventDefault();
@@ -822,7 +903,21 @@
   }}
 />
 
+{#snippet closeButton(tab: Tab, pane: Pane, cls: string)}
+  <button
+    type="button"
+    class="btn-icon shrink-0 focus-visible:-outline-offset-2 {cls}"
+    aria-label={t("sidebar.closeTerminal")}
+    title={t("sidebar.closeTerminal")}
+    data-close-terminal
+    onclick={() => void closeRow(tab, pane)}
+  >
+    <Icon name="x" size={12} />
+  </button>
+{/snippet}
+
 {#snippet group(g: Project)}
+  {@const sole = soleRow(g)}
   {@const inSpace = g.rows.some((r) => inProjects(r.tab))}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
   <!-- A single plain terminal stays a compact 1-row project; unfold when it has an agent, resumable agent, or multiple panes -->
@@ -877,6 +972,8 @@
           title={g.cwd ?? g.name}
           data-header={g.key}
           onclick={() => show(g)}
+          onmousedown={(e) => e.button === 1 && e.preventDefault()}
+          onauxclick={(e) => e.button === 1 && sole && void closeRow(sole.tab, sole.pane)}
           onkeydown={(e) => headerKey(e, g, expanded, expandable)}
         >
           {#if rolled}
@@ -951,20 +1048,26 @@
             >
               <Icon name="more" size={13} />
             </button>
+            {#if sole}
+              {@render closeButton(sole.tab, sole.pane, "size-6")}
+            {/if}
           </div>
-        {:else if g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)}
+        {:else if sole}
           <div
             class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
           >
-            <button
-              type="button"
-              class="btn-icon size-6 focus-visible:-outline-offset-2"
-              title={t("terminal.enableFollowTitle")}
-              aria-label={`${t("sidebar.enableCwdReport")} · ${g.name}`}
-              onclick={() => enableCwdReport(g.rows[0].tab, g.rows[0].pane)}
-            >
-              <Icon name="locate" size={13} />
-            </button>
+            {#if canReportCwd(sole.tab, sole.pane)}
+              <button
+                type="button"
+                class="btn-icon size-6 focus-visible:-outline-offset-2"
+                title={t("terminal.enableFollowTitle")}
+                aria-label={`${t("sidebar.enableCwdReport")} · ${g.name}`}
+                onclick={() => enableCwdReport(sole.tab, sole.pane)}
+              >
+                <Icon name="locate" size={13} />
+              </button>
+            {/if}
+            {@render closeButton(sole.tab, sole.pane, "size-6")}
           </div>
         {/if}
       </div>
@@ -1078,10 +1181,11 @@
         {@const rowMuted = isPaneMuted(tab, pane)}
         {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
         {@const label = paneLabel(tab, pane)}
-        {@const rowLabel = inSpace && !pane.name ? label.replace(/#\d+$/, `#${rowIndex + 1}`) : label}
+        {@const fullLabel = inSpace && !pane.name ? label.replace(/#\d+$/, `#${rowIndex + 1}`) : label}
+        {@const rowLabel = pane.name ? fullLabel : shortLabel(fullLabel, g)}
         {@const selected = app.activeId === tab.id && tab.focusedPane === pane.id}
         {@const showSecondLine = !!agent && !narrow && (!!agent.msg || agent.state === "blocked" || agent.state === "error" || agent.state === "working")}
-        {@const rowTitle = agent ? [names[i], meta, statusText(agent), agent.msg].filter(Boolean).join(" — ") : rowLabel}
+        {@const rowTitle = agent ? [names[i], meta, statusText(agent), agent.msg].filter(Boolean).join(" — ") : fullLabel}
         <li class="group/row relative z-10 ms-4 flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {selected ? 'bg-wash-2 ring-1 ring-inset ring-hairline [--faint:var(--fg-3)] [--muted:var(--fg-3)]' : ''}">
           <div class="relative flex items-center gap-1">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
@@ -1093,6 +1197,8 @@
             aria-current={selected ? "true" : undefined}
             data-group={g.key}
             onclick={() => !suppressClick && selectProject(g, tab, pane, true)}
+            onmousedown={(e) => e.button === 1 && e.preventDefault()}
+            onauxclick={(e) => e.button === 1 && void closeRow(tab, pane)}
             onkeydown={(e) => rowKey(e, g, tab, pane)}
             onpointerdown={(e) => movablePane(tab, pane) && startDrag(e, { kind: "pane", g, tab, pane })}
             oncontextmenu={(e) => {
@@ -1171,7 +1277,7 @@
           {#if !agent && pane.resumeAgent === "claude-code" && !narrow}
             <button
               type="button"
-              class="me-1 inline-flex shrink-0 items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+              class="btn-icon size-5 shrink-0 focus-visible:-outline-offset-2"
               title={t("termMenu.resumeClaude")}
               data-resume-claude
               onclick={() => {
@@ -1179,8 +1285,8 @@
                 resumeClaude(pane);
               }}
             >
-              <Icon name="play" size={10} />
-              <span>{t("sidebar.resumeClaude")}</span>
+              <Icon name="play" size={12} />
+              <span class="sr-only">{t("sidebar.resumeClaude")}</span>
             </button>
           {/if}
           {#if rowPorts.length}
@@ -1204,6 +1310,12 @@
               {/if}
             </span>
           {/if}
+          <!-- Keeps its room while hidden, so nothing moves under the pointer -->
+          {@render closeButton(
+            tab,
+            pane,
+            `me-1 size-5 focus-visible:opacity-100 ${selected ? "" : "opacity-0 group-hover/row:opacity-100"}`,
+          )}
           </div>
           {#if review && !narrow}
             <div class="flex items-center gap-1 pb-1 pe-1.5 ps-6" data-agent-review>
@@ -1264,7 +1376,9 @@
   </button>
 {/snippet}
 
-{#snippet inactiveRow(entry: PinnedProject, kind: "pinned" | "recent")}
+<!-- closed: its last terminal closed this session, it stays among the open projects -->
+{#snippet inactiveRow(entry: PinnedProject, kind: "pinned" | "recent", closed = false)}
+  {@const small = kind === "recent" && !closed}
   {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
   {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
   {@const recipe = getRecipe(entry.path, distro)}
@@ -1272,14 +1386,17 @@
   {@const forget = kind === "pinned" ? t("sidebar.unpinNamed", { name: entry.name }) : t("sidebar.removeRecentNamed", { name: entry.name })}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="group relative flex items-center rounded-md hover:bg-wash {kind === 'recent' ? 'h-6' : 'h-7'}"
+    class="group relative flex items-center rounded-md hover:bg-wash {small ? 'h-6' : closed ? 'mb-1.5 h-7' : 'h-7'}"
+    data-closed-project={closed ? "" : undefined}
     oncontextmenu={(e) => {
       e.preventDefault();
       openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY, e.currentTarget as HTMLElement);
     }}
   >
-    <span class="flex size-6 shrink-0 items-center justify-center {kind === 'recent' ? 'text-faint' : 'text-muted'}" aria-hidden="true">
-      <Icon name={kind === "pinned" ? "pin" : "clock"} size={kind === "recent" ? 11 : 12} />
+    <span class="flex size-6 shrink-0 items-center justify-center {small ? 'text-faint' : 'text-muted'}" aria-hidden="true">
+      {#if kind === "pinned" || !closed}
+        <Icon name={kind === "pinned" ? "pin" : "clock"} size={small ? 11 : 12} />
+      {/if}
     </span>
     <button
       type="button"
@@ -1296,7 +1413,7 @@
         }
       }}
     >
-      <span class="min-w-0 grow truncate text-muted {kind === 'recent' ? 'text-[12px] font-normal' : 'text-[13px] font-medium'}">{entry.name}</span>
+      <span class="min-w-0 grow truncate text-muted {small ? 'text-[12px] font-normal' : 'text-[13px] font-medium'}">{entry.name}</span>
       {#if missing}
         <span class="min-w-0 shrink-[2] truncate text-xs text-muted" data-folder-missing>{t("sidebar.folderMissing")}</span>
       {:else if pinIdx >= 0 && pinIdx < 9 && !narrow}
@@ -1315,23 +1432,59 @@
       >
         <Icon name="x" size={13} />
       </button>
-    {:else if recipe}
+    {:else if recipe || closed}
       <div
         class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
       >
-        <button
-          type="button"
-          class="btn-icon"
-          aria-label={t("sidebar.restoreRecipeFor", { name: entry.name })}
-          title={t("sidebar.restoreRecipeFor", { name: entry.name })}
-          data-restore-recipe
-          onclick={() => requestRestoreRecipe(recipe)}
-        >
-          <Icon name="play" size={13} />
-        </button>
+        {#if recipe}
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label={t("sidebar.restoreRecipeFor", { name: entry.name })}
+            title={t("sidebar.restoreRecipeFor", { name: entry.name })}
+            data-restore-recipe
+            onclick={() => requestRestoreRecipe(recipe)}
+          >
+            <Icon name="play" size={13} />
+          </button>
+        {/if}
+        {#if closed}
+          <button
+            type="button"
+            class="btn-icon size-6 focus-visible:-outline-offset-2"
+            aria-label={t("sidebar.newTerminalIn", { name: entry.name })}
+            title={t("sidebar.newTerminalIn", { name: entry.name })}
+            data-new-terminal
+            onclick={() => openInactiveProject(entry)}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+          {#if kind === "recent"}
+            <button
+              type="button"
+              class="btn-icon size-6 focus-visible:-outline-offset-2"
+              aria-label={forget}
+              title={forget}
+              data-forget-project
+              onclick={() => removeRecentProject(entry.path, distro)}
+            >
+              <Icon name="x" size={13} />
+            </button>
+          {/if}
+        {/if}
       </div>
     {/if}
   </div>
+{/snippet}
+
+{#snippet projectRows()}
+  {#each shown as row (row.key)}
+    {#if row.g}
+      {@render group(row.g)}
+    {:else if row.entry}
+      {@render inactiveRow(row.entry, row.pinned ? "pinned" : "recent", true)}
+    {/if}
+  {/each}
 {/snippet}
 
 <div bind:this={root} class="flex min-h-0 flex-1 flex-col">
@@ -1464,6 +1617,7 @@
 
     <nav bind:this={nav} aria-label={t("sidebar.tabList")}>
       {#if isEmptyState}
+        {@render projectRows()}
         <div class="flex flex-col gap-3 px-2 py-4" data-projects-empty>
           <div class="flex flex-col items-center gap-2 text-center">
             <Icon name="folder" size={24} class="text-muted" />
@@ -1501,9 +1655,7 @@
           {/if}
         </div>
       {:else}
-        {#each projects as g (g.key)}
-          {@render group(g)}
-        {/each}
+        {@render projectRows()}
         {#each windowProjects as p (p.key)}
           <div class="flex h-7 items-center rounded-md hover:bg-wash">
             <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
@@ -1561,7 +1713,7 @@
             {/each}
           {/if}
         {/if}
-        {#if hasFilter && !projects.length && !other.length && !windowProjects.length && !inactivePinned.length && !inactiveRecent.length}
+        {#if hasFilter && !shown.length && !other.length && !windowProjects.length && !inactivePinned.length && !inactiveRecent.length}
           <div class="flex flex-col items-center gap-2 py-4">
             <p class="empty py-0">{t("sidebar.noTabMatch")}</p>
             <button

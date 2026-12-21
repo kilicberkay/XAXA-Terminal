@@ -209,6 +209,7 @@
   "sidebar.showOnly": "إظهار هذه فقط",
   "sidebar.moveToProjectTab": "نقل إلى علامة تبويب المشروع",
   "sidebar.moveToNewTab": "نقل إلى علامة تبويب جديدة",
+  "sidebar.closeTerminal": "إغلاق الطرفية",
   "sidebar.closeProjectTerminals": "إغلاق طرفيات المشروع",
   "sidebar.moveToProject": "نقل إلى مشروع",
   "sidebar.nextWaitingInProject": "الوكيل المنتظر التالي في المشروع",

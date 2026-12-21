@@ -8,6 +8,8 @@
   "terminal.recording": "Зап.",
   "terminal.stopRecording": "Остановить запись сеанса",
   "terminal.stopRecordingShort": "Остановить запись",
+  "terminal.closed": "Терминал закрыт",
+  "terminal.reopenClosed": "Открыть снова",
   "terminal.closePane": "Закрыть панель",
   "terminal.searchPlaceholder": "Поиск",
   "terminal.search": "Поиск в терминале",

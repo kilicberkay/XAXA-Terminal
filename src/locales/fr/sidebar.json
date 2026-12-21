@@ -190,6 +190,7 @@
   "sidebar.showOnly": "Afficher uniquement celui-ci",
   "sidebar.moveToProjectTab": "Déplacer vers l'onglet du projet",
   "sidebar.moveToNewTab": "Déplacer vers un nouvel onglet",
+  "sidebar.closeTerminal": "Fermer le terminal",
   "sidebar.closeProjectTerminals": "Fermer les terminaux du projet",
   "sidebar.moveToProject": "Déplacer vers le projet",
   "sidebar.nextWaitingInProject": "Agent suivant en attente dans le projet",
