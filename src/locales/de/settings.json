@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Eine Benachrichtigung anzeigen, wenn ein Programm in einem Hintergrund-Tab darum bittet (OSC 9 / OSC 777), z. B. ein KI-Agent, der auf Eingaben wartet. Der Text kommt vom Server; der Titel nennt den Tab.",
   "settings.lineHeight": "Zeilenhöhe",
   "settings.bellStyle": "Terminal-Glocke",
+  "settings.bellStyleHelp": "Der Signalton erklingt auch bei Desktop-Benachrichtigungen.",
   "settings.bell.none": "Aus",
   "settings.bell.visual": "Visuelles Blinken",
   "settings.bell.sound": "Signalton",

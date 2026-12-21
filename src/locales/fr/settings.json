@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Afficher une notification quand un programme d'un onglet en arrière-plan en demande une (OSC 9 / OSC 777), par exemple un agent d'IA qui attend une saisie. Le texte vient du serveur ; le titre indique l'onglet.",
   "settings.lineHeight": "Hauteur de ligne",
   "settings.bellStyle": "Cloche du terminal",
+  "settings.bellStyleHelp": "L'alerte sonore retentit aussi avec les notifications de bureau.",
   "settings.bell.none": "Désactivé",
   "settings.bell.visual": "Flash visuel",
   "settings.bell.sound": "Son audible",

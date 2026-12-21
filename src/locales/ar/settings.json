@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "إظهار إشعار عندما يطلب برنامج في علامة تبويب في الخلفية ذلك (OSC 9 / OSC 777)، مثل وكيل ذكاء اصطناعي ينتظر إدخالًا. يأتي النص من الخادم، ويذكر العنوان اسم علامة التبويب.",
   "settings.lineHeight": "ارتفاع السطر",
   "settings.bellStyle": "جرس الطرفية",
+  "settings.bellStyleHelp": "يُصدر التنبيه الصوتي صوتًا أيضًا مع إشعارات سطح المكتب.",
   "settings.bell.none": "معطّل",
   "settings.bell.visual": "وميض مرئي",
   "settings.bell.sound": "نغمة صوتية",

@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Mostrar uma notificação quando um programa em uma aba em segundo plano pedir (OSC 9 / OSC 777), por exemplo um agente de IA aguardando entrada. O texto vem do servidor; o título indica a aba.",
   "settings.lineHeight": "Altura da linha",
   "settings.bellStyle": "Sino do terminal",
+  "settings.bellStyleHelp": "O alerta sonoro também toca com as notificações da área de trabalho.",
   "settings.bell.none": "Desativado",
   "settings.bell.visual": "Piscar visual",
   "settings.bell.sound": "Som audível",

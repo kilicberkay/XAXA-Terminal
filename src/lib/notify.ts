@@ -16,6 +16,34 @@ let lastKeywordAny = 0;
 const KEYWORD_TAB_COOLDOWN_MS = 30_000;
 const KEYWORD_COOLDOWN_MS = 5_000;
 
+let bellCtx: AudioContext | null = null;
+let lastPlayedAt = 0;
+
+/** The audible bell, for a terminal bell and for notifications */
+export function playBell(): void {
+  const now = Date.now();
+  if (typeof AudioContext === "undefined" || now - lastPlayedAt < 120) return;
+  lastPlayedAt = now;
+  try {
+    if (!bellCtx || bellCtx.state === "closed") bellCtx = new AudioContext();
+    // Not only "suspended": WebKit also has "interrupted"
+    if (bellCtx.state !== "running") void bellCtx.resume().catch(() => {});
+    const osc = bellCtx.createOscillator();
+    const gain = bellCtx.createGain();
+    const at = bellCtx.currentTime;
+    osc.frequency.value = 880;
+    // Loud and long enough to be heard at half volume, fading out without a click
+    gain.gain.setValueAtTime(0.3, at);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.35);
+    osc.connect(gain);
+    gain.connect(bellCtx.destination);
+    osc.start(at);
+    osc.stop(at + 0.35);
+  } catch {
+    // no audio device
+  }
+}
+
 /** Permission is requested once; a denial is not cached: if granted later in OS settings, isPermissionGranted sees it */
 let requested = false;
 /** Concurrent notifications share one permission check (so permission prompts don't stack) */
@@ -46,13 +74,15 @@ const inForeground = () =>
 /**
  * Sends a local OS notification while the window is unfocused or hidden. Bodies are metadata, except keyword
  * matches: the matched text of a rule the user chose to be notified about (clipped).
+ * With the audible bell on it also sounds; `silent`: the bell it is about has already rung.
  */
-async function sendIfBackground(title: string, body: string): Promise<void> {
+async function sendIfBackground(title: string, body: string, silent = false): Promise<void> {
   if (app.vault !== "unlocked") return;
   if (inForeground()) return;
   if (!(await ensurePermission())) return;
   try {
     sendNotification({ title, body });
+    if (!silent && settings.bellStyle === "sound") playBell();
   } catch {
     // skip silently in tests or unsupported environments
   }
@@ -84,7 +114,7 @@ function sendBurst(kind: string, note: Note, many: (count: number) => string): v
     const notes = burst.notes.filter((n) => n.live?.() ?? true);
     if (!notes.length) return;
     const out = notes.length === 1 ? notes[0] : { title: many(notes.length), body: notes.map((n) => n.title).join(", ") };
-    void sendIfBackground(out.title, out.body);
+    void sendIfBackground(out.title, out.body, kind === "bell");
   }, Math.min(BURST_MS, burst.start + BURST_MAX_MS - now));
 }
 

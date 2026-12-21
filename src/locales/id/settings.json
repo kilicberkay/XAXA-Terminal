@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Tampilkan notifikasi saat program di tab latar belakang memintanya (OSC 9 / OSC 777), misalnya agen AI yang menunggu masukan. Teksnya berasal dari server; judulnya menyebut nama tab.",
   "settings.lineHeight": "Tinggi baris",
   "settings.bellStyle": "Bel terminal",
+  "settings.bellStyleHelp": "Peringatan suara juga berbunyi bersama notifikasi desktop.",
   "settings.bell.none": "Nonaktif",
   "settings.bell.visual": "Kilatan visual",
   "settings.bell.sound": "Nada suara",

@@ -8,6 +8,7 @@
   import { fold } from "../lib/fold";
   import { history } from "../lib/history.svelte";
   import { AVAILABLE, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { playBell } from "../lib/notify";
   import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
@@ -967,11 +968,18 @@
               </div>
               <div>
                 <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
-                <select id="st-bell" class="field" bind:value={settings.bellStyle}>
+                <select
+                  id="st-bell"
+                  class="field"
+                  aria-describedby="st-bell-help"
+                  bind:value={settings.bellStyle}
+                  onchange={(e) => e.currentTarget.value === "sound" && playBell()}
+                >
                   {#each BELL_STYLES as b (b)}
                     <option value={b}>{t(`settings.bell.${b}`)}</option>
                   {/each}
                 </select>
+                <p id="st-bell-help" class="help">{t("settings.bellStyleHelp")}</p>
               </div>
             </div>
 

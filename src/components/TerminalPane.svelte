@@ -1,32 +1,4 @@
 <script module lang="ts">
-  let bellAudioCtx: AudioContext | null = null;
-  let lastBellAt = 0;
-
-  function playBellSound() {
-    const now = Date.now();
-    if (now - lastBellAt < 120) return;
-    lastBellAt = now;
-    try {
-      if (!bellAudioCtx || bellAudioCtx.state === "closed") {
-        bellAudioCtx = new AudioContext();
-      }
-      if (bellAudioCtx.state === "suspended") {
-        void bellAudioCtx.resume();
-      }
-      const osc = bellAudioCtx.createOscillator();
-      const gain = bellAudioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 660;
-      gain.gain.value = 0.06;
-      osc.connect(gain);
-      gain.connect(bellAudioCtx.destination);
-      osc.start();
-      osc.stop(bellAudioCtx.currentTime + 0.08);
-    } catch {
-      // ignore if the audio context is blocked
-    }
-  }
-
   // The browser allows about 16 WebGL contexts per page and drops the oldest beyond that; remote desktops need some too
   const MAX_WEBGL = 9;
   /** Panes holding a WebGL context, least recently shown first */
@@ -48,7 +20,7 @@
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
-  import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, watchCommandMark, watchOutput } from "../lib/notify";
+  import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, playBell, watchCommandMark, watchOutput } from "../lib/notify";
   import StatusDot from "./StatusDot.svelte";
   import { agentName, parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
   import { enqueue, transfers } from "../lib/transfers.svelte";
@@ -1314,8 +1286,8 @@
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           clearTimeout(bellTimer);
           bellTimer = setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
-        } else if (settings.bellStyle === "sound" && typeof AudioContext !== "undefined") {
-          playBellSound();
+        } else if (settings.bellStyle === "sound") {
+          playBell();
         }
       });
       term = t;

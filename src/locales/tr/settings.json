@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Arka plandaki bir sekmede çalışan program bildirim istediğinde (OSC 9 / OSC 777) bildirim göster; örneğin girdi bekleyen bir yapay zekâ ajanı. Metin sunucudan gelir; başlıkta sekmenin adı yer alır.",
   "settings.lineHeight": "Satır yüksekliği",
   "settings.bellStyle": "Terminal zili",
+  "settings.bellStyleHelp": "Sesli uyarı, masaüstü bildirimlerinde de çalar.",
   "settings.bell.none": "Kapalı",
   "settings.bell.visual": "Görsel parlama",
   "settings.bell.sound": "Sesli uyarı",

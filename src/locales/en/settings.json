@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Show a notification when a program in a background tab asks for one (OSC 9 / OSC 777), for example an AI agent waiting for input. The text comes from the server; the title names the tab.",
   "settings.lineHeight": "Line height",
   "settings.bellStyle": "Terminal bell",
+  "settings.bellStyleHelp": "The audible alert also sounds with desktop notifications.",
   "settings.bell.none": "Off",
   "settings.bell.visual": "Visual flash",
   "settings.bell.sound": "Audible tone",

@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "Mostrar una notificación cuando un programa de una pestaña en segundo plano la pida (OSC 9 / OSC 777), por ejemplo un agente de IA que espera una respuesta. El texto viene del servidor; el título indica la pestaña.",
   "settings.lineHeight": "Altura de línea",
   "settings.bellStyle": "Campana del terminal",
+  "settings.bellStyleHelp": "La alerta sonora también suena con las notificaciones de escritorio.",
   "settings.bell.none": "Desactivado",
   "settings.bell.visual": "Destello visual",
   "settings.bell.sound": "Tono audible",
