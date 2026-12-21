@@ -105,5 +105,6 @@
   "fmTransfers.waitingReconnect": "بانتظار إعادة الاتصال",
   "fmTransfers.retried": "تمت إعادة محاولة {count}",
   "fmTransfers.resize": "تغيير حجم قائمة النقل",
-  "fmTransfers.elapsed": "انقضى {time}"
+  "fmTransfers.elapsed": "انقضى {time}",
+  "fmTransfers.checking": "جارٍ التحقق مما نُقل بالفعل…"
 }

@@ -94,5 +94,6 @@
   "fmTransfers.waitingReconnect": "Aguardando reconexão",
   "fmTransfers.retried": "{count} tentados novamente",
   "fmTransfers.resize": "Redimensionar lista de transferências",
-  "fmTransfers.elapsed": "{time} decorridos"
+  "fmTransfers.elapsed": "{time} decorridos",
+  "fmTransfers.checking": "Verificando o que já está lá…"
 }

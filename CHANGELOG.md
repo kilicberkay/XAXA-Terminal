@@ -6,6 +6,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Added
 
+- **"Checking what is already there"** is shown while a paused SFTP transfer looks for the point to go on from.
+- **Transfers after a restart**: restored uploads and FTP transfers go on from what they had already sent, like downloads.
 - **Time elapsed** in the transfer list, next to the time left. It goes on after a pause instead of starting over.
 - **"Preparing"** is shown while a transfer is still listing, measuring or checking.
 - **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
@@ -28,6 +30,17 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
 - **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
 - **S3 endpoints** typed without `https://` are saved as HTTPS.
+- **Continuing an SFTP transfer** compares only the last megabytes with the source instead of reading everything back, so it goes on at once. Uploads over several channels also go on after a dropped connection, and finished files of a folder are skipped quickly.
+- **Folders with photos and other mid-size files** are transferred several at a time over SFTP.
+- **Pause and cancel** take effect within seconds on a connection that no longer answers, and also while folders are being created or a server is being scanned.
+- **A link or file in place of a subfolder** at the target no longer stops the whole SFTP folder transfer: that subfolder is reported as skipped.
+- **Servers without SFTP** (OpenWrt, Dropbear): files dropped on the terminal are sent over SCP, with progress and the speed limit.
+- **Extracting an archive on the server** works with links that stay inside it (`node_modules/.bin`) and with big archives. A refused archive names the entry that caused it.
+- **Dragging a folder to Explorer**: the files arrive in the order Explorer reads them, and listing the folder is faster.
+- **Searching on the server** works in folders opened through a link.
+- **Moving local files to another disk** copies and then deletes them instead of failing.
+- **Reopening a file in an external editor** loads the server's current version if you have not changed your copy.
+- **The speed limit** no longer makes uploads over several channels jump in 4 MB steps.
 - **Moving a folder to the other side** deletes only the files that were transferred. A file written to it, or changed, during the transfer stays.
 - **Dropping files on a screen with scaling** (Linux, macOS) reaches the pane and folder under the pointer.
 - **Dragging between the two panes** onto a folder row transfers into that folder, not into the open one.

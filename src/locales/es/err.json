@@ -138,7 +138,7 @@
   "err.sftp.notText": "El archivo no es de texto",
   "err.sftp.skipped": "No se pudieron transferir {count} elemento(s): {names}",
   "err.sftp.start": "No se pudo iniciar SFTP: {error}",
-  "err.sftp.subsystem": "No se pudo iniciar el subsistema SFTP: {error}",
+  "err.sftp.subsystem": "Este servidor no ofrece acceso a archivos por SFTP: {error}. Aún puedes enviar un archivo soltándolo en el terminal.",
   "err.sftp.timeout": "Se agotó el tiempo del comando remoto.",
   "err.sftp.tooBig": "El archivo supera los 5 MiB",
   "err.sftp.unsupportedArchive": "Tipo de archivo comprimido no compatible. Usa .zip, .tar, .tar.gz, .tgz, .tar.bz2 o .tar.xz.",
@@ -317,5 +317,7 @@
   "err.s3.copiesLeft": "No se cambió el nombre de la carpeta: {error}. No se pudieron eliminar las copias ya hechas; elimina {path} antes de volver a intentarlo.",
   "err.webdav.digestOnly": "El servidor solo acepta un método de inicio de sesión que esta aplicación no admite (como Digest). Activa la autenticación Basic en el servidor.",
   "err.webdav.needUsername": "El servidor pide iniciar sesión. Escribe un nombre de usuario en los ajustes de la sesión.",
-  "err.webdav.pathMismatch": "El servidor lista los archivos en una ruta distinta de la solicitada. Revisa la ruta base de la sesión o los ajustes de ruta del proxy inverso."
+  "err.webdav.pathMismatch": "El servidor lista los archivos en una ruta distinta de la solicitada. Revisa la ruta base de la sesión o los ajustes de ruta del proxy inverso.",
+  "err.sftp.archiveUnsafe": "No se extrajo: «{entry}» del archivo podría escribir fuera de la carpeta elegida.",
+  "err.fs.moveSpecial": "«{path}» no se puede mover a otro disco: contiene una tubería, un socket o un dispositivo ({entry}). No se movió nada."
 }

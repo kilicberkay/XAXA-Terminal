@@ -302,6 +302,7 @@
     }
     if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
+    if (x.checking) return `${t("fmTransfers.checking")} · ${size(x.done)} / ${size(x.total)}`;
     const speed = x.rate > 0 || x.stalled ? x.rate : (rate(x) ?? 0);
     const eta = speed > 0 ? Math.ceil(Math.max(0, x.total - x.done) / speed) : null;
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: speedText(speed) });

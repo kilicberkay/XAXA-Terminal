@@ -137,7 +137,38 @@ pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     if std::fs::symlink_metadata(dst).is_ok() && !same_entry(src, dst) {
         return Err("err.fs.exists".into());
     }
-    std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
+    match std::fs::rename(src, dst) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => move_across(src, dst),
+        r => r.map_err(|e| crate::err!("err.fs.write", error = e)),
+    }
+}
+
+/// A move to another disk: copied in full first, then the original is deleted. If anything cannot be copied, the copy
+/// is removed again and the original stays as it is.
+fn move_across(src: &Path, dst: &Path) -> CmdResult<()> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    let mut skipped = Vec::new();
+    let copied = copy_tree(src, dst, &meta, Links::Exact, &mut skipped)
+        .map_err(|e| crate::err!("err.fs.write", error = e))
+        .and_then(|()| match skipped.first() {
+            Some((entry, _)) => Err(crate::err!(
+                "err.fs.moveSpecial",
+                path = src.display(),
+                entry = entry
+            )),
+            None => Ok(()),
+        });
+    let (gone, result) = match copied {
+        Ok(()) => (src, Ok(())),
+        Err(e) => (dst, Err(e)),
+    };
+    let removed = if meta.is_dir() {
+        std::fs::remove_dir_all(gone)
+    } else {
+        std::fs::remove_file(gone)
+    };
+    result?;
+    removed.map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
 /// `b` is only another spelling of the existing entry `a` (a case-only rename on a case-insensitive file system):
@@ -344,6 +375,16 @@ pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
     copy_item(from, to, false)
 }
 
+/// What a copy does with the symlinks inside.
+#[derive(Clone, Copy, PartialEq)]
+enum Links {
+    Skip,
+    /// Only those that stay inside their folder
+    Safe,
+    /// As they are (a move keeps them)
+    Exact,
+}
+
 fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
@@ -357,7 +398,8 @@ fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
     }
     .map_err(|e| crate::err!("err.fs.read", error = e))?;
     let mut skipped = Vec::new();
-    copy_tree(src, dst, &meta, preserve, &mut skipped)
+    let links = if preserve { Links::Safe } else { Links::Skip };
+    copy_tree(src, dst, &meta, links, &mut skipped)
         .map_err(|e| crate::err!("err.fs.write", error = e))?;
     if skipped.is_empty() {
         Ok(())
@@ -457,11 +499,21 @@ fn copy_tree(
     src: &Path,
     dst: &Path,
     meta: &std::fs::Metadata,
-    preserve: bool,
+    links: Links,
     skipped: &mut Vec<(String, String)>,
 ) -> std::io::Result<()> {
     let name = || src.display().to_string();
-    if preserve && meta.is_symlink() {
+    if links == Links::Exact && meta.is_symlink() {
+        let target = std::fs::read_link(src)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, dst)?;
+        #[cfg(windows)]
+        if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+            std::os::windows::fs::symlink_dir(target, dst)?;
+        } else {
+            std::os::windows::fs::symlink_file(target, dst)?;
+        }
+    } else if links == Links::Safe && meta.is_symlink() {
         let link = std::fs::read_link(src)?;
         let raw = link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
         let target = if cfg!(windows) {
@@ -495,7 +547,7 @@ fn copy_tree(
         for e in std::fs::read_dir(src)? {
             let e = e?;
             let m = e.metadata()?;
-            copy_tree(&e.path(), &dst.join(e.file_name()), &m, preserve, skipped)?;
+            copy_tree(&e.path(), &dst.join(e.file_name()), &m, links, skipped)?;
         }
         #[cfg(unix)]
         let _ = std::fs::set_permissions(dst, meta.permissions());
@@ -503,7 +555,12 @@ fn copy_tree(
         let mut out = std::fs::File::create_new(dst)?;
         let copied = std::fs::File::open(src)
             .and_then(|mut src| std::io::copy(&mut src, &mut out))
-            .and_then(|_| out.set_permissions(meta.permissions()));
+            .and_then(|_| out.set_permissions(meta.permissions()))
+            // The original of a move is deleted next: its copy must be on the disk
+            .and_then(|()| match links {
+                Links::Exact => out.sync_all(),
+                _ => Ok(()),
+            });
         if let Err(e) = copied {
             // Created here: a cut-off copy must not stay under the final name
             drop(out);
@@ -1379,6 +1436,29 @@ mod tests {
         let missing = fs_trash(vec![keep_s, d.path().join("missing").display().to_string()]);
         assert!(missing.unwrap_err().starts_with("err.fs.read|"));
         assert!(keep.is_file());
+    }
+
+    #[test]
+    fn a_move_to_another_disk_copies_everything_or_leaves_the_original() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("sub/a"), "a").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../elsewhere", src.join("link")).unwrap();
+        move_across(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(std::fs::read_to_string(dst.join("sub/a")).unwrap(), "a");
+        #[cfg(unix)]
+        {
+            let link = std::fs::read_link(dst.join("link")).unwrap();
+            assert_eq!(link, Path::new("../elsewhere"));
+            // Something that cannot be copied: nothing is moved
+            let _socket = std::os::unix::net::UnixListener::bind(dst.join("sock")).unwrap();
+            let e = move_across(&dst, &src).unwrap_err();
+            assert!(e.starts_with("err.fs.moveSpecial|"), "{e}");
+            assert!(!src.exists() && dst.join("sub/a").exists());
+        }
     }
 
     #[test]

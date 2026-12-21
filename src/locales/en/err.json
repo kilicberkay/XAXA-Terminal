@@ -138,7 +138,7 @@
   "err.sftp.notText": "File is not text",
   "err.sftp.skipped": "{count} item(s) could not be transferred: {names}",
   "err.sftp.start": "Couldn't start SFTP: {error}",
-  "err.sftp.subsystem": "Couldn't start the SFTP subsystem: {error}",
+  "err.sftp.subsystem": "This server has no file access over SFTP: {error}. A single file can still be sent by dropping it on the terminal.",
   "err.sftp.timeout": "The remote command timed out.",
   "err.sftp.tooBig": "File is larger than 5 MiB",
   "err.sftp.unsupportedArchive": "Unsupported archive type. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 or .tar.xz.",
@@ -317,5 +317,7 @@
   "err.s3.copiesLeft": "The folder was not renamed: {error}. The copies made so far could not be deleted; delete {path} before you try again.",
   "err.webdav.digestOnly": "The server only accepts a sign-in method this app does not support (such as Digest). Turn on Basic authentication on the server.",
   "err.webdav.needUsername": "The server asks for a sign-in. Enter a user name in the session's settings.",
-  "err.webdav.pathMismatch": "The server lists files under a different path than the one asked for. Check the session's base path or the reverse proxy's path settings."
+  "err.webdav.pathMismatch": "The server lists files under a different path than the one asked for. Check the session's base path or the reverse proxy's path settings.",
+  "err.sftp.archiveUnsafe": "Not extracted: “{entry}” in the archive could write outside the chosen folder.",
+  "err.fs.moveSpecial": "“{path}” can't be moved to another disk: it holds a pipe, socket or device ({entry}). Nothing was moved."
 }

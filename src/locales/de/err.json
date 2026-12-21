@@ -138,7 +138,7 @@
   "err.sftp.notText": "Die Datei ist keine Textdatei",
   "err.sftp.skipped": "{count} Element(e) konnten nicht übertragen werden: {names}",
   "err.sftp.start": "SFTP konnte nicht gestartet werden: {error}",
-  "err.sftp.subsystem": "Das SFTP-Subsystem konnte nicht gestartet werden: {error}",
+  "err.sftp.subsystem": "Dieser Server bietet keinen Dateizugriff über SFTP: {error}. Einzelne Dateien lassen sich weiterhin durch Ziehen auf das Terminal senden.",
   "err.sftp.timeout": "Zeitüberschreitung beim Remote-Befehl.",
   "err.sftp.tooBig": "Die Datei ist größer als 5 MiB",
   "err.sftp.unsupportedArchive": "Nicht unterstützter Archivtyp. Verwende .zip, .tar, .tar.gz, .tgz, .tar.bz2 oder .tar.xz.",
@@ -317,5 +317,7 @@
   "err.s3.copiesLeft": "Der Ordner wurde nicht umbenannt: {error}. Die bisherigen Kopien konnten nicht gelöscht werden; löschen Sie {path}, bevor Sie es erneut versuchen.",
   "err.webdav.digestOnly": "Der Server akzeptiert nur ein Anmeldeverfahren, das diese App nicht unterstützt (etwa Digest). Aktivieren Sie auf dem Server die Basic-Authentifizierung.",
   "err.webdav.needUsername": "Der Server verlangt eine Anmeldung. Geben Sie in den Sitzungseinstellungen einen Benutzernamen ein.",
-  "err.webdav.pathMismatch": "Der Server listet Dateien unter einem anderen Pfad als dem angefragten. Prüfen Sie den Basispfad der Sitzung oder die Pfadeinstellungen des Reverse-Proxys."
+  "err.webdav.pathMismatch": "Der Server listet Dateien unter einem anderen Pfad als dem angefragten. Prüfen Sie den Basispfad der Sitzung oder die Pfadeinstellungen des Reverse-Proxys.",
+  "err.sftp.archiveUnsafe": "Nicht entpackt: „{entry}“ im Archiv könnte außerhalb des gewählten Ordners schreiben.",
+  "err.fs.moveSpecial": "„{path}“ lässt sich nicht auf ein anderes Laufwerk verschieben: Es enthält eine Pipe, einen Socket oder ein Gerät ({entry}). Nichts wurde verschoben."
 }

@@ -90,5 +90,6 @@
   "fmTransfers.waitingReconnect": "等待重新连接",
   "fmTransfers.retried": "已重试 {count}",
   "fmTransfers.resize": "调整传输列表大小",
-  "fmTransfers.elapsed": "已用 {time}"
+  "fmTransfers.elapsed": "已用 {time}",
+  "fmTransfers.checking": "正在校验已传输的部分…"
 }

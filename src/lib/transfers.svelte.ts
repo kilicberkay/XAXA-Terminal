@@ -53,6 +53,8 @@ export interface Transfer {
   elapsed?: number;
   /** Running, but no data has arrived for a while */
   stalled?: boolean;
+  /** What is already there is being compared before the rest is transferred */
+  checking?: boolean;
   /** Byte count at resume start (speed/ETA are computed only from newly transferred bytes) */
   resumedDone: number;
   /** Resume from the partial file on the next run (pause, retry, "Resume" rule) */
@@ -86,7 +88,7 @@ export interface Transfer {
 /** The transfer's protocol: SFTP unless set (the terminal's uploads and downloads leave it out) */
 export const protocolOf = (t: Pick<Transfer, "protocol">): NonNullable<Transfer["protocol"]> => t.protocol ?? "sftp";
 
-type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
+type PendingTransfer = Partial<Pick<Transfer, "id">> & Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
   profile: string;
   target?: string;
   protocol: NonNullable<Transfer["protocol"]>;
@@ -99,8 +101,8 @@ export function pendingTransfers(profileFor: (conn: string) => string | undefine
     const profile = profileFor(t.connId);
     const target = t.dstConnId ? profileFor(t.dstConnId) : undefined;
     if (!profile || (t.direction === "remote" && !target)) continue;
-    const { direction, from, to, policy, etag, preserveLinks } = t;
-    saved.push({ profile, target, direction, from, to, policy, etag, preserveLinks, protocol: protocolOf(t) });
+    const { id, direction, from, to, policy, etag, preserveLinks } = t;
+    saved.push({ id, profile, target, direction, from, to, policy, etag, preserveLinks, protocol: protocolOf(t) });
   }
   return saved;
 }
@@ -116,6 +118,7 @@ export function readPending(raw: string | null): PendingTransfer[] {
       && ["ftp", "sftp", "webdav", "s3"].includes(x.protocol)
       && (x.direction === "upload" || x.direction === "download"
         || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
+      && (x.id === undefined || (typeof x.id === "string" && /^[\w-]{1,64}$/.test(x.id)))
       && (x.policy === undefined || FOLDER_POLICIES.includes(x.policy))
       && (x.preserveLinks === undefined || typeof x.preserveLinks === "boolean")
       && (x.etag === undefined || typeof x.etag === "string"));
@@ -124,13 +127,16 @@ export function readPending(raw: string | null): PendingTransfer[] {
   }
 }
 
-export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId?: string) {
-  const { direction, from, to, protocol, policy, etag, preserveLinks } = item;
+export async function restoreTransfer(item: PendingTransfer, connId: string, dstConnId?: string): Promise<void> {
+  const { id, direction, from, to, protocol, policy, etag, preserveLinks } = item;
   if (direction === "remote" && !dstConnId) return;
   const name = to.split(/[\\/]/).pop() || to;
+  // The part it left on the server belongs to the new connection now
+  if (id && direction !== "download") await api.transferAdopt(id, dstConnId ?? connId).catch((e) => console.error("transfer_adopt", e));
+  if (transfers.some((t) => t.id === id)) return;
   // A restart does not repeat the source deletion. The user reviews the paths and resumes the transfer.
   enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true,
-    resume: direction === "download" && protocol === "sftp" }, undefined, true);
+    resume: canPause(protocol) && (!!id || (direction === "download" && protocol === "sftp")) }, undefined, true, id);
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
@@ -345,7 +351,16 @@ function listenProgress(): Promise<unknown> {
     const t = runningTransfer(p.transferId);
     if (!t) return;
     if (startPending.delete(t.id)) t.resumedDone = p.done;
-    sample(t, p.done, Date.now());
+    if (p.checking) t.checking = true;
+    else {
+      // What was checked did not cross the line now: speed and time left count from here
+      if (t.checking) {
+        t.checking = false;
+        t.resumedDone = p.done;
+        samples.delete(t.id);
+      }
+      sample(t, p.done, Date.now());
+    }
     t.done = p.done;
     t.total = p.total;
     t.current = p.current;
@@ -369,10 +384,10 @@ export function enqueue(
   t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean; total?: number },
   onDone?: () => void,
   held = false,
+  id: string = crypto.randomUUID(),
 ): Transfer {
   void listenProgress();
   if (!held) markBatch(t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
-  const id = crypto.randomUUID();
   const index = transfers.length;
   transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: t.total ?? 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
@@ -464,6 +479,7 @@ async function run(t: Transfer): Promise<void> {
   t.resumedDone = t.done;
   t.rate = 0;
   t.stalled = false;
+  t.checking = false;
   t.retryAt = null;
   samples.delete(t.id);
   const proto = protocolOf(t);
@@ -514,7 +530,8 @@ async function run(t: Transfer): Promise<void> {
       for (const [old, now] of [[connId, t.connId], [dstConnId, t.dstConnId]])
         if (old && now && old !== now) await api.transferRebindConn(old, now).catch(() => {});
     if (cancelRequested.has(t.id)) {
-      if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
+      // SFTP: a stop on a connection that no longer answers leaves the part to be deleted later
+      if (proto === "sftp" || pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
       t.status = "cancelled";
     } else if (pauseRequested.has(t.id) || e === PAUSED) {
       t.status = "paused";

@@ -4632,7 +4632,7 @@ async function restoreQueue(vault: string, gen: number) {
       const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
       if (!active()) return stop(i);
       if (item.direction === "remote" && !dst) deferredTransfers.push(item);
-      else restoreTransfer(item, id, dst ?? undefined);
+      else await restoreTransfer(item, id, dst ?? undefined);
     }
     if (active()) queueKey = key;
     else stop(saved.length);

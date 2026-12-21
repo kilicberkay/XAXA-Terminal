@@ -195,6 +195,8 @@ struct Auto {
     baseline: AsyncMutex<Content>,
     /// The server copy changed and there is no text to review: nothing is uploaded until the user overwrites
     blocked: AtomicBool,
+    /// Hash of a newer server copy written to `local` (`refresh`): the watcher must not send it back
+    refreshed: Mutex<Option<u64>>,
     /// The connection was lost: nothing is uploaded any more and `settle_lost` decides what happens to the edit
     lost: AtomicBool,
 }
@@ -486,7 +488,8 @@ pub async fn external_edit_open(
         {
             // If already open in the same mode (normal or review), bring the existing copy to front instead of opening a new one.
             if review == edit.review.is_some() {
-                Some((id.clone(), edit.dir.join(&local_name)))
+                let auto = (!review).then(|| (edit.info.clone(), edit.auto.clone()));
+                Some((id.clone(), edit.dir.join(&local_name), auto))
             } else {
                 return Err("err.editor.alreadyOpen".into());
             }
@@ -494,7 +497,10 @@ pub async fn external_edit_open(
             None
         }
     };
-    if let Some((id, path)) = existing {
+    if let Some((id, path, auto)) = existing {
+        if let Some((info, auto)) = auto {
+            refresh(&app, &info, &auto).await?;
+        }
         launch_async(editor, path).await?;
         return Ok(id);
     }
@@ -564,8 +570,7 @@ pub async fn external_edit_open(
     let auto = Arc::new(Auto {
         local: local.clone(),
         baseline: AsyncMutex::new(baseline),
-        blocked: AtomicBool::new(false),
-        lost: AtomicBool::new(false),
+        ..Auto::default()
     });
     let edit = Edit {
         info: info.clone(),
@@ -1099,6 +1104,38 @@ fn to_review(state: &EditState, info: &EditInfo, local: &Path, baseline: Option<
     true
 }
 
+/// Before an open edit is shown again: a local copy without changes of its own is replaced by what the server holds now.
+async fn refresh(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<()> {
+    let mut baseline = auto.baseline.lock().await;
+    if hash_file(&auto.local).await != Some(baseline.hash) {
+        return Ok(());
+    }
+    let (conn_id, path) = (info.conn(), info.remote_path.as_str());
+    let fresh = auto.local.with_file_name(".xaxa-fresh");
+    let _ = tokio::fs::remove_file(&fresh).await;
+    let content = if info.protocol == Protocol::Sftp {
+        let (ssh, st) = (app.state::<SshState>(), app.state::<SftpState>());
+        let s = sftp::session(&ssh, &st, &conn_id).await?;
+        let file = s.open(path).await.map_err(sftp_err)?;
+        download(file, &fresh).await
+    } else {
+        let (text, _) = read_text(app, info.protocol, &conn_id, path).await?;
+        download(text.as_bytes(), &fresh).await
+    };
+    let changed = content.as_ref().is_ok_and(|content| *content != *baseline);
+    if changed {
+        *auto.refreshed.lock().unwrap() = content.as_ref().ok().map(|content| content.hash);
+        tokio::fs::rename(&fresh, &auto.local)
+            .await
+            .map_err(io_err)?;
+        *baseline = content?;
+    } else {
+        let _ = tokio::fs::remove_file(&fresh).await;
+        content?;
+    }
+    Ok(())
+}
+
 async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
     let mut baseline = auto.baseline.lock().await;
     let r = if info.protocol == Protocol::Sftp {
@@ -1223,6 +1260,15 @@ async fn watch<F: Future<Output = CmdResult<Upload>>>(
         }
         // Even on error the same version is not retried; it uploads when the user saves again.
         last = Some(cur);
+        if auto
+            .refreshed
+            .lock()
+            .unwrap()
+            .take_if(|hash| *hash == cur.2)
+            .is_some()
+        {
+            continue;
+        }
         review |= auto.lost.load(Ordering::Relaxed);
         if review {
             emit(Status::Draft, None, None);

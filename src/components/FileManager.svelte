@@ -829,25 +829,49 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     api.dragOutDone(id, ok).catch((e) => toast(errorText(e), "error"));
   }
 
-  /** Everything a drop holds, each folder before its contents; a selected link is a folder if it can be listed */
+  /** Order the backend downloads in: small files, mid-size ones, big ones (sftp.rs: FOLDER_SMALL_MAX, FOLDER_MID_MAX) */
+  const sizeGroup = (size = 0) => (size <= 1024 * 1024 ? 0 : size <= 16 * 1024 * 1024 ? 1 : 2);
+
+  /**
+   * Everything a drop holds, folders first (each before its contents); a selected link is a folder if it can be listed.
+   * Explorer reads the files in this order, so it is the order they are downloaded in: it never waits for the last one.
+   */
   async function dropListing(entries: FileEntry[]) {
-    const out: DragOutEntry[] = [];
-    async function add(entry: FileEntry, parents: string[]) {
+    type Found = { entry: FileEntry; path: string[] };
+    const dirs: DragOutEntry[] = [];
+    const files: DragOutEntry[] = [];
+    for (const top of entries) {
+      const inside: Found[] = [];
+      let level: Found[] = [{ entry: top, path: [top.name] }];
       // The back end rejects more than this; stop listing there
-      if (out.length > 100_000) return;
-      const path = [...parents, entry.name];
-      const children = entry.kind === "dir" ? await rfs.list(entry.path)
-        : entry.kind !== "file" && !parents.length ? await rfs.list(entry.path).catch(() => null) : null;
-      if (!children) {
-        out.push({ path, dir: false, ...(entry.kind === "file" && { size: entry.size }), mtime: entry.mtime });
-        return;
+      while (level.length && dirs.length + files.length + inside.length <= 100_000) {
+        const next: Found[] = [];
+        const waiting = level.values();
+        const lane = async () => {
+          for (const found of waiting) {
+            const { entry, path } = found;
+            const children = entry.kind === "dir" ? await rfs.list(entry.path)
+              : entry.kind !== "file" && path.length === 1 ? await rfs.list(entry.path).catch(() => null) : null;
+            if (!children) {
+              inside.push(found);
+              continue;
+            }
+            dirs.push({ path, dir: true, mtime: entry.mtime });
+            // Folder downloads skip links and special files inside
+            for (const child of children)
+              if (child.kind === "file") inside.push({ entry: child, path: [...path, child.name] });
+              else if (child.kind === "dir") next.push({ entry: child, path: [...path, child.name] });
+          }
+        };
+        await Promise.all(Array.from({ length: 8 }, lane));
+        level = next;
       }
-      out.push({ path, dir: true, mtime: entry.mtime });
-      // Folder downloads skip links and special files inside
-      for (const child of children) if (child.kind === "file" || child.kind === "dir") await add(child, path);
+      const key = (x: Found) => x.path.join("/");
+      inside.sort((a, b) => sizeGroup(a.entry.size) - sizeGroup(b.entry.size) || (key(a) < key(b) ? -1 : 1));
+      for (const { entry, path } of inside)
+        files.push({ path, dir: false, ...(entry.kind === "file" && { size: entry.size }), mtime: entry.mtime });
     }
-    for (const entry of entries) await add(entry, []);
-    return out;
+    return [...dirs, ...files];
   }
 
   async function fetchDropped(id: string) {

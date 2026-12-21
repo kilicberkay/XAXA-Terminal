@@ -463,6 +463,28 @@
     });
   }
 
+  /** The home folder also where files are only reachable by SCP */
+  const noSftp = (e: unknown) => typeof e === "string" && e.startsWith("err.sftp.subsystem");
+  const remoteHome = (connId: string) =>
+    api.sftpHome(connId).catch(async (e) => {
+      if (!noSftp(e)) throw e;
+      return (await api.sshShellList(connId, null)).dir;
+    });
+
+  /** The folder a drop goes to and what it holds */
+  async function dropTarget(connId: string): Promise<{ dir: string; entries: FileEntry[] }> {
+    try {
+      const dir = pane.cwd || (await api.sftpHome(connId));
+      return { dir, entries: await api.sftpList(connId, dir) };
+    } catch (e) {
+      if (!noSftp(e)) throw e;
+      const { dir, names } = await api.sshShellList(connId, pane.cwd || null);
+      const entries = names.map(([name, folder]): FileEntry =>
+        ({ name, path: joinPath(dir, name), kind: folder ? "dir" : "other", size: 0, mtime: null, perms: null }));
+      return { dir, entries };
+    }
+  }
+
   /** Decides each dropped item's target name, then hands the uploads to the transfer queue (progress, cancel, quit guard) */
   async function uploadDropped(paths: string[]): Promise<void> {
     const connId = paneConnId(tab, pane);
@@ -470,8 +492,9 @@
     let dir: string;
     let existing: Map<string, FileEntry>;
     try {
-      dir = pane.cwd || (await api.sftpHome(connId));
-      existing = new Map((await api.sftpList(connId, dir)).map((e) => [e.name, e]));
+      const target = await dropTarget(connId);
+      dir = target.dir;
+      existing = new Map(target.entries.map((e) => [e.name, e]));
     } catch (e) {
       if (!disposed) toast(errorText(e), "error");
       return;
@@ -779,7 +802,7 @@
 
   async function resolveRemotePath(cId: string, rawPath: string): Promise<string> {
     if (!rawPath.startsWith("~/")) return rawPath;
-    const home = await api.sftpHome(cId);
+    const home = await remoteHome(cId);
     const base = home.endsWith("/") ? home.slice(0, -1) : home;
     return `${base}/${rawPath.slice(2)}`;
   }

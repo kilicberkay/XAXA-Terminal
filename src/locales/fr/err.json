@@ -138,7 +138,7 @@
   "err.sftp.notText": "Le fichier n’est pas un fichier texte",
   "err.sftp.skipped": "{count} élément(s) n'ont pas pu être transférés : {names}",
   "err.sftp.start": "Impossible de démarrer SFTP : {error}",
-  "err.sftp.subsystem": "Impossible de démarrer le sous-système SFTP : {error}",
+  "err.sftp.subsystem": "Ce serveur n’offre pas d’accès aux fichiers par SFTP : {error}. Vous pouvez toujours envoyer un fichier en le déposant sur le terminal.",
   "err.sftp.timeout": "La commande distante a expiré.",
   "err.sftp.tooBig": "Le fichier dépasse 5 Mio",
   "err.sftp.unsupportedArchive": "Type d'archive non pris en charge. Utilisez .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.",
@@ -317,5 +317,7 @@
   "err.s3.copiesLeft": "Le dossier n'a pas été renommé : {error}. Les copies déjà faites n'ont pas pu être supprimées ; supprimez {path} avant de réessayer.",
   "err.webdav.digestOnly": "Le serveur n'accepte qu'une méthode de connexion non prise en charge par cette application (comme Digest). Activez l'authentification Basic sur le serveur.",
   "err.webdav.needUsername": "Le serveur demande une connexion. Saisissez un nom d'utilisateur dans les paramètres de la session.",
-  "err.webdav.pathMismatch": "Le serveur liste les fichiers sous un autre chemin que celui demandé. Vérifiez le chemin de base de la session ou les réglages de chemin du proxy inverse."
+  "err.webdav.pathMismatch": "Le serveur liste les fichiers sous un autre chemin que celui demandé. Vérifiez le chemin de base de la session ou les réglages de chemin du proxy inverse.",
+  "err.sftp.archiveUnsafe": "Non extrait : « {entry} » dans l’archive pourrait écrire hors du dossier choisi.",
+  "err.fs.moveSpecial": "« {path} » ne peut pas être déplacé vers un autre disque : il contient un tube, un socket ou un périphérique ({entry}). Rien n’a été déplacé."
 }

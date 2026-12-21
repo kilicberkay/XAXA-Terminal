@@ -90,5 +90,6 @@
   "fmTransfers.waitingReconnect": "Menunggu sambungan ulang",
   "fmTransfers.retried": "{count} dicoba ulang",
   "fmTransfers.resize": "Ubah ukuran daftar transfer",
-  "fmTransfers.elapsed": "{time} berlalu"
+  "fmTransfers.elapsed": "{time} berlalu",
+  "fmTransfers.checking": "Memeriksa yang sudah ada…"
 }

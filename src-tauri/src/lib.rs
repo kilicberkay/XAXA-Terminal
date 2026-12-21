@@ -964,6 +964,8 @@ pub fn run() {
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
+            sftp::ssh_shell_list,
+            sftp::transfer_adopt,
             sftp::ssh_checksum,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,

@@ -96,5 +96,6 @@
   "fmTransfers.waitingReconnect": "Ожидание переподключения",
   "fmTransfers.retried": "повторено: {count}",
   "fmTransfers.resize": "Изменить размер списка передач",
-  "fmTransfers.elapsed": "прошло {time}"
+  "fmTransfers.elapsed": "прошло {time}",
+  "fmTransfers.checking": "Проверка уже переданного…"
 }

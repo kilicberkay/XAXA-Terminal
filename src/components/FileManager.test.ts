@@ -389,16 +389,18 @@ describe("FileManager: dual panel", () => {
       expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: true }]);
     });
 
-    it("lists a dropped folder's files and folders, each folder before its contents", async () => {
+    it("lists a dropped folder's folders first, then its files in the order they are downloaded", async () => {
       remote["/srv"].push(ent("/srv/docs", "dir"));
       remote["/srv/docs"] = [ent("/srv/docs/a.txt"), ent("/srv/docs/link", "symlink"), ent("/srv/docs/sub", "dir")];
+      remote["/srv/docs"].unshift({ ...ent("/srv/docs/big.iso"), size: 20 * 1024 * 1024 });
       remote["/srv/docs/sub"] = [ent("/srv/docs/sub/c.txt")];
       const { ipc } = await dragOut("sftp", () => undefined, "docs");
       expect(ipc.argsOf("drag_out_ready")[0].entries).toEqual([
         { path: ["docs"], dir: true, mtime: null },
-        { path: ["docs", "a.txt"], dir: false, size: 1, mtime: null },
         { path: ["docs", "sub"], dir: true, mtime: null },
+        { path: ["docs", "a.txt"], dir: false, size: 1, mtime: null },
         { path: ["docs", "sub", "c.txt"], dir: false, size: 1, mtime: null },
+        { path: ["docs", "big.iso"], dir: false, size: 20 * 1024 * 1024, mtime: null },
       ]);
     });
 

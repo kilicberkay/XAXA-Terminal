@@ -69,9 +69,34 @@ describe("queue", () => {
     expect(m.mirrorBlocked("c2")).toBe(false);
   });
 
-  it("a restored FTP download does not use the part of another session", () => {
-    m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
+  it("a restored transfer without an id does not use a part of another session", async () => {
+    await m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
     expect(byName("b")).toMatchObject({ status: "paused", resume: false });
+  });
+
+  it("a restored upload continues the part it left on the server", async () => {
+    await m.restoreTransfer({ id: "old-id", profile: "p1", protocol: "ftp", direction: "upload", from: "/l/b", to: "/r/b" }, "new");
+    expect(byName("b")).toMatchObject({ id: "old-id", status: "paused", resume: true });
+    expect(io.of("transfer_adopt")).toEqual([{ transferId: "old-id", connId: "new" }]);
+  });
+
+  it("while a part is checked its bytes count as there, not as transferred now", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("a"));
+      await vi.advanceTimersByTimeAsync(0);
+      const send = (done: number, checking?: boolean) => io.emit("transfer-progress", { transferId: t.id, done, total: 1_000_000, current: "a", checking });
+      send(900_000, true);
+      expect(t).toMatchObject({ checking: true, done: 900_000, rate: 0 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      send(900_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      send(910_000);
+      expect(t).toMatchObject({ checking: false, resumedDone: 900_000 });
+      expect(t.rate).toBeCloseTo(10_000, -1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stores the queue without connection ids and opens it paused on the new connection", async () => {
@@ -79,12 +104,12 @@ describe("queue", () => {
     m.enqueue({ ...up("b"), direction: "download", from: "/remote/b", to: "/local/b" }, undefined, true);
     m.enqueue(up("guest", "temp"), undefined, true);
     const raw = JSON.stringify(m.pendingTransfers((id) => id === "c1" ? "profile" : undefined));
-    expect(raw).not.toContain("c1");
+    expect(raw).not.toContain('"c1"');
     expect(raw).not.toContain("guest");
     m.transfers.splice(0);
-    for (const item of m.readPending(raw)) m.restoreTransfer(item, "new");
+    for (const item of m.readPending(raw)) await m.restoreTransfer(item, "new");
     expect(m.transfers).toMatchObject([
-      { connId: "new", name: "a", status: "paused", resume: false },
+      { connId: "new", name: "a", status: "paused", resume: true },
       { connId: "new", name: "b", status: "paused", resume: true },
     ]);
     expect(m.readPending(raw.replace("/local/a", "/x/../unsafe"))).toHaveLength(1);

@@ -92,5 +92,6 @@
   "fmTransfers.waitingReconnect": "Wartet auf erneute Verbindung",
   "fmTransfers.retried": "{count} erneut versucht",
   "fmTransfers.resize": "Größe der Übertragungsliste ändern",
-  "fmTransfers.elapsed": "{time} vergangen"
+  "fmTransfers.elapsed": "{time} vergangen",
+  "fmTransfers.checking": "Vorhandenes wird geprüft…"
 }

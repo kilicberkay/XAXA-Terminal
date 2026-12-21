@@ -138,7 +138,7 @@
   "err.sftp.notText": "文件不是文本文件",
   "err.sftp.skipped": "{count} 个项目无法传输：{names}",
   "err.sftp.start": "无法启动 SFTP：{error}",
-  "err.sftp.subsystem": "无法启动 SFTP 子系统：{error}",
+  "err.sftp.subsystem": "此服务器不支持通过 SFTP 访问文件：{error}。仍可将单个文件拖放到终端来发送。",
   "err.sftp.timeout": "远程命令超时。",
   "err.sftp.tooBig": "文件大于 5 MiB",
   "err.sftp.unsupportedArchive": "不支持的压缩包类型。请使用 .zip、.tar、.tar.gz、.tgz、.tar.bz2 或 .tar.xz。",
@@ -317,5 +317,7 @@
   "err.s3.copiesLeft": "文件夹未重命名：{error}。已创建的副本无法删除；请先删除 {path} 再重试。",
   "err.webdav.digestOnly": "服务器仅接受此应用不支持的登录方式（例如 Digest）。请在服务器上启用 Basic 认证。",
   "err.webdav.needUsername": "服务器要求登录。请在会话设置中填写用户名。",
-  "err.webdav.pathMismatch": "服务器返回的文件路径与请求的路径不同。请检查会话的基础路径或反向代理的路径设置。"
+  "err.webdav.pathMismatch": "服务器返回的文件路径与请求的路径不同。请检查会话的基础路径或反向代理的路径设置。",
+  "err.sftp.archiveUnsafe": "未解压：压缩包中的“{entry}”可能会写到所选文件夹之外。",
+  "err.fs.moveSpecial": "无法将“{path}”移动到其他磁盘：其中包含管道、套接字或设备（{entry}）。未移动任何内容。"
 }

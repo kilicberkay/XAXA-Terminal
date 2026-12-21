@@ -756,6 +756,8 @@ export interface TransferProgressEvent {
   total: number;
   /** file being transferred right now (changes during a folder transfer) */
   current: string;
+  /** What is already there is being compared with the source: done covers it, nothing is transferred yet */
+  checking?: boolean;
 }
 export interface ForwardClosedEvent {
   forwardId: string;
@@ -1366,6 +1368,8 @@ export const api = {
   /** Deletes the kept partial file of a paused/failed transfer */
   transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
   /** Moves remote partial files to the new connId when the connection is renewed */
+  /** After a restart: the server-side parts of transfer `transferId` are reached through this connection */
+  transferAdopt: (transferId: string, connId: string) => invoke<void>("transfer_adopt", { transferId, connId }),
   transferRebindConn: (oldConnId: string, newConnId: string) =>
     invoke<void>("transfer_rebind_conn", { oldConnId, newConnId }),
   /** Shared speed limit per direction (bytes/s, 0 = unlimited), applied to running transfers immediately */
@@ -1495,6 +1499,9 @@ export const api = {
     invoke<{ remote: string; local: string }>("ssh_checksum", { connId, remotePath, localPath }),
   ftpChecksum: (connId: string, remotePath: string, localPath: string) =>
     invoke<{ remote: string; local: string }>("ftp_checksum", { connId, remotePath, localPath }),
+  /** Servers without SFTP: a folder's absolute path and its [name, is a folder] entries; null: the home folder */
+  sshShellList: (connId: string, dir: string | null) =>
+    invoke<{ dir: string; names: [string, boolean][] }>("ssh_shell_list", { connId, dir }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
     invoke<{ paths: string[]; truncated: boolean }>("ssh_remote_find", { connId, dir, query }),
   sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
