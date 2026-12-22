@@ -416,7 +416,8 @@ fn use_path_style(cfg: &S3ConfigInternal, bucket: &str) -> bool {
         return true;
     };
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok()
+        // An IPv6 host keeps its brackets in a URL
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok()
         || (cfg.endpoint.scheme() == "https" && bucket.contains('.'))
 }
 
@@ -4001,5 +4002,14 @@ mod tests {
         assert!(next_run.abandoned("https://other.example.com/").is_empty());
         next_run.ended(&upload("2"), true);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn an_ipv6_endpoint_gets_path_style_urls() {
+        let mut conn = stub_connection("http://[::1]:9000");
+        conn.cfg.path_style = false;
+        let (url, host, _) = build_request_target(&conn.cfg, Some("bucket"), "a b", &[]).unwrap();
+        assert_eq!(url.as_str(), "http://[::1]:9000/bucket/a%20b");
+        assert_eq!(host, "[::1]:9000");
     }
 }
