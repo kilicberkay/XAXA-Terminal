@@ -550,6 +550,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "vault_create",
     "vault_unlock",
     "vault_unlock_remembered",
+    "vault_unlock_backup",
     "vault_lock",
     "vault_reset",
     // Only while the vault folder is missing, before the first unlock.
@@ -875,6 +876,7 @@ pub fn run() {
             vault::vault_create,
             vault::vault_unlock,
             vault::vault_unlock_remembered,
+            vault::vault_unlock_backup,
             vault::vault_remember,
             vault::vault_lock,
             vault::vault_change_password,
@@ -1256,6 +1258,7 @@ mod tests {
             "vault_status",
             "vault_unlock",
             "vault_unlock_remembered",
+            "vault_unlock_backup",
             "term_close",
             "local_shells",
             "ssh_probe",

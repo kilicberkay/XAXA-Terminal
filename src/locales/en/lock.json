@@ -16,5 +16,9 @@
   "lock.create": "Create vault",
   "lock.unlock": "Unlock",
   "lock.forgot": "I forgot my master password",
-  "lock.unlockRemembered": "Unlock with system keychain"
+  "lock.unlockRemembered": "Unlock with system keychain",
+  "lock.openBackup": "Open from backup",
+  "lock.openBackupHelp": "If you are sure the password is right, you can open the backup from {date}.",
+  "lock.backupInfo": "This opens the backup of your vault from {date}. It may be older: changes made after it are missing. If you changed your master password since then, you may need the previous one. Your current vault file is kept.",
+  "lock.backupOpened": "Opened the backup from {date}. Changes made after it are missing."
 }

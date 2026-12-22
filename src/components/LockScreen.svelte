@@ -2,12 +2,13 @@
   import { onMount, tick } from "svelte";
   import { api } from "../lib/api";
   import { app, initVault, remember, unlockRemembered, vaultOpened } from "../lib/app.svelte";
-  import { t } from "../lib/i18n.svelte";
+  import { fmtDate, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { newPasswordErrors } from "../lib/password";
   import { settings } from "../lib/settings.svelte";
   import { errorText } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
+  import OpenBackupDialog from "./security/OpenBackupDialog.svelte";
   import NewPassword from "./security/NewPassword.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
   import ResetVaultDialog from "./security/ResetVaultDialog.svelte";
@@ -19,6 +20,9 @@
   let busy = $state(false);
   let error = $state("");
   let resetOpen = $state(false);
+  /** After a wrong password: when the backup that can be opened instead was written (ms) */
+  let backupAt = $state<number | null>(null);
+  let backupOpen = $state(false);
   let checkUpdates = $state(true);
 
   const setup = $derived(app.vault === "setup");
@@ -29,6 +33,8 @@
     password = confirm = "";
     error = "";
     tried = false;
+    backupAt = null;
+    backupOpen = false;
     // setTimeout: run after the closing reset dialog restores focus
     setTimeout(focusFirst);
   });
@@ -82,6 +88,7 @@
       busy = false;
       await tick();
       focusFirst();
+      if (!setup && err === "err.vault.wrongPassword") backupAt = (await api.vaultStatus().catch(() => null))?.backupAt ?? null;
     }
   }
 </script>
@@ -180,6 +187,19 @@
             </button>
           {/if}
           {#if !setup}
+            <!-- Always there, so a screen reader announces the offer when it appears -->
+            <div role="status">
+              {#if backupAt !== null}
+                <p id="lock-backup-help" class="help mt-3">
+                  {t("lock.openBackupHelp", { date: fmtDate(backupAt, { dateStyle: "medium", timeStyle: "short" }) })}
+                </p>
+              {/if}
+            </div>
+            {#if backupAt !== null}
+              <button type="button" class="btn btn-ghost mt-2 w-full" disabled={busy} aria-describedby="lock-backup-help" onclick={() => (backupOpen = true)}>
+                {t("lock.openBackup")}
+              </button>
+            {/if}
             <div class="mt-3 text-center">
               <button type="button" class="btn btn-ghost btn-sm text-muted" onclick={() => (resetOpen = true)}>
                 {t("lock.forgot")}
@@ -191,6 +211,7 @@
     </div>
   </div>
   <ResetVaultDialog bind:open={resetOpen} />
+  {#if backupAt !== null}<OpenBackupDialog bind:open={backupOpen} at={backupAt} />{/if}
 </dialog>
 
 <style>

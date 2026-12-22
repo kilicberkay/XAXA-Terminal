@@ -548,6 +548,8 @@ export interface VaultStatus {
   legacyProfiles: boolean;
   /** Identifies the open vault (stable over lock/unlock); missing while locked */
   id?: string | null;
+  /** After a wrong master password: when the backup that can be opened instead was written (ms) */
+  backupAt?: number;
 }
 
 export interface VaultLocation {
@@ -1105,6 +1107,8 @@ export const api = {
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  /** Only after a wrong password. True: the backup was opened; false: the password opened the vault itself */
+  vaultUnlockBackup: (password: string) => invoke<boolean>("vault_unlock_backup", { password }),
   /** Unlocks with the vault key remembered in the OS keychain */
   vaultUnlockRemembered: () => invoke<void>("vault_unlock_remembered"),
   /** Writes (true) or deletes (false) the unlocked vault's key in the OS keychain */

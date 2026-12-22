@@ -16,5 +16,9 @@
   "lock.create": "Buat brankas",
   "lock.unlock": "Buka kunci",
   "lock.forgot": "Saya lupa kata sandi utama",
-  "lock.unlockRemembered": "Buka dengan keychain sistem"
+  "lock.unlockRemembered": "Buka dengan keychain sistem",
+  "lock.openBackup": "Buka dari cadangan",
+  "lock.openBackupHelp": "Jika Anda yakin kata sandinya benar, Anda dapat membuka cadangan dari {date}.",
+  "lock.backupInfo": "Membuka cadangan brankas Anda dari {date}. Cadangan ini mungkin lebih lama: perubahan setelahnya tidak ada. Jika Anda mengubah kata sandi utama sejak itu, kata sandi sebelumnya mungkin diperlukan. File brankas saat ini tetap disimpan.",
+  "lock.backupOpened": "Cadangan dari {date} dibuka. Perubahan setelahnya tidak ada."
 }

@@ -107,6 +107,7 @@ const cases: Case[] = [
   ["vaultMergeConflicts", [], "vault_merge_conflicts", {}],
   ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
   ["vaultUnlock", ["test-password"], "vault_unlock", { password: "test-password" }],
+  ["vaultUnlockBackup", ["test-password"], "vault_unlock_backup", { password: "test-password" }],
   ["vaultLock", [], "vault_lock", {}],
   ["vaultChangePassword", ["a", "b"], "vault_change_password", { current: "a", next: "b" }],
   ["vaultReset", [], "vault_reset", {}],

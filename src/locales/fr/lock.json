@@ -16,5 +16,9 @@
   "lock.create": "Créer le coffre",
   "lock.unlock": "Déverrouiller",
   "lock.forgot": "J’ai oublié mon mot de passe principal",
-  "lock.unlockRemembered": "Déverrouiller avec le trousseau système"
+  "lock.unlockRemembered": "Déverrouiller avec le trousseau système",
+  "lock.openBackup": "Ouvrir la sauvegarde",
+  "lock.openBackupHelp": "Si vous êtes sûr du mot de passe, vous pouvez ouvrir la sauvegarde du {date}.",
+  "lock.backupInfo": "Ouvre la sauvegarde de votre coffre du {date}. Elle peut être plus ancienne : les modifications ultérieures n’y figurent pas. Si vous avez changé votre mot de passe principal depuis, l’ancien peut être nécessaire. Le fichier actuel du coffre est conservé.",
+  "lock.backupOpened": "Sauvegarde du {date} ouverte. Les modifications ultérieures n’y figurent pas."
 }
