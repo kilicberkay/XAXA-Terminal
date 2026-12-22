@@ -168,9 +168,11 @@ describe("SecuritySettings", () => {
         render(SecuritySettings);
         const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
         expect([sw.disabled, sw.checked]).toEqual([true, false]);
-        expect(sw.parentElement?.classList.contains("opacity-60")).toBe(true);
+        expect(sw.labels?.[0].classList.contains("opacity-60")).toBe(true);
         // A setting that came from another system is not changed by looking at it
         expect(settings.contentProtection).toBe(true);
+        // Only the label dims: the help text stays readable
+        expect(document.getElementById(sw.getAttribute("aria-describedby")!)!.closest("[class*=opacity-]")).toBeNull();
       } finally {
         settings.contentProtection = false;
       }

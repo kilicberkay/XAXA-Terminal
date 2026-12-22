@@ -217,9 +217,10 @@
     />
   </div>
 
-  <div class="flex items-start justify-between gap-4 transition-opacity {captureProtection ? '' : 'opacity-60'}">
+  <!-- Only the label dims: the help text of a disabled setting stays readable -->
+  <div class="flex items-start justify-between gap-4">
     <div>
-      <label class="text-sm text-fg" for="{uid}-cp">{t("security.contentProtection")}</label>
+      <label class="text-sm text-fg {captureProtection ? '' : 'opacity-60'}" for="{uid}-cp">{t("security.contentProtection")}</label>
       <p id="{uid}-cp-help" class="help">{t("security.contentProtectionHelp")}</p>
     </div>
     <input
