@@ -2,7 +2,7 @@
 
 Every measurement in this document was recorded directly against the **v0.9.34 release build** (`src-tauri/target/release/xaxa-terminal`, commit `fd3eb777`) using the repository's existing benchmark harnesses in [`benchmarks/`](../../benchmarks/) and [`src-tauri/`](../../src-tauri/). Raw, sanitized datasets are stored in [`docs/benchmarks/v0.9.34/`](v0.9.34/).
 
-No synthetic estimates, no extrapolated figures, and no cross-hardware competitor comparisons are included. Section 5 lists the exact sizes of the published v0.9.36 release artifacts.
+No synthetic estimates, no extrapolated figures, and no cross-hardware competitor comparisons are included. Section 5 lists the exact sizes of the published v0.9.37 release artifacts.
 
 ---
 
@@ -146,26 +146,26 @@ Measured with the in-process `--release` Rust protocol benchmarks (`bench_sftp_t
 
 ---
 
-## 5. Package & Bundle Sizes (v0.9.36 published)
+## 5. Package & Bundle Sizes (v0.9.37 published)
 
-Artifact sizes are the exact byte counts of the assets attached to the [`v0.9.36` GitHub Release](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.36) (published `2026-12-22T13:11:35Z`).
+Artifact sizes are the exact byte counts of the assets attached to the [`v0.9.37` GitHub Release](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.37) (published `2026-12-22T20:14:33Z`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/package-sizes-dark.svg">
-  <img alt="XAXA Terminal v0.9.36 published release package sizes chart" src="charts/package-sizes-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.37 published release package sizes chart" src="charts/package-sizes-light.svg" width="100%">
 </picture>
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| `XAXA.Terminal_0.9.36_x64-setup.exe` | **6.52 MiB** (6,841,355 B) | Windows NSIS per-user installer (bundles ConPTY) |
-| `XAXA.Terminal_0.9.36_aarch64.dmg` | **8.56 MiB** (8,971,418 B) | macOS Apple Silicon disk image (IronRDP; no FreeRDP bridge) |
-| `XAXA.Terminal_0.9.36_x64-portable.zip` | **8.56 MiB** (8,977,709 B) | Windows portable archive |
-| `XAXA.Terminal_0.9.36_x64.dmg` | **9.18 MiB** (9,622,749 B) | macOS Intel disk image (IronRDP; no FreeRDP bridge) |
-| `XAXA.Terminal_0.9.36_aarch64.app.tar.gz` | **8.72 MiB** (9,138,545 B) | macOS Apple Silicon updater archive |
-| `XAXA.Terminal_0.9.36_x64.app.tar.gz` | **9.25 MiB** (9,703,574 B) | macOS Intel updater archive |
-| `XAXA.Terminal_0.9.36_amd64.deb` | **9.74 MiB** (10,215,978 B) | Debian/Ubuntu package (includes FreeRDP 3 bridge) |
-| `XAXA.Terminal-0.9.36-1.x86_64.rpm` | **9.75 MiB** (10,221,387 B) | Fedora/openSUSE package (includes FreeRDP 3 bridge) |
-| `XAXA.Terminal_0.9.36_amd64.AppImage` | **83.80 MiB** (87,869,944 B) | Self-contained Linux AppImage (bundles WebKitGTK/GTK) |
+| `XAXA.Terminal_0.9.37_x64-setup.exe` | **6.77 MiB** (7,100,022 B) | Windows NSIS per-user installer (bundles ConPTY) |
+| `XAXA.Terminal_0.9.37_aarch64.dmg` | **8.87 MiB** (9,303,221 B) | macOS Apple Silicon disk image (IronRDP; no FreeRDP bridge) |
+| `XAXA.Terminal_0.9.37_x64-portable.zip` | **8.88 MiB** (9,314,279 B) | Windows portable archive |
+| `XAXA.Terminal_0.9.37_x64.dmg` | **9.51 MiB** (9,969,150 B) | macOS Intel disk image (IronRDP; no FreeRDP bridge) |
+| `XAXA.Terminal_0.9.37_aarch64.app.tar.gz` | **9.04 MiB** (9,479,966 B) | macOS Apple Silicon updater archive |
+| `XAXA.Terminal_0.9.37_x64.app.tar.gz` | **9.62 MiB** (10,086,006 B) | macOS Intel updater archive |
+| `XAXA.Terminal_0.9.37_amd64.deb` | **10.12 MiB** (10,616,354 B) | Debian/Ubuntu package (includes FreeRDP 3 bridge) |
+| `XAXA.Terminal-0.9.37-1.x86_64.rpm` | **10.13 MiB** (10,622,563 B) | Fedora/openSUSE package (includes FreeRDP 3 bridge) |
+| `XAXA.Terminal_0.9.37_amd64.AppImage` | **84.15 MiB** (88,242,680 B) | Self-contained Linux AppImage (bundles WebKitGTK/GTK) |
 | Release binary (`xaxa-terminal`, Linux x86_64) | **24.36 MiB** (25,543,088 B) | v0.9.34 uncompressed ELF executable, commit `fd3eb777` |
 | Frontend entry JS (`dist/assets/index-BkimwEMz.js`) | **448.5 KiB** (134.2 KiB gzip / 137,386 B) | v0.9.34 production build; CI budget enforces `<= 650 KiB` |
 
