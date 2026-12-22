@@ -2113,7 +2113,7 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             // Also bounds what 64 SFTP reads (sftp::read_depth) leave queued in the server: OpenSSH slows down with its
-            // backlog. 100 MiB down at 20 ms RTT, 32 -> 6 MiB: OpenSSH 20 -> 79 MiB/s, its scp 35 -> 87, rclone 66 -> 68.
+            // backlog. 100 MiB down at 20 ms RTT, 32 -> 6 MiB: 23 -> 68 MiB/s at 1 Gbit, but 399 -> 905 ms on a faster link.
             window_size: if conservative_sftp { 2 } else { 6 } * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
