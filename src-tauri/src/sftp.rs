@@ -537,8 +537,9 @@ impl Drop for UploadSlot<'_> {
 }
 
 /// Reads in flight per download, from the time the SFTP channel took to open (channel open + subsystem request: two
-/// round trips). 64 x 256 KiB with the 32 MiB channel window: 100 MiB down at 20 ms RTT 229 -> 346 MiB/s; on short
-/// links 64 reads only add requests past EOF (1000 small files at 0 ms: -34 %), so they stay at 32 there.
+/// round trips). Servers that answer with 32 KiB need 64 of them to fill a long link; for those that answer with
+/// 256 KiB the channel window (ssh.rs) is the limit. On short links 64 reads only add requests past EOF (1000 small
+/// files at 0 ms: -34 %), so they stay at 32 there.
 fn read_depth(channel_open: Duration) -> usize {
     if channel_open >= Duration::from_millis(30) {
         64
