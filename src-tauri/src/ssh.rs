@@ -2236,7 +2236,7 @@ impl Asker {
         } else {
             HOP_TARGET
         };
-        // Otomatik deneme kullanıcı yanıtı beklemez ve iptalde bekleyen istem bırakmaz.
+        // An automatic attempt does not wait for the user and leaves no open question behind when it is cancelled.
         if self.automatic_reconnect {
             return Err(ConnectResult::AuthFailed {
                 message: "err.ssh.authCancelled".into(),
@@ -2323,7 +2323,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
         };
         asker.finish(result);
     } else {
-        // Etkileşimli oturum açma birden çok komut boyunca çalışır.
+        // An interactive login goes on over several commands.
         tokio::spawn(async move {
             let result = connect(&app, req, &mut asker).await;
             asker.finish(result);

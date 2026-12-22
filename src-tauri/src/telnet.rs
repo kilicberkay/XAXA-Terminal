@@ -749,7 +749,7 @@ pub async fn telnet_open<R: Runtime>(
         early = tokio::time::timeout(CONNECT_TIMEOUT, parts.negotiate_serial())
             .await
             .map_err(|_| "err.serial.rfc2217")??;
-        Arc::get_mut(&mut handle).expect("tek sahip").rfc2217 = true;
+        Arc::get_mut(&mut handle).expect("sole owner").rfc2217 = true;
     }
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
