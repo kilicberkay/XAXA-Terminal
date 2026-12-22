@@ -170,6 +170,7 @@ export function clearTransferLog(): void {
   transferLog.splice(0);
   clearTimeout(logTimer);
   logTimer = undefined;
+  unsaved = 0;
   writeStore(LOG_KEY, null);
 }
 
@@ -189,6 +190,7 @@ function record(...ended: Transfer[]) {
     while (i > 0 && transferLog[i].status !== "done") i--;
     transferLog.splice(i > 0 ? i : 100, 1);
   }
+  unsaved += added.length;
   logTimer ??= setTimeout(saveTransferLog, 500);
 }
 
@@ -209,13 +211,20 @@ function logEntry(t: Transfer): TransferLogEntry {
 }
 /** The whole log is written at once: with hundreds of small files that must not happen between two of them */
 let logTimer: ReturnType<typeof setTimeout> | undefined;
+/** Newest entries that are not in the stored log yet */
+let unsaved = 0;
 export function saveTransferLog(): void {
   if (logTimer === undefined) return;
   clearTimeout(logTimer);
   logTimer = undefined;
+  unsaved = 0;
   writeStore(LOG_KEY, JSON.stringify(transferLog));
 }
 addEventListener("pagehide", saveTransferLog);
+// Windows share the stored log: without the other one's entries the next save here would drop them
+addEventListener("storage", (e) => {
+  if (e.key === LOG_KEY) transferLog.splice(0, transferLog.length, ...[...transferLog.slice(0, unsaved), ...loadLog()].slice(0, 100));
+});
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
 /** WebDAV uploads sent in full whose answer was lost: the server may have stored the file, so "already exists" can be ours */

@@ -140,6 +140,24 @@ describe("queue", () => {
     expect(started()).toEqual(["a", "x", "d", "c", "b"]);
   });
 
+  it("saving the log keeps what another window logged meanwhile", async () => {
+    const finish = async (name: string) => {
+      const t = m.enqueue(up(name));
+      await settle();
+      jobs.get(t.id)!.resolve();
+      await settle();
+    };
+    await finish("mine1");
+    window.dispatchEvent(new Event("pagehide"));
+    await finish("mine2");
+    const stored = JSON.parse(localStorage.getItem("xaxa.transferLog")!);
+    localStorage.setItem("xaxa.transferLog", JSON.stringify([{ ...stored[0], name: "theirs" }, ...stored]));
+    window.dispatchEvent(new StorageEvent("storage", { key: "xaxa.transferLog" }));
+    expect(m.transferLog.map((e) => e.name)).toEqual(["mine2", "theirs", "mine1"]);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(localStorage.getItem("xaxa.transferLog")!).map((e: { name: string }) => e.name)).toEqual(["mine2", "theirs", "mine1"]);
+  });
+
   it("the log of many small transfers is written once, and at the latest when the page closes", async () => {
     const set = vi.spyOn(Storage.prototype, "setItem");
     try {
