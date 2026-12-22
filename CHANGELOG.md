@@ -30,7 +30,7 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Changed
 
 - **RDP over several monitors**: the main window only receives the picture of its own monitor.
-- **RDP** needs less processor time: small changes far apart (a clock and a text cursor) are sent as they are instead of as one large picture, H.264 4:4:4 frames are no longer drawn twice, and an idle session reports nothing. Without FreeRDP, pictures are decoded faster.
+- **RDP** needs less processor time: small changes far apart (a clock and a text cursor) are sent as they are instead of as one large picture, H.264 4:4:4 frames are no longer drawn twice, and an idle session reports nothing. Without FreeRDP (Windows, macOS), pictures are decoded faster with ironrdp 0.19, which also brings its security fixes.
 - **FTP folders** are scanned, created and deleted over several sessions, and files up to 16 MB (1 MB before) are shared between them. With 20 ms of delay and 4 sessions: deleting 1000 files took 23 s before and 6 s now, 20 files of 4 MiB upload in 0.4 s instead of 1.5 s and download in 0.4 s instead of 1.1 s. A session that drops on the way is replaced.
 - **Single FTP files** need fewer round trips: a session just used is not checked again, size and time come from the listing (MLSD), and replacing a small file that everyone may read opens one data connection instead of two.
 - **Small files**: over SFTP, S3 and WebDAV, up to 8 files of 1 MB or less transfer at once. A limit set in the profile holds as before, and so does "Simultaneous transfers" set to 1.

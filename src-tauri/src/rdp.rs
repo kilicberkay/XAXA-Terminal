@@ -1,4 +1,4 @@
-//! Pure-Rust RDP (`ironrdp 0.13`) client with optional in-memory SSH Jump Host tunneling.
+//! Pure-Rust RDP (`ironrdp 0.19`) client with optional in-memory SSH Jump Host tunneling.
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
@@ -15,9 +15,13 @@ use ironrdp::cliprdr::pdu::{
     OwnedFormatDataResponse,
 };
 use ironrdp::cliprdr::{CliprdrClient, CliprdrSvcMessages};
+use ironrdp::connector::connection_activation::{
+    ConnectionActivationFactory, ConnectionActivationState,
+};
+use ironrdp::connector::sspi::generator::NetworkRequest;
 use ironrdp::connector::{
-    self, BitmapConfig, ClientConnector, ConnectionResult, ConnectorErrorKind, Credentials,
-    DesktopSize, ServerName, connection_activation::ConnectionActivationState,
+    self, AudioPlaybackMode, BitmapConfig, ClientConnector, ConnectionOutcome, ConnectionResult,
+    ConnectorErrorKind, Credentials, DesktopSize, ServerName,
 };
 use ironrdp::core::{WriteBuf, impl_as_any};
 use ironrdp::displaycontrol::client::DisplayControlClient;
@@ -31,16 +35,17 @@ use ironrdp::graphics::pointer::DecodedPointer;
 use ironrdp::input::{
     Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations, synchronize_event,
 };
-use ironrdp::pdu::gcc::KeyboardType;
+use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp::pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
-use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
+use ironrdp::pdu::rdp::capability_sets::{
+    MajorPlatformType, RailSupportLevel, client_codecs_capabilities,
+};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 use ironrdp::pdu::rdp::headers::ShareDataPdu;
 use ironrdp::pdu::rdp::suppress_output::SuppressOutputPdu;
-use ironrdp::session::fast_path::ProcessorBuilder as FastPathProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
-use ironrdp::session::{ActiveStage, ActiveStageOutput};
+use ironrdp::session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
 use ironrdp::svc::{ChannelFlags, SvcProcessorMessages};
 use ironrdp_tokio::{FramedWrite as _, TokioFramed};
 use serde::{Deserialize, Serialize};
@@ -1113,24 +1118,37 @@ pub(crate) fn security_protocols(security: Option<&str>) -> (bool, bool) {
     }
 }
 
+// A `Config` literal must name every field, including the deprecated `enable_audio_playback`.
+#[allow(deprecated)]
 fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
-    // Enables RemoteFX by default (the only accelerated codec ironrdp-session 0.7 FastPath decodes;
-    // NsCodec is intentionally omitted because FastPath does not implement an NsCodec decoder).
+    // The default list: RemoteFX.
     let codecs = client_codecs_capabilities(&[])
         .unwrap_or_else(|_| ironrdp::pdu::rdp::capability_sets::BitmapCodecs(Vec::new()));
     let (color_depth, lossy_compression, performance_flags) = quality_preset_config(opts.quality);
     let desktop_scale_factor = opts.scale_factor.unwrap_or(100).clamp(100, 500);
     let enable_server_pointer = opts.enable_server_pointer.unwrap_or(true);
     let (enable_tls, enable_credssp) = security_protocols(opts.security);
+    let audio_playback_mode = if opts.audio.unwrap_or(true) {
+        AudioPlaybackMode::Client
+    } else {
+        AudioPlaybackMode::Disabled
+    };
 
     connector::Config {
         desktop_size: DesktopSize {
             width: opts.width,
             height: opts.height,
         },
+        monitor_layout: None,
         desktop_scale_factor,
+        desktop_physical_size: None,
+        desktop_orientation: None,
+        device_scale_factor: None,
+        monitor_extended_layout: None,
+        relative_mouse_input: false,
         enable_tls,
         enable_credssp,
+        enable_standard_rdp_security: false,
         credentials: Credentials::UsernamePassword {
             username: opts.username,
             password: opts.password,
@@ -1138,18 +1156,24 @@ fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
         domain: opts.domain,
         client_build: 0,
         client_name: "xaxa-terminal".to_owned(),
-        keyboard_type: KeyboardType::IbmEnhanced,
+        keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
         keyboard_functional_keys_count: 12,
         keyboard_layout: opts.keyboard_layout.unwrap_or(0),
+        connection_type: ConnectionType::Lan,
         ime_file_name: String::new(),
         bitmap: Some(BitmapConfig {
             lossy_compression,
             color_depth,
             codecs,
+            drawing_orders: false,
         }),
         dig_product_id: String::new(),
         client_dir: "C:\\Windows\\System32\\mstscax.dll".to_owned(),
+        alternate_shell: String::new(),
+        work_dir: String::new(),
+        remote_application_mode: false,
+        rail_support_level: RailSupportLevel::empty(),
         #[cfg(windows)]
         platform: MajorPlatformType::WINDOWS,
         #[cfg(target_os = "macos")]
@@ -1159,12 +1183,20 @@ fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
         hardware_id: None,
         request_data: None,
         autologon: true,
-        enable_audio_playback: opts.audio.unwrap_or(true),
+        enable_audio_playback: audio_playback_mode == AudioPlaybackMode::Client,
+        enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
+        audio_playback_mode: Some(audio_playback_mode),
         performance_flags,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
+        compression_type: None,
         enable_server_pointer,
         pointer_software_rendering: false,
+        multitransport_flags: None,
+        support_dyn_vc_gfx_protocol: false,
+        rdp_version: RdpVersion::V5_PLUS,
     }
 }
 
@@ -1368,7 +1400,7 @@ enum RdpHandshakeOutcome<S> {
 
 fn is_auth_error(err: &connector::ConnectorError) -> bool {
     matches!(
-        err.kind,
+        err.kind(),
         ConnectorErrorKind::AccessDenied | ConnectorErrorKind::Credssp(_)
     )
 }
@@ -1395,6 +1427,15 @@ fn check_desktop_size(width: u16, height: u16) -> Result<(), String> {
     Ok(())
 }
 
+/// No Kerberos KDC access: a CredSSP step that needs the network fails.
+struct NoNetworkClient;
+
+impl ironrdp_tokio::NetworkClient for NoNetworkClient {
+    async fn send(&mut self, _: &NetworkRequest) -> connector::ConnectorResult<Vec<u8>> {
+        Err(connector::general_err!("resolve without network client"))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform_rdp_handshake<S>(
     stream: S,
@@ -1416,7 +1457,7 @@ where
             let _ = dc_ready_tx.try_send(max_monitors);
             Ok(Vec::new())
         }));
-    let enable_audio = config.enable_audio_playback;
+    let enable_audio = config.audio_playback_mode() == AudioPlaybackMode::Client;
     let mut connector = ClientConnector::new(config, client_addr)
         .with_static_channel(drdynvc)
         .with_static_channel(CliprdrClient::new(Box::new(XaxaCliprdrBackend::new(
@@ -1443,14 +1484,15 @@ where
 
     match ironrdp_tokio::connect_finalize(
         upgraded,
-        &mut upgraded_framed,
         connector,
+        &mut upgraded_framed,
+        &mut NoNetworkClient,
         ServerName::new(tls_host),
         server_public_key,
         None,
-        None,
     )
     .await
+    .and_then(ConnectionOutcome::into_connected)
     {
         Ok(connection_result) => {
             let size = &connection_result.desktop_size;
@@ -1959,12 +2001,77 @@ impl SyncedText {
     }
 }
 
+fn active_stage(connected: ConnectionResult) -> (ActiveStage, ConnectionActivationFactory) {
+    let stage = ActiveStageBuilder {
+        static_channels: connected.static_channels,
+        user_channel_id: connected.user_channel_id,
+        io_channel_id: connected.io_channel_id,
+        message_channel_id: connected.message_channel_id,
+        share_id: connected.share_id,
+        compression_type: connected.compression_type,
+        enable_server_pointer: connected.enable_server_pointer,
+        pointer_software_rendering: connected.pointer_software_rendering,
+    }
+    .build();
+    (stage, connected.activation_factory)
+}
+
+/// The server set the session up again (a new desktop size). `true` if the size changed: the image is a new one.
+async fn reactivate<S>(
+    framed: &mut TokioFramed<S>,
+    active_stage: &mut ActiveStage,
+    factory: &ConnectionActivationFactory,
+    image: &mut DecodedImage,
+) -> Result<bool, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
+{
+    let mut cas = factory.create();
+    let mut buf = WriteBuf::new();
+    let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
+    loop {
+        let step = ironrdp_tokio::single_sequence_step(framed, &mut cas, &mut buf);
+        tokio::time::timeout_at(deadline, step)
+            .await
+            .map_err(|_| "err.rdp.timeout")?
+            .map_err(|e| e.to_string())?;
+        let ConnectionActivationState::Finalized {
+            desktop_size: DesktopSize { width, height },
+            share_id,
+            static_channel_chunk_size,
+            enable_server_pointer,
+            pointer_software_rendering,
+            ..
+        } = cas.connection_activation_state()
+        else {
+            continue;
+        };
+        if !active_stage.reactivate(
+            factory.io_channel_id(),
+            factory.user_channel_id(),
+            share_id,
+            enable_server_pointer,
+            pointer_software_rendering,
+            static_channel_chunk_size,
+        ) {
+            return Err("invalid static channel chunk size on reactivation".into());
+        }
+        if (width, height) == (image.width(), image.height()) {
+            return Ok(false);
+        }
+        check_desktop_size(width, height)?;
+        *image = DecodedImage::new(PixelFormat::RgbA32, width, height);
+        return Ok(true);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
     record_dirty: &mut bool,
     framed: &mut TokioFramed<S>,
     active_stage: &mut ActiveStage,
+    activation_factory: &ConnectionActivationFactory,
     image: &mut DecodedImage,
     changed: &[InclusiveRectangle],
     ws_tx: &crate::desktop_ws::StreamRoute,
@@ -2004,51 +2111,11 @@ where
                     deliberate_end_text(&reason).map_or(reason, Into::into),
                 ));
             }
-            ActiveStageOutput::DeactivateAll(mut cas) => {
+            ActiveStageOutput::DeactivateAll => {
                 *record_dirty = true;
-                let mut buf = WriteBuf::new();
-                let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
-                loop {
-                    tokio::time::timeout_at(
-                        deadline,
-                        ironrdp_tokio::single_sequence_step(framed, &mut *cas, &mut buf),
-                    )
-                    .await
-                    .map_err(|_| "err.rdp.timeout")?
-                    .map_err(|e| e.to_string())?;
-                    if let ConnectionActivationState::Finalized {
-                        io_channel_id,
-                        user_channel_id,
-                        desktop_size,
-                        enable_server_pointer,
-                        pointer_software_rendering,
-                    } = cas.state
-                    {
-                        let fp = FastPathProcessorBuilder {
-                            io_channel_id,
-                            user_channel_id,
-                            enable_server_pointer,
-                            pointer_software_rendering,
-                        }
-                        .build();
-                        active_stage.set_fastpath_processor(fp);
-                        active_stage.set_enable_server_pointer(enable_server_pointer);
-
-                        if desktop_size.width != image.width()
-                            || desktop_size.height != image.height()
-                        {
-                            check_desktop_size(desktop_size.width, desktop_size.height)?;
-                            *image = DecodedImage::new(
-                                PixelFormat::RgbA32,
-                                desktop_size.width,
-                                desktop_size.height,
-                            );
-                            let resize =
-                                encode_resize_frame(desktop_size.width, desktop_size.height);
-                            let _ = broadcast_frame(ws_tx, on_frame, mirrors, resize);
-                        }
-                        break;
-                    }
+                if reactivate(framed, active_stage, activation_factory, image).await? {
+                    let resize = encode_resize_frame(image.width(), image.height());
+                    let _ = broadcast_frame(ws_tx, on_frame, mirrors, resize);
                 }
             }
             ActiveStageOutput::PointerDefault => {
@@ -2061,6 +2128,8 @@ where
                 pending_cursor = Some(PendingCursor::Bitmap(ptr));
             }
             ActiveStageOutput::PointerPosition { .. } => {}
+            // Monitor layout, redirection, logon info and the like are not used.
+            _ => {}
         }
     }
 
@@ -2123,7 +2192,7 @@ where
             if let Ok(layout) = layout_res
                 && let Some(channel_id) = active_stage
                     .get_dvc::<DisplayControlClient>()
-                    .and_then(|dvc| dvc.channel_id())
+                    .map(|dvc| dvc.channel_id())
             {
                 let pdu: DisplayControlPdu = layout.into();
                 if let Ok(svc_msgs) =
@@ -2289,12 +2358,8 @@ where
             connection_result.desktop_size.width,
             connection_result.desktop_size.height,
         );
-        let mut guard = crate::rdp_guard::ServerGuard::new(
-            connection_result
-                .static_channels
-                .get_channel_id_by_type::<DrdynvcClient>(),
-        );
-        let mut active_stage = ActiveStage::new(connection_result);
+        let mut guard = crate::rdp_guard::ServerGuard::default();
+        let (mut active_stage, activation_factory) = active_stage(connection_result);
         let mut input_db = Database::new();
         let mut display_control_ready = false;
         let mut max_num_monitors: u32 = 1;
@@ -2328,7 +2393,7 @@ where
                         Ok(false) => continue,
                         Err(e) => break Some(e.into()),
                     }
-                    let outputs = match active_stage.process(&mut image, action, &payload) {
+                    let outputs = match active_stage.process(&mut image, action, &payload, framed.last_read_at()) {
                         Ok(o) => o,
                         Err(e) => break Some(e.to_string()),
                     };
@@ -2337,6 +2402,7 @@ where
                         &mut record_dirty,
                         &mut framed,
                         &mut active_stage,
+                        &activation_factory,
                         &mut image,
                         &guard.changed,
                         &task_ws_tx,
@@ -2388,6 +2454,7 @@ where
                             &mut record_dirty,
                             &mut framed,
                             &mut active_stage,
+                            &activation_factory,
                             &mut image,
                             &[],
                             &task_ws_tx,
@@ -2446,7 +2513,7 @@ where
                             }
                             let formats = if clipboard_owner { &text[..] } else { &[] };
                             let msgs = active_stage
-                                .get_svc_processor::<CliprdrClient>()
+                                .get_svc_processor_mut::<CliprdrClient>()
                                 .and_then(|c| c.initiate_copy(formats).ok());
                             if let Some(msgs) = msgs
                                 && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
@@ -2458,7 +2525,7 @@ where
                             clipboard_owner = false;
                             if text && clipboard_enabled && crate::vault::is_unlocked() {
                                 let msgs = active_stage
-                                    .get_svc_processor::<CliprdrClient>()
+                                    .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
                                 if let Some(msgs) = msgs
                                     && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
@@ -2476,7 +2543,7 @@ where
                                 OwnedFormatDataResponse::new_error()
                             };
                             let msgs = active_stage
-                                .get_svc_processor::<CliprdrClient>()
+                                .get_svc_processor_mut::<CliprdrClient>()
                                 .and_then(|c| c.submit_format_data(resp).ok());
                             if let Some(msgs) = msgs
                                 && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
@@ -2562,7 +2629,7 @@ where
                                 clipboard_owner = true;
                                 local_clipboard.send(text, clipboard_enabled);
                                 let msgs = active_stage
-                                    .get_svc_processor::<CliprdrClient>()
+                                    .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| {
                                         c.initiate_copy(&[ClipboardFormat::new(CF_UNICODETEXT)])
                                             .ok()
@@ -2589,7 +2656,7 @@ where
                                 let text = [ClipboardFormat::new(CF_UNICODETEXT)];
                                 let formats = if clipboard_owner { &text[..] } else { &[] };
                                 let msgs = active_stage
-                                    .get_svc_processor::<CliprdrClient>()
+                                    .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| c.initiate_copy(formats).ok());
                                 if let Some(msgs) = msgs
                                     && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
@@ -6384,6 +6451,108 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         drop(rx);
         player.queued.store(0, std::sync::atomic::Ordering::Release);
         assert!(player.try_send(vec![0; 4]).is_err());
+    }
+
+    /// The app prefers FreeRDP where it is there, so nothing else runs this decoder against a real server.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live RDP server: XAXA_E2E_RDP / XAXA_E2E_RDP_USER / XAXA_E2E_RDP_PASSWORD"]
+    async fn live_server_draws_with_ironrdp() {
+        let Ok(addr) = std::env::var("XAXA_E2E_RDP") else {
+            return;
+        };
+        let var = |name: &str| std::env::var(name).ok();
+        let security = var("XAXA_E2E_RDP_SECURITY").unwrap_or("tls".into());
+        let connect = async |password: String, pin: Option<String>| {
+            let config = build_config(BuildConfigOpts {
+                username: var("XAXA_E2E_RDP_USER").expect("user"),
+                password,
+                domain: None,
+                width: 800,
+                height: 600,
+                scale_factor: None,
+                quality: None,
+                audio: Some(false),
+                keyboard_layout: None,
+                enable_server_pointer: None,
+                security: Some(&security),
+            });
+            let tcp = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            let local = tcp.local_addr().unwrap();
+            let (dc, clip, audio) = (mpsc::channel(8).0, mpsc::channel(64).0, mpsc::channel(8).0);
+            perform_rdp_handshake(tcp, local, "localhost", pin, config, dc, clip, audio)
+                .await
+                .unwrap()
+        };
+        let password = var("XAXA_E2E_RDP_PASSWORD").expect("password");
+        let RdpHandshakeOutcome::CertUntrusted(cert) = connect(password.clone(), None).await else {
+            panic!("a self-signed certificate was accepted");
+        };
+        let pin = Some(cert.fingerprint);
+        if security == "nla" {
+            let refused = connect("wrong".into(), pin.clone()).await;
+            assert!(matches!(refused, RdpHandshakeOutcome::AuthFailed(_)));
+        }
+        let RdpHandshakeOutcome::Connected {
+            connection_result: result,
+            mut framed,
+        } = connect(password, pin).await
+        else {
+            panic!("not connected");
+        };
+        let (w, h) = (result.desktop_size.width, result.desktop_size.height);
+        let mut image = DecodedImage::new(
+            ironrdp::graphics::image_processing::PixelFormat::RgbA32,
+            w,
+            h,
+        );
+        let (mut stage, factory) = active_stage(*result);
+        let mut guard = crate::rdp_guard::ServerGuard::default();
+        let mut pictures = 0;
+        let watch = async {
+            while pictures < 20 {
+                let (action, payload) = framed.read_pdu().await.unwrap();
+                if !guard
+                    .check((image.width(), image.height()), action, &payload)
+                    .unwrap()
+                {
+                    continue;
+                }
+                let read_at = framed.last_read_at();
+                for out in stage
+                    .process(&mut image, action, &payload, read_at)
+                    .unwrap()
+                {
+                    match out {
+                        ActiveStageOutput::ResponseFrame(frame) => {
+                            framed.write_all(&frame).await.unwrap();
+                        }
+                        ActiveStageOutput::GraphicsUpdate(region) => {
+                            let changed = &guard.changed;
+                            let (w, h) = (image.width(), image.height());
+                            assert!(encode_changes(image.data(), w, h, &region, changed).is_some());
+                            pictures += 1;
+                        }
+                        ActiveStageOutput::DeactivateAll => {
+                            reactivate(&mut framed, &mut stage, &factory, &mut image)
+                                .await
+                                .unwrap();
+                        }
+                        ActiveStageOutput::Terminate(reason) => panic!("{}", reason.description()),
+                        _ => {}
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), watch)
+            .await
+            .unwrap();
+        let lit = image
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3] != [0; 3]);
+        assert!(lit.count() > image.data().len() / 8, "the picture is black");
     }
 
     #[test]

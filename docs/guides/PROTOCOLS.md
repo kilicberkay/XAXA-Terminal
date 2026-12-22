@@ -13,7 +13,7 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 | **S3 (compatible)** | `s3.rs` | `reqwest 0.13` + `rustls` + AWS SigV4 (`hmac`/`sha2`) | HTTPS / custom endpoints (AWS S3, Cloudflare R2, MinIO, B2, Spaces, Hetzner); redirects disabled, `.`/`..` key segments rejected |
 | **WebDAV / WebDAVS** | `webdav.rs` | `reqwest 0.13` + `rustls` + `quick-xml` | HTTPS/HTTP Basic Auth, ETag conflict checks (`If-Match`), quota reporting; write redirects refused, same-origin safe GET/HEAD/PROPFIND redirects only |
 | **VNC** | `vnc.rs`, `vnc_codec.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
-| **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
+| **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.19` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
 | **Telnet** | `telnet.rs` | Pure-Rust async RFC 854 | TCP (ECHO, SGA, BINARY, NAWS, TTYPE, NEW-ENVIRON, RFC 2217) |
 | **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*`; a port opens in one tab only; line end, hex view, local echo and reopening are kept in the session |
 | **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band transfer of one file (up to 4 GiB) over local, SSH, or serial terminal; streams with a 1 MiB window and repeats damaged data |
@@ -72,7 +72,7 @@ Verified against `src/components/fm/capabilities.ts`:
 - **Clipboard**: text in both directions, up to 2 MiB; larger text is skipped with a notice.
 
 ### RDP (IronRDP & FreeRDP 3)
-- **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
+- **Dual Engine**: Pure-Rust `ironrdp 0.19` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
 - **Clipboard**: text in both directions, up to 8 MiB. Images and files are not transferred.
 - **Hidden tabs**: the server is asked to pause the picture until the tab is shown again.
 - **Session end**: a sign-out, an administrator, a time limit or another connection taking over ends the session without an automatic reconnect.

@@ -200,7 +200,7 @@
     {
       "id": "rdp",
       "name": "RDP",
-      "engine": "ironrdp 0.13 (all OS) + libfreerdp3 bridge (Linux/macOS)",
+      "engine": "ironrdp 0.19 (all OS) + libfreerdp3 bridge (Linux/macOS)",
       "features": [
         "NLA/TLS only",
         "Multi-monitor & dynamic resize",

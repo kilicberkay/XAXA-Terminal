@@ -164,7 +164,7 @@ def render_system(mode):
         "S3 SigV4 & WebDAV/S (ETag/quota)",
         "External editor watch & SHA-256",
     ], t["green"], t))
-    out.append(card(x0 + 2 * (cw + gap), y2, cw, h1, "Remote Desktop Engines", "ironrdp 0.13 · libfreerdp3 · RFB", [
+    out.append(card(x0 + 2 * (cw + gap), y2, cw, h1, "Remote Desktop Engines", "ironrdp 0.19 · libfreerdp3 · RFB", [
         "Pure-Rust RFB 3.8 VNC + VeNCrypt",
         "IronRDP (all OS) + NLA/TLS only",
         "FreeRDP 3 bridge (Linux packages)",

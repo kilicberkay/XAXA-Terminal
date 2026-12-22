@@ -36,7 +36,7 @@ Powered by `tokio 1.54`, organized by responsibility:
 
 | Subsystem | Modules | Core Crates | Commands |
 | --- | --- | --- | ---: |
-| **Remote Desktop (RDP & VNC)** | `rdp.rs`, `rdp_audio.rs`, `rdp_guard.rs`, `rdp_freerdp.rs`, `rdp_native.rs`, `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs`, `c/freerdp_bridge.c` | `ironrdp 0.13`, `libloading 0.9` (`libfreerdp3`), pure-Rust RFB 3.8, `des`, `flate2` | 62 |
+| **Remote Desktop (RDP & VNC)** | `rdp.rs`, `rdp_audio.rs`, `rdp_guard.rs`, `rdp_freerdp.rs`, `rdp_native.rs`, `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs`, `c/freerdp_bridge.c` | `ironrdp 0.19`, `libloading 0.9` (`libfreerdp3`), pure-Rust RFB 3.8, `des`, `flate2` | 62 |
 | **SFTP, SCP & Local Files** | `sftp.rs`, `scp.rs`, `fs_local.rs`, `external_edit.rs`, `drag_out.rs`, `ops.rs` | `russh-sftp 4.0`, `gtk`/`gdk` (Linux), `windows` COM virtual stream (Win), `drag` (macOS) | 57 |
 | **Vault, Profiles & Secrets** | `vault.rs`, `vault/sync.rs`, `vault/versions.rs`, `profiles.rs`, `secrets.rs`, `importers.rs`, `sshconfig.rs` | `argon2 0.6`, `chacha20poly1305 0.11`, `zeroize 1.9`, `keyring 3.6` | 56 |
 | **FTP, S3 & WebDAV** | `ftp.rs`, `s3.rs`, `webdav.rs`, `tls.rs` | `suppaftp 13.1`, `reqwest 0.13`, `rustls 0.23`, `quick-xml 0.42`, `hmac`/`sha2` | 42 |
@@ -61,7 +61,7 @@ flowchart TB
   subgraph Core["Rust Tokio Core (48 modules)"]
     SSH["SSH / Tunnels / X11<br/>russh 0.66 + ring"]
     Files["SFTP / SCP / FTP / S3 / WebDAV<br/>russh-sftp · suppaftp · reqwest"]
-    RDP["VNC (RFB 3.8) & RDP<br/>ironrdp 0.13 + libfreerdp3 bridge"]
+    RDP["VNC (RFB 3.8) & RDP<br/>ironrdp 0.19 + libfreerdp3 bridge"]
     Local["Local PTY · Serial · Telnet · Git<br/>portable-pty · serial2"]
   end
 
