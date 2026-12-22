@@ -122,6 +122,61 @@ it("previous output is stripped of control characters when the session layout ma
   expect(a.takePreviousOutput(id)).toBeUndefined();
 });
 
+describe("a declined transfer restore", () => {
+  const item = { id: "t1", profile: "p", protocol: "ftp", direction: "download", from: "/remote/a", to: "/local/a" };
+  const items = [item, { ...item, id: "t2", direction: "upload", from: "/local/b", to: "/remote/b" },
+    { ...item, id: "t3", protocol: "sftp", direction: "remote", profile: "x", target: "p", to: "/remote/c" }];
+  const pending = () => JSON.parse(localStorage.getItem("xaxa.pending.vault1") ?? "null");
+  beforeEach(() => {
+    a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+    a.io.handlers.transfer_discard = () => undefined;
+    localStorage.setItem("xaxa.pending.vault1", JSON.stringify(items));
+  });
+
+  it("discards local parts at once and remote ones at the next connection, also after another restart", async () => {
+    const ask = vi.fn(() => "No");
+    a.io.handlers["plugin:dialog|message"] = ask;
+    await unlock([prof("p")]);
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: "t1" }]);
+    expect(pending()).toMatchObject([{ id: "t2", discard: true }, { id: "t3", discard: true }]);
+
+    await disposeApp(a);
+    a = await loadApp();
+    a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+    a.io.handlers.transfer_discard = () => undefined;
+    a.io.handlers["plugin:dialog|message"] = ask;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "new" });
+    await unlock([prof("p")]);
+    await persist();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    await a.openProfile(prof("p"), "sftp");
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: "t2", connId: "new" }, { transferId: "t3", connId: "new" }]);
+    expect(pending()).toBeNull();
+  });
+
+  it("keeps everything while the question is not answered", async () => {
+    a.io.handlers["plugin:dialog|message"] = () => new Promise(() => {});
+    await unlock([prof("p")]);
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    expect(pending()).toEqual(items);
+  });
+
+  it("keeps everything when the vault was locked before the answer", async () => {
+    const answer = deferred<string>();
+    a.io.handlers["plugin:dialog|message"] = () => answer.promise;
+    await unlock([prof("p")]);
+    a.vaultLocked();
+    answer.resolve("No");
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    expect(pending()).toEqual(items);
+  });
+});
+
 describe("session record (xaxa.session)", () => {
   it("not written until restore finishes (an empty list must not overwrite the previous session)", async () => {
     localStorage.setItem(SESSION, JSON.stringify({ tabs: [], active: -1, isaret: 1 }));
