@@ -1322,7 +1322,9 @@ mod tests {
         received(term::FLOW_HIGH).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let unacked = got.lock().unwrap().len();
-        assert!(unacked <= term::FLOW_HIGH + READ_BUF_SIZE, "{unacked}");
+        // Checked before each chunk, and a chunk is joined from reads until it reaches `FLUSH_MAX_BYTES`
+        let limit = term::FLOW_HIGH + term::FLUSH_MAX_BYTES + READ_BUF_SIZE;
+        assert!(unacked <= limit, "{unacked}");
 
         let flow = app.state::<Terminals>().flow(&id);
         let mut acked = 0;

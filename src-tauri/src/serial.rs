@@ -437,7 +437,8 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    // macOS sets no baud rate on a pty, so there is no port to open there
+    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_port_opens_once_and_a_lost_device_says_why() {
         use crate::term::testing::{collect, mock_app, wait_event, wait_until};
