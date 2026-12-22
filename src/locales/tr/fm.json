@@ -234,5 +234,6 @@
   "fm.mirrorTargetNewer": "hedefteki daha yeni",
   "fm.mirrorBadName": "bu ad eşitlenemez",
   "fm.mirrorOverwriteNewer": "Hedefte daha yeni olan dosyaların da üzerine yaz ({count})",
-  "fm.mirrorDatesNotKept": "Bu sunucu dosyanın kendi tarihini değil yükleme zamanını saklar: yüklenen dosyalar orada daha yeni sayılır ve burada değiştirilene kadar atlanır."
+  "fm.mirrorDatesNotKept": "Bu sunucu dosyanın kendi tarihini değil yükleme zamanını saklar: yüklenen dosyalar orada daha yeni sayılır ve burada değiştirilene kadar atlanır.",
+  "fm.mirrorBadNames": "Bazı adlar karşı tarafta kullanılamıyor. O öğeleri yeniden adlandır veya “{exclude}” alanına ekle."
 }

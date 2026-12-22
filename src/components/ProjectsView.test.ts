@@ -849,6 +849,16 @@ describe("Projects as workspaces", () => {
       await waitFor(() => expect(app.tabs[0].panes.map((p) => p.id)).toEqual(ids.slice(3)));
     });
 
+    it("Delete on the project's only terminal keeps the focus in the list", async () => {
+      await show(tab("app", [live("/w/app")]));
+      header("app").focus();
+      await fireEvent.keyDown(header("app"), { key: "Delete" });
+      await settle();
+      await waitFor(() => expect(app.tabs.flatMap((t) => t.panes)).toHaveLength(0));
+      await settle();
+      expect(tree().contains(document.activeElement)).toBe(true);
+    });
+
     it("a project with several terminals has no close button or Delete on its header", async () => {
       await show(tab("app", [live("/w/app"), live("/w/app")]));
       expect(header("app").parentElement!.querySelector("[data-close-terminal]")).toBeNull();

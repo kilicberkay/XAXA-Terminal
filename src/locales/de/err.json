@@ -305,7 +305,7 @@
   "err.clipboard.pinLimit": "Du kannst bis zu 50 Einträge anheften (insgesamt 2 MiB). Löse zuerst einen.",
   "err.git.commitMessage": "Geben Sie eine Commit-Nachricht ein",
   "err.drag.folder": "Dateien können nur in einem Ordner auf diesem Computer abgelegt werden.",
-  "err.vault.conflictKey": "Die Konfliktkopie lässt sich mit dem Schlüssel dieses Tresors nicht öffnen: Sie wurde mit einem anderen Master-Passwort gespeichert. Es wurde nichts geändert.",
+  "err.vault.conflictKey": "Die Konfliktkopie lässt sich mit dem Schlüssel dieses Tresors nicht öffnen: Sie wurde mit einem anderen Master-Passwort gespeichert.",
   "err.ftp.nameEncoding": "Der Name enthält Zeichen, die es in Latin-1 nicht gibt. Benennen Sie ihn um oder schalten Sie die Latin-1-Zeichenkodierung dieser Verbindung aus",
   "err.fs.removePartial": "{count} Element(e) konnten nicht gelöscht werden ({names}); der Rest wurde gelöscht. Erster Grund: {error}",
   "err.fs.changePartial": "{count} Element(e) konnten nicht geändert werden ({names}); der Rest wurde geändert. Erster Grund: {error}",

@@ -262,5 +262,6 @@
   "fm.mirrorTargetNewer": "más reciente en el destino",
   "fm.mirrorBadName": "este nombre no se puede sincronizar",
   "fm.mirrorOverwriteNewer": "Sobrescribir también los archivos más recientes en el destino ({count})",
-  "fm.mirrorDatesNotKept": "Este servidor guarda la hora de subida, no la fecha del archivo: los archivos subidos cuentan allí como más recientes y se omiten hasta que los cambies aquí."
+  "fm.mirrorDatesNotKept": "Este servidor guarda la hora de subida, no la fecha del archivo: los archivos subidos cuentan allí como más recientes y se omiten hasta que los cambies aquí.",
+  "fm.mirrorBadNames": "Algunos nombres no se pueden usar en el otro lado. Cambia el nombre de esos elementos o añádelos a «{exclude}»."
 }

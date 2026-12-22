@@ -328,11 +328,15 @@ describe("FileManager: dual panel", () => {
 
     it("other desktops stage the items; released early, they can be saved to a folder instead", async () => {
       local["/home/me/Desktop"] = [];
-      dialogOpen.mockResolvedValueOnce("/home/me/Desktop");
+      dialogOpen.mockResolvedValueOnce(null).mockResolvedValueOnce("/home/me/Desktop");
       const ipc = await dragOut(() => ({ status: "unsupported" }));
       expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/tmp/cache/b.txt" }]);
       expect(screen.queryByRole("button", { name: "Save to folder…" })).toBeNull();
       await fireEvent.pointerUp(document.body, { pointerId: 1, pointerType: "mouse", button: 0, buttons: 0 });
+      // A dismissed dialog keeps what is prepared
+      await fireEvent.click(screen.getByRole("button", { name: "Save to folder…" }));
+      await flush();
+      expect(ipc.called("transfer_cancel")).toBe(false);
       await fireEvent.click(screen.getByRole("button", { name: "Save to folder…" }));
       await flush();
       expect(ipc.called("transfer_cancel")).toBe(true);

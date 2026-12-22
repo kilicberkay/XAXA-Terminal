@@ -91,5 +91,5 @@
   "fmTransfers.retried": "{count} yeniden denendi",
   "fmTransfers.resize": "Aktarım listesini boyutlandır",
   "fmTransfers.elapsed": "{time} geçti",
-  "fmTransfers.checking": "Doğrulanıyor…"
+  "fmTransfers.checking": "Aktarılmış kısım denetleniyor…"
 }

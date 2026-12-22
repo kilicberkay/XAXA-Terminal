@@ -305,7 +305,7 @@
   "err.clipboard.pinLimit": "En fazla 50 girdi sabitleyebilirsiniz (toplam 2 MiB). Önce birinin sabitlemesini kaldırın.",
   "err.git.commitMessage": "Bir commit mesajı girin",
   "err.drag.folder": "Dosyalar yalnızca bu bilgisayardaki bir klasöre bırakılabilir.",
-  "err.vault.conflictKey": "Çakışma kopyası bu kasanın anahtarıyla açılamıyor: başka bir ana parolayla kaydedilmiş. Hiçbir şey değiştirilmedi.",
+  "err.vault.conflictKey": "Çakışma kopyası bu kasanın anahtarıyla açılamıyor: başka bir ana parolayla kaydedilmiş.",
   "err.ftp.nameEncoding": "Ad, Latin-1'de bulunmayan karakterler içeriyor. Yeniden adlandırın ya da bu bağlantının Latin-1 karakter kodlamasını kapatın",
   "err.fs.removePartial": "{count} öğe silinemedi ({names}); kalanı silindi. İlk neden: {error}",
   "err.fs.changePartial": "{count} öğe değiştirilemedi ({names}); kalanı değiştirildi. İlk neden: {error}",

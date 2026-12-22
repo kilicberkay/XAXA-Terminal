@@ -1446,7 +1446,10 @@ fn conflict_copies_are_found_merged_and_kept() {
     b.unlock(PW).unwrap();
     add(&mut b, "ours");
     assert_eq!(b.conflict_copies(), vec![copy.clone()]);
-    assert_eq!(b.merge_conflicts().unwrap(), 1);
+    // A copy sealed with another key stays where it is and does not stop the others
+    let foreign = a.path().with_file_name("vault (conflict).xaxa");
+    fs::write(&foreign, [&VAULT_MAGIC[..], &[0u8; 200]].concat()).unwrap();
+    assert_eq!(b.merge_conflicts().unwrap(), (1, 1));
     let mut ids: Vec<_> = b
         .data()
         .unwrap()
@@ -1456,13 +1459,8 @@ fn conflict_copies_are_found_merged_and_kept() {
         .collect();
     ids.sort();
     assert_eq!(ids, ["ours", "theirs"]);
-    assert!(b.conflict_copies().is_empty());
+    assert_eq!(b.conflict_copies(), vec![foreign]);
     assert!(!copy.exists() && copy.with_extension("xaxa.merged").exists());
-
-    // A copy sealed with another key stays where it is
-    fs::write(&copy, [&VAULT_MAGIC[..], &[0u8; 200]].concat()).unwrap();
-    assert_eq!(b.merge_conflicts().unwrap_err(), CONFLICT_KEY);
-    assert!(copy.exists());
 }
 
 #[test]

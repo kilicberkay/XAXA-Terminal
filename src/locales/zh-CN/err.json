@@ -305,7 +305,7 @@
   "err.clipboard.pinLimit": "最多可固定 50 个条目（总计 2 MiB）。请先取消固定一个。",
   "err.git.commitMessage": "请输入提交说明",
   "err.drag.folder": "文件只能拖放到此计算机上的文件夹中。",
-  "err.vault.conflictKey": "无法用此保管库的密钥打开冲突副本：它是用另一个主密码保存的。未做任何更改。",
+  "err.vault.conflictKey": "无法用此保管库的密钥打开冲突副本：它是用另一个主密码保存的。",
   "err.ftp.nameEncoding": "名称包含 Latin-1 中没有的字符。请重命名，或关闭此连接的 Latin-1 字符编码",
   "err.fs.removePartial": "有 {count} 个项目无法删除（{names}），其余已删除。首个原因：{error}",
   "err.fs.changePartial": "有 {count} 个项目无法更改（{names}），其余已更改。首个原因：{error}",

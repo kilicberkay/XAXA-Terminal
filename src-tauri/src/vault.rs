@@ -1363,20 +1363,23 @@ impl Vault {
     }
 
     /// Merges the conflict copies into the vault. A merged copy is kept under a `.merged` name, never deleted.
-    fn merge_conflicts(&mut self) -> CmdResult<usize> {
-        let mut count = 0;
+    /// Returns how many were merged and how many this vault's key does not open.
+    fn merge_conflicts(&mut self) -> CmdResult<(usize, usize)> {
+        let (mut count, mut unreadable) = (0, 0);
         for path in self.conflict_copies() {
             let bytes =
                 read_vault_file(&path).map_err(|e| crate::err!("err.vault.read", error = e))?;
             let mut merged = self.with_external_changes()?;
             let u = self.open.as_mut().ok_or(LOCKED)?;
-            let (_, copy) = unseal_with(
+            let Ok((_, copy)) = unseal_with(
                 VAULT_MAGIC,
                 &bytes,
                 |_, _| Ok(u.sealer.key.clone()),
                 CONFLICT_KEY,
-            )
-            .map_err(|_| CONFLICT_KEY)?;
+            ) else {
+                unreadable += 1;
+                continue;
+            };
             sync::sync_merge(&mut merged, &copy, user_known_hosts().as_deref());
             let u = self.open.as_ref().ok_or(LOCKED)?;
             self.write(&u.sealer, &merged)?;
@@ -1390,7 +1393,7 @@ impl Vault {
             fs::rename(&path, kept).map_err(|e| crate::err!("err.vault.write", error = e))?;
             count += 1;
         }
-        Ok(count)
+        Ok((count, unreadable))
     }
 
     fn create(&mut self, password: &str) -> CmdResult<()> {
@@ -2214,7 +2217,7 @@ fn attempt<T>(
 
 /// Merges the conflict copies a sync tool left in the vault folder; returns how many.
 #[tauri::command]
-pub async fn vault_merge_conflicts() -> CmdResult<usize> {
+pub async fn vault_merge_conflicts() -> CmdResult<(usize, usize)> {
     tokio::task::spawn_blocking(|| vault()?.merge_conflicts())
         .await
         .map_err(|e| crate::err!("err.vault.read", error = e))?

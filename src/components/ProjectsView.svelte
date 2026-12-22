@@ -514,7 +514,9 @@
     const i = rows.indexOf(el);
     await closeRow(tab, pane);
     await tick();
-    if (!el.isConnected) [rows[i + 1], rows[i - 1]].find((x) => x?.isConnected)?.focus();
+    // The project's last terminal: its header came back as another row
+    if (!el.isConnected) ([rows[i + 1], rows[i - 1]].find((x) => x?.isConnected) ??
+      nav?.querySelector<HTMLElement>("[data-row], [data-header], [data-inactive-project]"))?.focus();
   }
 
   const closeItem = (tab: Tab, pane: Pane): MenuItem => ({

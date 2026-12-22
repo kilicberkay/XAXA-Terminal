@@ -64,7 +64,7 @@
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
-  import { errorText, toast } from "./lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
@@ -246,6 +246,7 @@
     // The default shell is known once the shells are: older duplicate recent projects can go then
     void loadShells().then(dropDuplicateRecents);
     let disposed = false;
+    let conflictToast: number | undefined;
     const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [
       onTermExit(handleTermExit),
@@ -258,19 +259,25 @@
       onRdpNativeFailed(handleNativeRdpFailed),
       onRdpNativeSaved(() => void loadProfiles()),
       onVaultLocked(vaultLocked),
-      onVaultConflict(() =>
+      onVaultConflict(() => {
+        // Said again after every unlock: one notice is enough
+        if (conflictToast !== undefined) dismiss(conflictToast);
         toast(t("app.vaultConflict"), "info", 0, {
           label: t("app.vaultConflictMerge"),
           run: () =>
-            void api.vaultMergeConflicts().then(
-              (count) => {
-                void reloadVaultData();
-                toast(t("app.vaultConflictMerged", { count }), "success");
-              },
-              (e) => toast(errorText(e), "error"),
-            ),
-        }),
-      ),
+            void api
+              .vaultMergeConflicts()
+              .then(
+                ([merged, unreadable]) => {
+                  if (merged) toast(t("app.vaultConflictMerged", { count: merged }), "success");
+                  if (unreadable) toast(errorText("err.vault.conflictKey"), "error");
+                },
+                (e) => toast(errorText(e), "error"),
+              )
+              .then(() => reloadVaultData()),
+        });
+        conflictToast = toasts.at(-1)?.id;
+      }),
       onVaultSynced(() => {
         if (!locked) void reloadVaultData();
       }),

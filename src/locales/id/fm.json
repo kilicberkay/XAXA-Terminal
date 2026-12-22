@@ -234,5 +234,6 @@
   "fm.mirrorTargetNewer": "lebih baru di tujuan",
   "fm.mirrorBadName": "nama ini tidak dapat disinkronkan",
   "fm.mirrorOverwriteNewer": "Timpa juga berkas yang lebih baru di tujuan ({count})",
-  "fm.mirrorDatesNotKept": "Server ini menyimpan waktu unggah, bukan tanggal berkas: berkas yang diunggah dianggap lebih baru di sana dan dilewati sampai Anda mengubahnya di sini."
+  "fm.mirrorDatesNotKept": "Server ini menyimpan waktu unggah, bukan tanggal berkas: berkas yang diunggah dianggap lebih baru di sana dan dilewati sampai Anda mengubahnya di sini.",
+  "fm.mirrorBadNames": "Beberapa nama tidak dapat dipakai di sisi lain. Ganti nama item itu atau tambahkan ke “{exclude}”."
 }

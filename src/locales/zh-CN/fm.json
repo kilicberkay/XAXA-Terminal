@@ -234,5 +234,6 @@
   "fm.mirrorTargetNewer": "目标位置的更新",
   "fm.mirrorBadName": "此名称无法同步",
   "fm.mirrorOverwriteNewer": "同时覆盖目标位置较新的文件（{count}）",
-  "fm.mirrorDatesNotKept": "此服务器保存的是上传时间而不是文件自身的日期：已上传的文件在那里视为较新，在此处更改之前会被跳过。"
+  "fm.mirrorDatesNotKept": "此服务器保存的是上传时间而不是文件自身的日期：已上传的文件在那里视为较新，在此处更改之前会被跳过。",
+  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。"
 }

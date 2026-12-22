@@ -2283,8 +2283,10 @@
       {#if op.total > 0}
         <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2" role="status">
           <Icon name="refresh" size={11} class="animate-spin" />
-          {t(progress, { done: op.done, count: op.total })}{#if opDone(op.running)}{` · ${t("fm.itemCount", { count: opDone(op.running) })}`}{/if}
+          {t(progress, { done: op.done, count: op.total })}
         </span>
+        <!-- Changes several times a second: outside the live region -->
+        {#if opDone(op.running)}<span class="shrink-0 text-fg-2" aria-hidden="true">· {t("fm.itemCount", { count: opDone(op.running) })}</span>{/if}
         <button type="button" class="btn-icon size-5 shrink-0" aria-label={t(stop)} title={t(op.running ? stop : stopTitle)} onclick={() => stopOp(kind as OpKind)}>
           <Icon name="x" size={11} />
         </button>

@@ -820,9 +820,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
   /** Staged copies are only good for dragging: drop them and download into a folder the user picks */
   function saveStagedTo(batch: DesktopBatch) {
-    desktopBatch = null;
-    stopDownloads(batch.items.map(({ transfer }) => transfer));
-    void downloadIntoFolder(batch.items.map(({ source }) => source));
+    void downloadIntoFolder(batch.items.map(({ source }) => source), false, false, () => {
+      if (desktopBatch === batch) desktopBatch = null;
+      stopDownloads(batch.items.map(({ transfer }) => transfer));
+    });
   }
 
   function answerFetch(id: string, ok: boolean) {
@@ -955,11 +956,12 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
   const LAST_DOWNLOAD_DIR = "xaxa.fm.lastDownloadDir";
 
-  async function downloadIntoFolder(sources: Source[], held = false, move = false) {
+  async function downloadIntoFolder(sources: Source[], held = false, move = false, onpicked = () => {}) {
     try {
       const last = readStore(LAST_DOWNLOAD_DIR);
       const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir"), ...(last && { defaultPath: last }) });
       if (!dest) return;
+      onpicked();
       writeStore(LAST_DOWNLOAD_DIR, dest);
       await transfer("download", sources, dest, held, move);
     } catch (e) {
@@ -1571,7 +1573,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   {#if extraRows.length && protocol === "sftp"}
     <label class="check mt-3"><input type="checkbox" disabled={!canDelete || mirrorBusy} bind:checked={mirrorDelete} />
       {t("fm.mirrorDelete")} ({extraRows.length})</label>
-    {#if !canDelete}<p class="help">{t("fm.mirrorRescan")}</p>{/if}
+    {#if !canDelete}<p class="help">{t(mirrorRows.some((r) => r.badName) ? "fm.mirrorBadNames" : "fm.mirrorRescan", { exclude: t("fm.mirrorExclude") })}</p>{/if}
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" disabled={mirrorBusy && !!mirrorRows.length} onclick={() => (mirrorOpen = false)}>{t("common.cancel")}</button>

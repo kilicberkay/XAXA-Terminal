@@ -5163,10 +5163,11 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
 }
 
 const RESTORE_WAIT_MS = 5_000;
-/** Resolves once the tab has been connecting for a while with no dialog open for it */
-async function restoreGiveUp(tabId: string): Promise<void> {
+/** Resolves once the tab (a pane: no tabId) has been connecting for a while with no dialog open for it (for anything) */
+async function restoreGiveUp(tabId?: string): Promise<void> {
+  const asks = (p: { owner?: unknown } | null | undefined) => !!p && (!tabId || p.owner === tabId);
   do await new Promise((r) => setTimeout(r, RESTORE_WAIT_MS));
-  while (prompt.current?.owner === tabId || promptQueue.some((p) => p.owner === tabId));
+  while (asks(prompt.current) || promptQueue.some(asks));
 }
 
 /** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
@@ -5192,14 +5193,23 @@ async function openSavedTabs(
         if (!profile) {
           pane.connecting = false;
           resetPane(pane);
-        } else if (!(await openInPane(tab, pane, { kind: "ssh", profile }))) {
-          if (interrupted()) {
+        } else {
+          let waiting = true;
+          const opening = openInPane(tab, pane, { kind: "ssh", profile }).then((ok) => {
+            if (ok) return true;
+            if (waiting && interrupted()) return false;
+            // Shown as a lost connection with Reconnect: falling back to the tab's shell would forget the pane's server
+            if (tab.panes.includes(pane) && !pane.source && !pane.connecting)
+              setSource(pane, { kind: "ssh", connId: `unconnected-${crypto.randomUUID()}`, profileId: profile.id, title: profile.name });
+            return true;
+          });
+          // Like a tab, a slow server goes on connecting in the background
+          const settled = await Promise.race([opening, restoreGiveUp().then(() => true)]);
+          waiting = false;
+          if (!settled) {
             pane.connecting = true;
             return false;
           }
-          // Shown as a lost connection with Reconnect: falling back to the tab's shell would forget the pane's server
-          if (tab.panes.includes(pane) && !pane.source)
-            setSource(pane, { kind: "ssh", connId: `unconnected-${crypto.randomUUID()}`, profileId: profile.id, title: profile.name });
         }
       }
       progress.pending.shift();

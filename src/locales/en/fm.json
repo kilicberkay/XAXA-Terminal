@@ -247,5 +247,6 @@
   "fm.mirrorTargetNewer": "newer at the destination",
   "fm.mirrorBadName": "this name can't be synced",
   "fm.mirrorOverwriteNewer": "Also overwrite files that are newer at the destination ({count})",
-  "fm.mirrorDatesNotKept": "This server stores the time of the upload, not the file's own date: uploaded files count as newer there and are skipped until you change them here."
+  "fm.mirrorDatesNotKept": "This server stores the time of the upload, not the file's own date: uploaded files count as newer there and are skipped until you change them here.",
+  "fm.mirrorBadNames": "Some names can't be used on the other side. Rename those items or add them to “{exclude}”."
 }

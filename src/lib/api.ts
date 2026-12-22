@@ -1092,7 +1092,8 @@ export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   /** Merges the conflict copies in the vault folder; the number merged */
-  vaultMergeConflicts: () => invoke<number>("vault_merge_conflicts"),
+  /** Copies merged, copies saved with another master password */
+  vaultMergeConflicts: () => invoke<[number, number]>("vault_merge_conflicts"),
   /** First-run setup; at least 10 characters. Imports and deletes an old profiles.json if present. Returns with the vault unlocked. */
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */

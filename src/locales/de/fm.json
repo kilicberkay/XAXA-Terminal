@@ -247,5 +247,6 @@
   "fm.mirrorTargetNewer": "am Ziel neuer",
   "fm.mirrorBadName": "dieser Name kann nicht synchronisiert werden",
   "fm.mirrorOverwriteNewer": "Auch Dateien überschreiben, die am Ziel neuer sind ({count})",
-  "fm.mirrorDatesNotKept": "Dieser Server speichert den Zeitpunkt des Hochladens statt des Dateidatums: Hochgeladene Dateien gelten dort als neuer und werden übersprungen, bis Sie sie hier ändern."
+  "fm.mirrorDatesNotKept": "Dieser Server speichert den Zeitpunkt des Hochladens statt des Dateidatums: Hochgeladene Dateien gelten dort als neuer und werden übersprungen, bis Sie sie hier ändern.",
+  "fm.mirrorBadNames": "Einige Namen sind auf der anderen Seite nicht möglich. Benenne diese Elemente um oder trage sie unter „{exclude}“ ein."
 }

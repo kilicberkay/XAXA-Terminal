@@ -816,6 +816,24 @@ describe("restore", () => {
     expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c2"]);
   });
 
+  it("a pane whose server does not answer keeps the next tabs waiting for a few seconds only", async () => {
+    store([
+      { kind: "local", shell: null, panes: 2, sources: [null, { kind: "ssh", profileId: "p1" }] },
+      { kind: "ssh", profileId: "p2", panes: 1 },
+    ]);
+    const slow = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = ({ req }) =>
+      (req as { profileId: string }).profileId === "p1" ? slow.promise : { status: "connected", connId: "c2" };
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.app.tabs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual([null, "c2"]);
+    slow.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(a.app.tabs[0].panes[1]).toMatchObject({ connecting: false, source: { kind: "ssh", connId: "c1" } });
+  });
+
   it("the tabs of other windows are saved too, also while quitting closes those windows", async () => {
     await unlock();
     a.openLocal(null);

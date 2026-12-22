@@ -305,7 +305,7 @@
   "err.clipboard.pinLimit": "You can pin up to 50 entries (2 MiB in total). Unpin one first.",
   "err.git.commitMessage": "Enter a commit message",
   "err.drag.folder": "Files can only be dropped into a folder on this computer.",
-  "err.vault.conflictKey": "The conflict copy can't be opened with this vault's key: it was saved with another master password. Nothing was changed.",
+  "err.vault.conflictKey": "The conflict copy can't be opened with this vault's key: it was saved with another master password.",
   "err.ftp.nameEncoding": "The name has characters that Latin-1 cannot hold. Rename it, or turn off the Latin-1 character encoding of this connection",
   "err.fs.removePartial": "{count} item(s) could not be deleted ({names}); the rest was deleted. First reason: {error}",
   "err.fs.changePartial": "{count} item(s) could not be changed ({names}); the rest was changed. First reason: {error}",

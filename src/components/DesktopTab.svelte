@@ -31,7 +31,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { DesktopAudioPlayer } from "../lib/desktopAudio";
-  import { cursorEventToCss, rgbaToCssCursor } from "../lib/desktopCursor";
+  import { cursorEventToCss, rgbaToCssCursor, type RdpCursorEvent } from "../lib/desktopCursor";
   import {
     DesktopCanvasRenderer,
     desktopPreviews,
@@ -177,7 +177,9 @@
   let audioMuted = $state(false);
   const audioPlayer = new DesktopAudioPlayer();
   let captured = $state(false);
-  let remoteCursor = $state(untrack(() => isRdp ? "default" : "crosshair"));
+  let vncCursor = $state("crosshair");
+  let rdpCursor = $state.raw<RdpCursorEvent | null>(null);
+  const remoteCursor = $derived(!isRdp ? vncCursor : rdpCursor ? cursorEventToCss(rdpCursor, scaleMode === "auto" ? pixelRatio : 1) : "default");
   let needsLockSync = false;
 
   // Capabilities
@@ -494,7 +496,8 @@
     yuvRgba = undefined;
     fbCanvas = null;
     fbCtx = null;
-    remoteCursor = isRdp ? "default" : "crosshair";
+    vncCursor = "crosshair";
+    rdpCursor = null;
     stopRecording();
     heldKeys.clear();
     heldRdpKeys.clear();
@@ -976,7 +979,7 @@
     const frame = decodeVncFrame(data);
     if (!frame) return;
     if (frame.op === 9) {
-      remoteCursor = frame.w && frame.h ? rgbaToCssCursor(frame.w, frame.h, frame.x, frame.y, frame.rgba) ?? "default" : "none";
+      vncCursor = frame.w && frame.h ? rgbaToCssCursor(frame.w, frame.h, frame.x, frame.y, frame.rgba) ?? "default" : "none";
       return;
     }
     if (frame.op === 4) {
@@ -1283,7 +1286,7 @@
       track(
         onRdpCursor((ev) => {
           if (!tab.connId || ev.connId !== tab.connId) return;
-          remoteCursor = cursorEventToCss(ev, scaleMode === "auto" ? pixelRatio : 1);
+          rdpCursor = ev;
         }),
       );
       track(
