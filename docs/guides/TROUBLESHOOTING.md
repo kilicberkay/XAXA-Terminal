@@ -68,4 +68,4 @@ No. Because encryption uses Argon2id and XChaCha20-Poly1305 locally with no serv
 No. The **Agent Cockpit** strictly monitors local CLI coding agents you run yourself (Claude Code, Codex, Antigravity, Gemini CLI, Aider, OpenCode, etc.) via standard terminal escape sequences (OSC 7501 and OSC 133). No terminal output is ever sent to any AI service by XAXA.
 
 **Why isn't XAXA Terminal built on Electron?**
-XAXA uses Tauri 2 (a native Rust backend paired with your OS's built-in WebView), producing 6–10 MiB native installers and ~123 ms cold window startup without shipping a bundled Chromium runtime.
+XAXA uses Tauri 2 (a native Rust backend paired with your OS's built-in WebView), producing 7–10 MiB native installers and ~123 ms cold window startup without shipping a bundled Chromium runtime.
