@@ -2,6 +2,7 @@
 //! until the drop target asks for the items (see `win`). The file manager then lists them (`drag_out_ready`), which
 //! is all the target needs to start, and downloads them through the normal transfer queue into the drag cache. The
 //! target reads each file while it downloads (`Contents`), so the copy dialog the user sees is the download itself.
+//! Dropped on a plain folder in Explorer or on the desktop, they download straight into it instead (`win_folder`).
 //! On KDE the drop target names the folder and the items download straight into it (`drag_out_direct`, see `linux`).
 //! Other Linux desktops and macOS keep the "hold until downloaded" drag in `sftp.rs`.
 
@@ -25,6 +26,8 @@ use uuid::Uuid;
 pub(crate) mod linux;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_folder;
 
 /// Windows paths (FILEDESCRIPTORW names, shell item paths) hold at most 259 characters plus the terminator.
 const MAX_PATH: usize = 260;
@@ -266,9 +269,13 @@ fn finish(id: Uuid, ok: bool) {
     }
 }
 
-/// Starts the drag; `true` once the target has taken the drop and will ask for the data (`drag-out-fetch`).
+/// Starts the drag; `Fetching` once the target has taken the drop and will ask for the data (`drag-out-fetch`).
 #[tauri::command]
-pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> CmdResult<bool> {
+pub async fn drag_out_start(
+    app: AppHandle,
+    id: String,
+    names: Vec<String>,
+) -> CmdResult<DirectDrag> {
     validate_drag_names(&names)?;
     let id = parse_id(&id)?;
     let dir = drag_root(&app)?.join(id.to_string());
@@ -313,7 +320,7 @@ async fn run_drag(
     app: &AppHandle,
     fetch: impl Fn() -> Option<Listing> + Send + Sync + 'static,
     end: impl FnOnce() + Send + 'static,
-) -> CmdResult<bool> {
+) -> CmdResult<DirectDrag> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(win::drag(Box::new(fetch), Box::new(end)));
@@ -324,8 +331,9 @@ async fn run_drag(
         .map_err(|e| crate::err!("err.drag.start", error = e))?
         .map_err(|e| crate::err!("err.drag.start", error = e))?
     {
-        win::Outcome::Started => Ok(true),
-        win::Outcome::Cancelled => Ok(false),
+        win::Outcome::Started => Ok(DirectDrag::Fetching),
+        win::Outcome::Cancelled => Ok(DirectDrag::Cancelled),
+        win::Outcome::Dropped(dir) => Ok(DirectDrag::Dropped { dir }),
         win::Outcome::Unsupported => Err("err.drag.target".into()),
     }
 }
@@ -335,21 +343,24 @@ async fn run_drag(
     _: &AppHandle,
     _: impl Fn() -> Option<Listing>,
     _: impl FnOnce(),
-) -> CmdResult<bool> {
+) -> CmdResult<DirectDrag> {
     Err(crate::err!("err.drag.start", error = "Windows only"))
 }
 
-/// How a drag that asks the target for its folder ended.
+/// How a drag out of the window ended.
 #[derive(serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum DirectDrag {
     /// This desktop does not report the drop folder: drag downloaded copies instead.
     #[cfg_attr(windows, allow(dead_code))]
     Unsupported,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Cancelled,
+    /// Windows: the target will ask for the data (`drag-out-fetch`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Fetching,
     /// Dropped on this folder: the items can download into it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Dropped { dir: String },
 }
 
