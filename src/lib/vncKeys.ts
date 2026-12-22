@@ -365,3 +365,24 @@ export function rdpWheelEvents(wheel: WheelAccumulator, e: WheelEvent, speed: nu
   }
   return out;
 }
+
+const KEY_GATE_MS = 700;
+
+/** Keys wait behind a clipboard sync: the text must be announced before the V of Ctrl+V arrives. Their order is kept. */
+export class KeyGate {
+  private gate: Promise<void> | null = null;
+
+  hold(work: Promise<unknown>): void {
+    if (this.gate) return;
+    this.gate = Promise.race([work, new Promise((resolve) => setTimeout(resolve, KEY_GATE_MS))])
+      .catch(() => {})
+      .then(() => {
+        this.gate = null;
+      });
+  }
+
+  send(key: () => Promise<unknown>): void {
+    if (this.gate) void this.gate.then(key).catch(() => {});
+    else void key().catch(() => {});
+  }
+}

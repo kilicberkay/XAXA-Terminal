@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "Not extracted: “{entry}” in the archive could write outside the chosen folder.",
   "err.fs.moveSpecial": "“{path}” can't be moved to another disk: it holds a pipe, socket or device ({entry}). Nothing was moved.",
   "err.forward.unreachable": "Couldn't reach {target}: {error}",
-  "err.stats.containers": "Couldn't list the containers: {error}"
+  "err.stats.containers": "Couldn't list the containers: {error}",
+  "err.ssh.jumpLogin": "The jump server needs a sign-in. Reconnect to answer its question.",
+  "err.vnc.needsTls": "This VNC server only accepts encrypted sign-in. Turn on TLS (VeNCrypt) in the profile.",
+  "err.vnc.noTls": "This VNC server does not offer TLS (it offers: {types}). Turn off TLS in the profile and connect through an SSH jump server instead.",
+  "err.vnc.authUnsupported": "This VNC server offers no sign-in this app supports (it offers: {types}). Turn on password sign-in on the server. On macOS: System Settings > General > Sharing > Screen Sharing, \"VNC viewers may control screen with password\".",
+  "err.rdp.endedSignOut": "Signed out of the remote session",
+  "err.rdp.endedAdmin": "An administrator ended the remote session",
+  "err.rdp.endedTimeLimit": "The server ended the session because its time limit was reached",
+  "err.rdp.endedOther": "The session was taken over by another connection"
 }

@@ -116,5 +116,6 @@
   "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini",
   "desktop.embeddedFallback": "Pengaturan ini menggunakan mesin bawaan",
   "desktop.ironLimits": "Mesin IronRDP bawaan mengabaikan pengalihan perangkat, TLS lama, dan opsi sesi, serta tidak dapat menyambung melalui RD Gateway.",
-  "desktop.lockRequested": "Permintaan penguncian dikirim"
+  "desktop.lockRequested": "Permintaan penguncian dikirim",
+  "desktop.clipboardTextOnly": "Hanya teks yang dapat ditempel di komputer jarak jauh. Gambar dan file yang disalin di sini tidak dikirim."
 }

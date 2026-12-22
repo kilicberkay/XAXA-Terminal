@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "Tidak diekstrak: “{entry}” di arsip dapat menulis di luar folder yang dipilih.",
   "err.fs.moveSpecial": "“{path}” tidak dapat dipindahkan ke disk lain: berisi pipe, socket, atau perangkat ({entry}). Tidak ada yang dipindahkan.",
   "err.forward.unreachable": "Tidak dapat menjangkau {target}: {error}",
-  "err.stats.containers": "Tidak dapat menampilkan daftar kontainer: {error}"
+  "err.stats.containers": "Tidak dapat menampilkan daftar kontainer: {error}",
+  "err.ssh.jumpLogin": "Server jump meminta login. Sambungkan ulang untuk menjawab pertanyaannya.",
+  "err.vnc.needsTls": "Server VNC ini hanya menerima login terenkripsi. Aktifkan TLS (VeNCrypt) di profil.",
+  "err.vnc.noTls": "Server VNC ini tidak menawarkan TLS (yang ditawarkan: {types}). Matikan TLS di profil dan sambungkan melalui server jump SSH.",
+  "err.vnc.authUnsupported": "Server VNC ini tidak menawarkan cara login yang didukung aplikasi ini (yang ditawarkan: {types}). Aktifkan login dengan kata sandi di server. Di macOS: Pengaturan Sistem > Umum > Berbagi > Berbagi Layar, izinkan penampil VNC mengontrol layar dengan kata sandi.",
+  "err.rdp.endedSignOut": "Keluar dari sesi jarak jauh",
+  "err.rdp.endedAdmin": "Administrator mengakhiri sesi jarak jauh",
+  "err.rdp.endedTimeLimit": "Server mengakhiri sesi karena batas waktunya tercapai",
+  "err.rdp.endedOther": "Sesi diambil alih oleh koneksi lain"
 }

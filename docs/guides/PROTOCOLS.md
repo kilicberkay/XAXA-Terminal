@@ -64,11 +64,15 @@ Verified against `src/components/fm/capabilities.ts`:
 ## Remote Desktop (VNC & RDP)
 
 ### VNC (RFB 3.8)
-- **Encodings**: Raw, CopyRect, Zlib, ZRLE, Tight + JPEG (lossless refresh once motion settles), Continuous Updates, Extended Desktop Size, Rich Cursor, Extended UTF-8 Clipboard.
-- **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory.
+- **Encodings**: Raw, CopyRect, Zlib, ZRLE, Tight + JPEG (lossless refresh once motion settles), Continuous Updates with Fence, Extended Desktop Size, Rich Cursor, Extended UTF-8 Clipboard.
+- **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory; the jump host's own questions (host key, password, 2FA) are asked first.
+- **Screen size**: up to 64 megapixels (for example 3×4K or 8K).
+- **Clipboard**: text in both directions, up to 2 MiB; larger text is skipped with a notice.
 
 ### RDP (IronRDP & FreeRDP 3)
 - **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
+- **Clipboard**: text in both directions, up to 8 MiB. Images and files are not transferred.
+- **Session end**: a sign-out, an administrator, a time limit or another connection taking over ends the session without an automatic reconnect.
 - **Controls**: Fit / Stretch / 1:1 / Zoom scaling, DPI (100–200%), view-only mode (enforced in backend), special keys (`Ctrl+Alt+Del`, `Win+L/D/R`, `Alt+Tab`, `Alt+F4`, `Ctrl+Shift+Esc`), stored-secret typing, lock-and-disconnect, Desktop Wall multi-session preview grid, screenshot annotator with solid-box Redact tool, `.mp4` recording (via external `ffmpeg`), `.rdp` import/export, and external native FreeRDP 3 launch.
 
 ## Serial & Telnet

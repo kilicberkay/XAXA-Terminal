@@ -1181,7 +1181,7 @@ async fn forward_relay_half_open_and_abrupt_rst_chaos() {
         assert_eq!(c_task.await.unwrap(), burst_msg);
         assert_eq!(s_task.await.unwrap(), trickle_msg);
         assert_eq!(
-            serde_json::to_value(t_probe).unwrap(),
+            serde_json::to_value(t_probe).unwrap()["traffic"],
             json!([trickle_msg.len(), burst_msg.len()])
         );
     }

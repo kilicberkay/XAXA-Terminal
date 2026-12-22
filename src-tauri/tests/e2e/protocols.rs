@@ -432,6 +432,67 @@ async fn lab_vnc_connect_frames_wrong_password_cut_and_cleanup() {
     wait_resources_back("vnc cut", cut_baseline).await;
 }
 
+/// A fence is answered in order, and a clipboard over the limit is skipped instead of ending the session.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vnc_answers_fences_and_survives_a_huge_clipboard() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"RFB 003.008\n").await.unwrap();
+        s.read_exact(&mut [0u8; 12]).await.unwrap();
+        s.write_all(&[1, 1]).await.unwrap();
+        assert_eq!(s.read_u8().await.unwrap(), 1);
+        s.write_u32(0).await.unwrap();
+        s.read_u8().await.unwrap();
+        let mut init = vec![0u8; 24];
+        init[..4].copy_from_slice(&[0, 64, 0, 48]);
+        s.write_all(&init).await.unwrap();
+        // 3 MiB as plain ServerCutText, then as an extended clipboard message.
+        let len = 3 * 1024 * 1024;
+        for wire_len in [len, -len] {
+            s.write_all(&[3, 0, 0, 0]).await.unwrap();
+            s.write_i32(wire_len).await.unwrap();
+            s.write_all(&vec![b'x'; len as usize]).await.unwrap();
+        }
+        // Fence with Request | BlockBefore | SyncNext and a 3-byte payload.
+        s.write_all(&[248, 0, 0, 0, 0x80, 0, 0, 5, 3, 7, 8, 9])
+            .await
+            .unwrap();
+        let mut seen = Vec::new();
+        let want = [248, 0, 0, 0, 0, 0, 0, 1, 3, 7, 8, 9];
+        while !seen.windows(want.len()).any(|w| w == want) {
+            seen.push(s.read_u8().await.unwrap());
+        }
+        s
+    });
+    let (channel, _log) = FrameLog::channel();
+    let req: vnc::VncConnectRequest =
+        serde_json::from_value(json!({ "host": "127.0.0.1", "port": port, "saveSecret": false }))
+            .unwrap();
+    let res = vnc::vnc_connect(
+        app().clone(),
+        app().state::<vnc::VncManager>(),
+        app().state::<crate::ssh::SshState>(),
+        req,
+        channel,
+    )
+    .await;
+    let Ok(vnc::VncConnectResult::Connected { conn_id, .. }) = res else {
+        panic!("VNC connect failed: {res:?}");
+    };
+    let _socket = tokio::time::timeout(WAIT, server)
+        .await
+        .expect("fence reply after the skipped clipboards")
+        .unwrap();
+    vnc::vnc_pointer(app().state(), conn_id.clone(), 1, 1, 0).unwrap();
+    vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
+        .await
+        .unwrap();
+}
+
 // ---------- RDP ----------
 
 async fn rdp_try(

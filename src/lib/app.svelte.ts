@@ -28,6 +28,7 @@ import {
   type Protocol,
   type RdpConnectRequest,
   type RdpMonitorInput,
+  type RdpNativeFailedEvent,
   type RdpNativeLaunchRequest,
   type S3ConnectRequest,
   type SerialSettings,
@@ -197,7 +198,9 @@ export interface Tab {
   /** Reopened from the saved session and never connected yet; "kept": its server could not be reached (see keepsFailed) */
   restored?: "connecting" | "kept";
   /** Remote desktop switches the user changed in the toolbar: they outlive a reconnect with the profile's settings */
-  desktopOverrides?: { viewOnly?: boolean; clipboard?: boolean };
+  desktopOverrides?: { viewOnly?: boolean; clipboard?: boolean; vncQuality?: "auto" | "lossless" | "high" | "low" };
+  /** The server ended the session on purpose (signed out, time limit, another connection): no automatic reconnect */
+  sessionEnded?: boolean;
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -2148,9 +2151,9 @@ export function setDesktopSize(tab: Tab, width: number, height: number): void {
   if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, width, height };
 }
 
-export function setRdpClipboard(tab: Tab, on: boolean): void {
-  tab.desktopOverrides = { ...tab.desktopOverrides, clipboard: on };
-  if (tab.rdpReq) tab.rdpReq.clipboard = on;
+export function setDesktopOverrides(tab: Tab, patch: NonNullable<Tab["desktopOverrides"]>): void {
+  tab.desktopOverrides = { ...tab.desktopOverrides, ...patch };
+  if (tab.rdpReq && patch.clipboard !== undefined) tab.rdpReq.clipboard = patch.clipboard;
 }
 
 /** What reopens a tab: its source and name (no secrets: req/ftpReq/s3Req/webdavReq never hold one) */
@@ -3929,14 +3932,41 @@ export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: Vnc
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
-  for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = reason ? errorText(reason) : null;
+  const ended = !!reason?.startsWith("err.rdp.ended");
+  for (const tab of app.tabs)
+    if (tab.connId === connId) {
+      tab.lastError = reason ? errorText(reason) : null;
+      tab.sessionEnded = ended;
+    }
   if (!reason) return;
   const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
+  if (reason === "err.rdp.endedSignOut") {
+    toast(message, "info");
+    return;
+  }
   reportLost(connection.label, message);
   for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
 }
 
 const pickViewOnly = ({ desktopOverrides: o }: Tab) => (o?.viewOnly === undefined ? {} : { viewOnly: o.viewOnly });
+
+/** By tab id: the size and DPI scale an RDP connect asks for, so that the session does not start at a default size */
+export const desktopSizes = new Map<string, () => { width: number; height: number; scaleFactor?: number } | null>();
+
+/**
+ * Signs in to a remote desktop's jump host with the usual prompts (host key, password, 2FA).
+ * undefined: no jump host (or the backend reports why it cannot be used); null: cancelled or failed.
+ */
+async function desktopJump(jumpProfileId: string | null | undefined, owner?: string): Promise<string | null | undefined> {
+  const p = app.profiles.find((x) => x.id === jumpProfileId);
+  if (!p || (p.protocol ?? "ssh") !== "ssh") return undefined;
+  const connId = await connectSsh({ ...profileReq(p), forwardAgent: false, forwardX11: false }, p.name, owner);
+  if (connId) {
+    connWarnings.delete(connId);
+    connKex.delete(connId);
+  }
+  return connId;
+}
 
 /** Sets up a VNC remote desktop connection (first connection or reconnect) */
 export async function connectVncTab(tab: Tab): Promise<void> {
@@ -3948,10 +3978,14 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
+  let jumpConnId: string | null | undefined;
   try {
     for (;;) {
       try {
-        const res = await api.vncConnect({ ...base, secret, saveSecret }, desktopChannel(tab.id));
+        // Signed in once; every retry below uses the same connection
+        jumpConnId ??= await desktopJump(base.jumpProfileId, tab.id);
+        if (jumpConnId === null) break;
+        const res = await api.vncConnect({ ...base, secret, saveSecret, ...(jumpConnId ? { jumpConnId } : {}) }, desktopChannel(tab.id));
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
@@ -3982,6 +4016,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   } finally {
     secret = null;
     tab.connecting = false;
+    if (jumpConnId && !connId) void api.sshDisconnect(jumpConnId).catch(() => {});
   }
   adoptOwnConn(tab, "vnc", connId, base, () => {
     tab.vncReq = { ...base, secret: null, saveSecret: false };
@@ -4008,13 +4043,21 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   if (!tab.rdpReq || tab.connecting) return;
   tab.connecting = true;
   tab.lastError = null;
+  tab.sessionEnded = false;
   await ensureRdpCapsListener();
-  const base = { ...currentReq(tab.rdpReq, (p) => p === "rdp"), ...tab.desktopOverrides };
+  const { viewOnly, clipboard } = tab.desktopOverrides ?? {};
+  const base = {
+    ...currentReq(tab.rdpReq, (p) => p === "rdp"),
+    ...(viewOnly === undefined ? {} : { viewOnly }),
+    ...(clipboard === undefined ? {} : { clipboard }),
+  };
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
+  let jumpConnId: string | null | undefined;
   try {
+    const size = base.width && base.height ? null : desktopSizes.get(tab.id)?.();
     // DesktopTab enters multi-monitor right after connect in this case: start the session with that layout
     let monitors: RdpMonitorInput[] | undefined;
     if (app.activeId === tab.id && app.profiles.find((p) => p.id === base.profileId)?.rdpMultiMonitor) {
@@ -4023,9 +4066,15 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     }
     for (;;) {
       try {
+        if (!base.gateway) {
+          jumpConnId ??= await desktopJump(base.jumpProfileId, tab.id);
+          if (jumpConnId === null) break;
+        }
         const res = await api.rdpConnect(
           {
             ...base,
+            ...size,
+            ...(jumpConnId ? { jumpConnId } : {}),
             keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined,
             gpuVideo: settings.desktopGpuVideo,
             ...(monitors ? { monitors } : {}),
@@ -4069,6 +4118,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   } finally {
     secret = null;
     tab.connecting = false;
+    if (jumpConnId && !connId) void api.sshDisconnect(jumpConnId).catch(() => {});
   }
   adoptOwnConn(tab, "rdp", connId, base, () => {
     tab.rdpReq = { ...base, secret: null, saveSecret: false };
@@ -4077,27 +4127,58 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   finishDesktopConnect("rdp", connId);
 }
 
-/** Launches an RDP session in native FreeRDP 3, prompting for a password via the vault flow if needed */
-export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"launched" | "cancelled" | "unavailable"> {
+/** Launched native sessions, to ask for the password again when FreeRDP is refused; no secrets in here */
+const nativeLaunches = new Map<string, RdpNativeLaunchRequest>();
+
+/** rdp-native-failed: FreeRDP ended without a session */
+export function handleNativeRdpFailed({ launchId, code, detail, badPassword }: RdpNativeFailedEvent): void {
+  const req = nativeLaunches.get(launchId);
+  nativeLaunches.delete(launchId);
+  if (badPassword && req) {
+    void launchNativeRdp(req, true);
+    return;
+  }
+  toast([tr("desktop.nativeExit", { code: code ?? "–" }), detail].filter(Boolean).join(" "), "error");
+}
+
+/**
+ * Launches an RDP session in native FreeRDP 3, prompting for a password via the vault flow if needed.
+ * refused: the server did not take the last password, ask before launching.
+ */
+export async function launchNativeRdp(
+  req: RdpNativeLaunchRequest,
+  refused = false,
+): Promise<"launched" | "cancelled" | "unavailable"> {
   const hostPort = req.port === 3389 ? req.host : `${bracketHost(req.host)}:${req.port}`;
   const label = req.title || (req.username ? `${req.username}@${hostPort}` : hostPort);
   let cur = req;
-  let savedSecret = false;
+  let askSecret = refused;
+  let launched = false;
+  let jumpConnId: string | null | undefined;
   try {
+    // Signing in to the jump host first makes no sense without FreeRDP: the embedded client then asks for it
+    if (req.jumpProfileId && !req.gateway && (await api.rdpNativeAvailable())) {
+      jumpConnId = await desktopJump(req.jumpProfileId);
+      if (jumpConnId === null) return "cancelled";
+    }
     for (;;) {
-      const res = await api.rdpNativeLaunch(cur);
-      if (res.status === "needSecret") {
+      if (askSecret) {
         const ans = await ask<SecretAnswer>({
           type: "secret",
           kind: "password",
           hop: "target",
           target: label,
-          error: null,
+          error: refused ? tr("err.ssh.badPassword") : null,
           canSave: !!req.profileId,
         });
         if (!ans) return "cancelled";
-        savedSecret = ans.save;
+        askSecret = false;
         cur = { ...req, secret: ans.secret, saveSecret: ans.save };
+      }
+      const res = await api.rdpNativeLaunch(jumpConnId ? { ...cur, jumpConnId } : cur);
+      if (res.status === "needSecret" || res.status === "authFailed") {
+        askSecret = true;
+        refused = res.status === "authFailed";
         continue;
       }
       if (res.status === "certUntrusted") {
@@ -4107,7 +4188,8 @@ export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"lau
         continue;
       }
       if (res.status === "launched") {
-        if (savedSecret) void loadProfiles();
+        launched = true;
+        nativeLaunches.set(res.launchId, { ...req, secret: null });
         const bin = res.binary.split(/[\\/]/).pop() || res.binary;
         toast(tr("desktop.nativeLaunched", { bin }), "success");
         return "launched";
@@ -4118,6 +4200,8 @@ export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"lau
   } catch (e) {
     toast(tr("session.labeledError", { label, error: errorText(e) }), "error");
     return "cancelled";
+  } finally {
+    if (jumpConnId && !launched) void api.sshDisconnect(jumpConnId).catch(() => {});
   }
 }
 

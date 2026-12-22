@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "No se extrajo: «{entry}» del archivo podría escribir fuera de la carpeta elegida.",
   "err.fs.moveSpecial": "«{path}» no se puede mover a otro disco: contiene una tubería, un socket o un dispositivo ({entry}). No se movió nada.",
   "err.forward.unreachable": "No se pudo acceder a {target}: {error}",
-  "err.stats.containers": "No se pudieron listar los contenedores: {error}"
+  "err.stats.containers": "No se pudieron listar los contenedores: {error}",
+  "err.ssh.jumpLogin": "El servidor de salto pide iniciar sesión. Vuelve a conectar para responder a su pregunta.",
+  "err.vnc.needsTls": "Este servidor VNC solo acepta un inicio de sesión cifrado. Activa TLS (VeNCrypt) en el perfil.",
+  "err.vnc.noTls": "Este servidor VNC no ofrece TLS (ofrece: {types}). Desactiva TLS en el perfil y conéctate mediante un servidor de salto SSH.",
+  "err.vnc.authUnsupported": "Este servidor VNC no ofrece un inicio de sesión compatible con esta aplicación (ofrece: {types}). Activa el inicio de sesión con contraseña en el servidor. En macOS: Ajustes del Sistema > General > Compartir > Compartir pantalla, permitir que los visores VNC controlen la pantalla con contraseña.",
+  "err.rdp.endedSignOut": "Se cerró la sesión remota",
+  "err.rdp.endedAdmin": "Un administrador finalizó la sesión remota",
+  "err.rdp.endedTimeLimit": "El servidor finalizó la sesión porque se alcanzó su límite de tiempo",
+  "err.rdp.endedOther": "Otra conexión tomó el control de la sesión"
 }

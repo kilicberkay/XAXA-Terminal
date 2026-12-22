@@ -3061,16 +3061,8 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
-/// `jump_id` is resolved as an SSH profile and connected (including any chained jump hops); the
-/// returned `conn_id` belongs to the caller, which disconnects it when the tunneled session ends.
-pub(crate) async fn open_direct_tcpip_via_jump(
-    app: &AppHandle,
-    ssh_state: &SshState,
-    jump_id: &str,
-    target_host: &str,
-    target_port: u16,
-) -> CmdResult<(russh::ChannelStream<Msg>, String)> {
+/// Connects a saved SSH profile without any questions, for a jump host whose connection was lost.
+async fn connect_jump_profile(app: &AppHandle, jump_id: &str) -> CmdResult<String> {
     let id = jump_id.to_string();
     let profile = blocking(move || profiles::get(&id)).await?;
     if profile.protocol != Protocol::Ssh {
@@ -3102,36 +3094,41 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         proxy_secret: None,
         save_proxy_secret: false,
     };
-    let conn_id = match ssh_connect(app.clone(), req).await? {
-        ConnectResult::Connected { conn_id, .. } => conn_id,
-        ConnectResult::HostKeyUnknown { host, port, .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = format!("untrusted host key for {host}:{port}")
-            ));
-        }
-        ConnectResult::HostKeyChanged { host, port, .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = format!("host key changed for {host}:{port}")
-            ));
-        }
-        ConnectResult::NeedSecret { .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = "jump host requires saved credentials"
-            ));
-        }
+    match ssh_connect(app.clone(), req).await? {
+        ConnectResult::Connected { conn_id, .. } => Ok(conn_id),
         ConnectResult::AuthFailed { message, .. } => {
-            return Err(crate::err!("err.ssh.jump", error = message));
+            Err(crate::err!("err.ssh.jump", error = message))
         }
         ConnectResult::NeedInteractive { pending_id, .. } => {
-            ssh_state.auth_waiters.lock().unwrap().remove(&pending_id);
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = "jump host requires interactive authentication"
-            ));
+            app.state::<SshState>()
+                .auth_waiters
+                .lock()
+                .unwrap()
+                .remove(&pending_id);
+            Err("err.ssh.jumpLogin".into())
         }
+        ConnectResult::HostKeyUnknown { .. }
+        | ConnectResult::HostKeyChanged { .. }
+        | ConnectResult::NeedSecret { .. } => Err("err.ssh.jumpLogin".into()),
+    }
+}
+
+/// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
+/// `signed_in` is the connection the user signed in to for this; without a live one the SSH profile `jump_id` is
+/// connected (including any chained jump hops). The returned `conn_id` belongs to the caller, which disconnects it
+/// when the tunneled session ends.
+pub(crate) async fn open_direct_tcpip_via_jump(
+    app: &AppHandle,
+    ssh_state: &SshState,
+    jump_id: &str,
+    signed_in: Option<&str>,
+    target_host: &str,
+    target_port: u16,
+) -> CmdResult<(russh::ChannelStream<Msg>, String)> {
+    let signed_in = signed_in.filter(|id| ssh_state.handle(id).is_ok());
+    let conn_id = match signed_in {
+        Some(id) => id.to_string(),
+        None => connect_jump_profile(app, jump_id).await?,
     };
     let handle = ssh_state.handle(&conn_id)?;
 
@@ -3140,17 +3137,15 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         handle.channel_open_direct_tcpip(target_host, u32::from(target_port), "127.0.0.1", 0),
     )
     .await;
-    match open {
-        Ok(Ok(ch)) => Ok((ch.into_stream(), conn_id)),
-        Ok(Err(e)) => {
-            let _ = ssh_disconnect(app.clone(), conn_id).await;
-            Err(crate::err!("err.ssh.jumpConnect", error = e))
-        }
-        Err(_) => {
-            let _ = ssh_disconnect(app.clone(), conn_id).await;
-            Err("err.ssh.timeout".into())
-        }
+    let error = match open {
+        Ok(Ok(ch)) => return Ok((ch.into_stream(), conn_id)),
+        Ok(Err(e)) => crate::err!("err.ssh.jumpConnect", error = e),
+        Err(_) => "err.ssh.timeout".into(),
+    };
+    if signed_in.is_none() {
+        let _ = ssh_disconnect(app.clone(), conn_id).await;
     }
+    Err(error)
 }
 
 /// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).

@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "Nicht entpackt: „{entry}“ im Archiv könnte außerhalb des gewählten Ordners schreiben.",
   "err.fs.moveSpecial": "„{path}“ lässt sich nicht auf ein anderes Laufwerk verschieben: Es enthält eine Pipe, einen Socket oder ein Gerät ({entry}). Nichts wurde verschoben.",
   "err.forward.unreachable": "{target} nicht erreichbar: {error}",
-  "err.stats.containers": "Container konnten nicht aufgelistet werden: {error}"
+  "err.stats.containers": "Container konnten nicht aufgelistet werden: {error}",
+  "err.ssh.jumpLogin": "Der Jump-Server verlangt eine Anmeldung. Verbinden Sie sich neu, um seine Frage zu beantworten.",
+  "err.vnc.needsTls": "Dieser VNC-Server akzeptiert nur eine verschlüsselte Anmeldung. Aktivieren Sie TLS (VeNCrypt) im Profil.",
+  "err.vnc.noTls": "Dieser VNC-Server bietet kein TLS an (angeboten: {types}). Schalten Sie TLS im Profil aus und verbinden Sie sich stattdessen über einen SSH-Jump-Server.",
+  "err.vnc.authUnsupported": "Dieser VNC-Server bietet keine Anmeldung an, die diese App unterstützt (angeboten: {types}). Aktivieren Sie auf dem Server die Anmeldung mit Passwort. Unter macOS: Systemeinstellungen > Allgemein > Freigaben > Bildschirmfreigabe, „VNC-Benutzer dürfen den Bildschirm mit Passwort steuern“.",
+  "err.rdp.endedSignOut": "Von der Remote-Sitzung abgemeldet",
+  "err.rdp.endedAdmin": "Ein Administrator hat die Remote-Sitzung beendet",
+  "err.rdp.endedTimeLimit": "Der Server hat die Sitzung beendet, weil das Zeitlimit erreicht wurde",
+  "err.rdp.endedOther": "Die Sitzung wurde von einer anderen Verbindung übernommen"
 }

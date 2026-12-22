@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "Non extrait : « {entry} » dans l’archive pourrait écrire hors du dossier choisi.",
   "err.fs.moveSpecial": "« {path} » ne peut pas être déplacé vers un autre disque : il contient un tube, un socket ou un périphérique ({entry}). Rien n’a été déplacé.",
   "err.forward.unreachable": "Impossible de joindre {target} : {error}",
-  "err.stats.containers": "Impossible de lister les conteneurs : {error}"
+  "err.stats.containers": "Impossible de lister les conteneurs : {error}",
+  "err.ssh.jumpLogin": "Le serveur de rebond demande une connexion. Reconnectez-vous pour répondre à sa question.",
+  "err.vnc.needsTls": "Ce serveur VNC n'accepte qu'une connexion chiffrée. Activez TLS (VeNCrypt) dans le profil.",
+  "err.vnc.noTls": "Ce serveur VNC ne propose pas TLS (il propose : {types}). Désactivez TLS dans le profil et passez plutôt par un serveur de rebond SSH.",
+  "err.vnc.authUnsupported": "Ce serveur VNC ne propose aucune connexion prise en charge par cette application (il propose : {types}). Activez la connexion par mot de passe sur le serveur. Sous macOS : Réglages Système > Général > Partage > Partage d'écran, autoriser les clients VNC à contrôler l'écran avec un mot de passe.",
+  "err.rdp.endedSignOut": "Session distante fermée",
+  "err.rdp.endedAdmin": "Un administrateur a mis fin à la session distante",
+  "err.rdp.endedTimeLimit": "Le serveur a mis fin à la session car sa limite de durée est atteinte",
+  "err.rdp.endedOther": "La session a été reprise par une autre connexion"
 }

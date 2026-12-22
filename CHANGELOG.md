@@ -14,11 +14,27 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - **Download to desktop / Download to folder…** in the remote file menu.
 - **Vault conflict copies**: when a sync tool leaves a conflict copy next to `vault.xaxa`, the app says so and offers to merge it. The merged copy is kept as `*.merged`.
+- **VNC clipboard sync** also sends the text copied on this computer, like RDP. Before, it only received.
 - **Connect directly**: a session can skip its group's jump host.
 - **Save session for every protocol**: quick FTP, S3, WebDAV, VNC, RDP and Telnet connections can be saved from their tab.
 
 ### Fixed
 
+- **Jump hosts for VNC and RDP** ask for what they need (new host key, password, one-time code) instead of failing.
+- **AltGr characters in VNC from Windows** (`@ # { [ ] } \ |` on Turkish and other layouts) no longer arrive as Ctrl shortcuts.
+- **Dead keys and input methods in VNC** (`^` + `e`, `~`) send the composed character on Windows and Linux.
+- **Cmd shortcuts from macOS** no longer leave the letter pressed in VNC and RDP, and the keypad types digits in RDP.
+- **VNC over slow or distant links**: the frame rate no longer drops with the delay on servers that support Fence, the lossless refresh is skipped at low quality, and a burst of images no longer locks the quality to **Lossless**.
+- **Background VNC tabs and minimized windows** stop receiving the picture; it is refreshed when they are shown.
+- **Copying more than 2 MiB on a VNC server** no longer ends the session. Sent text stays available after switching tabs.
+- **Large VNC desktops** (3×4K, 8K) open.
+- **VNC servers with an unsupported sign-in** (macOS Screen Sharing without a VNC password) say what to turn on.
+- **VNC quality and clipboard choices** stay after a reconnect or a move to another window.
+- **Signing out of Windows over RDP** no longer signs in again. Sessions ended by an administrator, a time limit or another connection are not reconnected either.
+- **Ctrl+V in RDP** pastes what was just copied, also when pressed quickly or right after connecting, and no longer steals the focus on GNOME Wayland. When an image or file was copied, the old text is not pasted and a notice says that only text is sent.
+- **RDP on high-resolution screens** is sharp in **Auto** mode, keeps its scale when the window moves to another monitor and starts at the size of the window.
+- **RDP recordings** cut off by a lost connection are saved instead of reported as failed.
+- **Native FreeRDP** asks again after a wrong password, saves the password only after a session that worked, and shows why FreeRDP stopped.
 - **Dead connections** (Wi-Fi gone, laptop slept, server powered off) are noticed after about a minute in SSH, VNC, RDP, Telnet and FTP, also in the middle of an upload. Before, the screen could stay frozen for 15 minutes without reconnecting.
 - **Servers that want a key and a password** (`AuthenticationMethods publickey,password`) can be used: the password is asked after the key is accepted.
 - **A key the server rejects** shows the error with **Edit session** instead of asking for a passphrase that could not help.

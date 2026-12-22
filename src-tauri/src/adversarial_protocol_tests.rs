@@ -445,7 +445,10 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
         let z = zlib_compress(&claimed.to_be_bytes());
         let mut payload = EXT_PROVIDE_TEXT.to_be_bytes().to_vec();
         payload.extend_from_slice(&z);
-        assert!(vnc_codec::handle_ext_clip(&payload, None, true).is_err());
+        assert_eq!(
+            vnc_codec::handle_ext_clip(&payload, None, true).unwrap(),
+            vnc_codec::ExtClipAction::TooLarge
+        );
     }
 
     // Zero-length EXT_PROVIDE body -> Ok(Text(""))

@@ -437,6 +437,7 @@ fn ext_request() -> Vec<u8> {
     ext_message(EXT_REQUEST | EXT_TEXT, &[])
 }
 
+#[cfg(test)]
 pub(crate) fn is_ext_provide(message: &[u8]) -> bool {
     message.get(8..12) == Some((EXT_PROVIDE | EXT_TEXT).to_be_bytes().as_slice())
 }
@@ -461,20 +462,21 @@ pub(crate) fn ext_provide(text: &str) -> io::Result<Vec<u8>> {
     Ok(ext_message(EXT_PROVIDE | EXT_TEXT, &z.finish()?))
 }
 
-fn decode_provide(data: &[u8]) -> io::Result<String> {
+/// `None`: the text is over the clipboard limit.
+fn decode_provide(data: &[u8]) -> io::Result<Option<String>> {
     let mut z = ZlibDecoder::new(data);
     let mut len = [0u8; 4];
     z.read_exact(&mut len)?;
     let len = u32::from_be_bytes(len) as usize;
     if len > MAX_CUT_TEXT_LEN + 1 {
-        return Err(invalid("clipboard text exceeds limit"));
+        return Ok(None);
     }
     let mut text = vec![0u8; len];
     z.read_exact(&mut text)?;
     if text.last() == Some(&0) {
         text.pop();
     }
-    Ok(String::from_utf8_lossy(&text).replace("\r\n", "\n"))
+    Ok(Some(String::from_utf8_lossy(&text).replace("\r\n", "\n")))
 }
 
 /// What the session does with one extended clipboard message from the server.
@@ -488,6 +490,8 @@ pub(crate) enum ExtClipAction {
     Reply(Vec<u8>),
     /// The server's clipboard text.
     Text(String),
+    /// The server's clipboard text is over the limit.
+    TooLarge,
     Ignore,
 }
 
@@ -521,7 +525,7 @@ pub(crate) fn handle_ext_clip(
             ExtClipAction::Ignore
         }
     } else if flags & EXT_PROVIDE != 0 && text && receive {
-        ExtClipAction::Text(decode_provide(&payload[4..])?)
+        decode_provide(&payload[4..])?.map_or(ExtClipAction::TooLarge, ExtClipAction::Text)
     } else {
         ExtClipAction::Ignore
     })

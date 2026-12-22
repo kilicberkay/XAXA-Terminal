@@ -1025,6 +1025,8 @@ pub fn run() {
             vnc::vnc_resize,
             vnc::vnc_request_refresh,
             vnc::vnc_set_clipboard,
+            vnc::vnc_sync_os_clipboard,
+            vnc::vnc_set_output_visible,
             vnc::vnc_set_view_only,
             vnc::vnc_set_quality,
             vnc::vnc_attach,

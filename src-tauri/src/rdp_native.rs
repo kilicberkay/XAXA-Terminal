@@ -31,6 +31,9 @@ pub struct RdpNativeLaunchRequest {
     pub save_secret: bool,
     #[serde(default)]
     pub jump_profile_id: Option<String>,
+    /// The jump host's SSH connection the user already signed in to; the session owns it once it runs.
+    #[serde(default)]
+    pub jump_conn_id: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -86,8 +89,12 @@ impl Drop for RdpNativeLaunchRequest {
 pub enum RdpNativeLaunchResult {
     Launched {
         binary: String,
+        /// Names this launch in a later `rdp-native-failed` event.
+        launch_id: String,
     },
     NeedSecret,
+    /// FreeRDP was refused right away: ask for the password again.
+    AuthFailed,
     Unavailable,
     /// Same as `RdpConnectResult::CertUntrusted`: the trust prompt pins it with `rdp_trust_cert`.
     CertUntrusted {
@@ -412,6 +419,7 @@ pub async fn rdp_native_launch(
     let port = req.port;
     let profile_id = req.profile_id.take().filter(|s| !s.trim().is_empty());
     let jump_profile_id = req.jump_profile_id.take().filter(|s| !s.trim().is_empty());
+    let jump_conn_id = req.jump_conn_id.take();
     let text = crate::rdp::optional_text;
     let gateway = match text(req.gateway.take(), 260, true)? {
         Some(gw) => Some(
@@ -454,12 +462,21 @@ pub async fn rdp_native_launch(
     // that fingerprint. Through a gateway the target cannot be reached directly: FreeRDP verifies it itself.
     if cert_pin.is_none() && extras.gateway.is_none() {
         let probed = if let Some(jid) = &jump_profile_id {
-            let (stream, cid) =
-                ssh::open_direct_tcpip_via_jump(&app, &ssh, jid, &host, port).await?;
+            let (stream, cid) = ssh::open_direct_tcpip_via_jump(
+                &app,
+                &ssh,
+                jid,
+                jump_conn_id.as_deref(),
+                &host,
+                port,
+            )
+            .await?;
             let probed =
                 crate::rdp::probe_server_cert(stream, &host, &username, security.as_deref(), None)
                     .await;
-            let _ = ssh::ssh_disconnect(app.clone(), cid).await;
+            if Some(&cid) != jump_conn_id.as_ref() {
+                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
+            }
             probed
         } else {
             match tokio::time::timeout(
@@ -501,6 +518,7 @@ pub async fn rdp_native_launch(
         let (stop_tx, stop_rx) = oneshot::channel();
         let app_open = app.clone();
         let app_close = app.clone();
+        let (signed_in, keep_open) = (jump_conn_id.clone(), jump_conn_id.clone());
         let host_proxy = host.clone();
         // One connection at a time: while FreeRDP uses the tunnel no other local process can ride it. Not only the
         // first one, because FreeRDP reconnects to the same address one after another (security negotiation
@@ -510,12 +528,30 @@ pub async fn rdp_native_launch(
             stop_rx,
             move || {
                 let (app, jid, host) = (app_open.clone(), jid.clone(), host_proxy.clone());
+                let signed_in = signed_in.clone();
                 async move {
                     let ssh_state = app.state::<SshState>();
-                    ssh::open_direct_tcpip_via_jump(&app, &ssh_state, &jid, &host, port).await
+                    ssh::open_direct_tcpip_via_jump(
+                        &app,
+                        &ssh_state,
+                        &jid,
+                        signed_in.as_deref(),
+                        &host,
+                        port,
+                    )
+                    .await
                 }
             },
-            move |conn_id| ssh::ssh_disconnect(app_close.clone(), conn_id),
+            move |conn_id| {
+                let own = Some(&conn_id) != keep_open.as_ref();
+                let app = app_close.clone();
+                async move {
+                    if own {
+                        ssh::ssh_disconnect(app, conn_id).await?;
+                    }
+                    Ok(())
+                }
+            },
         ));
         ("127.0.0.1".to_string(), local_port, Some(stop_tx))
     } else {
@@ -581,11 +617,11 @@ pub async fn rdp_native_launch(
                 match stderr.read(&mut chunk).await {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        // The last lines say why FreeRDP ended.
                         let mut guard = buf_clone.lock().unwrap_or_else(|e| e.into_inner());
-                        if guard.len() < 8192 {
-                            let take = n.min(8192 - guard.len());
-                            guard.extend_from_slice(&chunk[..take]);
-                        }
+                        guard.extend_from_slice(&chunk[..n]);
+                        let old = guard.len().saturating_sub(8192);
+                        guard.drain(..old);
                     }
                 }
             }
@@ -611,54 +647,117 @@ pub async fn rdp_native_launch(
         Ok(wait_res) => Some(wait_res),
         Err(_) => child.try_wait().transpose(),
     };
+    let launch_id = uuid::Uuid::new_v4().to_string();
     if let Some(wait_res) = early_exit {
         drop(jump_tunnel);
         let status = wait_res.map_err(|e| e.to_string())?;
-        if !status.success() {
-            let raw = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let text = String::from_utf8_lossy(&raw);
-            let detail = text
-                .lines()
-                .rev()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .map(String::from)
-                .unwrap_or_else(|| format!("FreeRDP exited with {status}"));
-            return Err(detail);
-        }
-    } else {
-        if save_secret
-            && typed_secret
-            && let Some(pid) = profile_id
-        {
-            ssh::save_secret(Some(pid), Some(password)).await;
-        } else {
-            drop(password);
-        }
-        let app_wait = app.clone();
-        tokio::spawn(async move {
-            let finished = child.wait().await;
-            drop(jump_tunnel);
-            if !matches!(finished, Ok(status) if status.success()) {
-                let code = finished.ok().and_then(|status| status.code());
-                let _ = app_wait.emit_to(window.label(), "rdp-native-failed", code);
+        match native_exit(status.code()) {
+            NativeExit::Session => {}
+            NativeExit::BadPassword => return Ok(RdpNativeLaunchResult::AuthFailed),
+            NativeExit::Failed => {
+                return Err(last_line(&stderr_buf)
+                    .unwrap_or_else(|| format!("FreeRDP exited with {status}")));
             }
-        });
-        return Ok(RdpNativeLaunchResult::Launched { binary });
-    }
-    if save_secret
-        && typed_secret
-        && let Some(pid) = profile_id
-    {
-        ssh::save_secret(Some(pid), Some(password)).await;
+        }
+        if let Some(id) = jump_conn_id {
+            let _ = ssh::ssh_disconnect(app.clone(), id).await;
+        }
+        if let Some(pid) = profile_id.filter(|_| save_secret && typed_secret) {
+            ssh::save_secret(Some(pid), Some(password)).await;
+        }
+        return Ok(RdpNativeLaunchResult::Launched { binary, launch_id });
     }
 
-    Ok(RdpNativeLaunchResult::Launched { binary })
+    // FreeRDP does not say when it is signed in: the password is saved once a session has ended normally.
+    let save = profile_id
+        .filter(|_| save_secret && typed_secret)
+        .map(|pid| (pid, password));
+    let event_id = launch_id.clone();
+    tokio::spawn(async move {
+        let finished = child.wait().await;
+        drop(jump_tunnel);
+        if let Some(id) = jump_conn_id {
+            let _ = ssh::ssh_disconnect(app.clone(), id).await;
+        }
+        let code = finished.ok().and_then(|status| status.code());
+        let exit = native_exit(code);
+        if exit == NativeExit::Session {
+            if let Some((pid, password)) = save {
+                ssh::save_secret(Some(pid), Some(password)).await;
+                let _ = app.emit_to(window.label(), "rdp-native-saved", ());
+            }
+            return;
+        }
+        let event = NativeFailedEvent {
+            launch_id: event_id,
+            code,
+            detail: last_line(&stderr_buf),
+            bad_password: exit == NativeExit::BadPassword,
+        };
+        let _ = app.emit_to(window.label(), "rdp-native-failed", event);
+    });
+    Ok(RdpNativeLaunchResult::Launched { binary, launch_id })
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct NativeFailedEvent {
+    launch_id: String,
+    code: Option<i32>,
+    /// Last line FreeRDP wrote.
+    detail: Option<String>,
+    bad_password: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NativeExit {
+    /// A session ran and ended: closed, signed out, time limit, taken over by another connection.
+    Session,
+    BadPassword,
+    Failed,
+}
+
+/// Exit codes shared by FreeRDP's X11 and SDL clients (`XF_EXIT_CODE`).
+fn native_exit(code: Option<i32>) -> NativeExit {
+    match code {
+        Some(0..=5 | 11) => NativeExit::Session,
+        // Authentication failure, logon failure, wrong password, access denied, missing credentials
+        Some(132 | 134 | 154 | 155 | 159) => NativeExit::BadPassword,
+        _ => NativeExit::Failed,
+    }
+}
+
+fn last_line(output: &StdMutex<Vec<u8>>) -> Option<String> {
+    let raw = output.lock().unwrap_or_else(|e| e.into_inner());
+    String::from_utf8_lossy(&raw)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(String::from)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_codes_tell_a_finished_session_from_a_refused_password() {
+        for code in [0, 1, 2, 3, 5, 11] {
+            assert_eq!(native_exit(Some(code)), NativeExit::Session);
+        }
+        for code in [132, 134, 154] {
+            assert_eq!(native_exit(Some(code)), NativeExit::BadPassword);
+        }
+        for code in [Some(131), Some(141), Some(255), None] {
+            assert_eq!(native_exit(code), NativeExit::Failed);
+        }
+        let output = StdMutex::new(b"first\nERRCONNECT_LOGON_FAILURE\n\n".to_vec());
+        assert_eq!(
+            last_line(&output).as_deref(),
+            Some("ERRCONNECT_LOGON_FAILURE")
+        );
+    }
 
     #[tokio::test]
     async fn stopped_tunnel_closes_a_connection_that_is_still_opening() {

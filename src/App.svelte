@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -24,6 +24,7 @@
     loadProfiles,
     focusPane,
     handleDesktopClosed,
+    handleNativeRdpFailed,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
@@ -254,7 +255,8 @@
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
-      onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
+      onRdpNativeFailed(handleNativeRdpFailed),
+      onRdpNativeSaved(() => void loadProfiles()),
       onVaultLocked(vaultLocked),
       onVaultConflict(() =>
         toast(t("app.vaultConflict"), "info", 0, {

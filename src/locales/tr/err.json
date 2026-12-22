@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "Açılmadı: arşivdeki “{entry}” seçilen klasörün dışına yazabilir.",
   "err.fs.moveSpecial": "“{path}” başka bir diske taşınamaz: içinde kanal, soket veya aygıt var ({entry}). Hiçbir şey taşınmadı.",
   "err.forward.unreachable": "{target} adresine ulaşılamadı: {error}",
-  "err.stats.containers": "Konteynerler listelenemedi: {error}"
+  "err.stats.containers": "Konteynerler listelenemedi: {error}",
+  "err.ssh.jumpLogin": "Atlama sunucusu oturum açma istiyor. Sorusunu yanıtlamak için yeniden bağlanın.",
+  "err.vnc.needsTls": "Bu VNC sunucusu yalnızca şifreli oturum açmayı kabul ediyor. Profilde TLS (VeNCrypt) seçeneğini açın.",
+  "err.vnc.noTls": "Bu VNC sunucusu TLS sunmuyor (sundukları: {types}). Profilde TLS'yi kapatın ve bunun yerine bir SSH atlama sunucusu üzerinden bağlanın.",
+  "err.vnc.authUnsupported": "Bu VNC sunucusu uygulamanın desteklediği bir oturum açma yöntemi sunmuyor (sundukları: {types}). Sunucuda parolayla oturum açmayı etkinleştirin. macOS'te: Sistem Ayarları > Genel > Paylaşma > Ekran Paylaşma, \"VNC görüntüleyicileri ekranı parolayla denetleyebilir\".",
+  "err.rdp.endedSignOut": "Uzak oturum kapatıldı",
+  "err.rdp.endedAdmin": "Uzak oturumu bir yönetici sonlandırdı",
+  "err.rdp.endedTimeLimit": "Süre sınırı dolduğu için sunucu oturumu sonlandırdı",
+  "err.rdp.endedOther": "Oturumu başka bir bağlantı devraldı"
 }

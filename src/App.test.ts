@@ -128,8 +128,7 @@ describe("App", () => {
     expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("vnc", closed);
     vi.mocked(apiMod.onRdpClosed).mock.calls[0]![0](closed);
     expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("rdp", closed);
-    vi.mocked(apiMod.onRdpNativeFailed).mock.calls[0]![0](7);
-    expect(toasts.some(item => item.message.includes("FreeRDP") && item.message.includes("7"))).toBe(true);
+    expect(apiMod.onRdpNativeFailed).toHaveBeenCalledWith(appMod.handleNativeRdpFailed);
     removeSign.mockClear();
     unlisten.count = 0;
     unmount();

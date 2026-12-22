@@ -410,7 +410,7 @@ describe("connected", () => {
 
   it("native FreeRDP pins an untrusted certificate only after the prompt, then launches again", async () => {
     const info = { host: "rdp.example.com", port: 3389, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
-    const results: unknown[] = [{ status: "certUntrusted", ...info }, { status: "launched", binary: "/usr/bin/xfreerdp3" }];
+    const results: unknown[] = [{ status: "certUntrusted", ...info }, { status: "launched", binary: "/usr/bin/xfreerdp3", launchId: "l1" }];
     a.io.handlers.rdp_native_launch = () => results.shift();
     a.io.handlers.rdp_trust_cert = () => null;
     const rdp: Profile = { ...jump, id: "r", protocol: "rdp", host: info.host, port: info.port, rdpEngine: "freerdp" };
@@ -433,6 +433,63 @@ describe("connected", () => {
     expect(a.io.of("rdp_native_launch")).toHaveLength(3);
     expect(a.io.of("rdp_connect")).toHaveLength(0);
     expect(a.app.tabs).toHaveLength(0);
+  });
+
+  it("native FreeRDP refused after its window opened asks for the password again; other ends show FreeRDP's reason", async () => {
+    let n = 0;
+    a.io.handlers.rdp_native_launch = () => ({ status: "launched", binary: "xfreerdp3", launchId: `l${++n}` });
+    await a.openProfile({ ...jump, id: "r", protocol: "rdp", host: "rdp.example.com", port: 3389, rdpEngine: "freerdp" });
+    a.handleNativeRdpFailed({ launchId: "l1", code: 132, detail: "LOGON_FAILURE", badPassword: true });
+    await reply({ type: "secret", error: "Wrong username or password" }, { secret: "s2", save: true });
+    await settle();
+    expect(a.io.of("rdp_native_launch").at(-1)!.req).toMatchObject({ secret: "s2", saveSecret: true });
+    a.handleNativeRdpFailed({ launchId: "l2", code: 131, detail: "ERRCONNECT_CONNECT_FAILED", badPassword: false });
+    expect(a.toasts.at(-1)!.message).toMatch(/131.*ERRCONNECT_CONNECT_FAILED/);
+  });
+
+  it("a remote desktop's jump host is signed in to with the usual prompts, once, and its connection is handed over", async () => {
+    const hop: Profile = { ...jump, id: "j", forwardAgent: true };
+    a.app.profiles = [hop];
+    const ssh: unknown[] = [{ status: "needSecret", hop: "target", kind: "password" }, { status: "connected", connId: "s1" }];
+    a.io.handlers.ssh_connect = () => ssh.shift();
+    a.io.handlers.ssh_disconnect = () => null;
+    const vnc: unknown[] = [{ status: "needSecret" }, { status: "connected", connId: "v1", width: 800, height: 600, name: "" }];
+    a.io.handlers.vnc_connect = () => vnc.shift();
+    const opened = a.openProfile({ ...jump, id: "d", protocol: "vnc", host: "vnc.example.com", port: 5900, jumpProfileId: "j" });
+    await reply({ type: "secret" }, { secret: "jump-pw", save: false });
+    await reply({ type: "secret" }, { secret: "vnc-pw", save: false });
+    await opened;
+    expect(a.io.of("ssh_connect")).toHaveLength(2);
+    expect(a.io.of("ssh_connect")[0]!.req).toMatchObject({ profileId: "j", forwardAgent: false, forwardX11: false });
+    expect(a.io.of("vnc_connect").map((c) => (c.req as { jumpConnId: string }).jumpConnId)).toEqual(["s1", "s1"]);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+
+    // A desktop that does not connect gives the jump host's connection back
+    ssh.push({ status: "connected", connId: "s2" });
+    a.io.handlers.rdp_connect = () => Promise.reject("host unreachable");
+    await a.openProfile({ ...jump, id: "w", protocol: "rdp", host: "rdp.example.com", port: 3389, jumpProfileId: "j" });
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "s2" }]);
+  });
+
+  it("RDP asks for the size on screen unless the profile has one; a sign-out is no lost connection", async () => {
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1600, height: 900, name: "" });
+    a.io.handlers.rdp_disconnect = () => null;
+    const p: Profile = { ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    const tab = a.app.tabs[0]!;
+    a.desktopSizes.set(tab.id, () => ({ width: 3000, height: 1600, scaleFactor: 200 }));
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ width: 3000, height: 1600, scaleFactor: 200 });
+    a.app.profiles = [{ ...p, rdpWidth: 1280, rdpHeight: 720 }];
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ width: 1280, height: 720 });
+
+    a.handleDesktopClosed("rdp", { connId: "r1", reason: "err.rdp.endedSignOut" });
+    expect(tab).toMatchObject({ sessionEnded: true, lastError: "Signed out of the remote session" });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "info" });
+    await a.connectRdpTab(tab);
+    expect(tab.sessionEnded).toBe(false);
   });
 
   it("RDP profiles pass the FreeRDP 3 options to both engines and the monitor layout at connect", async () => {

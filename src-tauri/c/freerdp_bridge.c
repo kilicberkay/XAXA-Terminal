@@ -338,6 +338,8 @@ typedef struct {
     /* Clipboard state */
     CRITICAL_SECTION clip_lock;
     uint8_t clipboard_enabled;
+    /* The server's clipboard currently is the text this session announced. */
+    uint8_t clip_owner;
     uint8_t clip_use_long_format_names;
     uint8_t pending_clip_kind;
     uint8_t clip_inflight;
@@ -1077,6 +1079,7 @@ static UINT xaxa_clip_monitor_ready(
 
     EnterCriticalSection(&xctx->clip_lock);
     uint8_t has_text = (xctx->clipboard_enabled && xctx->local_clip_utf8 && xctx->local_clip_len > 0) ? 1 : 0;
+    xctx->clip_owner = has_text;
     LeaveCriticalSection(&xctx->clip_lock);
     return xaxa_clip_send_format_list(clip, has_text);
 }
@@ -1113,6 +1116,7 @@ static UINT xaxa_clip_server_format_list(
     }
 
     EnterCriticalSection(&xctx->clip_lock);
+    xctx->clip_owner = 0;
     uint8_t enabled = xctx->clipboard_enabled;
     LeaveCriticalSection(&xctx->clip_lock);
     if (!enabled) return CHANNEL_RC_OK;
@@ -2976,15 +2980,19 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 exec_set_monitors(xctx, cmd->u.monitors.items, cmd->u.monitors.count);
                 break;
             case CMD_CLIPBOARD_SEND: {
+                /* No text: withdraw ours, but leave a clipboard the server filled itself alone. */
+                uint8_t has_text = cmd->u.clip.len > 0;
                 EnterCriticalSection(&xctx->clip_lock);
+                uint8_t announce = has_text || xctx->clip_owner;
+                xctx->clip_owner = has_text;
                 free(xctx->local_clip_utf8);
                 xctx->local_clip_utf8 = cmd->u.clip.utf8;
                 xctx->local_clip_len = cmd->u.clip.len;
                 cmd->u.clip.utf8 = NULL;
                 cmd->u.clip.len = 0;
                 LeaveCriticalSection(&xctx->clip_lock);
-                if (xctx->cliprdr && xctx->clip_ready) {
-                    (void)xaxa_clip_send_format_list(xctx->cliprdr, 1);
+                if (announce && xctx->cliprdr && xctx->clip_ready) {
+                    (void)xaxa_clip_send_format_list(xctx->cliprdr, has_text);
                 }
                 break;
             }

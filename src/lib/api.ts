@@ -314,6 +314,8 @@ export interface VncConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
+  /** The jump host's connection the user has signed in to; the session owns it from then on */
+  jumpConnId?: string | null;
   viewOnly?: boolean;
 }
 
@@ -365,6 +367,8 @@ export interface RdpConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
+  /** Same as VncConnectRequest.jumpConnId */
+  jumpConnId?: string | null;
   viewOnly?: boolean;
 }
 
@@ -424,6 +428,8 @@ export interface RdpNativeLaunchRequest {
   secret?: string | null;
   saveSecret?: boolean;
   jumpProfileId?: string | null;
+  /** Same as VncConnectRequest.jumpConnId */
+  jumpConnId?: string | null;
   title?: string | null;
   width?: number;
   height?: number;
@@ -447,8 +453,9 @@ export interface RdpNativeLaunchRequest {
 }
 
 export type RdpNativeLaunchResult =
-  | { status: "launched"; binary: string }
+  | { status: "launched"; binary: string; launchId: string }
   | { status: "needSecret" }
+  | { status: "authFailed" }
   | { status: "unavailable" }
   /** Trust prompt, then `rdpTrustCert` and launch again (same pin as the embedded client) */
   | ({ status: "certUntrusted" } & TlsCertInfo);
@@ -790,8 +797,18 @@ export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<Unli
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
-export const onRdpNativeFailed = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
-  getCurrentWebviewWindow().listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
+export interface RdpNativeFailedEvent {
+  launchId: string;
+  code: number | null;
+  /** The last line FreeRDP wrote */
+  detail: string | null;
+  badPassword: boolean;
+}
+export const onRdpNativeFailed = (cb: (e: RdpNativeFailedEvent) => void): Promise<UnlistenFn> =>
+  getCurrentWebviewWindow().listen<RdpNativeFailedEvent>("rdp-native-failed", (e) => cb(e.payload));
+/** A native session ended normally and its typed password was saved */
+export const onRdpNativeSaved = (cb: () => void): Promise<UnlistenFn> =>
+  getCurrentWebviewWindow().listen("rdp-native-saved", () => cb());
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
@@ -1529,7 +1546,12 @@ export const api = {
   vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncResize: (connId: string, width: number, height: number) => invoke<void>("vnc_resize", { connId, width, height }),
-  vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
+  /** lossless: once without JPEG, then the session's own quality again */
+  vncRequestRefresh: (connId: string, full: boolean, lossless = false) =>
+    invoke<void>("vnc_request_refresh", { connId, full, lossless }),
+  vncSetOutputVisible: (connId: string, visible: boolean) => invoke<void>("vnc_set_output_visible", { connId, visible }),
+  /** Like rdpSyncOsClipboard */
+  vncSyncOsClipboard: (connId: string) => invoke<boolean>("vnc_sync_os_clipboard", { connId }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
   /** Fixes the VNC image quality; null follows the link speed again */
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
@@ -1611,6 +1633,7 @@ export const api = {
   desktopRecordWrite: (id: string, chunk: ArrayBuffer) =>
     invoke<void>("desktop_record_write", chunk, { headers: { "x-record-id": id } }),
   desktopRecordClose: (id: string) => invoke<void>("desktop_record_close", { id }),
+  /** Announces the local clipboard text if it changed; true: it holds something that cannot be pasted there (image, files) */
   rdpSyncOsClipboard: (connId: string) => invoke<boolean>("rdp_sync_os_clipboard", { connId }),
   rdpRecordStart: (connId: string, path: string) => invoke<void>("rdp_record_start", { connId, path }),
   rdpRecordStop: (connId: string) => invoke<void>("rdp_record_stop", { connId }),

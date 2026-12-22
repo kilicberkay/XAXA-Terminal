@@ -321,5 +321,13 @@
   "err.sftp.archiveUnsafe": "未解压：压缩包中的“{entry}”可能会写到所选文件夹之外。",
   "err.fs.moveSpecial": "无法将“{path}”移动到其他磁盘：其中包含管道、套接字或设备（{entry}）。未移动任何内容。",
   "err.forward.unreachable": "无法访问 {target}：{error}",
-  "err.stats.containers": "无法列出容器：{error}"
+  "err.stats.containers": "无法列出容器：{error}",
+  "err.ssh.jumpLogin": "跳板服务器需要登录。请重新连接以回答其提示。",
+  "err.vnc.needsTls": "此 VNC 服务器只接受加密登录。请在配置中启用 TLS (VeNCrypt)。",
+  "err.vnc.noTls": "此 VNC 服务器不提供 TLS（提供：{types}）。请在配置中关闭 TLS，并改为通过 SSH 跳板服务器连接。",
+  "err.vnc.authUnsupported": "此 VNC 服务器没有提供本应用支持的登录方式（提供：{types}）。请在服务器上启用密码登录。macOS：系统设置 > 通用 > 共享 > 屏幕共享，允许 VNC 显示程序使用密码控制屏幕。",
+  "err.rdp.endedSignOut": "已注销远程会话",
+  "err.rdp.endedAdmin": "管理员已结束远程会话",
+  "err.rdp.endedTimeLimit": "会话已达到时间限制，服务器已将其结束",
+  "err.rdp.endedOther": "会话已被另一个连接接管"
 }
