@@ -671,10 +671,12 @@ pub(crate) fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
-/// An error of a single entry inside a folder transfer (no access, vanished, a link or folder in its place): the entry is skipped and the
-/// rest is transferred. Connection, cancel/pause and disk errors (`err.sftp.error`, `err.fs.error`) still abort.
+/// An error of a single entry inside a folder transfer (no access, vanished, locked by another program on Windows, a
+/// link or folder in its place): the entry is skipped and the rest is transferred. Connection, cancel/pause and disk
+/// errors (`err.sftp.error`, `err.fs.error`) still abort.
 fn skippable(e: &str) -> bool {
     matches!(e, "err.fs.denied" | "err.fs.notFound" | SPECIAL_ENTRY)
+        || e.starts_with("err.fs.locked|")
         || e.starts_with("err.fs.targetIsDir|")
         || e.starts_with("err.ftp.targetNotDir|")
 }
@@ -3179,6 +3181,10 @@ async fn download_file(
         st.record_part(&key, part, save);
     };
     let local = tokio::fs::symlink_metadata(&lp).await.ok();
+    // Found only by the final rename otherwise, which would end a folder transfer instead of skipping the file.
+    if local.as_ref().is_some_and(|m| m.is_dir()) {
+        return Err(crate::err!("err.fs.targetIsDir", path = lp.display()));
+    }
     let local = local.filter(|m| resume && m.is_file());
     let (part, saved_mtime) = match saved {
         Some(Part::Local {
@@ -5115,6 +5121,10 @@ mod tests {
             "err.fs.targetIsDir",
             path = "/srv/a"
         )));
+        // A file another program has open on Windows (an Outlook archive, a database)
+        #[cfg(windows)]
+        assert!(skippable(&entry_io_err(Error::from_raw_os_error(32))));
+        assert!(skippable(&crate::err!("err.fs.locked", error = "32")));
 
         assert_eq!(skipped_result(&[], &["/srv/a"]), Ok(()));
         let local = if cfg!(windows) {
