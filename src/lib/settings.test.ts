@@ -847,7 +847,8 @@ describe("theme", () => {
       // The new colors are flushed while transitions are off, and components get theirs back right after
       expect(flushed).toHaveLength(1);
       expect(flushed[0].split(" ").sort()).toEqual(["dark", "theme-switching"]);
-      expect(root.classList.contains("theme-switching")).toBe(false);
+      // Back on after the frame that shows the new colors
+      await vi.waitFor(() => expect(root.classList.contains("theme-switching")).toBe(false));
     } finally {
       width.mockRestore();
       delete (document as { startViewTransition?: unknown }).startViewTransition;

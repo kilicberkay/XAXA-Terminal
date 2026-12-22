@@ -2661,6 +2661,23 @@ describe("TerminalPane — WebGL contexts", () => {
     expect(owners()).toEqual([0, 1]);
   });
 
+  it("an app theme switch redraws only the visible terminal; a hidden one follows when it is shown", async () => {
+    settings.theme = "dark";
+    await flush();
+    const [a] = await mountTabs(3);
+    const before = terms.map((x) => x.options.theme);
+    const reads = vi.spyOn(CSSStyleDeclaration.prototype, "getPropertyValue").mockReturnValue("#18181b");
+    settings.theme = "light";
+    await flush();
+    const changed = () => terms.map((x, i) => x.options.theme !== before[i]);
+    expect(changed()).toEqual([false, false, true]);
+    expect(reads.mock.calls.filter(([p]) => p === "--term-bg")).toHaveLength(1);
+    await show(a.tab);
+    expect(changed()).toEqual([true, false, true]);
+    expect(reads.mock.calls.filter(([p]) => p === "--term-bg")).toHaveLength(1);
+    settings.theme = "system";
+  });
+
   it("draws a pane again when its tab is shown again", async () => {
     const refreshSpy = vi.fn();
     proto.refresh = refreshSpy;

@@ -3,6 +3,8 @@
   const MAX_WEBGL = 9;
   /** Panes holding a WebGL context, least recently shown first */
   const webglPanes = new Set<{ shown: () => boolean; drop: () => void }>();
+  /** --term-bg, read once per app theme: every read after another terminal was redrawn restyles the whole page */
+  const paneBg = { dark: false, value: "" };
 </script>
 
 <script lang="ts">
@@ -124,8 +126,11 @@
 
   function xtermTheme(): ITheme {
     // The pane is always dark (.dark): the background is read from the pane's own scope
-    const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || undefined;
-    return terminalTheme(settings.terminalScheme, bg);
+    if (root && (!paneBg.value || paneBg.dark !== ui.dark)) {
+      paneBg.value = getComputedStyle(root).getPropertyValue("--term-bg").trim();
+      paneBg.dark = ui.dark;
+    }
+    return terminalTheme(settings.terminalScheme, paneBg.value || undefined);
   }
 
   const schemeBg = $derived(schemeBackground(settings.terminalScheme));
@@ -1928,9 +1933,12 @@
 
   // Apart from the options above: assigning a theme redraws the terminal. Only the default scheme follows the app theme.
   const themeKey = $derived(settings.terminalScheme === "default" ? `default ${ui.dark}` : settings.terminalScheme);
+  // A hidden tab takes it when it is shown, so switching the app theme costs the same with 1 and with 30 terminals.
+  let appliedTheme = "";
   $effect(() => {
-    void themeKey;
-    if (term) term.options.theme = untrack(xtermTheme);
+    if (!term || app.activeId !== tab.id || themeKey === appliedTheme) return;
+    appliedTheme = themeKey;
+    term.options.theme = untrack(xtermTheme);
   });
 
   // A hidden tab's size may have changed while it was in the background
@@ -1956,7 +1964,7 @@
       onSlow: markRuleSlow,
     });
     $effect(() => {
-      void ui.dark;
+      void themeKey;
       h.setRules(compileRules(settings.highlightRules), paletteColors(xtermTheme()));
     });
     return () => h.dispose();
