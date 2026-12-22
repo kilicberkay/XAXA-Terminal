@@ -4,16 +4,16 @@ Pre-built packages for every release are published on [GitHub Releases](https://
 
 ## Pre-built packages (v0.9.38)
 
-| Platform | Artifact | Size (v0.9.37) | Install Method |
+| Platform | Artifact | Size | Install Method |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.38_x64-setup.exe` | 6.77 MiB (7,100,022 B) | Run installer (per-user, no admin required; bundles ConPTY) |
-| **Windows Portable (x64)** | `XAXA.Terminal_0.9.38_x64-portable.zip` | 8.88 MiB (9,314,279 B) | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
-| **macOS Apple Silicon** | `XAXA.Terminal_0.9.38_aarch64.dmg` | 8.87 MiB (9,303,221 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
-| **macOS Intel** | `XAXA.Terminal_0.9.38_x64.dmg` | 9.51 MiB (9,969,150 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **Windows (x64)** | `XAXA.Terminal_0.9.38_x64-setup.exe` | 6.78 MiB (7,112,945 B) | Run installer (per-user, no admin required; bundles ConPTY) |
+| **Windows Portable (x64)** | `XAXA.Terminal_0.9.38_x64-portable.zip` | 8.90 MiB (9,327,604 B) | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
+| **macOS Apple Silicon** | `XAXA.Terminal_0.9.38_aarch64.dmg` | 8.89 MiB (9,321,048 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **macOS Intel** | `XAXA.Terminal_0.9.38_x64.dmg` | 9.52 MiB (9,986,449 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
 | **macOS (Homebrew)** | `kilicberkay/tap/xaxa-terminal` | — | `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.38_amd64.deb` | 10.12 MiB (10,616,354 B) | `sudo apt install ./XAXA.Terminal_0.9.38_amd64.deb` |
-| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.38-1.x86_64.rpm` | 10.13 MiB (10,622,563 B) | `sudo dnf install ./XAXA.Terminal-0.9.38-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.38_amd64.AppImage` | 84.15 MiB (88,242,680 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.38_amd64.deb` | 10.14 MiB (10,635,222 B) | `sudo apt install ./XAXA.Terminal_0.9.38_amd64.deb` |
+| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.38-1.x86_64.rpm` | 10.15 MiB (10,642,768 B) | `sudo dnf install ./XAXA.Terminal-0.9.38-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.38_amd64.AppImage` | 84.16 MiB (88,250,872 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (attached to release) | — | Download `PKGBUILD` into an empty directory and run `makepkg -si` |
 
 ### Package manager manifests attached to releases
