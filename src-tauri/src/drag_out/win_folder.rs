@@ -8,20 +8,28 @@
 
 use std::{
     ffi::OsString,
-    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt},
-    path::PathBuf,
+    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
+    path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
 };
 use windows::{
+    Wdk::{
+        Foundation::OBJECT_ATTRIBUTES,
+        Storage::FileSystem::{FILE_DIRECTORY_FILE, NtOpenFile},
+    },
     Win32::{
-        Foundation::{HWND, POINT},
-        Storage::FileSystem::{FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS},
+        Foundation::{CloseHandle, HANDLE, HWND, POINT, UNICODE_STRING},
+        Storage::FileSystem::{
+            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        },
         System::{
             Com::{
                 CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
                 CoTaskMemFree, CoUninitialize, IDispatch, IServiceProvider,
             },
+            IO::IO_STATUS_BLOCK,
             Variant::VARIANT,
         },
         UI::{
@@ -161,22 +169,50 @@ fn target(folder: &IShellItem, name: &str) -> Option<String> {
     }
     let path = PathBuf::from(text(&found?, SIGDN_FILESYSPATH)?);
     // Also leaves out zip folders (files on disk), and folders that need Explorer's administrator prompt.
-    let writable = path.is_dir()
-        && std::fs::OpenOptions::new()
-            .access_mode((FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY).0)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
-            .open(&path)
-            .is_ok();
+    let writable = path.is_dir() && may_create_in(&path);
     path.into_os_string()
         .into_string()
         .ok()
         .filter(|_| writable)
 }
 
+/// Whether this process may create files and folders in `dir`, asked without creating one.
+fn may_create_in(dir: &Path) -> bool {
+    // CreateFile opens a folder only with backup intent, which lets an enabled restore privilege (an elevated shell)
+    // past the ACL; creating a file would still be refused. So the open folder is opened again without that intent.
+    let Ok(open) = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(dir)
+    else {
+        return false;
+    };
+    let same = UNICODE_STRING::default();
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: HANDLE(open.as_raw_handle()),
+        ObjectName: &same,
+        ..Default::default()
+    };
+    let mut handle = HANDLE::default();
+    unsafe {
+        NtOpenFile(
+            &mut handle,
+            (FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY).0,
+            &attributes,
+            &mut IO_STATUS_BLOCK::default(),
+            (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0,
+            FILE_DIRECTORY_FILE.0,
+        )
+        .is_ok()
+            && CloseHandle(handle).is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::OsStr, fs, path::Path, process::Command};
+    use std::{ffi::OsStr, fs, process::Command};
     use windows::{
         Win32::UI::Shell::{
             FOLDERID_Desktop, KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderItem,
@@ -192,8 +228,13 @@ mod tests {
         unsafe { SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).unwrap() }
     }
 
+    /// The shell may spell a path another way than the temp folder does (short 8.3 names).
+    fn real(path: impl AsRef<Path>) -> PathBuf {
+        fs::canonicalize(path).unwrap()
+    }
+
     fn named(folder: &Path, name: &str) -> Option<PathBuf> {
-        target(&item(folder), name).map(PathBuf::from)
+        target(&item(folder), name).map(real)
     }
 
     #[test]
@@ -210,9 +251,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(named(&shown, "shown"), Some(shown.clone()));
-        assert_eq!(named(&shown, "sub"), Some(shown.join("sub")));
-        assert_eq!(named(&shown.join("sub"), "sub"), Some(shown.join("sub")));
+        assert_eq!(named(&shown, "shown"), Some(real(&shown)));
+        assert_eq!(named(&shown, "sub"), Some(real(shown.join("sub"))));
+        assert_eq!(
+            named(&shown.join("sub"), "sub"),
+            Some(real(shown.join("sub")))
+        );
         for other in ["a.dat", "a", "z.zip", "z", "elsewhere", ""] {
             assert_eq!(named(&shown, other), None, "{other}");
         }
@@ -221,7 +265,7 @@ mod tests {
         // Both the folder and an item in it are called "shown": the hint could mean either
         fs::create_dir(shown.join("shown")).unwrap();
         assert_eq!(named(&shown, "shown"), None);
-        assert_eq!(named(&shown, "sub"), Some(shown.join("sub")));
+        assert_eq!(named(&shown, "sub"), Some(real(shown.join("sub"))));
     }
 
     #[test]
@@ -236,6 +280,8 @@ mod tests {
             assert!(run.unwrap().status.success());
         };
         icacls(["/deny", "*S-1-1-0:(WD,AD)"]);
+        // Also with the restore privilege enabled (Git Bash as administrator): a create is refused all the same
+        assert!(fs::write(shown.join("new"), "x").is_err());
         assert_eq!(named(&shown, "locked"), None);
         icacls(["/remove:d", "*S-1-1-0"]);
     }
@@ -246,10 +292,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let deep = dir.path().join("d".repeat(120)).join("e".repeat(120));
         fs::create_dir_all(deep.join("sub")).unwrap();
-        let got = named(&deep, "sub");
-        // The shell may hand out the short (8.3) form of a path this long
-        let real = |path: &Path| fs::canonicalize(path).unwrap();
-        assert_eq!(got.map(|p| real(&p)), Some(real(&deep.join("sub"))));
+        assert_eq!(named(&deep, "sub"), Some(real(deep.join("sub"))));
     }
 
     /// Reads the running Explorer's desktop view; needs no drag. Without Explorer (a bare session) there is none.
