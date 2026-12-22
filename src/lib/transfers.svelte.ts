@@ -370,7 +370,6 @@ const runningTransfer = (id: string): Transfer | undefined => {
   return t?.status === "running" ? t : undefined;
 };
 
-/** Transfers report ten times a second each, but not together: drawn one by one, eight of them redraw the list in every frame */
 /** Running transfers: the first byte count each reported in this run, so where the run began */
 const runStart = new Map<string, number>();
 
@@ -383,6 +382,7 @@ function gotFurther(t: Transfer): boolean {
   return gain > 0 && gain >= Math.min(t.total / 20, 1024 * 1024) && gain >= sent / 4;
 }
 
+/** Transfers report ten times a second each, but not together: drawn one by one, eight of them redraw the list in every frame */
 const REDRAW_MS = 100;
 const unshown = new Map<string, { p: TransferProgressEvent; at: number }>();
 let shownAt = 0;
