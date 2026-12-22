@@ -4,6 +4,47 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.38]
+
+### Fixed
+
+- **Locking the vault** no longer waits for a slow or missing drive: after 5 seconds it locks anyway. Unlocking right after the computer wakes up no longer locks it again, a reset locks every window, and the host key dialog closes with the lock.
+- **Several vaults**: each vault keeps its own history and clipboard list. Before, switching vaults overwrote the other one's.
+- **Moving a terminal to another window** keeps the output printed during the move, the screen of a full-screen program (vim, htop) and its modes, such as mouse support. A tab moved into a window no longer joins its Multi command by itself, and tabs can be detached again after a failed attempt.
+- **Multi command** sends pasted text and special keys the way each pane's program expects them.
+- **Searching in a terminal**: "Whole word" finds every match, typing starts at the newest match instead of the oldest, matches no longer overwrite the clipboard with "copy on select" on, and opening the search keeps the selection.
+- **Closing a tab window or quitting** saves its history, clipboard list and deleted snippets first.
+- **Font sizes and other numbers in Settings** can be typed. Before, typing a font size ended at 36.
+- **Settings search** opens the best match and marks it.
+- **"Reset category" on General** also turns off starting with the system. "Modified settings only" shows the default value instead of "null".
+- **Speed limits** apply at once, also to running transfers and in every window. Before, typing a limit could stall transfers for minutes, and opening a tab window ended "limits paused".
+- **Muted tabs** no longer send any notifications.
+- **Font names with digits or special characters**, such as 0xProto, work as the terminal font.
+- **Programs that ask whether the terminal is light or dark** get the right answer with the light theme of the app, where terminals stay dark. Before, they could choose dark text for a dark background.
+- **OSC 52 "Read & write"** can read the clipboard on Linux.
+- **"Lock remote screen when idle"** is sent once, not again after every idle period.
+- **CPU and memory of local terminals** in the status bar: on Windows and macOS, commands that already ended count too (a build is many short ones). Memory no longer counts shared libraries once per process, so it is lower than before. A WSL distribution that does not answer no longer causes an impossible CPU value.
+- **Status bar menus** open above their button, show current numbers while open, and close with a second click.
+- **Tunnels**: the list shows saved tunnels as soon as a new connection opens them, and rows keep their order.
+- **Projects**: the count of uncommitted files follows `status.showUntrackedFiles`, repositories with the reftable format show their branch, times go on in windows without the focus, and the note about several agents working in one repository counts them all.
+- **Projects on a drive that stopped answering** no longer use up more and more threads.
+- **Renaming a tab or pane** no longer takes the focus from what was clicked, dividers between panes stay under the pointer, and closing a pane moves the focus to its neighbor.
+- **Links and folders opened from the AppImage** start other programs without the AppImage's own environment.
+- **Update checks** that fail are tried again after an hour instead of a day.
+- **X11 test** in Settings tries the display that connections use.
+- **A synced vault whose password was changed on another device** is reported. Before, this device showed old data without a word.
+
+### Changed
+
+- **Switching between light and dark** is about three times faster with many terminals open: with 8 tabs 90 ms before, 30 ms now, and with Settings open 124 ms before, 38 ms now (measured with WebKitGTK).
+- **The Projects view** runs git less: slow repositories are read less often, one watcher serves all windows and terminals in a repository, and a WSL distribution whose terminals have ended can go to sleep.
+- **History** opens faster with many closed tabs in it, and copying some long texts no longer freezes the window.
+- **Exporting and importing the vault** no longer blocks the rest of the app.
+- **Hidden tabs** do no work for search, keyword highlighting and theme changes, and animations stop while the app is locked.
+- **The status bar** measures local terminals only while the numbers are visible, and long transfer queues are counted a few times a second instead of on every change.
+- **File versions** sealed with an old password can be cleared, and ones left without an owner are removed after 30 days.
+- **"Terminal bell"** in Settings is now called "Terminal bell and long commands", because it controls both.
+
 ## [0.9.37]
 
 ### Fixed
