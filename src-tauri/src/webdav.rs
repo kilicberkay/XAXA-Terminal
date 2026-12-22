@@ -20,10 +20,12 @@ use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
     SMALL_BODY, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
-    install_rustls_provider, net_err, open_upload_file, parse_iso8601_mtime, progress_body,
-    push_xml_ref, read_capped_bytes, read_capped_text, read_listing, send_timed, status_err,
+    install_rustls_provider, last_modified, net_err, open_upload_file, parse_iso8601_mtime,
+    progress_body, progress_range, push_xml_ref, read_capped_bytes, read_capped_text, read_listing,
+    send_timed, status_err, upload_retries,
 };
-use crate::sftp::{RUN, SftpState, emit_progress, require_absolute, run_cancellable};
+use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
+use crate::tls::HttpTrust;
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
@@ -106,8 +108,9 @@ fn safe_redirects() -> reqwest::redirect::Policy {
     })
 }
 
-fn new_http_client(redirect: reqwest::redirect::Policy) -> CmdResult<Client> {
-    Client::builder()
+fn new_http_client(trust: &HttpTrust, redirect: reqwest::redirect::Policy) -> CmdResult<Client> {
+    trust
+        .client_builder()?
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(redirect)
         .build()
@@ -143,8 +146,9 @@ impl WebDavManager {
     #[cfg(test)]
     pub(crate) fn connect_test(&self, conn_id: &str, base: &str) {
         let conn = WebDavConnection {
-            client: new_http_client(safe_redirects()).unwrap(),
-            write_client: new_http_client(reqwest::redirect::Policy::none()).unwrap(),
+            client: new_http_client(&HttpTrust::default(), safe_redirects()).unwrap(),
+            write_client: new_http_client(&HttpTrust::default(), reqwest::redirect::Policy::none())
+                .unwrap(),
             origin: Url::parse(base).unwrap(),
             base_path: String::new(),
             auth_header: None,
@@ -326,6 +330,9 @@ pub(crate) fn parse_propfind_xml(
     let mut cur_is_dir = false;
     let mut cur_size = String::new();
     let mut cur_mtime = String::new();
+    // The server answers under other paths than the ones asked for (a proxy that rewrites them)
+    let mut foreign = 0usize;
+    let mut own = false;
 
     loop {
         match reader.read_event() {
@@ -394,10 +401,15 @@ pub(crate) fn parse_propfind_xml(
                     in_response = false;
                     in_resourcetype = false;
                     let href_trimmed = cur_href.trim();
+                    let vpath = href_to_virtual_path(href_trimmed, base_path);
+                    if vpath.is_none() && !href_trimmed.is_empty() {
+                        foreign += 1;
+                    }
                     if !href_trimmed.is_empty()
-                        && let Some(vpath) = href_to_virtual_path(href_trimmed, base_path)
+                        && let Some(vpath) = vpath
                     {
                         if vpath == req_norm {
+                            own = true;
                             result.available = available.trim().parse().ok();
                             result.used = used.trim().parse().ok();
                             continue;
@@ -471,6 +483,10 @@ pub(crate) fn parse_propfind_xml(
         }
     }
 
+    // Without this the folder would look empty.
+    if !own && foreign > 0 && result.entries.is_empty() {
+        return Err("err.webdav.pathMismatch".into());
+    }
     sort_entries(&mut result.entries);
     Ok(result)
 }
@@ -491,6 +507,17 @@ impl WebDavConnection {
 
     fn url_for(&self, rel_path: &str, trailing_slash: bool) -> CmdResult<Url> {
         join_webdav_url(&self.origin, &self.base_path, rel_path, trailing_slash)
+    }
+
+    /// Size of a file on the server; None if it does not exist or the server does not say.
+    /// Whether the file at `path` can be the one uploaded: its size and, if given, its time match.
+    async fn holds(&self, path: &str, size: u64, mtime: Option<i64>) -> CmdResult<bool> {
+        let request = self.client.head(self.url_for(path, false)?);
+        let resp = send_timed(request.headers(self.base_headers()?), false).await?;
+        let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+        Ok(resp.status().is_success()
+            && header("content-length").and_then(|v| v.parse().ok()) == Some(size)
+            && (mtime.is_none() || header("last-modified").and_then(parse_http_date) == mtime))
     }
 
     /// Whether `path` is a collection (PROPFIND Depth: 0)
@@ -533,6 +560,18 @@ impl WebDavConnection {
         let listing = parse_propfind_xml(&text, &self.base_path, parent)?;
         Ok(listing.entries.iter().any(|e| e.kind == EntryKind::Dir))
     }
+}
+
+/// Whether a 401 accepts Basic, the only method sent. Without the header (some servers leave it out) it is assumed.
+fn offers_basic(headers: &HeaderMap) -> bool {
+    let mut offers = headers
+        .get_all(reqwest::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::to_ascii_lowercase)
+        .peekable();
+    offers.peek().is_none()
+        || offers.any(|v| v.split([' ', ',']).any(|word| word.trim() == "basic"))
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -612,8 +651,9 @@ pub async fn webdav_connect(
     let origin = Url::parse(&format!("{scheme}://{host_formatted}:{}", req.port))
         .map_err(|_| "err.profile.host")?;
 
-    let client = new_http_client(safe_redirects())?;
-    let write_client = new_http_client(reqwest::redirect::Policy::none())?;
+    let trust = HttpTrust::load(&origin).await;
+    let client = new_http_client(&trust, safe_redirects())?;
+    let write_client = new_http_client(&trust, reqwest::redirect::Policy::none())?;
 
     let conn = Arc::new(WebDavConnection {
         client,
@@ -643,10 +683,21 @@ pub async fn webdav_connect(
             .body(PROPFIND_BODY),
         false,
     )
-    .await?;
+    .await;
+    let resp = match resp {
+        Ok(resp) => resp,
+        Err(e) => return Err(trust.explain(e).await),
+    };
 
     let status = resp.status();
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+    // 403 is not about the password: the account may not open this folder.
+    if status == StatusCode::UNAUTHORIZED {
+        if !offers_basic(resp.headers()) {
+            return Err("err.webdav.digestOnly".into());
+        }
+        if username.is_empty() {
+            return Err("err.webdav.needUsername".into());
+        }
         return Ok(WebDavConnectResult::AuthFailed {
             message: format!("Authentication failed (HTTP {})", status.as_u16()),
         });
@@ -951,10 +1002,12 @@ pub async fn webdav_download<R: Runtime>(
         }
 
         let total = resp.content_length().unwrap_or(0);
+        let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         download_to_file(
             resp.bytes_stream(),
             total,
+            mtime,
             &local,
             &transfers.down_limit,
             |done, total| emit_progress(&app, &transfer_id, done, total, current),
@@ -1003,14 +1056,15 @@ async fn chunk_upload<R: Runtime>(
     conn: Arc<WebDavConnection>,
     collection: Url,
     destination: &Url,
-    mut file: tokio::fs::File,
-    total: u64,
+    local: &std::path::Path,
+    source: &std::fs::Metadata,
     mtime: Option<&HeaderValue>,
-    app: Option<&AppHandle<R>>,
-    progress: impl Fn(u64),
+    app: &AppHandle<R>,
+    transfer_id: &str,
+    current: &str,
 ) -> CmdResult<()> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
-    const CHUNK_PIECE: usize = 256 * 1024;
+    let total = source.len();
     let mut headers = conn.base_headers()?;
     headers.insert(
         "destination",
@@ -1039,60 +1093,53 @@ async fn chunk_upload<R: Runtime>(
     let mut done = 0;
     for number in 1..=total.div_ceil(DAV_CHUNK) {
         let size = (total - done).min(DAV_CHUNK);
-        file.seek(std::io::SeekFrom::Start(done))
-            .await
-            .map_err(crate::sftp::io_err)?;
-        let chunk_file = file.try_clone().await.map_err(crate::sftp::io_err)?;
-        let app_clone = app.cloned();
-        // Stream each chunk directly in 256 KiB pieces (matching s3::progress_range) and apply
-        // the global speed limit as each piece is read, instead of buffering the whole chunk in RAM.
-        let stream = futures_util::stream::try_unfold(
-            (chunk_file.take(size), size),
-            move |(mut reader, remaining)| {
-                let app_c = app_clone.clone();
-                async move {
-                    if remaining == 0 {
-                        return Ok::<_, std::io::Error>(None);
-                    }
-                    let piece_len = match app_c {
-                        Some(ref a) => CHUNK_PIECE.min(a.state::<SftpState>().up_limit.chunk()),
-                        None => CHUNK_PIECE,
-                    };
-                    let mut buf = vec![0u8; piece_len.min(remaining as usize)];
-                    let n = reader.read(&mut buf).await?;
-                    if n == 0 {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "unexpected end of file",
-                        ));
-                    }
-                    if let Some(ref a) = app_c {
-                        a.state::<SftpState>()
-                            .up_limit
-                            .take(n, &std::sync::atomic::AtomicU8::new(RUN))
-                            .await
-                            .map_err(std::io::Error::other)?;
-                    }
-                    buf.truncate(n);
-                    Ok(Some((buf, (reader, remaining - n as u64))))
-                }
-            },
-        );
-        let dog = Watchdog::new();
-        let request = conn
-            .write_client
-            .put(part(&format!("{number:05}")))
-            .headers(headers.clone())
-            .header(CONTENT_LENGTH, size)
-            .body(dog.body(stream));
-        let response = dog.watch(request.send()).await?.map_err(net_err)?;
+        // A dropped connection or a server error costs this chunk, not the whole upload.
+        let mut waits = upload_retries().into_iter();
+        let response = loop {
+            // Opened again for every try: the body of an answered request can still be read, and a cloned handle would
+            // share its position.
+            let (mut file, now) = open_upload_file(local).await?;
+            if (now.len(), now.modified().ok()) != (total, source.modified().ok()) {
+                return Err("err.fs.sourceChanged".into());
+            }
+            file.seek(std::io::SeekFrom::Start(done))
+                .await
+                .map_err(crate::sftp::io_err)?;
+            let dog = Watchdog::new();
+            let sent = Arc::new(std::sync::atomic::AtomicU64::new(done));
+            let request = conn
+                .write_client
+                .put(part(&format!("{number:05}")))
+                .headers(headers.clone())
+                .header(CONTENT_LENGTH, size)
+                .body(progress_range(
+                    app,
+                    transfer_id,
+                    current,
+                    file.take(size),
+                    total,
+                    [sent, Arc::default()],
+                    &dog,
+                ));
+            let result = match dog.watch(request.send()).await {
+                Ok(response) => response.map_err(net_err),
+                Err(stalled) => Err(stalled),
+            };
+            let again = match &result {
+                // 507 is a full disk, not a passing error.
+                Ok(r) => r.status().is_server_error() && r.status().as_u16() != 507,
+                Err(_) => true,
+            };
+            let Some(wait) = again.then(|| waits.next()).flatten() else {
+                break result?;
+            };
+            drop(result);
+            tokio::time::sleep(wait).await;
+        };
         if !response.status().is_success() {
             return Err(format_status_error("PUT", response.status()));
         }
         done += size;
-        if done < total {
-            progress(done);
-        }
     }
     headers.insert("overwrite", HeaderValue::from_static("F"));
     if let Some(time) = mtime {
@@ -1109,7 +1156,6 @@ async fn chunk_upload<R: Runtime>(
         StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
         StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
             pending.collection = None;
-            progress(total);
             Ok(())
         }
         status => Err(format_status_error("MOVE", status)),
@@ -1117,6 +1163,7 @@ async fn chunk_upload<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn webdav_upload(
     app: AppHandle,
     state: State<'_, WebDavManager>,
@@ -1125,6 +1172,8 @@ pub async fn webdav_upload(
     remote_path: String,
     transfer_id: String,
     etag: Option<String>,
+    // Sent again after a failure: the target may be this very file, stored by a try whose answer was lost.
+    retry: Option<bool>,
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
@@ -1154,23 +1203,41 @@ pub async fn webdav_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
+        // Only ownCloud and Nextcloud keep the time an upload names.
+        let sent_time = headers
+            .get("x-oc-mtime")
+            .filter(|_| upload_collection(&url).is_some())
+            .and_then(|v| v.to_str().ok()?.parse().ok());
+        let stored = async || {
+            retry.unwrap_or(false)
+                && matches!(conn.holds(&remote_path, total, sent_time).await, Ok(true))
+        };
         // MOVE preconditions apply to the source: an ETag check of the existing target needs a plain PUT.
         if etag.as_deref() == Some("")
             && total > DAV_CHUNK
             && total.div_ceil(DAV_CHUNK) <= 10000
             && let Some(collection) = upload_collection(&url)
         {
-            return chunk_upload(
+            let result = chunk_upload(
                 conn.clone(),
                 collection,
                 &url,
-                file,
-                total,
+                &local,
+                &meta,
                 headers.get("x-oc-mtime"),
-                Some(&app),
-                |done| emit_progress(&app, &transfer_id, done, total, &current),
+                &app,
+                &transfer_id,
+                &current,
             )
             .await;
+            if result.as_ref().is_err_and(|e| e == "err.fs.exists") && !stored().await {
+                return result;
+            }
+            if result.as_ref().is_err_and(|e| e != "err.fs.exists") {
+                return result;
+            }
+            emit_progress(&app, &transfer_id, total, total, &current);
+            return Ok(());
         }
         let dog = Watchdog::new();
         let request = conn
@@ -1187,10 +1254,10 @@ pub async fn webdav_upload(
             ));
         let resp = dog.watch(request.send()).await?.map_err(net_err)?;
         let status = resp.status();
-        if status == StatusCode::PRECONDITION_FAILED {
+        if status == StatusCode::PRECONDITION_FAILED && !stored().await {
             return Err("err.fs.exists".into());
         }
-        if !status.is_success() {
+        if !status.is_success() && status != StatusCode::PRECONDITION_FAILED {
             return Err(format_status_error("PUT", status));
         }
         emit_progress(&app, &transfer_id, total, total, &current);
@@ -1205,8 +1272,9 @@ mod tests {
 
     fn test_connection(base: &str) -> WebDavConnection {
         WebDavConnection {
-            client: new_http_client(safe_redirects()).unwrap(),
-            write_client: new_http_client(reqwest::redirect::Policy::none()).unwrap(),
+            client: new_http_client(&HttpTrust::default(), safe_redirects()).unwrap(),
+            write_client: new_http_client(&HttpTrust::default(), reqwest::redirect::Policy::none())
+                .unwrap(),
             origin: Url::parse(base).unwrap(),
             base_path: String::new(),
             auth_header: None,
@@ -1288,16 +1356,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test");
         std::fs::write(&path, b"test").unwrap();
-        let file = tokio::fs::File::open(path).await.unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
         chunk_upload(
             conn,
             collection,
             &dest,
-            file,
-            4,
+            &path,
+            &std::fs::metadata(&path).unwrap(),
             None,
-            None::<&AppHandle>,
-            |n| assert_eq!(n, 4),
+            app.handle(),
+            "t",
+            "test",
         )
         .await
         .unwrap();
@@ -1309,6 +1379,87 @@ mod tests {
         assert!(requests.iter().all(
             |r| r.contains(&format!("destination: {dest}")) && r.contains("oc-total-length: 4")
         ));
+    }
+
+    /// A proxy may answer before it has read the chunk: the try after that must not share the first one's file position.
+    #[tokio::test]
+    async fn a_chunk_sent_again_is_whole_and_a_changed_file_is_not_mixed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        install_rustls_provider();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let conn = Arc::new(test_connection(&format!(
+            "http://{}",
+            listener.local_addr().unwrap()
+        )));
+        let stored = Arc::new(StdMutex::new(Vec::new()));
+        let (body_in, puts) = (stored.clone(), Arc::new(StdMutex::new(0)));
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (body_in, puts) = (body_in.clone(), puts.clone());
+                tokio::spawn(async move {
+                    loop {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            match sock.read_u8().await {
+                                Ok(b) => head.push(b),
+                                Err(_) => return,
+                            }
+                        }
+                        let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+                        if head.starts_with("put ") {
+                            let first = {
+                                let mut n = puts.lock().unwrap();
+                                *n += 1;
+                                *n == 1
+                            };
+                            if first {
+                                let busy = b"HTTP/1.1 503 Busy\r\ncontent-length: 0\r\n\r\n";
+                                sock.write_all(busy).await.unwrap();
+                                // Goes on reading slowly, as a proxy that discards the body does
+                                let mut buf = [0; 4096];
+                                while sock.read(&mut buf).await.is_ok_and(|n| n > 0) {
+                                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                                }
+                                return;
+                            }
+                            let length = head.split("content-length: ").nth(1).unwrap();
+                            let length = length.split('\r').next().unwrap().parse().unwrap();
+                            let mut body = vec![0; length];
+                            sock.read_exact(&mut body).await.unwrap();
+                            *body_in.lock().unwrap() = body;
+                        }
+                        let ok = b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n";
+                        sock.write_all(ok).await.unwrap();
+                    }
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big");
+        let data: Vec<u8> = (0..8 * 1024 * 1024u32).map(|i| (i / 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
+        let dest = conn.url_for("/remote.php/dav/files/a/big", false).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let upload = || {
+            let collection = upload_collection(&dest).unwrap();
+            chunk_upload(
+                conn.clone(),
+                collection,
+                &dest,
+                &path,
+                &meta,
+                None,
+                app.handle(),
+                "t",
+                "big",
+            )
+        };
+        upload().await.unwrap();
+        assert!(*stored.lock().unwrap() == data);
+        std::fs::write(&path, b"other").unwrap();
+        assert_eq!(upload().await.unwrap_err(), "err.fs.sourceChanged");
     }
 
     /// DELETE and MOVE answer 207 when some members of a folder could not be deleted or moved.
@@ -1545,6 +1696,40 @@ mod tests {
         for bad in ["*", "\"a\", \"b\"", "\"a\r\nb\"", "w/\"abc\""] {
             assert!(condition(&mut headers, Some(bad)).is_err());
         }
+    }
+
+    #[test]
+    fn only_basic_sign_in_is_offered_a_password() {
+        let offers = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for v in values {
+                headers.append(
+                    reqwest::header::WWW_AUTHENTICATE,
+                    HeaderValue::from_str(v).unwrap(),
+                );
+            }
+            offers_basic(&headers)
+        };
+        assert!(offers(&[]));
+        assert!(offers(&["Digest realm=\"x\"", "Basic realm=\"x\""]));
+        assert!(offers(&["Bearer realm=\"x\", basic realm=\"x\""]));
+        assert!(!offers(&["Digest realm=\"x\", nonce=\"1\""]));
+    }
+
+    #[test]
+    fn a_listing_under_another_path_is_not_an_empty_folder() {
+        let xml = "<multistatus><response><href>/</href></response><response><href>/a.txt</href></response></multistatus>";
+        assert_eq!(
+            parse_propfind_xml(xml, "/dav", "/").err().as_deref(),
+            Some("err.webdav.pathMismatch")
+        );
+        let own = "<multistatus><response><href>/dav/</href></response></multistatus>";
+        assert!(
+            parse_propfind_xml(own, "/dav", "/")
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]

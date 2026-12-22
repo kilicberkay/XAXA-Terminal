@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "Transfer failed",
   "transfers.kind.unknown.hint": "Copy the details and share them if the problem persists.",
   "transfers.kind.specialEntry.title": "Links and special files skipped",
-  "transfers.kind.specialEntry.hint": "Symbolic links, sockets, and device files cannot be transferred directly."
+  "transfers.kind.specialEntry.hint": "Symbolic links, sockets, and device files cannot be transferred directly.",
+  "transfers.kind.exists.title": "Already exists at the destination",
+  "transfers.kind.exists.hint": "A file with this name appeared or changed after the transfer was queued. Overwrite it, or rename one of them."
 }

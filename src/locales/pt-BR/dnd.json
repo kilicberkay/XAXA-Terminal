@@ -18,5 +18,8 @@
   "dnd.desktopDrag": "Arraste os arquivos para a área de trabalho",
   "dnd.desktopFailed": "A preparação falhou. Verifique a fila de transferências.",
   "dnd.desktopHide": "Ocultar barra de arraste",
-  "dnd.desktopHold": "Preparando os itens. Mantenha o botão do mouse pressionado na borda da janela."
+  "dnd.desktopHold": "Preparando os itens. Mantenha o botão do mouse pressionado na borda da janela.",
+  "dnd.toDesktop": "Baixar para a área de trabalho",
+  "dnd.toFolder": "Baixar para pasta…",
+  "dnd.saveToFolder": "Salvar em pasta…"
 }

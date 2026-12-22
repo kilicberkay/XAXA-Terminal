@@ -239,5 +239,14 @@
     "other": "Copied {count} items"
   },
   "fm.mirrorExclude": "Exclude",
-  "fm.mirrorExcludeHelp": "Names to leave out, separated by commas or spaces. * and ? match any characters; other text matches part of a name. Excluded items are neither copied nor deleted."
+  "fm.mirrorExcludeHelp": "Names to leave out, separated by commas or spaces. * and ? match any characters; other text matches part of a name. Excluded items are neither copied nor deleted.",
+  "fm.chmodProgress": "Changing permissions… {done}/{count}",
+  "fm.chmodStop": "Stop changing permissions",
+  "fm.preparing": "Preparing the transfer of {name}…",
+  "fm.transferDropped": "{name} was not transferred: its panel closed or reconnected before the transfer was queued. Start it again.",
+  "fm.mirrorTargetNewer": "newer at the destination",
+  "fm.mirrorBadName": "this name can't be synced",
+  "fm.mirrorOverwriteNewer": "Also overwrite files that are newer at the destination ({count})",
+  "fm.mirrorDatesNotKept": "This server stores the time of the upload, not the file's own date: uploaded files count as newer there and are skipped until you change them here.",
+  "fm.mirrorBadNames": "Some names can't be used on the other side. Rename those items or add them to “{exclude}”."
 }

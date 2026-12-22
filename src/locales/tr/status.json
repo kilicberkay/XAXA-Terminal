@@ -71,5 +71,6 @@
   },
   "status.localProcesses": {
     "other": "{count} süreç"
-  }
+  },
+  "status.transfersPaused": "Duraklatılmış veya bekleyen: {count}"
 }

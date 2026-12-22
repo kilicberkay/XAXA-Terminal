@@ -471,18 +471,124 @@ async fn auth_rejections() {
         );
     }
 
-    // Key gives partial success, then a method the client does not support (password).
+    // Key gives partial success, then the account password is asked; a wrong one is asked again in the same login.
     let b = in_process(Opts {
         key_then_password: true,
         ..Default::default()
     })
     .await;
-    let res = drive(&key_req(&b, &b.key, None), None).await;
+    let r = key_req(&b, &b.key, None);
+    let Ok(ConnectResult::HostKeyUnknown { fingerprint, .. }) = connect(&r).await else {
+        panic!("expected an unknown key");
+    };
+    trust(&b.host, b.port, &fingerprint, false).unwrap();
+    let ask = |res: CmdResult<ConnectResult>, said: &str| match res {
+        Ok(ConnectResult::NeedInteractive {
+            pending_id,
+            instructions,
+            prompts,
+            ..
+        }) if instructions == said
+            && prompts.len() == 1
+            && prompts[0].text == "connect.password" =>
+        {
+            pending_id
+        }
+        other => panic!("expected a password prompt: {}", show(&other)),
+    };
+    let id = ask(connect(&r).await, "");
+    let id = ask(respond(&id, &["wrong"]).await, "err.ssh.badPassword");
+    let Ok(ConnectResult::Connected { conn_id, .. }) = respond(&id, &[&b.password]).await else {
+        panic!("the right password after the key should connect");
+    };
+    disconnect(&conn_id).await;
+    // Three wrong passwords end the login.
+    let id = ask(connect(&r).await, "");
+    let id = ask(respond(&id, &["wrong"]).await, "err.ssh.badPassword");
+    let id = ask(respond(&id, &["wrong"]).await, "err.ssh.badPassword");
+    let res = respond(&id, &["wrong"]).await;
+    assert!(
+        matches!(&res, Ok(ConnectResult::AuthFailed { message, .. }) if message == "err.ssh.badPassword"),
+        "{}",
+        show(&res)
+    );
+}
+
+/// Without an agent the default key files are tried, like `ssh` does; one the server does not know changes nothing.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn agent_login_falls_back_to_the_default_key_files() {
+    let b = in_process(Opts::default()).await;
+    let _ = std::fs::remove_file(agent_sock());
+    let file = home_dir().join(".ssh").join("id_ed25519");
+    let mut r = req(&b);
+    r["auth"] = "agent".into();
+    r["secret"] = Value::Null;
+    let res = drive(&r, None).await;
     assert!(
         res.as_ref()
-            .is_err_and(|e| e.contains(r#"err.ssh.unsupportedAuth|{\"methods\":\"password"#)),
+            .is_err_and(|e| e.contains("err.ssh.agentConnect")),
         "{res:?}"
     );
+    std::fs::copy(&b.key, &file).unwrap();
+    let res = drive(&r, None).await;
+    std::fs::remove_file(&file).unwrap();
+    disconnect(&res.unwrap().0).await;
+}
+
+/// A ProxyCommand waiting for a login gets more time, and what it printed is shown when the time is up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn proxy_command_timeout_shows_what_the_command_said() {
+    let b = in_process(Opts::default()).await;
+    let mut r = req(&b);
+    r["proxyCommand"] = "sh -c 'echo open https://login.example.com >&2; sleep 30'".into();
+    let start = std::time::Instant::now();
+    let res = connect(&r).await;
+    assert!(
+        matches!(&res, Err(e) if e.contains("open https://login.example.com")),
+        "{}",
+        show(&res)
+    );
+    assert!(start.elapsed() > CONNECT_TIMEOUT);
+    // Nobody is there to log in during an automatic reconnect.
+    r["automaticReconnect"] = true.into();
+    let start = std::time::Instant::now();
+    assert!(connect(&r).await.is_err());
+    assert!(start.elapsed() < PROXY_COMMAND_TIMEOUT);
+}
+
+/// Parallel signature requests (agent forwarding) are asked one after another instead of being refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn agent_signature_requests_wait_for_their_turn() {
+    let b = in_process(Opts::default()).await;
+    let c = connect_ok(&req(&b)).await;
+    let open = || {
+        let state = app().state::<SshState>();
+        let request = state.sign_request.lock().unwrap();
+        request.as_ref().map(|(id, _)| id.clone())
+    };
+    let ask = || {
+        let c = c.clone();
+        tokio::spawn(async move { approve_signature(app(), &c, "host", "SHA256:x").await })
+    };
+    let calls = [ask(), ask()];
+    let mut answered: Vec<String> = Vec::new();
+    for allow in [true, false] {
+        wait_until("signature request", || {
+            open().is_some_and(|id| !answered.contains(&id))
+        })
+        .await;
+        let id = open().unwrap();
+        ssh_sign_reply(app().state(), id.clone(), allow);
+        answered.push(id);
+    }
+    let [first, second] = calls;
+    assert_ne!(first.await.unwrap(), second.await.unwrap());
+    disconnect(&c).await;
 }
 
 /// An agent that accepts the socket but never answers (gpg-agent stuck in scdaemon) must not hang the connect.

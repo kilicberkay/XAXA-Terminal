@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -153,7 +153,58 @@ describe("ZMODEM", () => {
     vi.mocked(chooseUpload).mockResolvedValue("/local/data");
     await fireEvent.click(screen.getByRole("button", { name: "Upload…" }));
     await flush();
-    expect(ipc.argsOf("term_zmodem")).toEqual([{termId:"t1",path:"/local/data",upload:true,generation:0}]);
+    expect(ipc.argsOf("term_zmodem")).toEqual([{ termId: "t1", path: "/local/data", upload: true, generation: 0, onProgress: expect.anything() }]);
+  });
+
+  const stopped = { termId: "t1", data: "\x18".repeat(8) + "\b".repeat(8) };
+  const upload = "**\x18B0100000023be50\r";
+  const download = "**\x18B00000000000000\r";
+
+  it("a dismissed file dialog ends the waiting program", async () => {
+    const { ipc, outputs } = await mountLocal();
+    outputs[0].onmessage(new TextEncoder().encode(upload).buffer as ArrayBuffer);
+    await flush();
+    vi.mocked(chooseUpload).mockResolvedValue(null);
+    await fireEvent.click(screen.getByRole("button", { name: "Upload…" }));
+    await flush();
+    expect(ipc.called("term_zmodem")).toBe(false);
+    expect(ipc.argsOf("term_write")).toEqual([stopped]);
+  });
+
+  it("a download suggests the file sz was started for, shows how far it is and can be repeated", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let finish = () => {};
+    const { ipc, outputs, term } = await mountLocal({ term_zmodem: () => new Promise<void>((done) => (finish = done)) });
+    term.lines = [{ text: "$ ls" }, { text: "$ cd /var/log && sz -be 'my app/sys log.1' other" }, { text: "" }];
+    const offer = () => outputs[0].onmessage(new TextEncoder().encode(download).buffer as ArrayBuffer);
+    offer();
+    await flush();
+    vi.mocked(chooseDownload).mockResolvedValue("/home/u/sys log.1");
+    await fireEvent.click(screen.getByRole("button", { name: "Download…" }));
+    await flush();
+    expect(vi.mocked(chooseDownload).mock.calls[0][0]).toMatchObject({ defaultPath: "sys log.1" });
+    (ipc.argsOf("term_zmodem")[0].onProgress as { onmessage: (p: [number, number]) => void }).onmessage([50, 200]);
+    await flush();
+    expect((screen.getByRole("progressbar") as HTMLProgressElement).value).toBe(25);
+    finish();
+    await flush();
+    expect(toasts.at(-1)?.message).toContain("sys log.1");
+    vi.setSystemTime(Date.now() + 1100);
+    offer();
+    await flush();
+    expect(screen.getByText("Download…")).toBeTruthy();
+  });
+
+  it("works on a serial port", async () => {
+    const outputs: Output[] = [];
+    mockApi({ serial_open: (a) => (outputs.push(a.onData as Output), "ser1") });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    outputs[0].onmessage(new TextEncoder().encode(upload).buffer as ArrayBuffer);
+    await flush();
+    expect(screen.getByText("Upload…")).toBeTruthy();
   });
 
   it("indirme reddedildiğinde hiçbir yol seçilmez", async () => {
@@ -164,6 +215,7 @@ describe("ZMODEM", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(chooseDownload).not.toHaveBeenCalled();
     expect(ipc.called("term_zmodem")).toBe(false);
+    expect(ipc.argsOf("term_write")).toEqual([stopped]);
   });
 
   it("kasa kilitliyken isteği yok sayar", async () => {
@@ -469,7 +521,7 @@ describe("TerminalPane — input and output", () => {
     await fireEvent.click(screen.getByText("Serial port"));
     await fireEvent.click(screen.getByText("Reopen the same port on disconnect"));
     vi.useFakeTimers();
-    handleTermExit({ termId: "ser1", code: null });
+    handleTermExit({ termId: "ser1", code: null, reason: null });
     await vi.advanceTimersByTimeAsync(2100);
     expect(ipc.argsOf("serial_open").map((a) => a.port)).toEqual(["/dev/serial/by-id/device", "/dev/serial/by-id/device"]);
     vi.useRealTimers();
@@ -491,13 +543,38 @@ describe("TerminalPane — input and output", () => {
     await menu();
     vi.useFakeTimers();
     unplugged = true;
-    handleTermExit({ termId: "ser1", code: null });
+    handleTermExit({ termId: "ser1", code: null, reason: null });
     await advance(2100);
-    expect(term.text()).not.toContain("session ended");
+    expect(term.text()).not.toContain("Session ended");
     await menu();
     await advance();
-    expect(term.text()).toContain("session ended");
+    expect(term.text()).toContain("[Session ended]");
     vi.useRealTimers();
+  });
+
+  it("Telnet: says it is connecting, echoes on request and gives the reason the session ended", async () => {
+    let opened = (_: string) => {};
+    mockApi({ telnet_open: () => new Promise<string>((done) => (opened = done)) });
+    void openProfile({ id: "tel", name: "Switch", protocol: "telnet", host: "switch.example", port: 23 } as Profile);
+    const tab = app.tabs.at(-1)!;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(statusText()).toBe("Connecting…");
+    expect(tabStatus(tab)).toBe("connecting");
+    opened("tel1");
+    await flush();
+    expect(screen.queryByText("Connecting…")).toBeNull();
+    const term = terms.at(-1)!;
+    term.type("a");
+    expect(term.text()).not.toContain("a");
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByText("Telnet"));
+    await fireEvent.click(screen.getByText("Local echo"));
+    term.type("b\r");
+    expect(term.text()).toContain("b\r\n");
+    handleTermExit({ termId: "tel1", code: null, reason: "Connection reset by peer" });
+    await flush();
+    expect(term.text()).toContain("[Session ended: Connection reset by peer]");
   });
 
   it("a serial port tab sends its line settings and keeps them on restart", async () => {
@@ -507,7 +584,7 @@ describe("TerminalPane — input and output", () => {
     const tab = app.tabs.at(-1)!;
     render(TerminalPane, { tab, pane: tab.panes[0] });
     await flush();
-    handleTermExit({ termId: "ser1", code: null });
+    handleTermExit({ termId: "ser1", code: null, reason: null });
     await flush();
     await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     await flush();
@@ -709,7 +786,7 @@ describe("TerminalPane — session end", () => {
     const { pane, term } = await mountLocal();
     expect(screen.queryByRole("status")).toBeNull();
 
-    handleTermExit({ termId: "t1", code: 130 });
+    handleTermExit({ termId: "t1", code: 130, reason: null });
     await flush();
     expect(term.text()).toContain("[session ended: code 130]");
     expect(statusText()).toContain("Session ended");
@@ -726,7 +803,7 @@ describe("TerminalPane — session end", () => {
     const r = () => new KeyboardEvent("keydown", { key: "r", code: "KeyR", cancelable: true });
     expect(term.key(r())).toBe(true);
 
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     await flush();
     expect(statusText()).toContain("Press Enter or R to restart");
     // Keys with modifiers such as Ctrl+R do not restart
@@ -750,7 +827,7 @@ describe("TerminalPane — session end", () => {
 
   it("Enter and R that confirm an IME composition do not restart an ended pane", async () => {
     const { ipc, pane, term } = await mountLocal();
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     await flush();
     const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, cancelable: true });
     expect(term.key(enter)).toBe(true);
@@ -771,7 +848,7 @@ describe("TerminalPane — session end", () => {
   it("recording stops if the terminal closes while recording", async () => {
     const { ipc, pane } = await mountLocal();
     pane.logging = true;
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     await flush();
     expect(pane.logging).toBe(false);
     expect(ipc.argsOf("session_log_stop")).toEqual([{ termId: "t1" }]);
@@ -1048,7 +1125,7 @@ describe("TerminalPane — header, recording and multi-exec", () => {
     setMultiExec(true);
     pane.logging = true;
     await openSearchBar(term);
-    handleTermExit({ termId: "t1", code: 1 });
+    handleTermExit({ termId: "t1", code: 1, reason: null });
     await flush();
     expect(screen.getByRole("button", { name: "Restart" })).toBeTruthy();
     expectAccessibleNames(container);
@@ -1929,7 +2006,7 @@ describe("TerminalPane — agent status (OSC 7501)", () => {
     term.osc(133, "A");
     expect(pane.agent).toBeNull();
     term.osc(7501, "state=working:app=claude");
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     expect(pane.agent).toBeNull();
   });
 

@@ -241,9 +241,10 @@ describe("DesktopTab", () => {
 
     // Ctrl+Alt+Home releases focus and does not send key
     canvas.focus();
-    expect(document.activeElement).toBe(canvas);
-    await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
-    expect(document.activeElement).not.toBe(canvas);
+    const field = container.querySelector("textarea")!;
+    expect(document.activeElement).toBe(field);
+    await fireEvent.keyDown(field, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
+    expect(document.activeElement).not.toBe(field);
     expect(m.argsOf("vnc_key")).toHaveLength(2);
 
     // View-only blocks pointer & key events
@@ -261,7 +262,7 @@ describe("DesktopTab", () => {
 
     // Refresh button
     await fireEvent.click(screen.getByRole("button", { name: "Refresh screen" }));
-    expect(m.argsOf("vnc_request_refresh")).toEqual([{ connId: "v1", full: true }]);
+    expect(m.argsOf("vnc_request_refresh")).toEqual([{ connId: "v1", full: true, lossless: false }]);
   });
 
   it("receives binary op=1, op=2, and op=3 frames through vnc_connect channel", async () => {
@@ -316,7 +317,7 @@ describe("DesktopTab", () => {
     expect(putImageData).not.toHaveBeenCalled();
     expect(m.argsOf("vnc_request_refresh")).toEqual([]);
     app.activeId = tab.id;
-    await waitFor(() => expect(m.argsOf("vnc_request_refresh")).toEqual([{ connId: "vh", full: true }]));
+    await waitFor(() => expect(m.argsOf("vnc_request_refresh")).toEqual([{ connId: "vh", full: true, lossless: false }]));
     internals().runCallback(channelId, { index: 2, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
     await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
   });
@@ -369,11 +370,11 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("plugin:window|set_fullscreen")).toEqual([{ label: "main", value: true }]));
     expect(requestFullscreen).not.toHaveBeenCalled();
     const toolbar = await screen.findByRole("toolbar");
-    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    const field = container.querySelector("textarea[data-desktop-capture]")!;
     // Focus and keyboard capture are on the remote screen so that Alt+Tab goes to the remote side
-    await waitFor(() => expect(document.activeElement).toBe(canvas));
+    await waitFor(() => expect(document.activeElement).toBe(field));
     await waitFor(() => expect(m.argsOf("desktop_set_keyboard_grab")).toContainEqual({ grab: true }));
-    await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
+    await fireEvent.keyDown(field, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
     await waitFor(() => expect(toolbar.contains(document.activeElement)).toBe(true));
     expect(m.argsOf("desktop_set_keyboard_grab").at(-1)).toEqual({ grab: false });
     const grab = screen.getByRole("button", { name: "Capture shortcuts" });
@@ -1017,6 +1018,119 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("vnc_set_clipboard").at(-1)).toEqual({ connId: "v1", enabled: false }));
   });
 
+  const vncKeys = (m: ReturnType<typeof mockApi>) => m.argsOf("vnc_key").map((k) => [k.keysym, k.down]);
+
+  it("dead keys and input methods are composed in the hidden field and sent as characters", async () => {
+    const m = mockApi({ vnc_key: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const field = container.querySelector("textarea")!;
+    field.focus();
+    // ´ then e: WebKitGTK composes without composition events, Chromium with them
+    await fireEvent.keyDown(field, { key: "Dead", code: "Quote" });
+    await fireEvent.input(field, { target: { value: "é" } });
+    expect(vncKeys(m)).toEqual([[0xe9, true], [0xe9, false]]);
+    expect(field.value).toBe("");
+
+    await fireEvent.compositionStart(field);
+    await fireEvent.keyDown(field, { key: "Process", code: "KeyA", keyCode: 229 });
+    await fireEvent.input(field, { target: { value: "n" } });
+    expect(m.argsOf("vnc_key")).toHaveLength(2);
+    field.value = "ñ!";
+    await fireEvent.compositionEnd(field);
+    expect(vncKeys(m).slice(2)).toEqual([[0xf1, true], [0xf1, false], [0x21, true], [0x21, false]]);
+  });
+
+  it("on Windows AltGr characters go without the Ctrl that Windows adds to AltGr", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const m = mockApi({ vnc_key: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const field = container.querySelector("textarea")!;
+    field.focus();
+    await fireEvent.keyDown(field, { key: "Control", code: "ControlLeft", location: 1, ctrlKey: true });
+    await fireEvent.keyDown(field, { key: "AltGraph", code: "AltRight", location: 2, ctrlKey: true, altKey: true });
+    await fireEvent.keyDown(field, { key: "Control", code: "ControlLeft", location: 1, repeat: true });
+    await fireEvent.keyDown(field, { key: "@", code: "KeyQ", ctrlKey: true, altKey: true });
+    const sent = vncKeys(m);
+    expect(sent.slice(0, 2)).toEqual([[XK_CTRL_L, true], [XK_CTRL_L, false]]);
+    expect(sent.at(-1)).toEqual([0x40, true]);
+    expect(sent.filter(([sym]) => sym === XK_CTRL_L)).toHaveLength(2);
+  });
+
+  it("on macOS a key pressed with Cmd is released together with Cmd", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    const m = mockApi({ vnc_key: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const canvas = container.querySelector("canvas")!;
+    expect(container.querySelector("textarea")).toBeNull();
+    await fireEvent.keyDown(canvas, { key: "Meta", code: "MetaLeft", location: 1, metaKey: true });
+    await fireEvent.keyDown(canvas, { key: "c", code: "KeyC", metaKey: true });
+    await fireEvent.keyUp(canvas, { key: "Meta", code: "MetaLeft", location: 1 });
+    expect(vncKeys(m)).toEqual([[XK_SUPER_L, true], [0x63, true], [0x63, false], [XK_SUPER_L, false]]);
+  });
+
+  it("Ctrl+V waits for the local clipboard to be announced; an image is reported once", async () => {
+    let done!: (unpastable: boolean) => void;
+    const m = mockApi({ rdp_key: () => undefined, rdp_sync_os_clipboard: () => new Promise((res) => (done = res)) });
+    const { container } = render(DesktopTab, { tab: makeRdpTab() });
+    await emit("rdp-capabilities", { connId: "r1", displayControl: false, clipboard: true });
+    const canvas = container.querySelector("canvas")!;
+    canvas.focus();
+    await waitFor(() => expect(m.argsOf("rdp_sync_os_clipboard")).toHaveLength(1));
+    done(true);
+    await flush();
+    await fireEvent.keyDown(canvas, { key: "Control", code: "ControlLeft", ctrlKey: true });
+    // A held key asks for no new sync
+    await fireEvent.keyDown(canvas, { key: "Control", code: "ControlLeft", ctrlKey: true, repeat: true });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    await fireEvent.keyDown(canvas, { key: "v", code: "KeyV", ctrlKey: true });
+    await fireEvent.keyUp(canvas, { key: "v", code: "KeyV", ctrlKey: true });
+    await flush();
+    const v = () => m.argsOf("rdp_key").filter((k) => k.scancode === 0x2f).map((k) => k.down);
+    expect(m.argsOf("rdp_sync_os_clipboard")).toHaveLength(2);
+    expect(v()).toEqual([]);
+    done(true);
+    await waitFor(() => expect(v()).toEqual([true, false]));
+    expect(toasts.filter((x) => x.message.startsWith("Only text can be pasted"))).toHaveLength(1);
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("keeps the VNC quality and clipboard choice over a reconnect or a move to another window", async () => {
+    const m = mockApi({ vnc_set_quality: () => undefined, vnc_set_clipboard: () => undefined, vnc_clipboard: () => undefined });
+    const tab = makeVncTab();
+    const first = render(DesktopTab, { tab });
+    await fireEvent.click(screen.getByRole("button", { name: "Session info & stats" }));
+    await fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "low" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Receive remote clipboard" }));
+    // Text the server has not fetched yet is withdrawn
+    expect(m.argsOf("vnc_clipboard")).toEqual([{ connId: "v1", text: "" }]);
+    first.unmount();
+    const quality = m.argsOf("vnc_set_quality").length;
+    render(DesktopTab, { tab: app.tabs[0] });
+    await waitFor(() => expect(m.argsOf("vnc_set_quality").slice(quality)).toEqual([{ connId: "v1", quality: "low" }]));
+    expect(m.argsOf("vnc_set_clipboard").at(-1)).toEqual({ connId: "v1", enabled: false });
+  });
+
+  it("a session the server ended on purpose is not reconnected", async () => {
+    mockApi();
+    vi.useFakeTimers();
+    try {
+      app.profiles = [{ ...app.profiles[0], id: "win-2", protocol: "rdp", rdpAutoReconnect: true }];
+      app.vault = "unlocked";
+      const tab = makeRdpTab({ sessionEnded: true, lastError: "Signed out of the remote session" });
+      tab.rdpReq!.profileId = "win-2";
+      app.connections.r1.status = "closed";
+      const { container } = render(DesktopTab, { tab: app.tabs[0] });
+      expect(container.textContent).not.toContain("Reconnecting in");
+      app.tabs[0].sessionEnded = false;
+      flushSync();
+      expect(container.textContent).toContain("Reconnecting in");
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it("the VNC resolution menu opens only when the server supports it", async () => {
     const m = mockApi({ vnc_resize: () => undefined });
     render(DesktopTab, { tab: makeVncTab() });
@@ -1302,6 +1416,27 @@ describe("DesktopTab", () => {
         { connId: "r1", visible: false },
         { connId: "r1", visible: true },
       ]);
+    });
+
+    it("a hidden VNC session stops asking for updates, and a minimized window stops both kinds", () => {
+      const m = mockApi();
+      vi.useFakeTimers();
+      const vnc = render(DesktopTab, { tab: makeVncTab() });
+      setActive("other-tab");
+      vi.advanceTimersByTime(3000);
+      setActive("vnc-tab-1");
+      expect(m.argsOf("vnc_set_output_visible").map((v) => v.visible)).toEqual([false, true]);
+      vnc.unmount();
+
+      render(DesktopTab, { tab: makeRdpTab() });
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      flushSync();
+      vi.advanceTimersByTime(3000);
+      hidden.mockRestore();
+      document.dispatchEvent(new Event("visibilitychange"));
+      flushSync();
+      expect(outputCalls(m).map((v) => v.visible)).toEqual([false, true]);
     });
 
     it("resumes output when the hidden view goes away (the tab may move to another window)", async () => {

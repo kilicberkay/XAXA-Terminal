@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "目标端口",
   "profile.tunnelInvalid": "每个隧道都需要有效的端口；-L 和 -R 还需要目标主机和端口",
   "profile.tunnels": "已保存的隧道",
-  "profile.tunnelsHelp": "SSH 终端连接时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。",
+  "profile.tunnelsHelp": "连接服务器时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。",
   "profile.signConfirm": "允许使用密钥 {key} 签署来自 {host} 的这次请求吗？",
   "profile.forwardAgent": "转发 SSH 代理 (-A)",
   "profile.sftpLanes": "SFTP 上传通道 (≥ 64 MiB)",
@@ -244,5 +244,7 @@
   "profile.fromGroup": "来自分组：{value}",
   "profile.maxTransfers": "同时传输数",
   "profile.maxTransfersHelp": "留空 = 使用应用设置。对限制连接数的服务器可调低。",
-  "profile.maxTransfersRange": "请输入 1 到 10 之间的整数。"
+  "profile.maxTransfersRange": "请输入 1 到 10 之间的整数。",
+  "profile.jumpDirect": "直接连接（忽略分组设置）",
+  "profile.secretDrops": "已保存的密码将被删除：它属于之前的登录方式。"
 }

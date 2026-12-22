@@ -116,5 +116,6 @@
   "desktop.nativeUnavailable": "FreeRDP 3 n’est pas installé sur ce système",
   "desktop.embeddedFallback": "Ces réglages utilisent le moteur intégré",
   "desktop.ironLimits": "Le moteur IronRDP intégré ignore la redirection de périphériques, l'ancien TLS et les options de session, et ne peut pas se connecter via une passerelle RD.",
-  "desktop.lockRequested": "Demande de verrouillage envoyée"
+  "desktop.lockRequested": "Demande de verrouillage envoyée",
+  "desktop.clipboardTextOnly": "Seul du texte peut être collé sur l'ordinateur distant. Les images et fichiers copiés ici ne sont pas envoyés."
 }

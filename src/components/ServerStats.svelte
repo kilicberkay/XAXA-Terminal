@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type ContainerInfo, type ServerStats, type ServiceInfo } from "../lib/api";
+  import { api, type ActiveForward, type ContainerInfo, type ServerStats, type ServiceInfo } from "../lib/api";
+  import { startForward } from "../lib/forwards.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { usagePct } from "./fm/util";
@@ -29,8 +30,7 @@
   let toggleBtn: HTMLButtonElement | undefined = $state();
   let refreshSeq = $state(0);
   let refreshing = $state(false);
-  /** Remote port → local port its -L tunnel listens on */
-  let forwarded = $state<Record<number, number>>({});
+  let tunnels = $state<ActiveForward[]>([]);
   let forwarding = $state<number | null>(null);
   let rootEl: HTMLDivElement | undefined = $state();
   let inflight: { started: number; response: Promise<ServerStats> } | null = null;
@@ -56,7 +56,7 @@
       history = [];
       unsupported = false;
       expanded = false;
-      forwarded = {};
+      tunnels = [];
       forwarding = null;
       inflight = null;
       popoverTab = "overview";
@@ -172,22 +172,45 @@
   const ports = $derived(stats?.ports ?? []);
   const usersTitle = $derived(users.map((u) => `${u.name} (${u.sessions})`).join(", "));
 
-  async function forwardPort(port: number): Promise<void> {
-    if (forwarding === port || port in forwarded) return;
+  /** Where the server reaches the service itself: a wildcard address listens on loopback too, others only on their own */
+  const reach = (bind: string): string => {
+    const host = bind.replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+    return ["", "*", "0.0.0.0", "::"].includes(host) ? "127.0.0.1" : host;
+  };
+  /** The local port the service's -L tunnel listens on, if it is open */
+  const forwarded = (p: NonNullable<ServerStats["ports"]>[number]): number | undefined =>
+    tunnels.find((f) => f.connId === connId && f.spec.kind === "local" && f.spec.destPort === p.port && f.spec.destHost === reach(p.bind))
+      ?.spec.bindPort;
+
+  async function loadTunnels(): Promise<void> {
+    const id = connId;
+    const list = await api.forwardList().catch((): ActiveForward[] => []);
+    if (id === connId) tunnels = list;
+  }
+  // Another view may stop a tunnel: read again with every measurement while the ports are shown
+  $effect(() => {
+    void stats;
+    if (expanded) void untrack(loadTunnels);
+  });
+
+  async function forwardPort(p: NonNullable<ServerStats["ports"]>[number]): Promise<void> {
+    const { port } = p;
+    if (forwarding === port || forwarded(p) !== undefined) return;
     forwarding = port;
-    const start = (bindPort: number) =>
-      api.forwardStart(connId, { kind: "local", bindHost: "127.0.0.1", bindPort, destHost: "127.0.0.1", destPort: port });
     try {
+      // The same port if possible. Below 1024 it needs root on Linux, and it may be in use here: 8080/8443-style, then others
+      const candidates = [port, port + 8000, port + 10000, port + 20000].filter((x) => x <= 65535);
       let local = port;
-      try {
-        await start(local);
-      } catch (e) {
-        // Ports below 1024 need root on Linux: fall back to the familiar 8080/8443-style port.
-        if (port >= 1024 || !String(e).startsWith("err.forward.permission")) throw e;
-        local = port + 8000;
-        await start(local);
+      for (const [i, bindPort] of candidates.entries()) {
+        try {
+          await startForward(connId, { kind: "local", bindHost: "127.0.0.1", bindPort, destHost: reach(p.bind), destPort: port });
+          local = bindPort;
+          break;
+        } catch (e) {
+          if (i === candidates.length - 1 || !/^err\.forward\.(permission|inUse)/.test(String(e))) throw e;
+        }
       }
-      forwarded = { ...forwarded, [port]: local };
+      await loadTunnels();
       toast(t("forwards.started", { addr: `127.0.0.1:${local}` }), "success");
     } catch (e) {
       toast(errorText(e), "error");
@@ -444,6 +467,7 @@
             <div class="mb-1.5 text-[11px] text-muted">TCP · {t("forwards.kindLocal")}</div>
             <div class="space-y-1">
               {#each ports as p (p.port)}
+                {@const local = forwarded(p)}
                 <div class="flex items-center gap-2">
                   <span class="shrink-0 font-mono text-[11px] font-medium text-fg" dir="ltr">:{p.port}</span>
                   <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" dir="ltr">
@@ -452,12 +476,12 @@
                   <button
                     type="button"
                     class="btn btn-xs shrink-0"
-                    disabled={forwarding === p.port || p.port in forwarded}
+                    disabled={forwarding === p.port || local !== undefined}
                     title={t("forwards.start")}
-                    onclick={() => void forwardPort(p.port)}
+                    onclick={() => void forwardPort(p)}
                   >
-                    <Icon name={p.port in forwarded ? "check" : "link"} size={11} />
-                    <span>{p.port in forwarded ? `127.0.0.1:${forwarded[p.port]}` : "-L"}</span>
+                    <Icon name={local !== undefined ? "check" : "link"} size={11} />
+                    <span>{local !== undefined ? `127.0.0.1:${local}` : "-L"}</span>
                   </button>
                 </div>
               {/each}

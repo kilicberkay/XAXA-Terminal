@@ -231,6 +231,17 @@ impl Default for TightStreams {
     }
 }
 
+impl TightStreams {
+    /// The low bits of a rect's control byte name the streams that start over.
+    fn reset(&mut self, ctl: u8) {
+        for (i, dec) in self.0.iter_mut().enumerate() {
+            if ctl & (1 << i) != 0 {
+                *dec = Decompress::new(true);
+            }
+        }
+    }
+}
+
 /// Tight "compact length": 1 to 3 bytes, 7 bits each, low bits first.
 async fn compact_len<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<usize> {
     let b0 = reader.read_u8().await?;
@@ -327,11 +338,7 @@ pub(crate) async fn read_tight<R: AsyncRead + Unpin>(
     let n = rect_pixels(w, h)?;
     let (wu, hu) = (usize::from(w), usize::from(h));
     let ctl = reader.read_u8().await?;
-    for (i, dec) in streams.0.iter_mut().enumerate() {
-        if ctl & (1 << i) != 0 {
-            *dec = Decompress::new(true);
-        }
-    }
+    streams.reset(ctl);
     if ctl >> 4 == 9 {
         let len = compact_len(reader).await?;
         let mut jpeg = new_rect_frame(x, y, w, h, len);
@@ -403,6 +410,21 @@ pub(crate) async fn read_tight<R: AsyncRead + Unpin>(
     Ok(frame)
 }
 
+/// A Tight rect larger than one frame can hold. Servers send only a solid colour like that (a blank or plain screen).
+pub(crate) async fn read_tight_fill<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    streams: &mut TightStreams,
+) -> io::Result<[u8; 4]> {
+    let ctl = reader.read_u8().await?;
+    if ctl >> 4 != 8 {
+        return Err(invalid("rect exceeds maximum frame size"));
+    }
+    streams.reset(ctl);
+    let mut p = [0u8; 3];
+    reader.read_exact(&mut p).await?;
+    Ok([p[0], p[1], p[2], 0xFF])
+}
+
 // ---------- Extended Clipboard ----------
 
 const EXT_TEXT: u32 = 1;
@@ -437,6 +459,7 @@ fn ext_request() -> Vec<u8> {
     ext_message(EXT_REQUEST | EXT_TEXT, &[])
 }
 
+#[cfg(test)]
 pub(crate) fn is_ext_provide(message: &[u8]) -> bool {
     message.get(8..12) == Some((EXT_PROVIDE | EXT_TEXT).to_be_bytes().as_slice())
 }
@@ -461,20 +484,21 @@ pub(crate) fn ext_provide(text: &str) -> io::Result<Vec<u8>> {
     Ok(ext_message(EXT_PROVIDE | EXT_TEXT, &z.finish()?))
 }
 
-fn decode_provide(data: &[u8]) -> io::Result<String> {
+/// `None`: the text is over the clipboard limit.
+fn decode_provide(data: &[u8]) -> io::Result<Option<String>> {
     let mut z = ZlibDecoder::new(data);
     let mut len = [0u8; 4];
     z.read_exact(&mut len)?;
     let len = u32::from_be_bytes(len) as usize;
     if len > MAX_CUT_TEXT_LEN + 1 {
-        return Err(invalid("clipboard text exceeds limit"));
+        return Ok(None);
     }
     let mut text = vec![0u8; len];
     z.read_exact(&mut text)?;
     if text.last() == Some(&0) {
         text.pop();
     }
-    Ok(String::from_utf8_lossy(&text).replace("\r\n", "\n"))
+    Ok(Some(String::from_utf8_lossy(&text).replace("\r\n", "\n")))
 }
 
 /// What the session does with one extended clipboard message from the server.
@@ -488,6 +512,8 @@ pub(crate) enum ExtClipAction {
     Reply(Vec<u8>),
     /// The server's clipboard text.
     Text(String),
+    /// The server's clipboard text is over the limit.
+    TooLarge,
     Ignore,
 }
 
@@ -521,7 +547,7 @@ pub(crate) fn handle_ext_clip(
             ExtClipAction::Ignore
         }
     } else if flags & EXT_PROVIDE != 0 && text && receive {
-        ExtClipAction::Text(decode_provide(&payload[4..])?)
+        decode_provide(&payload[4..])?.map_or(ExtClipAction::TooLarge, ExtClipAction::Text)
     } else {
         ExtClipAction::Ignore
     })

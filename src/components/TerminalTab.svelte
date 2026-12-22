@@ -8,7 +8,6 @@
     cdFocusedPane,
     closeHiddenPanes,
     connectTab,
-    dismissSaveOffer,
     enableCwdReport,
     focusedPane,
     hiddenPanes,
@@ -23,7 +22,6 @@
     readStore,
     resetPaneSizes,
     resizePanes,
-    saveTabAsProfile,
     showPane,
     splitPane,
     startSessionLog,
@@ -47,6 +45,7 @@
   import { launchItems } from "./launchItems";
   import { capturePointer } from "./pointerDrag";
   import ServerStats from "./ServerStats.svelte";
+  import SaveOffer from "./SaveOffer.svelte";
   import TerminalPane from "./TerminalPane.svelte";
 
   let { tab }: { tab: Tab } = $props();
@@ -314,21 +313,7 @@
       </span>
     {/if}
     {#if tab.offerSave && status === "connected"}
-      <div class="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-wash py-0.5 ps-2 pe-0.5" role="status">
-        <button type="button" class="btn btn-primary btn-xs" onclick={() => saveTabAsProfile(tab)}>
-          <Icon name="save" size={12} />
-          {t("terminal.saveSession")}
-        </button>
-        <button
-          type="button"
-          class="btn-icon size-6"
-          aria-label={t("terminal.dismissSaveOffer")}
-          title={t("terminal.close")}
-          onclick={() => dismissSaveOffer(tab)}
-        >
-          <Icon name="x" size={12} />
-        </button>
-      </div>
+      <SaveOffer {tab} />
       <span class="toolbar-sep" aria-hidden="true"></span>
     {/if}
     <button
@@ -465,6 +450,7 @@
             <!-- First connection failed: offer retry instead of an endless "Connecting" -->
             <div class="flex flex-col items-center gap-3">
               <span class="flex items-center gap-2" role="status"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
+              {#if tab.lastError}<p class="max-w-md px-6 text-center text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
               <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
                 <Icon name="refresh" size={14} />{t("app.reconnect")}
               </button>

@@ -269,9 +269,9 @@
             {@render segs(rich("connect.verifyText", { target: p.target }))}
           </p>
           {#if p.name}<p class="font-medium text-fg-strong">{p.name}</p>{/if}
-          {#if p.instructions}<p class="help whitespace-pre-line">{p.instructions}</p>{/if}
+          {#if p.instructions}<p class="help whitespace-pre-line">{errorText(p.instructions)}</p>{/if}
           {#each p.prompts as q, i (i)}
-            {@const qLabel = q.text.trim() || t("connect.answerN", { n: i + 1 })}
+            {@const qLabel = q.text === "connect.password" ? t(q.text) : q.text.trim() || t("connect.answerN", { n: i + 1 })}
             {#if q.echo}
               <div>
                 <label class="label" for="interactive-{i}">{qLabel}</label>

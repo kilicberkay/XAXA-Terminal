@@ -53,5 +53,6 @@
   "forwards.restart": "Mulai ulang",
   "forwards.restartLabel": "Mulai ulang tunnel {addr}",
   "forwards.dismissLabel": "Hapus {addr} dari daftar",
-  "forwards.edit": "Muat ke formulir"
+  "forwards.edit": "Muat ke formulir",
+  "forwards.otherWindow": "Di jendela lain"
 }

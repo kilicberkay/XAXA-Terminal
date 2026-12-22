@@ -16,5 +16,8 @@
   "dnd.desktopDrag": "Dosyaları masaüstüne sürükle",
   "dnd.desktopFailed": "Hazırlama tamamlanamadı. Aktarım kuyruğunu kontrol et.",
   "dnd.desktopHide": "Sürükleme çubuğunu gizle",
-  "dnd.desktopHold": "Öğeler hazırlanıyor. Fare tuşunu pencere kenarında basılı tut."
+  "dnd.desktopHold": "Öğeler hazırlanıyor. Fare tuşunu pencere kenarında basılı tut.",
+  "dnd.toDesktop": "Masaüstüne indir",
+  "dnd.toFolder": "Klasöre indir…",
+  "dnd.saveToFolder": "Klasöre kaydet…"
 }

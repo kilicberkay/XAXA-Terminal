@@ -12,6 +12,7 @@ mod known_hosts;
 mod launch;
 mod local;
 mod net;
+mod ops;
 mod ports;
 mod profiles;
 mod rdp;
@@ -868,6 +869,7 @@ pub fn run() {
             vault::vault_reset,
             vault::vault_export,
             vault::vault_import,
+            vault::vault_merge_conflicts,
             vault::vault_location_get,
             vault::vault_location_set,
             vault::vault_use_default_folder,
@@ -912,6 +914,7 @@ pub fn run() {
             fs_local::cmd::fs_mkdir,
             fs_local::cmd::fs_rename,
             fs_local::cmd::fs_remove,
+            fs_local::cmd::fs_remove_moved,
             fs_local::cmd::fs_trash,
             fs_local::cmd::fs_copy,
             fs_local::cmd::fs_read_text,
@@ -941,7 +944,9 @@ pub fn run() {
             sftp::sftp_stat,
             sftp::sftp_mkdir,
             sftp::sftp_rename,
+            ops::op_cancel,
             sftp::sftp_remove,
+            sftp::sftp_remove_moved,
             sftp::sftp_chmod,
             sftp::sftp_chown,
             sftp::sftp_readlink,
@@ -953,11 +958,14 @@ pub fn run() {
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
             drag_out::drag_out_start,
+            drag_out::drag_out_direct,
             drag_out::drag_out_ready,
             drag_out::drag_out_done,
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
+            sftp::ssh_shell_list,
+            sftp::transfer_adopt,
             sftp::ssh_checksum,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,
@@ -975,6 +983,7 @@ pub fn run() {
             ftp::ftp_mkdir,
             ftp::ftp_rename,
             ftp::ftp_remove,
+            ftp::ftp_remove_moved,
             ftp::ftp_read_text,
             ftp::ftp_read_bytes,
             ftp::ftp_write_text,
@@ -1016,6 +1025,8 @@ pub fn run() {
             vnc::vnc_resize,
             vnc::vnc_request_refresh,
             vnc::vnc_set_clipboard,
+            vnc::vnc_sync_os_clipboard,
+            vnc::vnc_set_output_visible,
             vnc::vnc_set_view_only,
             vnc::vnc_set_quality,
             vnc::vnc_attach,

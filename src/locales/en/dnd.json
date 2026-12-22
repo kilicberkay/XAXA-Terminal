@@ -17,5 +17,8 @@
   "dnd.desktopDrag": "Drag files to desktop",
   "dnd.desktopFailed": "Preparation failed. Check the transfer queue.",
   "dnd.desktopHide": "Hide drag bar",
-  "dnd.desktopHold": "Preparing items. Keep the mouse button held at the window edge."
+  "dnd.desktopHold": "Preparing items. Keep the mouse button held at the window edge.",
+  "dnd.toDesktop": "Download to desktop",
+  "dnd.toFolder": "Download to folder…",
+  "dnd.saveToFolder": "Save to folder…"
 }

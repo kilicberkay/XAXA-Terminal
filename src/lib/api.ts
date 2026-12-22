@@ -34,9 +34,19 @@ export interface SerialSettings {
   flowControl: SerialFlowControl;
 }
 /** A serial tab's device, speed and line settings */
-export type SerialTarget = { port: string; baud: number; profileId?: string } & SerialSettings;
+export type SerialTarget = { port: string; baud: number; profileId?: string; view?: SerialView } & SerialSettings;
 /** Saved serial profile line configuration */
-export type SerialProfileConfig = { baud: number } & SerialSettings;
+export type SerialProfileConfig = { baud: number; view?: SerialView } & SerialSettings;
+/** How the terminal treats the line: open it again when it drops, show bytes, echo what is typed, what Enter sends */
+export interface SerialView {
+  reopen: boolean;
+  hex: boolean;
+  echo: boolean;
+  lineEnd: SerialLineEnd;
+}
+export type SerialLineEnd = "CR" | "LF" | "CRLF";
+export const SERIAL_LINE_ENDS: Record<SerialLineEnd, string> = { CR: "\r", LF: "\n", CRLF: "\r\n" };
+export const SERIAL_VIEW_DEFAULTS: SerialView = { reopen: false, hex: false, echo: false, lineEnd: "CR" };
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
 export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even", "mark", "space"];
@@ -71,6 +81,8 @@ export interface Profile {
   keyPath: string | null;
   /** Connect to this server by jumping through this profile (ProxyJump). The jump profile itself can't use a jump. */
   jumpProfileId: string | null;
+  /** Connects directly: the group's jump host is not used */
+  noJump?: boolean;
   /** Environment color tag (red, amber, green, blue, purple) */
   color?: ProfileColor | null;
   /** Pinned to favorites in the sidebar */
@@ -312,6 +324,8 @@ export interface VncConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
+  /** The jump host's connection the user has signed in to; the session owns it from then on */
+  jumpConnId?: string | null;
   viewOnly?: boolean;
 }
 
@@ -363,6 +377,8 @@ export interface RdpConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
+  /** Same as VncConnectRequest.jumpConnId */
+  jumpConnId?: string | null;
   viewOnly?: boolean;
 }
 
@@ -422,6 +438,8 @@ export interface RdpNativeLaunchRequest {
   secret?: string | null;
   saveSecret?: boolean;
   jumpProfileId?: string | null;
+  /** Same as VncConnectRequest.jumpConnId */
+  jumpConnId?: string | null;
   title?: string | null;
   width?: number;
   height?: number;
@@ -445,8 +463,9 @@ export interface RdpNativeLaunchRequest {
 }
 
 export type RdpNativeLaunchResult =
-  | { status: "launched"; binary: string }
+  | { status: "launched"; binary: string; launchId: string }
   | { status: "needSecret" }
+  | { status: "authFailed" }
   | { status: "unavailable" }
   /** Trust prompt, then `rdpTrustCert` and launch again (same pin as the embedded client) */
   | ({ status: "certUntrusted" } & TlsCertInfo);
@@ -500,9 +519,10 @@ export type ConnectResult =
   | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
-  | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
+  | { status: "needInteractive"; pendingId: string; hop: Hop; jumpId?: string; name: string; instructions: string; prompts: InteractivePrompt[] };
 
 export interface InteractivePrompt {
+  /** The server's text, or "connect.password" when the app itself asks for the account password */
   text: string;
   /** If false the answer is entered hidden (password/code) */
   echo: boolean;
@@ -730,6 +750,8 @@ export interface ForwardSpec {
 
 export interface ActiveForward {
   traffic?: [number, number];
+  /** Why the last connection through the tunnel failed */
+  error?: string | null;
   id: string;
   connId: string;
   spec: ForwardSpec;
@@ -739,6 +761,8 @@ export interface ActiveForward {
 export interface TermExitEvent {
   termId: string;
   code: number | null;
+  /** The error that ended it (a dropped line, a device pulled out) */
+  reason: string | null;
 }
 export interface SshClosedEvent {
   connId: string;
@@ -754,6 +778,8 @@ export interface TransferProgressEvent {
   total: number;
   /** file being transferred right now (changes during a folder transfer) */
   current: string;
+  /** What is already there is being compared with the source: done covers it, nothing is transferred yet */
+  checking?: boolean;
 }
 export interface ForwardClosedEvent {
   forwardId: string;
@@ -776,12 +802,25 @@ export const onSshWarning = (cb: (e: SshWarningEvent) => void): Promise<Unlisten
   listen<SshWarningEvent>("ssh-warning", (e) => cb(e.payload));
 export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
+/** Entries a long remote operation has finished (see opCancel) */
+export const onOpProgress = (cb: (e: { id: string; done: number }) => void): Promise<UnlistenFn> =>
+  listen<{ id: string; done: number }>("op-progress", (e) => cb(e.payload));
 export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<UnlistenFn> =>
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
-export const onRdpNativeFailed = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
-  getCurrentWebviewWindow().listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
+export interface RdpNativeFailedEvent {
+  launchId: string;
+  code: number | null;
+  /** The last line FreeRDP wrote */
+  detail: string | null;
+  badPassword: boolean;
+}
+export const onRdpNativeFailed = (cb: (e: RdpNativeFailedEvent) => void): Promise<UnlistenFn> =>
+  getCurrentWebviewWindow().listen<RdpNativeFailedEvent>("rdp-native-failed", (e) => cb(e.payload));
+/** A native session ended normally and its typed password was saved */
+export const onRdpNativeSaved = (cb: () => void): Promise<UnlistenFn> =>
+  getCurrentWebviewWindow().listen("rdp-native-saved", () => cb());
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
@@ -823,6 +862,8 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
+export type DirectDrag = { status: "unsupported" | "cancelled" } | { status: "dropped"; dir: string };
+
 /** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutReady, then api.dragOutDone */
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>("drag-out-fetch", (e) => cb(e.payload));
@@ -979,6 +1020,8 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** A sync tool left a conflict copy of the vault file in its folder (main window only) */
+export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("vault-conflict", () => cb());
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
 /** Another window unlocked the vault (the backend only announces locking) */
@@ -1048,6 +1091,9 @@ export interface ClipEdit {
 export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  /** Merges the conflict copies in the vault folder; the number merged */
+  /** Copies merged, copies saved with another master password */
+  vaultMergeConflicts: () => invoke<[number, number]>("vault_merge_conflicts"),
   /** First-run setup; at least 10 characters. Imports and deletes an old profiles.json if present. Returns with the vault unlocked. */
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */
@@ -1225,8 +1271,9 @@ export const api = {
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
-  termZmodem: (termId: string, path: string, upload: boolean, generation: number) =>
-    invoke<void>("term_zmodem", { termId, path, upload, generation }),
+  /** onProgress: bytes done and the file's size */
+  termZmodem: (termId: string, path: string, upload: boolean, generation: number, onProgress: (p: [number, number]) => void) =>
+    invoke<void>("term_zmodem", { termId, path, upload, generation, onProgress: new Channel(onProgress) }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
@@ -1274,6 +1321,12 @@ export const api = {
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
+  /** End of a folder move: deletes the listed files, then the listed folders (parents first) that are empty; true once `path` is gone */
+  fsRemoveMoved: (path: string, files: string[], dirs: string[]) => invoke<boolean>("fs_remove_moved", { path, files, dirs }),
+  sftpRemoveMoved: (connId: string, path: string, files: string[], dirs: string[]) =>
+    invoke<boolean>("sftp_remove_moved", { connId, path, files, dirs }),
+  ftpRemoveMoved: (connId: string, path: string, files: string[], dirs: string[]) =>
+    invoke<boolean>("ftp_remove_moved", { connId, path, files, dirs }),
   /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
   /** Does not overwrite what exists at the target */
@@ -1294,12 +1347,14 @@ export const api = {
   sftpList: (connId: string, path: string) => invoke<FileEntry[]>("sftp_list", { connId, path }),
   sftpMkdir: (connId: string, path: string) => invoke<void>("sftp_mkdir", { connId, path }),
   sftpRename: (connId: string, from: string, to: string) => invoke<void>("sftp_rename", { connId, from, to }),
-  sftpRemove: (connId: string, path: string, recursive: boolean) =>
-    invoke<void>("sftp_remove", { connId, path, recursive }),
-  sftpChmod: (connId: string, path: string, mode: number, recursive?: boolean) =>
-    invoke<void>("sftp_chmod", recursive ? { connId, path, mode, recursive } : { connId, path, mode }),
-  sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false) =>
-    invoke<void>("sftp_chown", { connId, path, uid, gid, recursive }),
+  /** Stops a remove, chmod, chown or rename started with this `opId`: it fails with "err.sftp.cancelled" */
+  opCancel: (id: string) => invoke<void>("op_cancel", { id }),
+  sftpRemove: (connId: string, path: string, recursive: boolean, opId?: string) =>
+    invoke<void>("sftp_remove", { connId, path, recursive, opId }),
+  sftpChmod: (connId: string, path: string, mode: number, recursive?: boolean, opId?: string) =>
+    invoke<void>("sftp_chmod", recursive ? { connId, path, mode, recursive, opId } : { connId, path, mode }),
+  sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false, opId?: string) =>
+    invoke<void>("sftp_chown", { connId, path, uid, gid, recursive, opId }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   /** Metadata of these paths; paths that cannot be read are left out */
   sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
@@ -1334,6 +1389,8 @@ export const api = {
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
   dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
+  /** KDE: starts a drag at once and returns the local folder it was dropped on; "unsupported" on every other desktop */
+  dragOutDirect: () => invoke<DirectDrag>("drag_out_direct"),
   /** Answers onDragOutFetch with every dropped item (each folder before its contents), before they download into
    * the drag cache; false if the drop has ended and nothing should download */
   dragOutReady: (id: string, entries: DragOutEntry[]) => invoke<boolean>("drag_out_ready", { id, entries }),
@@ -1345,6 +1402,8 @@ export const api = {
   /** Deletes the kept partial file of a paused/failed transfer */
   transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
   /** Moves remote partial files to the new connId when the connection is renewed */
+  /** After a restart: the server-side parts of transfer `transferId` are reached through this connection */
+  transferAdopt: (transferId: string, connId: string) => invoke<void>("transfer_adopt", { transferId, connId }),
   transferRebindConn: (oldConnId: string, newConnId: string) =>
     invoke<void>("transfer_rebind_conn", { oldConnId, newConnId }),
   /** Shared speed limit per direction (bytes/s, 0 = unlimited), applied to running transfers immediately */
@@ -1375,8 +1434,8 @@ export const api = {
   ftpList: (connId: string, path: string) => invoke<FileEntry[]>("ftp_list", { connId, path }),
   ftpMkdir: (connId: string, path: string) => invoke<void>("ftp_mkdir", { connId, path }),
   ftpRename: (connId: string, from: string, to: string) => invoke<void>("ftp_rename", { connId, from, to }),
-  ftpRemove: (connId: string, path: string, recursive: boolean) =>
-    invoke<void>("ftp_remove", { connId, path, recursive }),
+  ftpRemove: (connId: string, path: string, recursive: boolean, opId?: string) =>
+    invoke<void>("ftp_remove", { connId, path, recursive, opId }),
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
   ftpReadBytes: (connId: string, path: string) => invoke<string>("ftp_read_bytes", { connId, path }),
@@ -1387,7 +1446,7 @@ export const api = {
    * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
    * cut-off transfer keeps its part, transferDiscard deletes it
    */
-  /** `parallel`: transfer sessions a folder download may use for its small files (one if not given) */
+  /** `parallel`: transfer sessions a folder transfer may use for its small files (one if not given) */
   ftpDownload: (
     connId: string,
     remotePath: string,
@@ -1397,8 +1456,15 @@ export const api = {
     resume = false,
     parallel?: number,
   ) => invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume, parallel }),
-  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
-    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
+  ftpUpload: (
+    connId: string,
+    localPath: string,
+    remotePath: string,
+    transferId: string,
+    policy: FtpConflict = "overwrite",
+    resume = false,
+    parallel?: number,
+  ) => invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume, parallel }),
   /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */
   ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
   /** The transfer returns with "err.transfer.paused" and keeps its part for resuming */
@@ -1412,8 +1478,10 @@ export const api = {
   s3Home: (connId: string) => invoke<string>("s3_home", { connId }),
   s3List: (connId: string, path: string) => invoke<FileEntry[]>("s3_list", { connId, path }),
   s3Mkdir: (connId: string, path: string) => invoke<void>("s3_mkdir", { connId, path }),
-  s3Delete: (connId: string, path: string, isDir: boolean) => invoke<void>("s3_delete", { connId, path, isDir }),
-  s3Rename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("s3_rename", { connId, from, to, isDir }),
+  s3Delete: (connId: string, path: string, isDir: boolean, opId?: string) =>
+    invoke<void>("s3_delete", { connId, path, isDir, opId }),
+  s3Rename: (connId: string, from: string, to: string, isDir: boolean, opId?: string) =>
+    invoke<void>("s3_rename", { connId, from, to, isDir, opId }),
   s3ReadText: (connId: string, path: string) => invoke<string>("s3_read_text", { connId, path }),
   /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
   s3ReadBytes: (connId: string, path: string) => invoke<string>("s3_read_bytes", { connId, path }),
@@ -1438,8 +1506,8 @@ export const api = {
     invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
-  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string) =>
-    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string, retry?: boolean) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag, retry }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
@@ -1448,7 +1516,7 @@ export const api = {
 
   // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
-  serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
+  serialOpen: ({ port, baud, profileId: _profileId, view: _view, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog, options?: Profile["telnet"]) =>
     invoke<string>("telnet_open", { host, port, screen: { cols, rows, options }, onData: outputChannel(onOutput), log }),
@@ -1465,6 +1533,9 @@ export const api = {
     invoke<{ remote: string; local: string }>("ssh_checksum", { connId, remotePath, localPath }),
   ftpChecksum: (connId: string, remotePath: string, localPath: string) =>
     invoke<{ remote: string; local: string }>("ftp_checksum", { connId, remotePath, localPath }),
+  /** Servers without SFTP: a folder's absolute path and its [name, is a folder] entries; null: the home folder */
+  sshShellList: (connId: string, dir: string | null) =>
+    invoke<{ dir: string; names: [string, boolean][] }>("ssh_shell_list", { connId, dir }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
     invoke<{ paths: string[]; truncated: boolean }>("ssh_remote_find", { connId, dir, query }),
   sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
@@ -1489,7 +1560,12 @@ export const api = {
   vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncResize: (connId: string, width: number, height: number) => invoke<void>("vnc_resize", { connId, width, height }),
-  vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
+  /** lossless: once without JPEG, then the session's own quality again */
+  vncRequestRefresh: (connId: string, full: boolean, lossless = false) =>
+    invoke<void>("vnc_request_refresh", { connId, full, lossless }),
+  vncSetOutputVisible: (connId: string, visible: boolean) => invoke<void>("vnc_set_output_visible", { connId, visible }),
+  /** Like rdpSyncOsClipboard */
+  vncSyncOsClipboard: (connId: string) => invoke<boolean>("vnc_sync_os_clipboard", { connId }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
   /** Fixes the VNC image quality; null follows the link speed again */
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
@@ -1571,6 +1647,7 @@ export const api = {
   desktopRecordWrite: (id: string, chunk: ArrayBuffer) =>
     invoke<void>("desktop_record_write", chunk, { headers: { "x-record-id": id } }),
   desktopRecordClose: (id: string) => invoke<void>("desktop_record_close", { id }),
+  /** Announces the local clipboard text if it changed; true: it holds something that cannot be pasted there (image, files) */
   rdpSyncOsClipboard: (connId: string) => invoke<boolean>("rdp_sync_os_clipboard", { connId }),
   rdpRecordStart: (connId: string, path: string) => invoke<void>("rdp_record_start", { connId, path }),
   rdpRecordStop: (connId: string) => invoke<void>("rdp_record_stop", { connId }),

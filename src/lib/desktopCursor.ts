@@ -53,6 +53,7 @@ function renderRgbaToCssCursor(
   hx: number,
   hy: number,
   bytes: Uint8Array,
+  pixelRatio = 1,
 ): string | null {
   if (typeof document === "undefined") {
     return null;
@@ -78,7 +79,17 @@ function renderRgbaToCssCursor(
   imageData.data.set(bytes);
   ctx.putImageData(imageData, 0, 0);
 
-  const dataUrl = canvas.toDataURL("image/png");
+  let shown = canvas;
+  if (pixelRatio !== 1) {
+    // CSS draws a cursor bitmap in CSS pixels: a remote screen shown pixel by pixel needs it that much smaller
+    shown = document.createElement("canvas");
+    shown.width = Math.max(1, Math.round(width / pixelRatio));
+    shown.height = Math.max(1, Math.round(height / pixelRatio));
+    shown.getContext("2d")?.drawImage(canvas, 0, 0, shown.width, shown.height);
+    hx = clampHotspot(hx / pixelRatio, shown.width);
+    hy = clampHotspot(hy / pixelRatio, shown.height);
+  }
+  const dataUrl = shown.toDataURL("image/png");
   if (!dataUrl) {
     return null;
   }
@@ -109,6 +120,7 @@ export function rgbaBase64ToCssCursor(
   hotspotX: number,
   hotspotY: number,
   rgbaBase64: string,
+  pixelRatio = 1,
 ): string | null {
   if (
     !Number.isInteger(width) ||
@@ -124,7 +136,7 @@ export function rgbaBase64ToCssCursor(
 
   const hx = clampHotspot(hotspotX, width);
   const hy = clampHotspot(hotspotY, height);
-  const cacheKey = `${width}x${height}:${hx},${hy}:${rgbaBase64}`;
+  const cacheKey = `${width}x${height}@${pixelRatio}:${hx},${hy}:${rgbaBase64}`;
 
   const cached = cursorCache.get(cacheKey);
   if (cached !== undefined) {
@@ -139,7 +151,7 @@ export function rgbaBase64ToCssCursor(
     return null;
   }
 
-  const css = renderRgbaToCssCursor(width, height, hx, hy, bytes);
+  const css = renderRgbaToCssCursor(width, height, hx, hy, bytes, pixelRatio);
   if (!css) return null;
   if (cursorCache.size >= MAX_CURSOR_CACHE_SIZE) {
     const oldestKey = cursorCache.keys().next().value;
@@ -153,7 +165,7 @@ export function rgbaBase64ToCssCursor(
 }
 
 /** Converts an RDP server cursor event to a CSS `cursor` property string. */
-export function cursorEventToCss(ev: RdpCursorEvent): string {
+export function cursorEventToCss(ev: RdpCursorEvent, pixelRatio = 1): string {
   if (ev.kind === "hidden") return "none";
   if (ev.kind === "default") return "default";
   if (
@@ -168,6 +180,7 @@ export function cursorEventToCss(ev: RdpCursorEvent): string {
         ev.hotspotX ?? 0,
         ev.hotspotY ?? 0,
         ev.rgbaBase64,
+        pixelRatio,
       ) ?? "default"
     );
   }

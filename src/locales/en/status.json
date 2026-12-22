@@ -78,5 +78,6 @@
   "status.localProcesses": {
     "one": "{count} process",
     "other": "{count} processes"
-  }
+  },
+  "status.transfersPaused": "Paused or waiting: {count}"
 }

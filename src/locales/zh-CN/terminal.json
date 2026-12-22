@@ -8,6 +8,8 @@
   "terminal.recording": "录制",
   "terminal.stopRecording": "停止会话录制",
   "terminal.stopRecordingShort": "停止录制",
+  "terminal.closed": "终端已关闭",
+  "terminal.reopenClosed": "重新打开",
   "terminal.closePane": "关闭窗格",
   "terminal.searchPlaceholder": "搜索",
   "terminal.search": "在终端中搜索",

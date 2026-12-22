@@ -15,8 +15,8 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 | **VNC** | `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
 | **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
 | **Telnet** | `telnet.rs` | Pure-Rust async RFC 854 | TCP (ECHO, SGA, BINARY, NAWS, TTYPE, NEW-ENVIRON, RFC 2217) |
-| **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*` |
-| **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band binary transfer over local, SSH, or serial terminal |
+| **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*`; a port opens in one tab only; line end, hex view, local echo and reopening are kept in the session |
+| **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band transfer of one file (up to 4 GiB) over local, SSH, or serial terminal; streams with a 1 MiB window and repeats damaged data |
 | **Wake-on-LAN** | `rdp.rs` (`wol_wake`) | `std::net::UdpSocket` | Broadcast UDP magic packet (default port 9) |
 
 > [!NOTE]
@@ -26,10 +26,10 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 
 ## SSH
 
-- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based or held in `ssh-agent`), `ssh-agent` (including FIDO2 / YubiKey hardware keys), keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
+- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based or held in `ssh-agent`), `ssh-agent` (including FIDO2 / YubiKey hardware keys; without a usable agent key the unencrypted `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` files are tried), `AuthenticationMethods publickey,password`, keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
 - **Cryptography**: `russh 0.66.1` with `ring`; supports post-quantum `mlkem768x25519-sha256` key exchange (displayed in the toolbar), Ed25519, ECDSA, and RSA keys. Legacy CBC, 3DES, and DSA are intentionally omitted.
 - **Routing & Proxies**: Multi-hop `ProxyJump` chains (per-hop auth & host-key check), custom `ProxyCommand` (`%h`, `%p`, `%r` — works with `cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, Happy Eyeballs (RFC 8305) dual-stack fallback.
-- **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters and auto-start per profile. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
+- **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters, the last connection error and auto-start per profile; tunnels come back after a reconnect. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
 - **Key Generation**: Built-in Ed25519, RSA-3072/4096, ECDSA-P256/384/521, and FIDO2 (`ed25519-sk`/`ecdsa-sk` via `ssh-keygen`) keypair generator with `ssh-copy-id` deployment; failed generation removes partial/private files.
 - **Server Telemetry (Linux remote hosts)**: Live CPU %, load average, memory, disk mounts, network RX/TX rates, uptime, logged-in users, listening TCP ports (with one-click `-L` forward), read-only Docker/Podman containers, and read-only `systemd` services.
 
@@ -43,7 +43,7 @@ Verified against `src/components/fm/capabilities.ts`:
 | Single-file upload & download | Yes | Yes | Yes | Yes |
 | Recursive folder transfers | Yes (12-worker small-file pool) | Yes (pooled connections) | No (single files only) | No (single files only) |
 | Multi-channel large transfers | Yes (1, 2, or 4 channels ≥ 64 MiB) | Yes (up to 10 parallel) | Multipart upload/copy | Nextcloud chunked upload |
-| Pause & resume transfers | Yes (`sftp-parts.json`) | Pause supported | No | No |
+| Pause & resume transfers | Yes (`sftp-parts.json`) | Yes (`REST`/`APPE`) | No | No |
 | Speed limits & retry queue | Yes | Yes | Yes | Yes |
 | SHA-256 integrity verification | Yes (via remote `sha256sum`/`shasum`) | Yes (if server supports `HASH`) | No | No |
 | Built-in text editor & diff | Yes (+ Save with sudo) | Yes | Yes | Yes (ETag `If-Match`) |
@@ -64,11 +64,15 @@ Verified against `src/components/fm/capabilities.ts`:
 ## Remote Desktop (VNC & RDP)
 
 ### VNC (RFB 3.8)
-- **Encodings**: Raw, CopyRect, Zlib, ZRLE, Tight + JPEG (lossless refresh once motion settles), Continuous Updates, Extended Desktop Size, Rich Cursor, Extended UTF-8 Clipboard.
-- **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory.
+- **Encodings**: Raw, CopyRect, Zlib, ZRLE, Tight + JPEG (lossless refresh once motion settles), Continuous Updates with Fence, Extended Desktop Size, Rich Cursor, Extended UTF-8 Clipboard.
+- **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory; the jump host's own questions (host key, password, 2FA) are asked first.
+- **Screen size**: up to 64 megapixels (for example 3×4K or 8K).
+- **Clipboard**: text in both directions, up to 2 MiB; larger text is skipped with a notice.
 
 ### RDP (IronRDP & FreeRDP 3)
 - **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
+- **Clipboard**: text in both directions, up to 8 MiB. Images and files are not transferred.
+- **Session end**: a sign-out, an administrator, a time limit or another connection taking over ends the session without an automatic reconnect.
 - **Controls**: Fit / Stretch / 1:1 / Zoom scaling, DPI (100–200%), view-only mode (enforced in backend), special keys (`Ctrl+Alt+Del`, `Win+L/D/R`, `Alt+Tab`, `Alt+F4`, `Ctrl+Shift+Esc`), stored-secret typing, lock-and-disconnect, Desktop Wall multi-session preview grid, screenshot annotator with solid-box Redact tool, `.mp4` recording (via external `ffmpeg`), `.rdp` import/export, and external native FreeRDP 3 launch.
 
 ## Serial & Telnet

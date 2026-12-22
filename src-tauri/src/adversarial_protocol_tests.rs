@@ -445,7 +445,10 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
         let z = zlib_compress(&claimed.to_be_bytes());
         let mut payload = EXT_PROVIDE_TEXT.to_be_bytes().to_vec();
         payload.extend_from_slice(&z);
-        assert!(vnc_codec::handle_ext_clip(&payload, None, true).is_err());
+        assert_eq!(
+            vnc_codec::handle_ext_clip(&payload, None, true).unwrap(),
+            vnc_codec::ExtClipAction::TooLarge
+        );
     }
 
     // Zero-length EXT_PROVIDE body -> Ok(Text(""))
@@ -1562,6 +1565,7 @@ fn bug_repro_webdav_http_date_overflow_and_negative_time() {
 fn bug_repro_webdav_propfind_allows_dotdot_href() {
     let xml = r#"<?xml version="1.0"?>
         <d:multistatus xmlns:d="DAV:">
+          <d:response><d:href>/dav/dir/</d:href></d:response>
           <d:response>
             <d:href>/dav/dir/%2e%2e</d:href>
             <d:propstat><d:prop><d:getcontentlength>42</d:getcontentlength></d:prop></d:propstat>

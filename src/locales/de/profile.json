@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "Zielport",
   "profile.tunnelInvalid": "Jeder Tunnel braucht einen gültigen Port; -L und -R benötigen zusätzlich Zielhost und Zielport",
   "profile.tunnels": "Gespeicherte Tunnel",
-  "profile.tunnelsHelp": "Startet automatisch, wenn sich das SSH-Terminal verbindet. -L: lokaler Port zu einem Ziel über den Server; -R: Server-Port zu einem Ziel auf diesem Computer; -D: SOCKS5-Proxy.",
+  "profile.tunnelsHelp": "Startet automatisch, wenn die Verbindung zum Server steht. -L: lokaler Port zu einem Ziel über den Server; -R: Server-Port zu einem Ziel auf diesem Computer; -D: SOCKS5-Proxy.",
   "profile.signConfirm": "Signaturanfrage von {host} mit Schlüssel {key} erlauben?",
   "profile.forwardAgent": "SSH-Agent weiterleiten (-A)",
   "profile.sftpLanes": "SFTP-Uploadkanäle (≥ 64 MiB)",
@@ -244,5 +244,7 @@
   "profile.fromGroup": "Aus der Gruppe: {value}",
   "profile.maxTransfers": "Gleichzeitige Übertragungen",
   "profile.maxTransfersHelp": "Leer = App-Einstellung. Für Server mit Verbindungslimit verringern.",
-  "profile.maxTransfersRange": "Geben Sie eine ganze Zahl zwischen 1 und 10 ein."
+  "profile.maxTransfersRange": "Geben Sie eine ganze Zahl zwischen 1 und 10 ein.",
+  "profile.jumpDirect": "Direkt verbinden (ohne Gruppenvorgabe)",
+  "profile.secretDrops": "Das gespeicherte Passwort wird entfernt: Es gehört zur vorherigen Anmeldemethode."
 }

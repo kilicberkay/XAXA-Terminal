@@ -1,5 +1,5 @@
 //! Local file system listing (local pane of the file manager).
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use tauri::{AppHandle, Manager, Runtime};
@@ -137,7 +137,60 @@ pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     if std::fs::symlink_metadata(dst).is_ok() && !same_entry(src, dst) {
         return Err("err.fs.exists".into());
     }
-    std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
+    match std::fs::rename(src, dst) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => move_across(src, dst),
+        r => r.map_err(|e| crate::err!("err.fs.write", error = e)),
+    }
+}
+
+/// A move to another disk: copied in full first, then the original is deleted. If anything cannot be copied, the copy
+/// is removed again and the original stays as it is.
+fn move_across(src: &Path, dst: &Path) -> CmdResult<()> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    let (mut skipped, mut done) = (Vec::new(), Vec::new());
+    let copied = copy_tree(src, dst, &meta, Links::Exact, &mut skipped, &mut done)
+        .map_err(|e| crate::err!("err.fs.write", error = e))
+        .and_then(|()| match skipped.first() {
+            Some((entry, _)) => Err(crate::err!(
+                "err.fs.moveSpecial",
+                path = src.display(),
+                entry = entry
+            )),
+            None => Ok(()),
+        });
+    if let Err(e) = copied {
+        // `done` holds the folder only if it was created here
+        if meta.is_dir() && !done.is_empty() {
+            let _ = std::fs::remove_dir_all(dst);
+        }
+        return Err(e);
+    }
+    let kept = remove_copied(&done);
+    crate::ops::partial("err.fs.moveKept", &kept, &src.to_string_lossy())
+}
+
+/// Deletes what `copy_tree` copied (folders before their content). An entry that changed since, or appeared in a copied
+/// folder, is not in the copy: it stays and is returned with the reason.
+fn remove_copied(done: &[(PathBuf, std::fs::Metadata)]) -> Vec<(String, String)> {
+    let mut kept: Vec<(String, String)> = Vec::new();
+    let state = |m: &std::fs::Metadata| (m.len(), m.modified().ok());
+    for (path, meta) in done.iter().rev() {
+        let shown = path.to_string_lossy().into_owned();
+        let removed = if meta.is_dir() {
+            if kept.iter().any(|(p, _)| Path::new(p).starts_with(path)) {
+                continue;
+            }
+            std::fs::remove_dir(path).map_err(|e| crate::err!("err.fs.write", error = e))
+        } else if std::fs::symlink_metadata(path).is_ok_and(|now| state(&now) != state(meta)) {
+            Err("err.fs.exists".into())
+        } else {
+            fs_remove(shown.clone(), false)
+        };
+        if let Err(e) = removed {
+            kept.push((shown, e));
+        }
+    }
+    kept
 }
 
 /// `b` is only another spelling of the existing entry `a` (a case-only rename on a case-insensitive file system):
@@ -220,6 +273,33 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     } else {
         std::fs::remove_file(p).map_err(|e| crate::err!("err.fs.write", error = e))
     }
+}
+
+/// The end of a move: deletes the transferred `files` of the folder `path`, then those of its `dirs` (parents first,
+/// `path` among them) that are empty now. What appeared or changed meanwhile is not listed and stays.
+/// Returns whether `path` itself is gone.
+pub fn fs_remove_moved(path: String, files: Vec<String>, dirs: Vec<String>) -> CmdResult<bool> {
+    let root = require_abs(&path)?;
+    if is_root(root) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let inside = |p: &String| Ok::<_, String>(require_abs(p)?.starts_with(root));
+    for p in files.iter().chain(&dirs) {
+        if !inside(p)? {
+            return Err("err.fs.invalidPath".into());
+        }
+    }
+    let mut failed = Vec::new();
+    for file in files {
+        if let Err(e) = fs_remove(file.clone(), false) {
+            failed.push((file, e));
+        }
+    }
+    for dir in dirs.iter().rev() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    crate::ops::partial("err.fs.removePartial", &failed, &path)?;
+    Ok(std::fs::symlink_metadata(root).is_err())
 }
 
 /// Moves to the Recycle Bin / Trash (batched in one process). On failure it does not fall back to permanent deletion:
@@ -317,6 +397,16 @@ pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
     copy_item(from, to, false)
 }
 
+/// What a copy does with the symlinks inside.
+#[derive(Clone, Copy, PartialEq)]
+enum Links {
+    Skip,
+    /// Only those that stay inside their folder
+    Safe,
+    /// As they are (a move keeps them)
+    Exact,
+}
+
 fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
@@ -330,7 +420,8 @@ fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
     }
     .map_err(|e| crate::err!("err.fs.read", error = e))?;
     let mut skipped = Vec::new();
-    copy_tree(src, dst, &meta, preserve, &mut skipped)
+    let links = if preserve { Links::Safe } else { Links::Skip };
+    copy_tree(src, dst, &meta, links, &mut skipped, &mut Vec::new())
         .map_err(|e| crate::err!("err.fs.write", error = e))?;
     if skipped.is_empty() {
         Ok(())
@@ -430,11 +521,23 @@ fn copy_tree(
     src: &Path,
     dst: &Path,
     meta: &std::fs::Metadata,
-    preserve: bool,
+    links: Links,
     skipped: &mut Vec<(String, String)>,
+    done: &mut Vec<(PathBuf, std::fs::Metadata)>,
 ) -> std::io::Result<()> {
     let name = || src.display().to_string();
-    if preserve && meta.is_symlink() {
+    if links == Links::Exact && meta.is_symlink() {
+        let target = std::fs::read_link(src)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, dst)?;
+        #[cfg(windows)]
+        if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+            std::os::windows::fs::symlink_dir(target, dst)?;
+        } else {
+            std::os::windows::fs::symlink_file(target, dst)?;
+        }
+        done.push((src.to_path_buf(), meta.clone()));
+    } else if links == Links::Safe && meta.is_symlink() {
         let link = std::fs::read_link(src)?;
         let raw = link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
         let target = if cfg!(windows) {
@@ -465,10 +568,20 @@ fn copy_tree(
             std::os::unix::fs::MetadataExt::mode(meta) & 0o777 | 0o700,
         );
         dir.create(dst)?;
+        if links == Links::Exact {
+            done.push((src.to_path_buf(), meta.clone()));
+        }
         for e in std::fs::read_dir(src)? {
             let e = e?;
             let m = e.metadata()?;
-            copy_tree(&e.path(), &dst.join(e.file_name()), &m, preserve, skipped)?;
+            copy_tree(
+                &e.path(),
+                &dst.join(e.file_name()),
+                &m,
+                links,
+                skipped,
+                done,
+            )?;
         }
         #[cfg(unix)]
         let _ = std::fs::set_permissions(dst, meta.permissions());
@@ -476,7 +589,12 @@ fn copy_tree(
         let mut out = std::fs::File::create_new(dst)?;
         let copied = std::fs::File::open(src)
             .and_then(|mut src| std::io::copy(&mut src, &mut out))
-            .and_then(|_| out.set_permissions(meta.permissions()));
+            .and_then(|_| out.set_permissions(meta.permissions()))
+            // The original of a move is deleted next: its copy must be on the disk
+            .and_then(|()| match links {
+                Links::Exact => out.sync_all(),
+                _ => Ok(()),
+            });
         if let Err(e) = copied {
             // Created here: a cut-off copy must not stay under the final name
             drop(out);
@@ -485,6 +603,9 @@ fn copy_tree(
         }
         if let Ok(t) = meta.modified() {
             let _ = out.set_modified(t);
+        }
+        if links == Links::Exact {
+            done.push((src.to_path_buf(), meta.clone()));
         }
     } else {
         skipped.push((name(), crate::sftp::SPECIAL_ENTRY.into()));
@@ -773,6 +894,15 @@ pub mod cmd {
     }
 
     #[tauri::command]
+    pub async fn fs_remove_moved(
+        path: String,
+        files: Vec<String>,
+        dirs: Vec<String>,
+    ) -> CmdResult<bool> {
+        blocking(move || super::fs_remove_moved(path, files, dirs)).await
+    }
+
+    #[tauri::command]
     pub async fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
         blocking(move || super::fs_trash(paths)).await
     }
@@ -848,6 +978,28 @@ mod tests {
             cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())
         );
+    }
+
+    #[test]
+    fn the_end_of_a_move_keeps_what_was_not_transferred() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("logs");
+        let at = |rel: &str| root.join(rel).display().to_string();
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        for rel in ["a", "old/b", "new"] {
+            std::fs::write(root.join(rel), rel).unwrap();
+        }
+        let path = root.display().to_string();
+        let dirs = vec![path.clone(), at("old")];
+        let gone = fs_remove_moved(path.clone(), vec![at("a"), at("old/b")], dirs.clone());
+        assert_eq!(gone, Ok(false));
+        assert!(root.join("new").exists() && !root.join("old").exists());
+        let outside = tmp.path().join("x").display().to_string();
+        std::fs::write(&outside, "x").unwrap();
+        assert!(fs_remove_moved(path.clone(), vec![outside.clone()], vec![]).is_err());
+        assert!(std::path::Path::new(&outside).exists());
+        assert_eq!(fs_remove_moved(path, vec![at("new")], dirs), Ok(true));
+        assert!(!root.exists());
     }
 
     #[test]
@@ -1321,6 +1473,52 @@ mod tests {
         let missing = fs_trash(vec![keep_s, d.path().join("missing").display().to_string()]);
         assert!(missing.unwrap_err().starts_with("err.fs.read|"));
         assert!(keep.is_file());
+    }
+
+    #[test]
+    fn a_move_to_another_disk_copies_everything_or_leaves_the_original() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("sub/a"), "a").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../elsewhere", src.join("link")).unwrap();
+        move_across(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(std::fs::read_to_string(dst.join("sub/a")).unwrap(), "a");
+        #[cfg(unix)]
+        {
+            let link = std::fs::read_link(dst.join("link")).unwrap();
+            assert_eq!(link, Path::new("../elsewhere"));
+            // Something that cannot be copied: nothing is moved
+            let _socket = std::os::unix::net::UnixListener::bind(dst.join("sock")).unwrap();
+            let e = move_across(&dst, &src).unwrap_err();
+            assert!(e.starts_with("err.fs.moveSpecial|"), "{e}");
+            assert!(!src.exists() && dst.join("sub/a").exists());
+        }
+    }
+
+    #[test]
+    fn a_move_to_another_disk_keeps_what_changed_after_the_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        for dir in ["logs", "done"] {
+            std::fs::create_dir_all(src.join(dir)).unwrap();
+            std::fs::write(src.join(dir).join("a"), "a").unwrap();
+        }
+        let meta = std::fs::symlink_metadata(&src).unwrap();
+        let mut done = Vec::new();
+        copy_tree(&src, &dst, &meta, Links::Exact, &mut Vec::new(), &mut done).unwrap();
+        std::fs::write(src.join("logs/a"), "a and more").unwrap();
+        std::fs::write(src.join("new"), "new").unwrap();
+        let kept = remove_copied(&done);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].0.ends_with('a') && !src.join("done").exists());
+        assert_eq!(
+            std::fs::read_to_string(src.join("logs/a")).unwrap(),
+            "a and more"
+        );
+        assert!(src.join("new").exists());
     }
 
     #[test]

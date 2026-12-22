@@ -310,6 +310,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 "ftp-normal".into(),
                 false,
                 None,
+                None,
             ),
         )
         .await
@@ -694,13 +695,28 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
         );
 
         assert_eq!(
-            ftp::ftp_remove(app().state(), conn.clone(), "/site/.git".into(), false).await,
+            ftp::ftp_remove(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                "/site/.git".into(),
+                false,
+                None
+            )
+            .await,
             Err("err.fs.notEmpty".into())
         );
         // Recursive delete sees the dotfiles, so the folder is empty when it is removed.
-        ftp::ftp_remove(app().state(), conn.clone(), "/site".into(), true)
-            .await
-            .unwrap();
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/site".into(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(!fs.lock().unwrap().keys().any(|p| p.starts_with("/site")));
 
         if !mlsd {
@@ -843,12 +859,41 @@ async fn ftp_transfers_follow_the_speed_limit() {
         "ftp-limit-up".into(),
         false,
         None,
+        None,
     );
     let result = tokio::time::timeout(WAIT, upload).await;
     let took = t.elapsed();
     sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
     result.unwrap().unwrap();
     assert!(took >= Duration::from_millis(1500), "upload {took:?}");
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_the_end_of_a_move_keeps_what_was_not_transferred() {
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/logs", None),
+        ("/logs/a", Some(b"a")),
+        ("/logs/old", None),
+        ("/logs/old/b", Some(b"b")),
+        ("/logs/new", Some(b"new")),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let end_move = async |files: &[&str]| {
+        let files = files.iter().map(|f| f.to_string()).collect();
+        let dirs = vec!["/logs".into(), "/logs/old".into()];
+        ftp::ftp_remove_moved(app().state(), conn.clone(), "/logs".into(), files, dirs).await
+    };
+    assert_eq!(end_move(&["/logs/a", "/logs/old/b"]).await, Ok(false));
+    assert_eq!(
+        fs.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+        ["/", "/logs", "/logs/new"]
+    );
+    assert_eq!(end_move(&["/logs/new"]).await, Ok(true));
+    assert!(!fs.lock().unwrap().contains_key("/logs"));
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
@@ -871,6 +916,7 @@ async fn ftp_cancelled_upload_removes_partial_file() {
         "/stall.bin".into(),
         "ftp-upload-cancel".into(),
         false,
+        None,
         None,
     ));
     wait_until("STOR started", || {
@@ -928,6 +974,7 @@ fn ftp_put(
         args.1,
         args.2,
         resume,
+        None,
         None,
     )
 }
@@ -1339,6 +1386,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             "ftp-folder".into(),
             false,
             policy,
+            None,
         )
     };
     let remote = |p: &str| fs.lock().unwrap().get(p).cloned();
@@ -2101,33 +2149,37 @@ async fn sftp_chmod_and_modes() {
             s.remove(&locked, false).await.unwrap();
         }
 
-        // Recursive chmod applies to the whole tree even when it removes x/r (directories change last).
+        // Recursive chmod applies to the whole tree; a folder stays usable: x where the mode gives r.
         let deep = format!("{dir}/deep");
         s.mkdir(&deep).await.unwrap();
         s.write(&format!("{deep}/note.txt"), "x").await.unwrap();
         sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o600,
             Some(true),
+            None,
         )
         .await
         .unwrap();
         assert_eq!(
             perms(s.list(&base).await.unwrap(), "sub"),
-            Some(0o600),
+            Some(0o700),
             "{}",
             b.name
         );
         sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o700,
             Some(true),
+            None,
         )
         .await
         .unwrap();
@@ -2160,12 +2212,14 @@ async fn sftp_recursive_ops_report_unreadable_names() {
         let s = Sftp(c.clone());
         let dir = format!("{}/e2e-latin1", s.home().await.trim_end_matches('/'));
         let chmod = sftp::sftp_chmod(
+            app().clone(),
             app().state(),
             app().state(),
             c.clone(),
             dir.clone(),
             0o700,
             Some(true),
+            None,
         )
         .await;
         assert!(chmod.unwrap_err().starts_with("err.fs.unreadableNames|"));
@@ -2315,7 +2369,7 @@ async fn sftp_symlinks() {
         );
         let got: Vec<_> = local_tree(&dest).into_keys().collect();
         assert_eq!(got, ["normal.txt", "sub"], "{}", b.name);
-        // A local folder that is a symlink is not written through (it could lead outside the target).
+        // A local folder that is a symlink is not written through (it could lead outside the target): it is skipped.
         let outside = local_temp();
         let dest = local_temp().join("links");
         std::fs::create_dir(&dest).unwrap();
@@ -2323,7 +2377,7 @@ async fn sftp_symlinks() {
         let res = s.download(&links, &dest, "e2e-links-down").await;
         assert!(
             res.as_ref()
-                .is_err_and(|e| e.starts_with("err.ftp.targetNotDir|")),
+                .is_err_and(|e| e.starts_with("err.sftp.skipped|") && e.contains("targetNotDir")),
             "{}: {res:?}",
             b.name
         );
@@ -2750,12 +2804,14 @@ async fn sftp_recursive_operations_run_in_parallel() {
 
     let t = Instant::now();
     sftp::sftp_chmod(
+        app().clone(),
         app().state(),
         app().state(),
         c.clone(),
         "/tree".into(),
         0o751,
         Some(true),
+        None,
     )
     .await
     .unwrap();
@@ -3264,6 +3320,183 @@ async fn sftp_transfer_pause_and_resume() {
         "partial file left behind"
     );
     assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// A resume compares only the end of what is there: a gap a lost connection left near the end is filled, and what lies
+/// before is neither read nor sent again (a changed byte there stays).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_resume_sends_only_what_is_missing() {
+    const MB: usize = 1024 * 1024;
+    let data = pattern(12 * MB, 21);
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let dir = local_temp();
+    let src = dir.join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    std::fs::write(root.join("source.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let mtime = |path: &Path| {
+        let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+        let secs = modified.duration_since(std::time::UNIX_EPOCH).unwrap();
+        Some(u32::try_from(secs.as_secs()).unwrap())
+    };
+    let mut part = data[..10 * MB].to_vec();
+    part[100] ^= 0xFF;
+    let mut expected = data.clone();
+    expected[100] ^= 0xFF;
+    part[9 * MB..9 * MB + MB / 2].fill(0);
+    let record = |id: &str, part| {
+        let st = app().state::<sftp::SftpState>();
+        st.parts.lock().unwrap().insert(id.into(), part);
+    };
+
+    std::fs::write(root.join("up.part"), &part).unwrap();
+    record(
+        "e2e-gap-up",
+        sftp::Part::Remote {
+            conn_id: c.clone(),
+            target: "/up.bin".into(),
+            path: "/up.part".into(),
+            src_mtime: mtime(&src),
+            src_size: None,
+            old_size: None,
+        },
+    );
+    s.upload_opt(&src, "/up.bin", "e2e-gap-up", true)
+        .await
+        .unwrap();
+    assert_same_content(
+        &std::fs::read(root.join("up.bin")).unwrap(),
+        &expected,
+        "upload",
+    );
+    assert!(!root.join("up.part").exists() && !kept("e2e-gap-up"));
+
+    let (down, down_part) = (dir.join("down.bin"), dir.join("down.part"));
+    std::fs::write(&down_part, &part).unwrap();
+    record(
+        "e2e-gap-down",
+        sftp::Part::Local {
+            target: down.clone(),
+            path: down_part.clone(),
+            src_mtime: mtime(&root.join("source.bin")),
+            src_size: None,
+        },
+    );
+    s.download_opt("/source.bin", &down, "e2e-gap-down", true)
+        .await
+        .unwrap();
+    assert_same_content(&std::fs::read(&down).unwrap(), &expected, "download");
+    assert!(!down_part.exists() && !kept("e2e-gap-down"));
+
+    // A cut-off copy another program left: the upload adds the rest, unless the source changed after it was written
+    let partial = &data[..8 * MB];
+    let target = root.join("partial.bin");
+    std::fs::write(&target, partial).unwrap();
+    let mut middle = std::fs::File::options().write(true).open(&target).unwrap();
+    std::io::Seek::seek(&mut middle, std::io::SeekFrom::Start(2 * MB as u64)).unwrap();
+    std::io::Write::write_all(&mut middle, b"marker").unwrap();
+    drop(middle);
+    s.upload_opt(&src, "/partial.bin", "e2e-foreign", true)
+        .await
+        .unwrap();
+    let got = std::fs::read(&target).unwrap();
+    assert_eq!(got.len(), data.len());
+    assert_eq!(&got[2 * MB..2 * MB + 6], b"marker", "sent again");
+    assert!(got[8 * MB..] == data[8 * MB..]);
+
+    std::fs::write(&target, partial).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000))
+        .unwrap();
+    let mut old = std::fs::read(&target).unwrap();
+    old[2 * MB] ^= 0xFF;
+    std::fs::write(&target, &old).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000))
+        .unwrap();
+    s.upload_opt(&src, "/partial.bin", "e2e-older", true)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read(&target).unwrap() == data,
+        "an older version must be replaced"
+    );
+    assert_eq!(s.names("/").await, ["partial.bin", "source.bin", "up.bin"]);
+    disconnect(&c).await;
+}
+
+/// The server stops answering mid-upload: pause and cancel still end the transfer within seconds, the part stays noted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_pause_ends_a_transfer_on_a_frozen_connection() {
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, pattern(4 * 1024 * 1024, 5)).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-frozen").await })
+    };
+    stalled(&gate).await;
+    pause("e2e-frozen");
+    let r = tokio::time::timeout(Duration::from_secs(8), task).await;
+    assert_eq!(r.unwrap().unwrap(), Err("err.transfer.paused".into()));
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    let noted = |st: &sftp::SftpState| {
+        let parts = st.parts.lock().unwrap();
+        parts.keys().any(|key| key.starts_with("e2e-frozen"))
+    };
+    assert!(noted(&app().state::<sftp::SftpState>()));
+    gate.open.close();
+    Sftp(c.clone())
+        .upload_opt(&src, "/target.bin", "e2e-frozen", true)
+        .await
+        .unwrap();
+    let root = &b.server.as_ref().unwrap().root;
+    assert!(std::fs::read(root.join("target.bin")).unwrap() == std::fs::read(&src).unwrap());
+    assert!(!noted(&app().state::<sftp::SftpState>()));
+    disconnect(&c).await;
+}
+
+/// A link or file in place of a subfolder at the target skips that subfolder with its path; the rest is uploaded.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_upload_skips_a_linked_subfolder() {
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = local_temp().join("site");
+    std::fs::create_dir_all(src.join("storage/deep")).unwrap();
+    std::fs::create_dir_all(src.join("public")).unwrap();
+    std::fs::write(src.join("storage/deep/a"), "a").unwrap();
+    std::fs::write(src.join("public/b"), "b").unwrap();
+    std::fs::create_dir_all(root.join("site")).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::os::unix::fs::symlink("../shared", root.join("site/storage")).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let e = s.upload(&src, "/site", "e2e-linked").await.unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains("targetNotDir") && e.contains("storage"),
+        "{e}"
+    );
+    assert_eq!(std::fs::read(root.join("site/public/b")).unwrap(), b"b");
+    assert_eq!(std::fs::read_dir(root.join("shared")).unwrap().count(), 0);
     disconnect(&c).await;
 }
 
@@ -4224,18 +4457,40 @@ async fn remote_find_archive_extract() {
             "three"
         );
 
-        // An archive with a link inside is not extracted: a later entry could be written through it.
         // The in-process server's file system is local (see exec_path) and it has no SFTP symlink; OpenSSH does.
-        if b.server.is_some() {
-            std::os::unix::fs::symlink("../..", x(&format!("{base}/source/escape"))).unwrap();
-        } else {
-            sftp::session(&app().state(), &app().state(), &c)
+        let symlink = async |target: &str, link: String| {
+            if b.server.is_some() {
+                std::os::unix::fs::symlink(target, x(&link)).unwrap();
+            } else {
+                sftp::session(&app().state(), &app().state(), &c)
+                    .await
+                    .unwrap()
+                    .symlink(target, link)
+                    .await
+                    .unwrap();
+            }
+        };
+        // A link that stays inside the extracted folder is fine
+        symlink("../other.txt", format!("{base}/source/sub/link")).await;
+        remote_archive(&c, &x(&base), &["source"], "inside.tar")
+            .await
+            .unwrap();
+        s.mkdir(&format!("{base}/inside")).await.unwrap();
+        remote_extract(
+            &c,
+            &x(&format!("{base}/inside.tar")),
+            &x(&format!("{base}/inside")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            s.read(&format!("{base}/inside/source/sub/link"))
                 .await
-                .unwrap()
-                .symlink("../..", format!("{base}/source/escape"))
-                .await
-                .unwrap();
-        }
+                .unwrap(),
+            "three"
+        );
+        // One that leads out is not extracted.
+        symlink("../..", format!("{base}/source/escape")).await;
         remote_archive(&c, &x(&base), &["source"], "linked.tar")
             .await
             .unwrap();
@@ -4247,7 +4502,10 @@ async fn remote_find_archive_extract() {
                 &x(&format!("{base}/linked"))
             )
             .await,
-            Err("err.fs.invalidPath".into())
+            Err(crate::err!(
+                "err.sftp.archiveUnsafe",
+                entry = "source/escape"
+            ))
         );
         assert!(s.names(&format!("{base}/linked")).await.is_empty());
 

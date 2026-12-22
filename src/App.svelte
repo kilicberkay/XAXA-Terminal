@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -24,6 +24,7 @@
     loadProfiles,
     focusPane,
     handleDesktopClosed,
+    handleNativeRdpFailed,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
@@ -63,7 +64,7 @@
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
-  import { errorText, toast } from "./lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
@@ -90,6 +91,8 @@
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import TabBar from "./components/TabBar.svelte";
+  import ReconnectBar from "./components/ReconnectBar.svelte";
+  import SaveOffer from "./components/SaveOffer.svelte";
   import TerminalTab from "./components/TerminalTab.svelte";
   import Toasts from "./components/Toasts.svelte";
 
@@ -243,6 +246,7 @@
     // The default shell is known once the shells are: older duplicate recent projects can go then
     void loadShells().then(dropDuplicateRecents);
     let disposed = false;
+    let conflictToast: number | undefined;
     const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [
       onTermExit(handleTermExit),
@@ -252,8 +256,28 @@
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
-      onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
+      onRdpNativeFailed(handleNativeRdpFailed),
+      onRdpNativeSaved(() => void loadProfiles()),
       onVaultLocked(vaultLocked),
+      onVaultConflict(() => {
+        // Said again after every unlock: one notice is enough
+        if (conflictToast !== undefined) dismiss(conflictToast);
+        toast(t("app.vaultConflict"), "info", 0, {
+          label: t("app.vaultConflictMerge"),
+          run: () =>
+            void api
+              .vaultMergeConflicts()
+              .then(
+                ([merged, unreadable]) => {
+                  if (merged) toast(t("app.vaultConflictMerged", { count: merged }), "success");
+                  if (unreadable) toast(errorText("err.vault.conflictKey"), "error");
+                },
+                (e) => toast(errorText(e), "error"),
+              )
+              .then(() => reloadVaultData()),
+        });
+        conflictToast = toasts.at(-1)?.id;
+      }),
       onVaultSynced(() => {
         if (!locked) void reloadVaultData();
       }),
@@ -522,18 +546,25 @@
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}
-              {#key tab.connId}
-                <FileManager
-                  connId={tab.connId}
-                  bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")}
-                  layout="dual"
-                  initialPaths={tab.fmPaths}
-                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
-                />
-              {/key}
+              <div class="flex h-full flex-col">
+                {#if tab.offerSave}<div class="toolbar"><SaveOffer {tab} /></div>{/if}
+                <div class="min-h-0 flex-1">
+                  {#key tab.connId}
+                    <FileManager
+                      connId={tab.connId}
+                      bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")}
+                      layout="dual"
+                      initialPaths={tab.fmPaths}
+                      onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
+                    />
+                  {/key}
+                </div>
+              </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
-                {#if tab.connecting}
+                {#if tab.reconnect}
+                  <ReconnectBar {tab} />
+                {:else if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
                   {@const profile = app.profiles.find((p) => p.id === tab.req?.profileId)}
@@ -567,19 +598,26 @@
                     ? JSON.stringify([tab.webdavReq.tls ? "webdavs" : "webdav", tab.webdavReq.host, tab.webdavReq.port, tab.webdavReq.basePath ?? "", tab.webdavReq.username])
                     : "")}
             {#if tab.connId && tabStatus(tab) === "connected"}
-              {#key tab.connId}
-                <FileManager
-                  connId={tab.connId}
-                  protocol={fmProto}
-                  bookmarkScope={fmScope}
-                  layout="dual"
-                  initialPaths={tab.fmPaths}
-                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
-                />
-              {/key}
+              <div class="flex h-full flex-col">
+                {#if tab.offerSave}<div class="toolbar"><SaveOffer {tab} /></div>{/if}
+                <div class="min-h-0 flex-1">
+                  {#key tab.connId}
+                    <FileManager
+                      connId={tab.connId}
+                      protocol={fmProto}
+                      bookmarkScope={fmScope}
+                      layout="dual"
+                      initialPaths={tab.fmPaths}
+                      onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
+                    />
+                  {/key}
+                </div>
+              </div>
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
-                {#if tab.connecting}
+                {#if tab.reconnect}
+                  <ReconnectBar {tab} />
+                {:else if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
                   {@const profile = app.profiles.find((p) => p.id === fmProfileId)}

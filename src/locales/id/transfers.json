@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "Transfer gagal",
   "transfers.kind.unknown.hint": "Salin detailnya dan bagikan jika masalah berlanjut.",
   "transfers.kind.specialEntry.title": "Tautan dan berkas khusus dilewati",
-  "transfers.kind.specialEntry.hint": "Tautan simbolik, soket, dan berkas khusus tidak dapat ditransfer langsung."
+  "transfers.kind.specialEntry.hint": "Tautan simbolik, soket, dan berkas khusus tidak dapat ditransfer langsung.",
+  "transfers.kind.exists.title": "Sudah ada di tujuan",
+  "transfers.kind.exists.hint": "Berkas dengan nama ini muncul atau berubah setelah transfer diantrekan. Timpa berkas itu atau ganti nama salah satunya."
 }

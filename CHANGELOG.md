@@ -2,7 +2,109 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
-## [Unreleased]
+## [0.9.35]
+
+### Added
+
+- **"Checking what is already there"** is shown while a paused SFTP transfer looks for the point to go on from.
+- **Transfers after a restart**: restored uploads and FTP transfers go on from what they had already sent, like downloads.
+- **Time elapsed** in the transfer list, next to the time left. It goes on after a pause instead of starting over.
+- **"Preparing"** is shown while a transfer is still listing, measuring or checking.
+- **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
+- **Download to desktop / Download to folder…** in the remote file menu.
+- **Vault conflict copies**: when a sync tool leaves a conflict copy next to `vault.xaxa`, the app says so and offers to merge it. The merged copy is kept as `*.merged`.
+- **VNC clipboard sync** also sends the text copied on this computer, like RDP. Before, it only received.
+- **Connect directly**: a session can skip its group's jump host.
+- **Save session for every protocol**: quick FTP, S3, WebDAV, VNC, RDP and Telnet connections can be saved from their tab.
+
+### Fixed
+
+- **ZMODEM** (`rz`, `sz`) is many times faster on connections with delay, shows its progress, repeats damaged data instead of stopping, and works on serial ports.
+- **ZMODEM downloads** suggest the file's name and replace an existing file when the save dialog was told to. Cancelling ends `rz` or `sz` too, so the terminal is free at once, and the result is shown in any tab.
+- **zsh history on macOS** is saved to your own history file again, not to a temporary folder.
+- **Serial ports** open in one tab only on Linux and macOS as well; a second one said nothing and took part of the output. A port in use, a missing permission (`dialout`, `uucp`) and a device that was pulled out are named.
+- **Serial settings** (line end, hex view, local echo, reopen on disconnect) are kept in the session. The line end also applies to pasted text, snippets and broadcast input.
+- **Serial tabs** whose device is not plugged in come back after a restart and can be reopened, instead of disappearing.
+- **Telnet** shows that it is connecting and has a local echo option. Telnet and serial tabs say why a session ended, and large outputs are drawn with less work.
+- **Recordings started by hand** go on in a new file after a reconnect instead of ending without a word.
+- **Jump hosts for VNC and RDP** ask for what they need (new host key, password, one-time code) instead of failing.
+- **AltGr characters in VNC from Windows** (`@ # { [ ] } \ |` on Turkish and other layouts) no longer arrive as Ctrl shortcuts.
+- **Dead keys and input methods in VNC** (`^` + `e`, `~`) send the composed character on Windows and Linux.
+- **Cmd shortcuts from macOS** no longer leave the letter pressed in VNC and RDP, and the keypad types digits in RDP.
+- **VNC over slow or distant links**: the frame rate no longer drops with the delay on servers that support Fence, the lossless refresh is skipped at low quality, and a burst of images no longer locks the quality to **Lossless**.
+- **Background VNC tabs and minimized windows** stop receiving the picture; it is refreshed when they are shown.
+- **Copying more than 2 MiB on a VNC server** no longer ends the session. Sent text stays available after switching tabs.
+- **Large VNC desktops** (3×4K, 8K) open.
+- **VNC servers with an unsupported sign-in** (macOS Screen Sharing without a VNC password) say what to turn on.
+- **VNC quality and clipboard choices** stay after a reconnect or a move to another window.
+- **Signing out of Windows over RDP** no longer signs in again. Sessions ended by an administrator, a time limit or another connection are not reconnected either.
+- **Ctrl+V in RDP** pastes what was just copied, also when pressed quickly or right after connecting, and no longer steals the focus on GNOME Wayland. When an image or file was copied, the old text is not pasted and a notice says that only text is sent.
+- **RDP on high-resolution screens** is sharp in **Auto** mode, keeps its scale when the window moves to another monitor and starts at the size of the window.
+- **RDP recordings** cut off by a lost connection are saved instead of reported as failed.
+- **Native FreeRDP** asks again after a wrong password, saves the password only after a session that worked, and shows why FreeRDP stopped.
+- **Dead connections** (Wi-Fi gone, laptop slept, server powered off) are noticed after about a minute in SSH, VNC, RDP, Telnet and FTP, also in the middle of an upload. Before, the screen could stay frozen for 15 minutes without reconnecting.
+- **Servers that want a key and a password** (`AuthenticationMethods publickey,password`) can be used: the password is asked after the key is accepted.
+- **A key the server rejects** shows the error with **Edit session** instead of asking for a passphrase that could not help.
+- **Default key files**: when the SSH agent is missing or has no accepted key, unencrypted `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` are tried like `ssh` does.
+- **Jump host chains**: the one-time code dialog names the host that asks and fills in that host's code.
+- **ProxyCommand** gets two minutes, enough for a browser login, and what it printed is shown when it times out.
+- **Several tabs with one-time codes** reconnect by themselves: each waits for a code of its own.
+- **Agent forwarding**: parallel signature requests are asked one after another instead of being refused.
+- **Tunnels come back after a reconnect**, also the ones opened by hand; a `-R` port the server still holds for the old session is tried again. Saved tunnels also start for split panes and SFTP tabs, and a second tab of the same session no longer reports "already in use".
+- **Tunnel errors**: the list shows why connections through a tunnel fail, for example a closed target port.
+- **Server details**: the `-L` button reaches services that listen on one address only, picks another local port when the port is taken, and follows tunnels stopped elsewhere. Docker without permission is shown as an error instead of "no containers".
+- **Dragging remote files out on KDE**: files dropped on the desktop or a Dolphin folder now download straight into that folder. Before, releasing the mouse before the download finished left them in the app's cache. Other Linux desktops cannot report the drop folder; there the drag bar now offers **Save to folder…**.
+- **Restoring tabs offline**: tabs whose server cannot be reached stay open with **Reconnect** instead of disappearing from the saved session, and a server that does not answer no longer holds up the others.
+- **Edited sessions**: opening SFTP or a pane after changing a session's server no longer uses the old server's connection, and Reconnect uses the edited settings.
+- **Saved passwords** are dropped when a session's protocol or sign-in method changes, so a key passphrase or SSH password is never sent somewhere else.
+- **RDP gateway in a group with a jump host** connects again; VNC and RDP sessions keep the inherited jump host when they leave the group.
+- **Serial tabs** keep automatic logging and expect rules after a restart; tabs in other windows are restored too.
+- **Quick connect** with `user@host` opens the matching saved session and accepts user names that contain `@`.
+- **Bulk user name edits** skip S3 access keys and sessions with a linked identity.
+- **Remote desktop tabs** stay open with their error when the first connection fails, so Wake-on-LAN and Reconnect are reachable.
+- **S3 endpoints** typed without `https://` are saved as HTTPS.
+- **Continuing an SFTP transfer** compares only the last megabytes with the source instead of reading everything back, so it goes on at once. Uploads over several channels also go on after a dropped connection, and finished files of a folder are skipped quickly.
+- **Folders with photos and other mid-size files** are transferred several at a time over SFTP.
+- **Pause and cancel** take effect within seconds on a connection that no longer answers, and also while folders are being created or a server is being scanned.
+- **A link or file in place of a subfolder** at the target no longer stops the whole SFTP folder transfer: that subfolder is reported as skipped.
+- **Servers without SFTP** (OpenWrt, Dropbear): files dropped on the terminal are sent over SCP, with progress and the speed limit.
+- **Extracting an archive on the server** works with links that stay inside it (`node_modules/.bin`) and with big archives. A refused archive names the entry that caused it.
+- **Dragging a folder to Explorer**: the files arrive in the order Explorer reads them, and listing the folder is faster.
+- **Searching on the server** works in folders opened through a link.
+- **Moving local files to another disk** copies and then deletes them instead of failing. What changed during the copy stays in the old place and is named.
+- **Reopening a file in an external editor** loads the server's current version if you have not changed your copy. A window that still shows the older text cannot overwrite the newer one: its save opens the comparison.
+- **The speed limit** no longer makes uploads over several channels jump in 4 MB steps.
+- **Moving a folder to the other side** deletes only the files that were transferred. A file written to it, or changed, during the transfer stays.
+- **Dropping files on a screen with scaling** (Linux, macOS) reaches the pane and folder under the pointer.
+- **Dragging between the two panes** onto a folder row transfers into that folder, not into the open one.
+- **Transfer speed and time left** are right from the first second and fall when no data arrives.
+- **Sync preview** marks files that are newer at the destination and skips them unless you include them. A name that can't be synced is listed as skipped instead of stopping the whole preview.
+- **Transfer list**: running and waiting transfers stay visible above hundreds of finished ones, waiting ones can be resumed together, "Clear" leaves those that will be retried, and the log is there again after a restart.
+- **The status bar** also shows paused transfers and those waiting for their connection.
+- **File panes** refresh after an upload that ended on a reconnected session, and big folders no longer keep listing themselves during many transfers.
+- **S3 and WebDAV folders** no longer offer a drag to the desktop that could only fail.
+- **S3 uploads keep the object's metadata** (type, caching, own `x-amz-meta-*`) when they replace it, and give a new object the type its name says.
+- **A dropped connection during an S3 upload** repeats only the 64 MiB part it hit, not the whole file. Several parts go at once, and parts an earlier run left in the bucket are removed on the next connection.
+- **Renaming an S3 folder** copies in parallel, shows its progress, can be stopped and removes its copies if it fails, so it can be tried again.
+- **S3 sign-in errors** say what is wrong: a missing bucket name, no access, a wrong computer clock or expired temporary keys, instead of asking for the secret again. Buckets in another region open.
+- **S3 and WebDAV servers with a certificate of their own** ask whether to trust it, like FTPS. Connected tabs can be reconnected, for example after renewing temporary keys.
+- **WebDAV sign-in** names a server that only accepts Digest or needs a user name instead of asking for the password forever, and a server that answers under another path no longer shows an empty folder.
+- **WebDAV uploads** whose answer was lost no longer end as "already exists". If the target really changed, **Overwrite** is offered. Nextcloud uploads show progress inside each 10 MB piece and repeat only a failed one.
+- **S3 and WebDAV downloads** keep the server's date, so comparing by date works.
+- **FTP drops reconnect by themselves** and the queue goes on, like SSH. One slow command no longer ends the running transfers.
+- **FTP uploads into restricted folders** work when the server allows writing a file but not creating the temporary one next to it, and servers that allow a single login can transfer again.
+- **FTP resume** waits until the server has stored what was still on its way, continues the files an interrupted folder transfer stopped in and skips the ones already finished.
+- **FTP dates** of servers that list them in their own time zone are converted, so "newer" rules and sync compare correctly.
+- **FTP names** that Latin-1 cannot hold are reported instead of being sent as `?`.
+- **Deleting a folder and changing permissions** go on past an entry the server refuses and name it at the end. They show their progress and **Stop** ends them in the middle.
+- **Recursive permission changes** keep folders accessible: a folder gets the execute bit wherever it is readable, so 644 no longer locks its files away.
+
+### Changed
+
+- **FTP folder uploads** send small files over several sessions, like downloads.
+- **Projects stay in place when their last terminal closes**: the project remains as a dimmed row until the app closes; a click or **+** opens a new terminal in it. Closing a project terminal shows another terminal of the same project first, then one of another project.
+- **Audible bell**: it is louder and longer (it was barely audible at half volume), also sounds with desktop notifications, and plays once when chosen in Settings.
+- **Shorter terminal rows in Projects**: a shell title that repeats the project folder is reduced to the program name, and Resume is an icon.
 
 ## [0.9.34]
 

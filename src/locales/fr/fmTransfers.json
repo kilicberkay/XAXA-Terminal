@@ -95,5 +95,7 @@
   "fmTransfers.selected": "Sélectionné",
   "fmTransfers.waitingReconnect": "En attente de reconnexion",
   "fmTransfers.retried": "{count} réessayés",
-  "fmTransfers.resize": "Redimensionner la liste des transferts"
+  "fmTransfers.resize": "Redimensionner la liste des transferts",
+  "fmTransfers.elapsed": "{time} écoulées",
+  "fmTransfers.checking": "Vérification de ce qui est déjà là…"
 }

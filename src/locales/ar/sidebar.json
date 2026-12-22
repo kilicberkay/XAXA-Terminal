@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "اتصال سريع ([user@]host[:port] أو اسم الملف الشخصي)",
   "sidebar.quickHelp": "اتصال سريع: يجرب وكيل SSH أولًا ثم يطلب كلمة المرور. يدعم أيضًا ssh -p و-i و-l",
-  "sidebar.quickFormat": "الصيغة: [user@]host[:port] أو ssh [-p port] [-i key] [-l user] host",
+  "sidebar.quickFormat": "الصيغة: [user@]host[:port] أو ssh [-p port] [-i key] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "قائمة الجلسات",
   "sidebar.ungrouped": "بدون مجموعة",
   "sidebar.rowHelp": "{name} — نقر مزدوج أو Enter: طرفية SSH",
@@ -209,6 +209,7 @@
   "sidebar.showOnly": "إظهار هذه فقط",
   "sidebar.moveToProjectTab": "نقل إلى علامة تبويب المشروع",
   "sidebar.moveToNewTab": "نقل إلى علامة تبويب جديدة",
+  "sidebar.closeTerminal": "إغلاق الطرفية",
   "sidebar.closeProjectTerminals": "إغلاق طرفيات المشروع",
   "sidebar.moveToProject": "نقل إلى مشروع",
   "sidebar.nextWaitingInProject": "الوكيل المنتظر التالي في المشروع",
@@ -272,5 +273,13 @@
   "sidebar.exited": "انتهى",
   "sidebar.clearRecent": "مسح",
   "sidebar.clearFilter": "مسح التصفية",
-  "sidebar.clearAgentStatus": "مسح الحالة"
+  "sidebar.clearAgentStatus": "مسح الحالة",
+  "sidebar.usernameSkipped": {
+    "zero": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}",
+    "one": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}",
+    "two": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}",
+    "few": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}",
+    "many": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}",
+    "other": "لم يتغير اسم المستخدم في الجلسات (S3 أو هوية مرتبطة أو بلا تسجيل دخول): {count}"
+  }
 }

@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} bağlantı koptu"
   },
-  "session.tunnelsFailed": "{ports} portlarındaki kayıtlı tüneller başlatılamadı: {error}"
+  "session.tunnelsFailed": "{ports} portlarındaki kayıtlı tüneller başlatılamadı: {error}",
+  "session.logContinues": "Kayıt şu dosyada devam ediyor: {path}"
 }

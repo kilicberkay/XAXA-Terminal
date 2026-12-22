@@ -40,18 +40,36 @@ pub struct ActiveForward {
     id: String,
     conn_id: String,
     spec: ForwardSpec,
+    #[serde(flatten)]
     traffic: Traffic,
 }
 
+/// Bytes up and down, and why the last connection through the tunnel failed (cleared by one that works).
 #[derive(Default, Clone)]
-pub(crate) struct Traffic(Arc<[AtomicU64; 2]>);
+pub(crate) struct Traffic(Arc<([AtomicU64; 2], Mutex<Option<String>>)>);
+
+impl Traffic {
+    pub(crate) fn failed(&self, host: &str, port: u16, error: impl std::fmt::Display) {
+        *self.0.1.lock().unwrap() = Some(crate::err!(
+            "err.forward.unreachable",
+            target = format!("{host}:{port}"),
+            error = error
+        ));
+    }
+
+    pub(crate) fn worked(&self) {
+        *self.0.1.lock().unwrap() = None;
+    }
+}
 
 impl Serialize for Traffic {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0
-            .each_ref()
-            .map(|counter| counter.load(Ordering::Relaxed))
-            .serialize(serializer)
+        use serde::ser::SerializeStruct;
+        let bytes = self.0.0.each_ref().map(|n| n.load(Ordering::Relaxed));
+        let mut fields = serializer.serialize_struct("Traffic", 2)?;
+        fields.serialize_field("traffic", &bytes)?;
+        fields.serialize_field("error", &*self.0.1.lock().unwrap())?;
+        fields.end()
     }
 }
 
@@ -79,7 +97,7 @@ pub(crate) async fn relay(
 ) -> io::Result<()> {
     let (lr, lw) = tokio::io::split(local);
     let (rr, rw) = tokio::io::split(remote);
-    tokio::try_join!(pump(lr, rw, &traffic.0[0]), pump(rr, lw, &traffic.0[1]))?;
+    tokio::try_join!(pump(lr, rw, &traffic.0.0[0]), pump(rr, lw, &traffic.0.0[1]))?;
     Ok(())
 }
 
@@ -643,7 +661,14 @@ async fn serve_local(
     port: u16,
     traffic: &Traffic,
 ) -> io::Result<()> {
-    let mut ch = open_direct(handle, host, port, peer).await?;
+    let mut ch = match open_direct(handle, host.clone(), port, peer).await {
+        Ok(ch) => ch,
+        Err(e) => {
+            traffic.failed(&host, port, &e);
+            return Err(e);
+        }
+    };
+    traffic.worked();
     relay(&mut sock, &mut ch, traffic).await
 }
 
@@ -801,8 +826,9 @@ async fn serve_socks(
         };
         dest
     };
-    match open_direct(handle, host, port, peer).await {
+    match open_direct(handle, host.clone(), port, peer).await {
         Ok(mut ch) => {
+            traffic.worked();
             if http {
                 sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     .await?;
@@ -811,11 +837,33 @@ async fn serve_socks(
             }
             relay(&mut sock, &mut ch, traffic).await
         }
-        Err(_) if http => {
+        Err(e) if http => {
+            socks_failed(traffic, &host, port, &e);
             sock.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
                 .await
         }
-        Err(_) => socks_reply(&mut sock, REP_GENERAL_FAILURE).await,
+        Err(e) => {
+            socks_failed(traffic, &host, port, &e);
+            socks_reply(&mut sock, REP_GENERAL_FAILURE).await
+        }
+    }
+}
+
+/// One site that does not answer says nothing about the proxy; a server that forbids forwarding does.
+fn socks_failed(traffic: &Traffic, host: &str, port: u16, error: &io::Error) {
+    let refused = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<russh::Error>())
+        .is_some_and(|e| {
+            matches!(
+                e,
+                russh::Error::ChannelOpenFailure(
+                    russh::ChannelOpenFailure::AdministrativelyProhibited
+                )
+            )
+        });
+    if refused {
+        traffic.failed(host, port, error);
     }
 }
 
@@ -935,7 +983,7 @@ mod tests {
         b.write_all(b"de").await.unwrap();
         a.read_exact(&mut [0; 2]).await.unwrap();
         assert_eq!(
-            serde_json::to_value(probe).unwrap(),
+            serde_json::to_value(probe).unwrap()["traffic"],
             serde_json::json!([3, 2])
         );
         drop((a, b));

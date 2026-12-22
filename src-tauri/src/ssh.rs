@@ -44,6 +44,11 @@ const KEEPALIVE: Duration = Duration::from_secs(1);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time for a login a ProxyCommand asks for in the browser.
+#[cfg(not(test))]
+const PROXY_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const PROXY_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// Disconnect only queues a message, but the queue may be full when the network hangs.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// russh's default key exchange order plus ECDH-NIST, which OpenSSH also offers by default and network gear (Cisco,
@@ -204,6 +209,8 @@ pub enum ConnectResult {
     NeedInteractive {
         pending_id: String,
         hop: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_id: Option<String>,
         name: String,
         instructions: String,
         prompts: Vec<InteractivePrompt>,
@@ -262,6 +269,8 @@ pub struct SshState {
     /// Interactive logins waiting for the user's answer: wait id → channel to the flow.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
     sign_request: Mutex<Option<(String, oneshot::Sender<bool>)>>,
+    /// Signature requests are shown one at a time; parallel ones (several `git` calls on the server) wait here.
+    sign_turn: tokio::sync::Mutex<()>,
 }
 
 impl SshState {
@@ -687,6 +696,8 @@ pub(crate) struct Client {
     x11: Option<Arc<x11::X11>>,
     /// Concurrent connection limit for remote port forwarding (-R).
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
+    /// Signatures of the forwarded agent that may wait for the user at a time: a server must not queue up dialogs.
+    sign_sem: Arc<tokio::sync::Semaphore>,
     /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
     /// Name of the negotiated key exchange (shown in the UI with a post-quantum marker).
@@ -786,6 +797,7 @@ impl client::Handler for Client {
             };
             match conn {
                 Ok(Ok(mut sock)) => {
+                    traffic.worked();
                     reply.accept().await;
                     let mut ch = channel.into_stream();
                     tokio::select! {
@@ -794,7 +806,11 @@ impl client::Handler for Client {
                         _ = forward::relay(&mut sock, &mut ch, &traffic) => {}
                     }
                 }
-                _ => {
+                failed => {
+                    match failed {
+                        Ok(Err(e)) => traffic.failed(&dest_host, dest_port, e),
+                        _ => traffic.failed(&dest_host, dest_port, "err.ssh.timeout"),
+                    }
                     reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                 }
             }
@@ -825,6 +841,7 @@ impl client::Handler for Client {
         let app = self.app.clone();
         let conn_id = self.conn_id.clone();
         let host = format!("{}:{}", self.host, self.port);
+        let sign = self.sign_sem.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let agent_stream = tokio::time::timeout(Duration::from_secs(5), open_agent_stream())
@@ -837,7 +854,7 @@ impl client::Handler for Client {
             };
             reply.accept().await;
             let mut ch = channel.into_stream();
-            let _ = forward_agent_frames(&app, &conn_id, &host, &mut agent, &mut ch).await;
+            let _ = forward_agent_frames(&app, &conn_id, &host, &sign, &mut agent, &mut ch).await;
         });
         Ok(())
     }
@@ -908,22 +925,21 @@ pub fn ssh_sign_reply(state: State<'_, SshState>, id: String, allow: bool) {
 
 async fn approve_signature(app: &AppHandle, conn: &str, host: &str, fingerprint: &str) -> bool {
     let state = app.state::<SshState>();
+    let _turn = state.sign_turn.lock().await;
+    // The connection may have closed while this request waited for its turn.
+    if state.handle(conn).is_err() {
+        return false;
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = oneshot::channel();
-    {
-        let mut pending = state.sign_request.lock().unwrap();
-        if pending.is_some() {
-            return false;
-        }
-        *pending = Some((id.clone(), tx));
-    }
+    *state.sign_request.lock().unwrap() = Some((id.clone(), tx));
     let event = serde_json::json!({"id":id, "connId":conn, "host":host, "fingerprint":fingerprint});
     let approved = app.emit("ssh-sign", event).is_ok()
         && matches!(
             tokio::time::timeout(Duration::from_secs(60), rx).await,
             Ok(Ok(true))
         );
-    ssh_sign_reply(state, id, false);
+    ssh_sign_reply(app.state(), id, false);
     approved
 }
 
@@ -960,6 +976,7 @@ async fn forward_agent_frames(
     app: &AppHandle,
     conn: &str,
     host: &str,
+    sign: &tokio::sync::Semaphore,
     agent: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
     channel: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
 ) -> std::io::Result<()> {
@@ -968,9 +985,13 @@ async fn forward_agent_frames(
         let mut body = &request[1..];
         let allowed = match request[0] {
             11 => body.is_empty(),
-            13 => match signing_key(body) {
-                Some(key) => approve_signature(app, conn, host, &key).await,
-                None => false,
+            13 => match (signing_key(body), sign.try_acquire()) {
+                (Some(key), Ok(_turn)) => tokio::select! {
+                    allowed = approve_signature(app, conn, host, &key) => allowed,
+                    // Clients wait for the answer before they send more: this is the end of the channel
+                    _ = channel.read_u8() => return Err(std::io::ErrorKind::BrokenPipe.into()),
+                },
+                _ => false,
             },
             27 => agent_string(&mut body).as_deref() == Some(b"session-bind@openssh.com"),
             _ => false,
@@ -1080,7 +1101,8 @@ struct LoadedCert {
 enum Creds {
     Password(Zeroizing<String>),
     Key(Arc<PrivateKey>, Option<LoadedCert>),
-    Agent,
+    /// Home folder: its default key files are tried when the agent cannot log in.
+    Agent(Option<PathBuf>),
 }
 
 /// Result that stops a connection attempt: a command error or a ConnectResult returned to the user.
@@ -1591,7 +1613,6 @@ impl tokio::io::AsyncWrite for ChildStream {
 
 struct ProxyCommandProcess {
     stream: ChildStream,
-    stderr_buf: Arc<Mutex<Vec<u8>>>,
     stderr_task: tokio::task::JoinHandle<()>,
 }
 
@@ -1600,6 +1621,7 @@ fn spawn_proxy_command(
     host: &str,
     port: u16,
     username: &str,
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
 ) -> Result<ProxyCommandProcess, String> {
     let (prog, args) = parse_proxy_command(cmd_str, host, port, username)?;
     let mut cmd = tokio::process::Command::new(&prog);
@@ -1634,8 +1656,6 @@ fn spawn_proxy_command(
         .take()
         .ok_or_else(|| crate::err!("err.ssh.connect", error = "ProxyCommand stdout unavailable"))?;
     let stderr = child.stderr.take();
-    let stderr_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let buf_clone = stderr_buf.clone();
     // Drain stderr continuously so a chatty ProxyCommand cannot block on a full pipe buffer.
     let stderr_task = tokio::spawn(async move {
         const MAX_STDERR_BYTES: usize = 4096;
@@ -1647,7 +1667,7 @@ fn spawn_proxy_command(
             match err.read(&mut chunk).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let mut guard = buf_clone.lock().unwrap();
+                    let mut guard = stderr_buf.lock().unwrap();
                     if guard.len() < MAX_STDERR_BYTES {
                         let take = n.min(MAX_STDERR_BYTES - guard.len());
                         guard.extend_from_slice(&chunk[..take]);
@@ -1662,7 +1682,6 @@ fn spawn_proxy_command(
             stdin,
             stdout,
         },
-        stderr_buf,
         stderr_task,
     })
 }
@@ -1931,7 +1950,7 @@ impl Hop {
                 let cert = load_cert(self.cert_path.as_deref(), disk_path.as_deref(), home).await?;
                 Ok((Creds::Key(key, cert), to_save))
             }
-            AuthMethod::Agent => Ok((Creds::Agent, None)),
+            AuthMethod::Agent => Ok((Creds::Agent(home.map(Path::to_path_buf)), None)),
         }
     }
 
@@ -1963,6 +1982,7 @@ impl Hop {
             forward_agent: self.label != HOP_JUMP && forward_agent,
             x11: x11.filter(|_| self.label != HOP_JUMP),
             remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
+            sign_sem: Arc::new(tokio::sync::Semaphore::new(4)),
             rejected: rejected.clone(),
             kex: kex.clone(),
         };
@@ -2027,13 +2047,29 @@ impl Hop {
             (None, None, Some(_)) => self.proxy_password().await,
             _ => None,
         };
+        // What a ProxyCommand wrote to stderr: it explains a failure, also one by timeout.
+        let proxy_stderr: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let proxy_said = || {
+            let raw = proxy_stderr.lock().unwrap();
+            let text: String = String::from_utf8_lossy(&raw)
+                .trim()
+                .chars()
+                .take(256)
+                .collect();
+            (!text.is_empty()).then_some(text)
+        };
         let connect = async {
             let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
                 None => {
                     if let Some(cmd) = self.proxy_command.as_deref() {
-                        let proc = spawn_proxy_command(cmd, &self.host, self.port, &self.username)?;
-                        let stderr_buf = proc.stderr_buf;
+                        let proc = spawn_proxy_command(
+                            cmd,
+                            &self.host,
+                            self.port,
+                            &self.username,
+                            proxy_stderr.clone(),
+                        )?;
                         let stderr_task = proc.stderr_task;
                         match client::connect_stream(config, proc.stream, handler).await {
                             Ok(h) => Ok(h),
@@ -2041,17 +2077,7 @@ impl Hop {
                                 let _ =
                                     tokio::time::timeout(Duration::from_millis(150), stderr_task)
                                         .await;
-                                let stderr_text = {
-                                    let raw = stderr_buf.lock().unwrap();
-                                    let s = String::from_utf8_lossy(&raw);
-                                    let trimmed = s.trim();
-                                    if trimmed.is_empty() {
-                                        None
-                                    } else {
-                                        Some(trimmed.chars().take(256).collect::<String>())
-                                    }
-                                };
-                                Err(match stderr_text {
+                                Err(match proxy_said() {
                                     Some(err_out) => crate::err!(
                                         "err.ssh.connect",
                                         error = format!("ProxyCommand failed: {e} ({err_out})")
@@ -2089,8 +2115,23 @@ impl Hop {
                 }
             }
         };
-        let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
-            Err(_) => return Err("err.ssh.timeout".into()),
+        // A ProxyCommand may open the browser for a login (`cloudflared access ssh`); only a person can answer that.
+        let limit = if via.is_none() && self.proxy_command.is_some() && !asker.automatic_reconnect {
+            PROXY_COMMAND_TIMEOUT
+        } else {
+            CONNECT_TIMEOUT
+        };
+        let mut handle = match tokio::time::timeout(limit, connect).await {
+            Err(_) => {
+                return Err(match proxy_said() {
+                    Some(said) => crate::err!(
+                        "err.ssh.connect",
+                        error = format!("ProxyCommand timed out ({said})")
+                    )
+                    .into(),
+                    None => "err.ssh.timeout".into(),
+                });
+            }
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
                 let (key, previous) = match rejected.lock().unwrap().take() {
@@ -2127,8 +2168,8 @@ impl Hop {
         };
 
         let totp = self.stored_totp().await;
-        let outcome =
-            authenticate(&mut handle, &self.username, creds, totp, asker, self.label).await;
+        asker.jump_id = self.jump_id();
+        let outcome = authenticate(&mut handle, &self.username, creds, totp, asker).await;
         if !matches!(outcome, Ok(None)) {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
             return Err(Stop::from(ConnectResult::AuthFailed {
@@ -2145,13 +2186,19 @@ impl Hop {
 }
 
 /// A save error does not break the connection; the secret is not logged.
-pub(crate) async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String>>) {
+/// Returns whether it was saved.
+pub(crate) async fn save_secret(
+    profile_id: Option<String>,
+    secret: Option<Zeroizing<String>>,
+) -> bool {
     let (Some(id), Some(s)) = (profile_id, secret) else {
-        return;
+        return false;
     };
-    if let Err(e) = blocking(move || secrets::set(&id, &s)).await {
+    let saved = blocking(move || secrets::set(&id, &s)).await;
+    if let Err(e) = &saved {
         eprintln!("Could not save the secret to the vault: {e}");
     }
+    saved.is_ok()
 }
 
 fn on_jump(s: Stop) -> Stop {
@@ -2171,23 +2218,29 @@ struct Asker {
     warnings: Vec<String>,
     /// Key exchange of the target hop, set once it authenticated.
     kex: Option<String>,
+    /// Profile of the jump host being connected; None while the target is.
+    jump_id: Option<String>,
 }
 
 impl Asker {
     /// Err on cancel or timeout: the caller closes the half-open session.
     async fn ask(
         &mut self,
-        hop: &'static str,
         name: String,
         instructions: String,
         prompts: Vec<InteractivePrompt>,
     ) -> Result<Zeroizing<Vec<String>>, Stop> {
+        let hop = if self.jump_id.is_some() {
+            HOP_JUMP
+        } else {
+            HOP_TARGET
+        };
         // Otomatik deneme kullanıcı yanıtı beklemez ve iptalde bekleyen istem bırakmaz.
         if self.automatic_reconnect {
             return Err(ConnectResult::AuthFailed {
                 message: "err.ssh.authCancelled".into(),
                 hop,
-                jump_id: None,
+                jump_id: self.jump_id.clone(),
             }
             .into());
         }
@@ -2204,6 +2257,7 @@ impl Asker {
         let sent = reply.send(Ok(ConnectResult::NeedInteractive {
             pending_id: pending_id.clone(),
             hop,
+            jump_id: self.jump_id.clone(),
             name,
             instructions,
             prompts,
@@ -2257,6 +2311,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
         reply: Some(reply),
         warnings: Vec::new(),
         kex: None,
+        jump_id: None,
     };
     if req.automatic_reconnect {
         let state = app.state::<SshState>();
@@ -2515,6 +2570,17 @@ async fn rsa_hash<H: client::Handler>(h: &client::Handle<H>, key: &PublicKey) ->
     h.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
 
+/// Nothing was accepted (or could be tried) yet.
+fn not_accepted() -> AuthResult {
+    AuthResult::Failure {
+        remaining_methods: MethodSet::empty(),
+        partial_success: false,
+    }
+}
+
+/// How often the account password is asked after an accepted key (OpenSSH's NumberOfPasswordPrompts).
+const MAX_PASSWORD_PROMPTS: u32 = 3;
+
 /// Tries each agent identity in order; certificates use `authenticate_certificate_with`, plain keys
 /// `authenticate_publickey_with`. Returns the last auth result (a non-partial failure lets the caller try
 /// keyboard-interactive/password).
@@ -2529,10 +2595,7 @@ where
     S: russh::Signer,
     S::Error: std::fmt::Display,
 {
-    let mut r = AuthResult::Failure {
-        remaining_methods: MethodSet::empty(),
-        partial_success: false,
-    };
+    let mut r = not_accepted();
     for id in ids {
         let (key, cert) = match id {
             AgentIdentity::PublicKey { key, .. } => (key, None),
@@ -2602,12 +2665,11 @@ async fn authenticate(
     creds: Creds,
     totp: Option<Zeroizing<String>>,
     asker: &mut Asker,
-    hop: &'static str,
 ) -> Result<Option<String>, Stop> {
     let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
             let r = auth_reply(h.authenticate_password(user, pass.as_str())).await?;
-            (Some(pass), r, "err.ssh.badPassword")
+            (Some(pass), r, "err.ssh.badPassword".to_string())
         }
         Creds::Key(key, cert) => {
             let r = if let Some(LoadedCert {
@@ -2639,9 +2701,9 @@ async fn authenticate(
                 let key = PrivateKeyWithHashAlg::new(key, hash);
                 auth_reply(h.authenticate_publickey(user, key)).await?
             };
-            (None, r, "err.ssh.keyRejected")
+            (None, r, "err.ssh.keyRejected".to_string())
         }
-        Creds::Agent => {
+        Creds::Agent(home) => {
             let binding = h.agent_session_binding();
             // A hung agent (e.g. gpg-agent stuck in scdaemon) must not hang the connection attempt forever.
             let setup = tokio::time::timeout(AUTH_TIMEOUT, async {
@@ -2659,17 +2721,30 @@ async fn authenticate(
                     .map_err(|e| crate::err!("err.ssh.agentError", error = e));
                 Ok((agent, ids))
             });
-            let (mut agent, ids) = match setup.await {
+            let (offered, r, rejected) = match setup.await {
                 Err(_) => return Err("err.ssh.timeout".into()),
-                Ok(Err(e)) => return Ok(Some(e)),
-                Ok(Ok(v)) => v,
+                Ok(Err(e)) => (Vec::new(), not_accepted(), e),
+                Ok(Ok((mut agent, ids))) => {
+                    let ids = ids?;
+                    let offered = ids.iter().map(|id| id.public_key().into_owned()).collect();
+                    let r = authenticate_agent(h, user, &mut agent, ids).await?;
+                    (offered, r, "err.ssh.agentRejected".to_string())
+                }
             };
-            let ids = ids?;
-            let r = authenticate_agent(h, user, &mut agent, ids).await?;
-            (None, r, "err.ssh.agentRejected")
+            let r = match r {
+                AuthResult::Failure {
+                    partial_success: false,
+                    ..
+                } => authenticate_default_keys(h, user, home.as_deref(), &offered)
+                    .await?
+                    .unwrap_or(r),
+                r => r,
+            };
+            (None, r, rejected)
         }
     };
     let mut tried_ki = false;
+    let mut passwords_asked = 0;
     let mut asked = false;
     loop {
         let AuthResult::Failure {
@@ -2689,10 +2764,36 @@ async fn authenticate(
             tried_ki = true;
             let pass = password.as_ref().map(|p| p.as_str());
             let totp = totp.as_ref().map(|t| t.as_str());
-            (result, asked) = keyboard_interactive(h, user, pass, totp, asker, hop).await?;
+            (result, asked) = keyboard_interactive(h, user, pass, totp, asker).await?;
             continue;
         }
-        return Ok(Some(if asked {
+        // `AuthenticationMethods publickey,password`: the key was accepted, the account password comes next. A wrong
+        // one is asked again in the same session, like OpenSSH does.
+        if password.is_none()
+            && (partial_success || passwords_asked > 0)
+            && passwords_asked < MAX_PASSWORD_PROMPTS
+            && remaining_methods.contains(&MethodKind::Password)
+        {
+            let instructions = if passwords_asked > 0 {
+                "err.ssh.badPassword"
+            } else {
+                ""
+            };
+            passwords_asked += 1;
+            // A locale key: the dialog shows its own label, as the question is not the server's.
+            let prompt = InteractivePrompt {
+                text: "connect.password".into(),
+                echo: false,
+            };
+            let answers = asker
+                .ask(String::new(), instructions.into(), vec![prompt])
+                .await?;
+            result = auth_reply(h.authenticate_password(user, answers[0].as_str())).await?;
+            continue;
+        }
+        return Ok(Some(if passwords_asked > 0 {
+            "err.ssh.badPassword".into()
+        } else if asked {
             "err.ssh.kiRejected".into()
         } else if partial_success
             || (password.is_some()
@@ -2703,9 +2804,62 @@ async fn authenticate(
             let names: Vec<&str> = remaining_methods.iter().map(<&str>::from).collect();
             crate::err!("err.ssh.unsupportedAuth", methods = names.join(", "))
         } else {
-            rejected.into()
+            rejected
         }));
     }
+}
+
+/// The key files `ssh` tries on its own, for when the agent is not running or does not hold the key. None: there is
+/// no usable one.
+/// shortcut: files with a passphrase are skipped, ask for it here if users keep only encrypted default keys.
+async fn authenticate_default_keys(
+    h: &mut SshHandle,
+    user: &str,
+    home: Option<&Path>,
+    offered: &[PublicKey],
+) -> Result<Option<AuthResult>, Stop> {
+    let Some(dir) = home.map(|home| home.join(".ssh")) else {
+        return Ok(None);
+    };
+    let keys = tokio::task::spawn_blocking(move || {
+        ["id_ed25519", "id_ecdsa", "id_rsa"]
+            .iter()
+            .filter_map(|name| {
+                let path = dir.join(name);
+                let raw = Zeroizing::new(crate::types::read_bytes_capped(&path, 1 << 20).ok()?);
+                russh::keys::decode_secret_key(std::str::from_utf8(&raw).ok()?, None).ok()
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let mut result = None;
+    for key in keys {
+        if offered
+            .iter()
+            .any(|k| k.key_data() == key.public_key().key_data())
+        {
+            continue;
+        }
+        let hash = rsa_hash(h, key.public_key()).await;
+        let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
+        // The server may hang up at its limit of tries: what it said before counts, so a password can still be asked for
+        let Ok(r) = auth_reply(h.authenticate_publickey(user, key)).await else {
+            break;
+        };
+        let rejected = matches!(
+            r,
+            AuthResult::Failure {
+                partial_success: false,
+                ..
+            }
+        );
+        result = Some(r);
+        if !rejected {
+            break;
+        }
+    }
+    Ok(result)
 }
 
 fn looks_like_password(prompt: &str) -> bool {
@@ -2762,7 +2916,6 @@ async fn keyboard_interactive(
     pass: Option<&str>,
     mut totp: Option<&str>,
     asker: &mut Asker,
-    hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
     let mut resp = auth_reply(h.authenticate_keyboard_interactive_start(user, None)).await?;
     let (mut first, mut asked) = (true, false);
@@ -2797,6 +2950,10 @@ async fn keyboard_interactive(
                 let secret = totp.take().unwrap_or_default();
                 Zeroizing::new(vec![crate::totp::generate_now(secret)?.code])
             }
+            // The saved code was rejected and the server asks again: "rejected", so the reconnect waits for the next code.
+            KiAnswer::Ask if asker.automatic_reconnect && asked => {
+                return Ok((not_accepted(), true));
+            }
             KiAnswer::Ask => {
                 asked = true;
                 let prompts = prompts
@@ -2806,20 +2963,14 @@ async fn keyboard_interactive(
                         echo: p.echo,
                     })
                     .collect();
-                asker.ask(hop, name, instructions, prompts).await?
+                asker.ask(name, instructions, prompts).await?
             }
         };
         resp =
             auth_reply(h.authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers)))
                 .await?;
     }
-    Ok((
-        AuthResult::Failure {
-            remaining_methods: MethodSet::empty(),
-            partial_success: false,
-        },
-        asked,
-    ))
+    Ok((not_accepted(), asked))
 }
 
 type DynAgent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
@@ -2928,16 +3079,8 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
-/// `jump_id` is resolved as an SSH profile and connected (including any chained jump hops); the
-/// returned `conn_id` belongs to the caller, which disconnects it when the tunneled session ends.
-pub(crate) async fn open_direct_tcpip_via_jump(
-    app: &AppHandle,
-    ssh_state: &SshState,
-    jump_id: &str,
-    target_host: &str,
-    target_port: u16,
-) -> CmdResult<(russh::ChannelStream<Msg>, String)> {
+/// Connects a saved SSH profile without any questions, for a jump host whose connection was lost.
+async fn connect_jump_profile(app: &AppHandle, jump_id: &str) -> CmdResult<String> {
     let id = jump_id.to_string();
     let profile = blocking(move || profiles::get(&id)).await?;
     if profile.protocol != Protocol::Ssh {
@@ -2969,36 +3112,41 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         proxy_secret: None,
         save_proxy_secret: false,
     };
-    let conn_id = match ssh_connect(app.clone(), req).await? {
-        ConnectResult::Connected { conn_id, .. } => conn_id,
-        ConnectResult::HostKeyUnknown { host, port, .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = format!("untrusted host key for {host}:{port}")
-            ));
-        }
-        ConnectResult::HostKeyChanged { host, port, .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = format!("host key changed for {host}:{port}")
-            ));
-        }
-        ConnectResult::NeedSecret { .. } => {
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = "jump host requires saved credentials"
-            ));
-        }
+    match ssh_connect(app.clone(), req).await? {
+        ConnectResult::Connected { conn_id, .. } => Ok(conn_id),
         ConnectResult::AuthFailed { message, .. } => {
-            return Err(crate::err!("err.ssh.jump", error = message));
+            Err(crate::err!("err.ssh.jump", error = message))
         }
         ConnectResult::NeedInteractive { pending_id, .. } => {
-            ssh_state.auth_waiters.lock().unwrap().remove(&pending_id);
-            return Err(crate::err!(
-                "err.ssh.jump",
-                error = "jump host requires interactive authentication"
-            ));
+            app.state::<SshState>()
+                .auth_waiters
+                .lock()
+                .unwrap()
+                .remove(&pending_id);
+            Err("err.ssh.jumpLogin".into())
         }
+        ConnectResult::HostKeyUnknown { .. }
+        | ConnectResult::HostKeyChanged { .. }
+        | ConnectResult::NeedSecret { .. } => Err("err.ssh.jumpLogin".into()),
+    }
+}
+
+/// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
+/// `signed_in` is the connection the user signed in to for this; without a live one the SSH profile `jump_id` is
+/// connected (including any chained jump hops). The returned `conn_id` belongs to the caller, which disconnects it
+/// when the tunneled session ends.
+pub(crate) async fn open_direct_tcpip_via_jump(
+    app: &AppHandle,
+    ssh_state: &SshState,
+    jump_id: &str,
+    signed_in: Option<&str>,
+    target_host: &str,
+    target_port: u16,
+) -> CmdResult<(russh::ChannelStream<Msg>, String)> {
+    let signed_in = signed_in.filter(|id| ssh_state.handle(id).is_ok());
+    let conn_id = match signed_in {
+        Some(id) => id.to_string(),
+        None => connect_jump_profile(app, jump_id).await?,
     };
     let handle = ssh_state.handle(&conn_id)?;
 
@@ -3007,17 +3155,15 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         handle.channel_open_direct_tcpip(target_host, u32::from(target_port), "127.0.0.1", 0),
     )
     .await;
-    match open {
-        Ok(Ok(ch)) => Ok((ch.into_stream(), conn_id)),
-        Ok(Err(e)) => {
-            let _ = ssh_disconnect(app.clone(), conn_id).await;
-            Err(crate::err!("err.ssh.jumpConnect", error = e))
-        }
-        Err(_) => {
-            let _ = ssh_disconnect(app.clone(), conn_id).await;
-            Err("err.ssh.timeout".into())
-        }
+    let error = match open {
+        Ok(Ok(ch)) => return Ok((ch.into_stream(), conn_id)),
+        Ok(Err(e)) => crate::err!("err.ssh.jumpConnect", error = e),
+        Err(_) => "err.ssh.timeout".into(),
+    };
+    if signed_in.is_none() {
+        let _ = ssh_disconnect(app.clone(), conn_id).await;
     }
+    Err(error)
 }
 
 /// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).
@@ -3141,6 +3287,15 @@ impl ShellQueue {
         self.ready.notify_one();
     }
 
+    /// While `lossless` holds, waits until there is room, so that nothing has to be dropped.
+    async fn room(&self, lossless: impl Fn() -> bool) {
+        while lossless()
+            && self.inner.lock().unwrap_or_else(|e| e.into_inner()).1 > SHELL_QUEUE_MAX / 2
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// No more pushes: `pop` returns None once the queue is drained.
     fn close(&self) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).2 = true;
@@ -3213,6 +3368,10 @@ async fn shell_reader(
     };
 
     loop {
+        // A file transfer must not lose data: while its disk is behind, the whole connection waits
+        queue
+            .room(|| log_output.capturing() && !sender.is_finished())
+            .await;
         tokio::select! {
             biased;
             msg = async {
@@ -3446,6 +3605,18 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn shell_queue_makes_a_file_transfer_wait_for_room() {
+        let q = ShellQueue::default();
+        q.push(vec![0; SHELL_QUEUE_MAX / 2 + 1]);
+        let wait =
+            |lossless| tokio::time::timeout(Duration::from_secs(1), q.room(move || lossless));
+        assert!(wait(false).await.is_ok(), "the shell itself never waits");
+        assert!(wait(true).await.is_err());
+        q.pop().await;
+        assert!(wait(true).await.is_ok());
+    }
 
     #[tokio::test]
     async fn shell_queue_caps_memory_on_push_and_keeps_the_newest_output() {
@@ -4631,6 +4802,7 @@ mod tests {
             "example.com",
             22,
             "root",
+            Arc::default(),
         )
         .err()
         .unwrap();
@@ -4641,7 +4813,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn proxy_command_child_stream_roundtrip_and_stderr() {
-        let mut proc = spawn_proxy_command("cat", "example.com", 22, "root").unwrap();
+        let mut proc =
+            spawn_proxy_command("cat", "example.com", 22, "root", Arc::default()).unwrap();
         proc.stream.write_all(b"hello proxy").await.unwrap();
         proc.stream.flush().await.unwrap();
         let mut buf = [0u8; 11];
@@ -4650,15 +4823,17 @@ mod tests {
         drop(proc.stream);
         let _ = tokio::time::timeout(Duration::from_secs(1), proc.stderr_task).await;
 
+        let said = Arc::new(Mutex::new(Vec::new()));
         let proc = spawn_proxy_command(
             "sh -c 'echo proxy_stderr_marker >&2; exit 1'",
             "example.com",
             22,
             "root",
+            said.clone(),
         )
         .unwrap();
         let _ = tokio::time::timeout(Duration::from_secs(1), proc.stderr_task).await;
-        let stderr = String::from_utf8_lossy(&proc.stderr_buf.lock().unwrap()).into_owned();
+        let stderr = String::from_utf8_lossy(&said.lock().unwrap()).into_owned();
         assert!(
             stderr.contains("proxy_stderr_marker"),
             "expected stderr snippet, got {stderr:?}"

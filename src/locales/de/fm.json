@@ -239,5 +239,14 @@
     "other": "{count} Elemente kopiert"
   },
   "fm.mirrorExclude": "Ausschließen",
-  "fm.mirrorExcludeHelp": "Auszulassende Namen, durch Kommas oder Leerzeichen getrennt. * und ? stehen für beliebige Zeichen; anderer Text passt auf einen Teil des Namens. Ausgeschlossene Elemente werden weder kopiert noch gelöscht."
+  "fm.mirrorExcludeHelp": "Auszulassende Namen, durch Kommas oder Leerzeichen getrennt. * und ? stehen für beliebige Zeichen; anderer Text passt auf einen Teil des Namens. Ausgeschlossene Elemente werden weder kopiert noch gelöscht.",
+  "fm.chmodProgress": "Rechte werden geändert … {done}/{count}",
+  "fm.chmodStop": "Rechteänderung stoppen",
+  "fm.preparing": "Übertragung von {name} wird vorbereitet …",
+  "fm.transferDropped": "{name} wurde nicht übertragen: Das Panel wurde geschlossen oder neu verbunden, bevor die Übertragung eingereiht war. Starten Sie sie erneut.",
+  "fm.mirrorTargetNewer": "am Ziel neuer",
+  "fm.mirrorBadName": "dieser Name kann nicht synchronisiert werden",
+  "fm.mirrorOverwriteNewer": "Auch Dateien überschreiben, die am Ziel neuer sind ({count})",
+  "fm.mirrorDatesNotKept": "Dieser Server speichert den Zeitpunkt des Hochladens statt des Dateidatums: Hochgeladene Dateien gelten dort als neuer und werden übersprungen, bis Sie sie hier ändern.",
+  "fm.mirrorBadNames": "Einige Namen sind auf der anderen Seite nicht möglich. Benenne diese Elemente um oder trage sie unter „{exclude}“ ein."
 }

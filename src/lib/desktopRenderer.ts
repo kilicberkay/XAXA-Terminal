@@ -763,8 +763,8 @@ export class DesktopCanvasRenderer {
   }
 }
 
-/** Frames waiting behind a JPEG decode before the queue gives up and asks for a full repaint. */
-export const MAX_PENDING_FRAMES = 256;
+/** Frames (one screen update can be over a hundred) waiting behind a JPEG decode before the queue gives up and asks for a full repaint. */
+export const MAX_PENDING_FRAMES = 1024;
 
 type Draw = (() => void) & { close?: () => void };
 

@@ -3,5 +3,8 @@
   "app.connecting": "Подключение…",
   "app.disconnected": "Соединение потеряно",
   "app.reconnect": "Переподключиться",
-  "app.editProfile": "Изменить профиль"
+  "app.editProfile": "Изменить профиль",
+  "app.vaultConflict": "Программа синхронизации оставила конфликтную копию хранилища: в ней изменения с другого устройства, которых здесь ещё нет.",
+  "app.vaultConflictMerge": "Объединить",
+  "app.vaultConflictMerged": "Объединено конфликтных копий: {count}"
 }

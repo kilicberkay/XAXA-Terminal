@@ -16,5 +16,8 @@
   "dnd.desktopDrag": "Seret berkas ke desktop",
   "dnd.desktopFailed": "Persiapan gagal. Periksa antrean transfer.",
   "dnd.desktopHide": "Sembunyikan bilah seret",
-  "dnd.desktopHold": "Menyiapkan item. Tahan tombol tetikus di tepi jendela."
+  "dnd.desktopHold": "Menyiapkan item. Tahan tombol tetikus di tepi jendela.",
+  "dnd.toDesktop": "Unduh ke desktop",
+  "dnd.toFolder": "Unduh ke folder…",
+  "dnd.saveToFolder": "Simpan ke folder…"
 }

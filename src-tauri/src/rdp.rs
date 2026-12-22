@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
@@ -151,6 +151,9 @@ pub struct RdpConnectRequest {
     pub save_secret: bool,
     #[serde(default)]
     pub jump_profile_id: Option<String>,
+    /// The jump host's SSH connection the user already signed in to; the session owns it once it runs.
+    #[serde(default)]
+    pub jump_conn_id: Option<String>,
     #[serde(default)]
     pub view_only: bool,
     #[serde(default)]
@@ -358,7 +361,7 @@ pub(crate) const CLIPBOARD_LIMIT: usize = 8 * 1024 * 1024;
 enum ClipEvent {
     Ready,
     RequestFormatList,
-    RemoteCopy,
+    RemoteCopy { text: bool },
     FormatDataRequest(FormatDataRequest),
     FormatDataResponse { is_error: bool, data: Vec<u8> },
 }
@@ -400,9 +403,8 @@ impl CliprdrBackend for XaxaCliprdrBackend {
     }
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
-        if available_formats.iter().any(|f| f.id == CF_UNICODETEXT) {
-            let _ = self.tx.try_send(ClipEvent::RemoteCopy);
-        }
+        let text = available_formats.iter().any(|f| f.id == CF_UNICODETEXT);
+        let _ = self.tx.try_send(ClipEvent::RemoteCopy { text });
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
@@ -497,6 +499,8 @@ pub(crate) struct RdpSessionHandle {
 #[derive(Default)]
 pub struct RdpManager {
     pub(crate) sessions: StdMutex<HashMap<String, RdpSessionHandle>>,
+    /// Recordings of sessions that ended while recording: the next `rdp_record_stop` gets their result.
+    ended_recordings: StdMutex<HashMap<String, oneshot::Receiver<CmdResult<()>>>>,
 }
 
 /// Aborts a session task, waits until its future (and any buffered image/FreeRDP handles) is dropped,
@@ -511,6 +515,16 @@ fn trim_after_abort(task: JoinHandle<()>) {
 }
 
 impl RdpManager {
+    /// Closes the video of a session that ended while recording and keeps the result for `rdp_record_stop`.
+    pub(crate) fn finish_recording(&self, conn_id: &str, recorder: RdpRecorder) {
+        let (reply, result) = oneshot::channel();
+        self.ended_recordings
+            .lock()
+            .unwrap()
+            .insert(conn_id.to_string(), result);
+        RdpRecorder::finish(Some(recorder), reply);
+    }
+
     /// Stops sending frames to the mirrors of a destroyed window.
     pub(crate) fn drop_window_mirrors(&self, label: &str) {
         for s in self.sessions.lock().unwrap().values() {
@@ -1752,6 +1766,38 @@ fn emit_cursor_event(app: &AppHandle, conn_id: &str, cursor: PendingCursor) {
     let _ = app.emit("rdp-cursor", evt);
 }
 
+/// The message for a session someone ended on purpose (MS-RDPBCGR 2.2.5.1.1 errorInfo codes). The app does not
+/// reconnect after these: it would sign in again after a sign-out, or throw out the other device in turns.
+pub(crate) fn deliberate_end(error_info: u32) -> Option<&'static str> {
+    match error_info {
+        // Logoff by user, disconnect by user
+        0x0C | 0x0B => Some("err.rdp.endedSignOut"),
+        // Disconnected or logged off by an administrator
+        0x01 | 0x02 => Some("err.rdp.endedAdmin"),
+        // Idle and session time limits
+        0x03 | 0x04 => Some("err.rdp.endedTimeLimit"),
+        0x05 => Some("err.rdp.endedOther"),
+        _ => None,
+    }
+}
+
+/// IronRDP only passes the description of the errorInfo code on.
+fn deliberate_end_text(description: &str) -> Option<&'static str> {
+    use ironrdp::pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
+    [
+        Code::RpcInitiatedDisconnect,
+        Code::RpcInitiatedLogoff,
+        Code::IdleTimeout,
+        Code::LogonTimeout,
+        Code::DisconnectedByOtherconnection,
+        Code::RpcInitiatedDisconnectByuser,
+        Code::LogoffByUser,
+    ]
+    .into_iter()
+    .find(|code| ErrorInfo::ProtocolIndependentCode(*code).description() == description)
+    .and_then(|code| deliberate_end(code as u32))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
@@ -1787,7 +1833,10 @@ where
                 }
             }
             ActiveStageOutput::Terminate(reason) => {
-                return Ok(Some(reason.description()));
+                let reason = reason.description();
+                return Ok(Some(
+                    deliberate_end_text(&reason).map_or(reason, Into::into),
+                ));
             }
             ActiveStageOutput::DeactivateAll(mut cas) => {
                 *record_dirty = true;
@@ -2081,6 +2130,8 @@ where
         let mut pending_display_cmd: Option<RdpControl> = None;
         let mut clipboard_ready = false;
         let mut local_clipboard_text: Option<String> = None;
+        // The server's clipboard currently is the text this session announced.
+        let mut clipboard_owner = false;
         let mut recorder: Option<RdpRecorder> = None;
         let mut record_dirty = true;
         let mut record_tick = tokio::time::interval(Duration::from_millis(66));
@@ -2208,17 +2259,22 @@ where
                             );
                         }
                         ClipEvent::RequestFormatList => {
+                            // Text synced while the channel was still opening is announced now.
+                            let text = [ClipboardFormat::new(CF_UNICODETEXT)];
+                            clipboard_owner = clipboard_enabled && local_clipboard_text.is_some();
+                            let formats = if clipboard_owner { &text[..] } else { &[] };
                             let msgs = active_stage
                                 .get_svc_processor::<CliprdrClient>()
-                                .and_then(|c| c.initiate_copy(&[]).ok());
+                                .and_then(|c| c.initiate_copy(formats).ok());
                             if let Some(msgs) = msgs
                                 && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
                             {
                                 break Some(e);
                             }
                         }
-                        ClipEvent::RemoteCopy => {
-                            if clipboard_enabled && crate::vault::is_unlocked() {
+                        ClipEvent::RemoteCopy { text } => {
+                            clipboard_owner = false;
+                            if text && clipboard_enabled && crate::vault::is_unlocked() {
                                 let msgs = active_stage
                                     .get_svc_processor::<CliprdrClient>()
                                     .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
@@ -2325,6 +2381,7 @@ where
                         }
                         RdpControl::ClipboardSend(text) => {
                             if clipboard_ready {
+                                clipboard_owner = true;
                                 local_clipboard_text = Some(text);
                                 let msgs = active_stage
                                     .get_svc_processor::<CliprdrClient>()
@@ -2340,17 +2397,22 @@ where
                             }
                         }
                         RdpControl::ClipboardSyncIfChanged(text) => {
-                            if clipboard_enabled
-                                && !text.is_empty()
-                                && local_clipboard_text.as_deref() != Some(text.as_str())
-                            {
-                                local_clipboard_text = Some(text);
+                            let changed = if text.is_empty() {
+                                clipboard_owner
+                            } else {
+                                local_clipboard_text.as_deref() != Some(text.as_str())
+                            };
+                            if clipboard_enabled && changed {
+                                clipboard_owner = !text.is_empty();
+                                local_clipboard_text = clipboard_owner.then_some(text);
+                                if !clipboard_ready {
+                                    continue;
+                                }
+                                let text = [ClipboardFormat::new(CF_UNICODETEXT)];
+                                let formats = if clipboard_owner { &text[..] } else { &[] };
                                 let msgs = active_stage
                                     .get_svc_processor::<CliprdrClient>()
-                                    .and_then(|c| {
-                                        c.initiate_copy(&[ClipboardFormat::new(CF_UNICODETEXT)])
-                                            .ok()
-                                    });
+                                    .and_then(|c| c.initiate_copy(formats).ok());
                                 if let Some(msgs) = msgs
                                     && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
                                 {
@@ -2397,7 +2459,9 @@ where
         };
 
         if let Some(rec) = recorder.take() {
-            tokio::task::spawn_blocking(move || rec.stop());
+            task_app
+                .state::<RdpManager>()
+                .finish_recording(&task_conn_id, rec);
         }
         #[cfg(target_os = "linux")]
         if let Some(player) = native_audio.take() {
@@ -2506,6 +2570,8 @@ pub(crate) struct ConnectOpts {
     pub(crate) save_secret: bool,
     pub(crate) profile_id: Option<String>,
     pub(crate) view_only: bool,
+    /// The caller's own connection to the jump host: it stays open when the attempt fails.
+    pub(crate) jump_conn_id: Option<String>,
     pub(crate) owned_ssh_conn_id: Option<String>,
 }
 
@@ -2544,6 +2610,7 @@ where
         save_secret,
         profile_id,
         view_only,
+        jump_conn_id,
         owned_ssh_conn_id,
     } = opts;
 
@@ -2644,7 +2711,7 @@ where
         Ok(Err(_)) => Err("err.rdp.timeout".into()),
         Err(e) => Err(crate::err!("err.rdp.handshake", error = e)),
     };
-    if let Some(cid) = owned_ssh_conn_id {
+    if let Some(cid) = owned_ssh_conn_id.filter(|cid| jump_conn_id.as_ref() != Some(cid)) {
         let _ = ssh::ssh_disconnect(app.clone(), cid).await;
     }
     // A failed handshake already allocated TLS/PDU buffers on a blocking thread; return those pages too.
@@ -2692,6 +2759,7 @@ pub async fn rdp_connect(
     let (width, height) = clamp_desktop_size(req.width, req.height);
     let profile_id = req.profile_id.take().filter(|s| !s.trim().is_empty());
     let jump_profile_id = req.jump_profile_id.take().filter(|s| !s.trim().is_empty());
+    let jump_conn_id = req.jump_conn_id.take();
     let provided_secret = req.secret.take().map(Zeroizing::new);
     let save_secret = req.save_secret;
     let view_only = req.view_only;
@@ -2738,6 +2806,7 @@ pub async fn rdp_connect(
         save_secret,
         profile_id,
         view_only,
+        jump_conn_id,
         owned_ssh_conn_id: None,
     };
 
@@ -2761,8 +2830,15 @@ pub async fn rdp_connect(
         let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         let mut opts = opts;
         if let Some(jump_id) = jump_profile_id {
-            let (stream, ssh_conn_id) =
-                ssh::open_direct_tcpip_via_jump(&app, &ssh, &jump_id, &opts.host, port).await?;
+            let (stream, ssh_conn_id) = ssh::open_direct_tcpip_via_jump(
+                &app,
+                &ssh,
+                &jump_id,
+                opts.jump_conn_id.as_deref(),
+                &opts.host,
+                port,
+            )
+            .await?;
             opts.owned_ssh_conn_id = Some(ssh_conn_id);
             finish_connect(&app, &state, stream, fallback_addr, opts, on_frame).await
         } else {
@@ -3552,21 +3628,117 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
 }
 
-/// Windows PowerShell reads and writes its pipes in the console code page and ends output with a newline;
-/// base64 of the UTF-8 text survives both.
-#[cfg(windows)]
-const POWERSHELL_CLIPBOARD_READ: &str = "$t = Get-Clipboard -Raw; \
-    if ($t) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t)) }";
+/// Windows PowerShell reads its pipe in the console code page; base64 of the UTF-8 text survives it.
 #[cfg(windows)]
 const POWERSHELL_CLIPBOARD_WRITE: &str = "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString(\
     [Convert]::FromBase64String([Console]::In.ReadToEnd())))";
 
-#[cfg(any(windows, test))]
-fn powershell_clipboard_text(stdout: &[u8]) -> Result<String, String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(stdout.trim_ascii())
-        .map_err(|e| e.to_string())?;
-    String::from_utf8(bytes).map_err(|e| e.to_string())
+/// The clipboard's text straight from Win32: starting PowerShell takes longer than the V of a quick Ctrl+V.
+#[cfg(windows)]
+fn windows_clipboard_text() -> Result<String, String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    // SAFETY: no preconditions.
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0) }.is_err() {
+        return Ok(String::new());
+    }
+    // Another program may hold the clipboard for a moment.
+    let mut tries = 0;
+    // SAFETY: opened without an owner window and closed below on every path.
+    while let Err(e) = unsafe { OpenClipboard(None) } {
+        tries += 1;
+        if tries == 10 {
+            return Err(e.to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // SAFETY: the clipboard is open; the handle stays valid until CloseClipboard and is read within GlobalSize.
+    let text = unsafe {
+        GetClipboardData(CF_UNICODETEXT.0)
+            .map_err(|e| e.to_string())
+            .map(|handle| {
+                let memory = HGLOBAL(handle.0);
+                let units = GlobalSize(memory) / 2;
+                let data = GlobalLock(memory).cast::<u16>();
+                if data.is_null() {
+                    return String::new();
+                }
+                let wide = std::slice::from_raw_parts(data, units);
+                let end = wide.iter().position(|c| *c == 0).unwrap_or(units);
+                let text = String::from_utf16_lossy(&wide[..end]);
+                let _ = GlobalUnlock(memory);
+                text
+            })
+    };
+    // SAFETY: opened above.
+    let _ = unsafe { CloseClipboard() };
+    text
+}
+
+/// GNOME's clipboard through GTK: wl-paste would take the keyboard focus from the remote screen there. The
+/// flag tells whether the clipboard holds anything at all.
+#[cfg(target_os = "linux")]
+async fn gtk_clipboard_text(app: &AppHandle) -> CmdResult<(String, bool)> {
+    let (tx, rx) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+        clipboard.request_text(move |clipboard, text| {
+            if let Some(text) = text {
+                let _ = tx.send((text.to_string(), true));
+                return;
+            }
+            clipboard.request_contents(&gdk::Atom::intern("TARGETS"), move |_, targets| {
+                let _ = tx.send((String::new(), targets.length() > 0));
+            });
+        });
+    })
+    .map_err(|e| e.to_string())?;
+    tokio::time::timeout(CLIPBOARD_HELPER_TIMEOUT, rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| "clipboard not available".into())
+}
+
+/// The clipboard's text, and whether it holds something else (an image, files) when there is none.
+pub(crate) async fn read_os_clipboard_kind(app: &AppHandle) -> CmdResult<(String, bool)> {
+    #[cfg(target_os = "linux")]
+    if clipboard_helper().is_none() {
+        let (text, any) = gtk_clipboard_text(app).await?;
+        let other = text.is_empty() && any;
+        return Ok((text, other));
+    }
+    let _ = app;
+    tokio::task::spawn_blocking(|| {
+        let text = os_clipboard_read()?;
+        let other = text.is_empty() && os_clipboard_has_data();
+        Ok((text, other))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(crate) async fn read_os_clipboard(app: &AppHandle) -> CmdResult<String> {
+    Ok(read_os_clipboard_kind(app).await?.0)
+}
+
+fn os_clipboard_has_data() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        os_clipboard_types().is_some_and(|types| !types.trim().is_empty())
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: no preconditions.
+        unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        false
+    }
 }
 
 pub(crate) fn os_clipboard_read() -> Result<String, String> {
@@ -3620,17 +3792,7 @@ pub(crate) fn os_clipboard_read() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = std::process::Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", POWERSHELL_CLIPBOARD_READ])
-            .creation_flags(CREATE_NO_WINDOW);
-        match read_command_output_bounded(&mut cmd, CLIPBOARD_HELPER_TIMEOUT, None)
-            .map_err(|e| e.to_string())?
-        {
-            Some((_, stdout)) => powershell_clipboard_text(&stdout),
-            None => Err("clipboard helper not available".into()),
-        }
+        windows_clipboard_text()
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -3739,7 +3901,7 @@ pub(crate) fn os_clipboard_concealed() -> Result<bool, String> {
 
 /// Which helper may read the clipboard's type list without disturbing the user. On Wayland, wl-paste needs the
 /// data-control protocol to read without focus; GNOME (Mutter) lacks it, so wl-paste would briefly map a surface and
-/// steal focus on every paste. There the check is unavailable (None): the caller fails closed.
+/// steal focus on every paste. There no helper is used (None): the type check fails closed and text comes from GTK.
 #[cfg(target_os = "linux")]
 #[derive(Debug, PartialEq)]
 enum TypesHelper {
@@ -3758,10 +3920,15 @@ fn types_helper(wayland_display: Option<&str>, desktop: Option<&str>) -> Option<
 }
 
 #[cfg(target_os = "linux")]
-fn os_clipboard_types() -> Option<String> {
+fn clipboard_helper() -> Option<TypesHelper> {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-    match types_helper(wayland.as_deref(), desktop.as_deref())? {
+    types_helper(wayland.as_deref(), desktop.as_deref())
+}
+
+#[cfg(target_os = "linux")]
+fn os_clipboard_types() -> Option<String> {
+    match clipboard_helper()? {
         TypesHelper::WlPaste => run_helper_cmd("wl-paste", &["--list-types"]),
         TypesHelper::Xclip => {
             run_helper_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
@@ -3815,10 +3982,8 @@ pub async fn clipboard_concealed() -> CmdResult<bool> {
 }
 
 #[tauri::command]
-pub async fn desktop_clipboard_read() -> CmdResult<String> {
-    tokio::task::spawn_blocking(os_clipboard_read)
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn desktop_clipboard_read(app: AppHandle) -> CmdResult<String> {
+    read_os_clipboard(&app).await
 }
 
 #[tauri::command]
@@ -3828,8 +3993,11 @@ pub async fn desktop_clipboard_write(text: String) -> CmdResult<()> {
         .map_err(|e| e.to_string())?
 }
 
+/// Announces the local clipboard to the server if its text changed. True: it holds something that cannot be
+/// pasted there (an image, files); text announced before is withdrawn, so an old text is not pasted instead.
 #[tauri::command]
 pub async fn rdp_sync_os_clipboard(
+    app: AppHandle,
     state: State<'_, RdpManager>,
     conn_id: String,
 ) -> CmdResult<bool> {
@@ -3840,15 +4008,11 @@ pub async fn rdp_sync_os_clipboard(
             return Ok(false);
         }
     }
-    let text = tokio::task::spawn_blocking(os_clipboard_read)
-        .await
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    if text.is_empty() {
-        return Ok(false);
+    let (text, other) = read_os_clipboard_kind(&app).await.unwrap_or_default();
+    if !text.is_empty() || other {
+        state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
     }
-    state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
-    Ok(true)
+    Ok(other)
 }
 
 #[cfg(target_os = "linux")]
@@ -4196,8 +4360,14 @@ pub async fn rdp_record_start(
 
 #[tauri::command]
 pub async fn rdp_record_stop(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
-    let (reply, result) = tokio::sync::oneshot::channel();
-    state.send_control(&conn_id, RdpControl::StopRecord(reply))?;
+    let ended = state.ended_recordings.lock().unwrap().remove(&conn_id);
+    let result = if let Some(result) = ended {
+        result
+    } else {
+        let (reply, result) = oneshot::channel();
+        state.send_control(&conn_id, RdpControl::StopRecord(reply))?;
+        result
+    };
     result.await.map_err(|_| "err.rdp.closed")?
 }
 
@@ -4462,6 +4632,21 @@ pub(crate) use tests::tls_fixture;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deliberate_ends_are_told_apart_from_lost_connections() {
+        use ironrdp::pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
+        let of =
+            |code| deliberate_end_text(&ErrorInfo::ProtocolIndependentCode(code).description());
+        assert_eq!(of(Code::LogoffByUser), Some("err.rdp.endedSignOut"));
+        assert_eq!(
+            of(Code::DisconnectedByOtherconnection),
+            Some("err.rdp.endedOther")
+        );
+        assert_eq!(of(Code::IdleTimeout), Some("err.rdp.endedTimeLimit"));
+        assert_eq!(of(Code::ServerDwmCrash), None);
+        assert_eq!(deliberate_end_text("server initiated disconnect"), None);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn concealed_check_helper_follows_the_session() {
@@ -5562,18 +5747,6 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert_eq!(decode_utf16le_nul(&with_garbage), "abc");
     }
 
-    #[test]
-    fn powershell_clipboard_text_decodes_base64_output() {
-        // "çğış\r\nline 2" as PowerShell prints it
-        assert_eq!(
-            powershell_clipboard_text(b"w6fEn8SxxZ8NCmxpbmUgMg==\r\n"),
-            Ok("çğış\r\nline 2".into())
-        );
-        assert_eq!(powershell_clipboard_text(b""), Ok(String::new()));
-        assert!(powershell_clipboard_text(b"not base64").is_err());
-    }
-
-    /// Replaces the clipboard of the machine it runs on.
     #[cfg(windows)]
     #[test]
     #[ignore]

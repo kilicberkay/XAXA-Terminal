@@ -747,7 +747,7 @@ describe("Projects as workspaces", () => {
       "Copy path",
       "Show in file manager",
       "Save layout as recipe…",
-      "Close project terminals",
+      "Close terminal",
     ]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
     const opened = app.tabs[0].panes[1];
@@ -806,7 +806,7 @@ describe("Projects as workspaces", () => {
     await show(own, mixed);
     const row = (label: string) => within(tree()).getByRole("button", { name: label });
     await fireEvent.contextMenu(row("mixed #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications", "Close terminal"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
     expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
     await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
@@ -817,10 +817,111 @@ describe("Projects as workspaces", () => {
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
     // Its own tab's only pane can still go to another project; a pane whose shell is not open: nothing to move
     await fireEvent.contextMenu(row("own #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications", "Close terminal"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(row("mixed #3"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications", "Close terminal"]);
+  });
+
+  describe("closing terminals", () => {
+    beforeEach(() => (settings.confirmCloseTab = false));
+    afterEach(() => {
+      settings.confirmCloseTab = true;
+      toasts.length = 0;
+    });
+    const names = () =>
+      [...tree().querySelectorAll<HTMLElement>("[data-header], [data-inactive-project]")].map((x) => x.textContent?.trim());
+    const live = (cwd: string) => pane({ localCwd: cwd, termId: `t-${++seq}` });
+
+    it("a row closes with its button, a middle click and Delete (focus goes to the next row); the toast offers to reopen", async () => {
+      await show(tab("app", [live("/w/app"), live("/w/app"), live("/w/app"), live("/w/app")]));
+      const rows = () => [...tree().querySelectorAll<HTMLElement>("[data-row]")];
+      const ids = app.tabs[0].panes.map((p) => p.id);
+      await fireEvent.click(tree().querySelectorAll("[data-close-terminal]")[0]);
+      await settle();
+      expect(app.tabs[0].panes.map((p) => p.id)).toEqual(ids.slice(1));
+      expect(toasts.at(-1)?.action?.label).toBe("Reopen");
+      await fireEvent(rows()[0], new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+      await settle();
+      expect(app.tabs[0].panes.map((p) => p.id)).toEqual(ids.slice(2));
+      rows()[0].focus();
+      await fireEvent.keyDown(rows()[0], { key: "Delete" });
+      await waitFor(() => expect(app.tabs[0].panes.map((p) => p.id)).toEqual(ids.slice(3)));
+    });
+
+    it("Delete on the project's only terminal keeps the focus in the list", async () => {
+      await show(tab("app", [live("/w/app")]));
+      header("app").focus();
+      await fireEvent.keyDown(header("app"), { key: "Delete" });
+      await settle();
+      await waitFor(() => expect(app.tabs.flatMap((t) => t.panes)).toHaveLength(0));
+      await settle();
+      expect(tree().contains(document.activeElement)).toBe(true);
+    });
+
+    it("a project with several terminals has no close button or Delete on its header", async () => {
+      await show(tab("app", [live("/w/app"), live("/w/app")]));
+      expect(header("app").parentElement!.querySelector("[data-close-terminal]")).toBeNull();
+      await fireEvent.keyDown(header("app"), { key: "Delete" });
+      await fireEvent(header("app"), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+      await settle();
+      expect(app.tabs[0].panes).toHaveLength(2);
+      // A filter that leaves one of them does not turn the header into that terminal
+      app.tabs[0].panes[0].name = "zebra";
+      await fireEvent.input(screen.getByRole("searchbox", { name: "Filter by project, tab, agent or status" }), { target: { value: "zebra" } });
+      expect(header("app").parentElement!.querySelector("[data-close-terminal]")).toBeNull();
+    });
+
+    it("closed projects keep their places as dimmed rows, even all of them; reopening or removing takes the row away", async () => {
+      await show(tab("a", [live("/w/aa")]), tab("b", [live("/w/bb")]), tab("c", [live("/w/cc")]));
+      const close = async (name: string) => {
+        await fireEvent.keyDown(header(name), { key: "Delete" });
+        await settle();
+      };
+      await close("bb");
+      expect(names()).toEqual(["aa", "bb", "cc"]);
+      await close("aa");
+      expect(names()).toEqual(["aa", "bb", "cc"]);
+      await close("cc");
+      expect(app.tabs).toEqual([]);
+      expect(names()).toEqual(["aa", "bb", "cc"]);
+      expect(tree().querySelectorAll("[data-closed-project]")).toHaveLength(3);
+      await fireEvent.click(screen.getByRole("button", { name: "Remove bb from recent" }));
+      expect(names()).toEqual(["aa", "cc"]);
+      await fireEvent.click(plus("aa"));
+      await settle();
+      expect(app.tabs[0].panes[0].localCwd).toBe("/w/aa");
+      expect(names().filter((n) => n === "aa")).toHaveLength(1);
+      expect(header("aa")).toBeTruthy();
+    });
+
+    it("a project closed while the Projects view is hidden is still in its place when the view comes back", async () => {
+      await show(tab("a", [live("/w/aa")]), tab("b", [live("/w/bb")]), tab("c", [live("/w/cc")]));
+      app.sidebarView = "connections";
+      await settle();
+      setTabs(app.tabs[0], app.tabs[2]);
+      await settle();
+      app.sidebarView = "projects";
+      await settle();
+      expect(names()).toEqual(["aa", "bb", "cc"]);
+    });
+
+    it("a terminal that only leaves the folder (cd) leaves no closed row behind", async () => {
+      await show(tab("a", [live("/w/aa")]));
+      app.tabs[0].panes[0].localCwd = "/w/bb";
+      await settle();
+      expect(header("bb")).toBeTruthy();
+      expect(tree().querySelector("[data-closed-project]")).toBeNull();
+    });
+
+    it("a shell title that repeats the project folder shows only the program; another folder or a pane name stays", async () => {
+      const t = tab("~/Work Dir/my - app - fish", [live("/w/my - app"), live("/w/my - app"), pane({ localCwd: "/w/my - app", name: "~/my - app - x #1" })]);
+      await show(t, tab("~/w/lib/src - fish", [live("/w/lib"), live("/w/lib")]));
+      expect([...tree().querySelectorAll("[data-row]")].map((x) => x.textContent?.trim())).toEqual([
+        "fish #1", "fish #2", "~/my - app - x #1", "~/w/lib/src - fish #1", "~/w/lib/src - fish #2",
+      ]);
+      expect(tree().querySelector<HTMLElement>("[data-row]")!.title).toBe("~/Work Dir/my - app - fish #1");
+    });
   });
 
   it("Move to project: the keyboard's drag onto another project, into its own tab or a new tab", async () => {

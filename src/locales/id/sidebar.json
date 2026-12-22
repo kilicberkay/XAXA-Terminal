@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Sambung cepat ([user@]host[:port] atau nama profil)",
   "sidebar.quickHelp": "Sambung cepat: mencoba SSH agent dulu, lalu meminta kata sandi. Opsi ssh -p, -i dan -l juga didukung",
-  "sidebar.quickFormat": "Format: [user@]host[:port] atau ssh [-p port] [-i kunci] [-l user] host",
+  "sidebar.quickFormat": "Format: [user@]host[:port] atau ssh [-p port] [-i kunci] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Daftar sesi",
   "sidebar.ungrouped": "Tanpa grup",
   "sidebar.rowHelp": "{name} — klik dua kali atau Enter: terminal SSH",
@@ -174,6 +174,7 @@
   "sidebar.showOnly": "Tampilkan hanya ini",
   "sidebar.moveToProjectTab": "Pindahkan ke tab proyek",
   "sidebar.moveToNewTab": "Pindahkan ke tab baru",
+  "sidebar.closeTerminal": "Tutup terminal",
   "sidebar.closeProjectTerminals": "Tutup terminal proyek",
   "sidebar.moveToProject": "Pindahkan ke proyek",
   "sidebar.nextWaitingInProject": "Agen menunggu berikutnya di proyek",
@@ -237,5 +238,8 @@
   "sidebar.exited": "Keluar",
   "sidebar.clearRecent": "Bersihkan",
   "sidebar.clearFilter": "Hapus filter",
-  "sidebar.clearAgentStatus": "Hapus status"
+  "sidebar.clearAgentStatus": "Hapus status",
+  "sidebar.usernameSkipped": {
+    "other": "Nama pengguna tidak diubah pada {count} sesi (S3, identitas tertaut, atau tanpa login)"
+  }
 }

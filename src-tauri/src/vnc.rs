@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -51,6 +51,16 @@ const ENC_EXT_DESKTOP_SIZE: i32 = -308;
 const OP_CURSOR: u8 = 9;
 const ENC_CONTINUOUS: i32 = -313;
 const CONTINUOUS_UPDATES: u8 = 150;
+/// TigerVNC only turns continuous updates on for clients that answer fences.
+const ENC_FENCE: i32 = -312;
+const FENCE: u8 = 248;
+const FENCE_REQUEST: u32 = 1 << 31;
+/// BlockBefore and BlockAfter: messages are handled one by one, in order, so both always hold.
+const FENCE_SUPPORTED: u32 = 0b11;
+const MAX_FENCE_PAYLOAD: usize = 64;
+/// Whole desktop: three 4K monitors or one 8K monitor fit. A single rect stays below `MAX_FRAME_BYTES`,
+/// or is one colour (`DecodedRect::Fill`).
+const MAX_SCREEN_PIXELS: usize = 64 * 1024 * 1024;
 const OP_RECT_BATCH: u8 = 5;
 /// Until the link is measured: JPEG only where it pays off, text lossless.
 const INITIAL_QUALITY: VncQuality = VncQuality::High;
@@ -74,6 +84,9 @@ pub struct VncConnectRequest {
     pub save_secret: bool,
     #[serde(default)]
     pub jump_profile_id: Option<String>,
+    /// The jump host's SSH connection the user already signed in to; the session owns it once it runs.
+    #[serde(default)]
+    pub jump_conn_id: Option<String>,
     #[serde(default)]
     pub view_only: bool,
     #[serde(default)]
@@ -130,6 +143,8 @@ struct ClipState {
     ext: bool,
     /// Our latest clipboard text, sent when the server requests it.
     pending: Option<Arc<str>>,
+    /// Text both sides already have: syncing it again would only echo it.
+    last: Option<Arc<str>>,
     receive: bool,
 }
 
@@ -166,6 +181,9 @@ struct VncSessionHandle {
     view_only: bool,
     /// Quality the user fixed for this session; `None` follows the link speed.
     quality_lock: Arc<StdMutex<Option<VncQuality>>>,
+    flow: Arc<StdMutex<UpdateFlow>>,
+    /// Asks the reader for one lossless full update (see `LosslessRefresh`).
+    recover: Arc<Notify>,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
     owned_ssh_conn_id: Option<String>,
@@ -185,6 +203,16 @@ impl VncSessionHandle {
             });
         }
     }
+}
+
+/// Which updates the server may send. A tab nothing shows is `hidden`: it gets none.
+#[derive(Default)]
+struct UpdateFlow {
+    hidden: bool,
+    /// The server sends updates on its own (ContinuousUpdates) instead of one per request.
+    continuous: bool,
+    /// EndOfContinuousUpdates messages that answer our own disable messages.
+    ends_due: u32,
 }
 
 #[derive(Default)]
@@ -245,10 +273,8 @@ impl VncManager {
         let map = self.sessions.lock().unwrap();
         let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
         let mut clip = s.clip.lock().unwrap();
+        // Text the user sent stays available to the server while another tab is in front.
         clip.receive = enabled && !s.view_only;
-        if !clip.receive {
-            clip.pending = None;
-        }
         Ok(())
     }
 
@@ -259,6 +285,18 @@ impl VncManager {
             return Ok(());
         }
         let mut clip = s.clip.lock().unwrap();
+        if text.is_empty() {
+            // Clipboard sync was turned off: text not fetched yet is withdrawn.
+            clip.last = None;
+            if clip.pending.take().is_none() {
+                return Ok(());
+            }
+            return s
+                .write_tx
+                .try_send(crate::vnc_codec::ext_notify(false))
+                .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"));
+        }
+        let text: Arc<str> = text.into();
         let msg = if clip.ext {
             if !crate::vnc_codec::ext_text_fits(&text) {
                 return Err("err.vnc.clipboardLimit".into());
@@ -272,9 +310,68 @@ impl VncManager {
             .try_reserve()
             .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"))?;
         if clip.ext {
-            clip.pending = Some(text.into());
+            clip.pending = Some(text.clone());
         }
+        clip.last = Some(text);
         slot.send(msg);
+        Ok(())
+    }
+
+    /// Whether the local clipboard may go to this session's server on its own.
+    fn clipboard_synced(&self, conn_id: &str) -> CmdResult<bool> {
+        let map = self.sessions.lock().unwrap();
+        let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+        let clip = s.clip.lock().unwrap();
+        Ok(clip.receive && !s.view_only)
+    }
+
+    /// Sends `text` unless the server already has it or cannot take it (too long, not Latin-1 on an old server).
+    fn sync_clipboard(&self, conn_id: &str, text: String) -> CmdResult<()> {
+        if text.is_empty() || !self.clipboard_synced(conn_id)? {
+            return Ok(());
+        }
+        {
+            let map = self.sessions.lock().unwrap();
+            let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+            if s.clip.lock().unwrap().last.as_deref() == Some(text.as_str()) {
+                return Ok(());
+            }
+        }
+        match self.send_clipboard(conn_id, text) {
+            Err(e) if e == "err.vnc.clipboardLimit" || e == "err.vnc.clipboardEncoding" => Ok(()),
+            sent => sent,
+        }
+    }
+
+    /// Stops the server's updates while nothing shows the session; showing it again asks for the whole screen.
+    fn set_output_visible(&self, conn_id: &str, visible: bool) -> CmdResult<()> {
+        let map = self.sessions.lock().unwrap();
+        let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+        let mut flow = s.flow.lock().unwrap();
+        if flow.hidden != visible {
+            return Ok(());
+        }
+        let (w, h) = *s.dims.lock().unwrap();
+        let mut messages = Vec::new();
+        if flow.continuous {
+            messages.push(set_continuous(visible, w, h));
+        }
+        if visible {
+            messages.push(encode_fb_update_request(false, 0, 0, w, h));
+        }
+        if !messages.is_empty() {
+            let slots = s
+                .write_tx
+                .try_reserve_many(messages.len())
+                .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"))?;
+            for (slot, message) in slots.zip(messages) {
+                slot.send(message);
+            }
+        }
+        flow.hidden = !visible;
+        if flow.hidden && flow.continuous {
+            flow.ends_due += 1;
+        }
         Ok(())
     }
 
@@ -467,6 +564,7 @@ fn encode_set_encodings(quality: VncQuality) -> Vec<u8> {
         ENC_RICH_CURSOR,
         ENC_LAST_RECT,
         ENC_CONTINUOUS,
+        ENC_FENCE,
         ENC_EXT_CLIPBOARD,
         ENC_COMPRESS_LEVEL_0 + level,
     ];
@@ -492,14 +590,14 @@ fn encode_fb_update_request(incremental: bool, x: u16, y: u16, w: u16, h: u16) -
     buf
 }
 
-fn enable_continuous(w: u16, h: u16) -> Vec<u8> {
-    let mut msg = encode_fb_update_request(true, 0, 0, w, h);
+fn set_continuous(on: bool, w: u16, h: u16) -> Vec<u8> {
+    let mut msg = encode_fb_update_request(on, 0, 0, w, h);
     msg[0] = CONTINUOUS_UPDATES;
     msg
 }
 
 fn check_dimensions(w: u16, h: u16) -> io::Result<()> {
-    if w == 0 || h == 0 || usize::from(w) * usize::from(h) > MAX_FRAME_BYTES / 4 {
+    if w == 0 || h == 0 || usize::from(w) * usize::from(h) > MAX_SCREEN_PIXELS {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "invalid VNC screen size",
@@ -658,6 +756,24 @@ async fn vencrypt(stream: &mut Box<dyn VncStream>, has_secret: bool) -> io::Resu
     Ok(chosen)
 }
 
+/// Names of the sign-in methods a server offers, for the error message.
+fn security_names(types: &[u8]) -> String {
+    let names: Vec<String> = types
+        .iter()
+        .map(|t| match t {
+            1 => "None".into(),
+            2 => "VNC".into(),
+            5 | 6 | 13 | 129 | 130 | 133 => format!("RealVNC ({t})"),
+            16 => "Tight".into(),
+            18 | 19 => format!("TLS ({t})"),
+            30 | 33 | 35 | 36 => format!("Apple ({t})"),
+            113 | 117 => format!("MS-Logon ({t})"),
+            _ => t.to_string(),
+        })
+        .collect();
+    names.join(", ")
+}
+
 async fn rfb_handshake(
     stream: &mut Box<dyn VncStream>,
     secret: Option<&str>,
@@ -711,7 +827,13 @@ async fn rfb_handshake(
         if !types.contains(&selected) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!("RFB security types: {types:?}"),
+                if tls.is_none() && types.contains(&SEC_VENCRYPT) {
+                    crate::err!("err.vnc.needsTls")
+                } else if tls.is_some() {
+                    crate::err!("err.vnc.noTls", types = security_names(&types))
+                } else {
+                    crate::err!("err.vnc.authUnsupported", types = security_names(&types))
+                },
             ));
         }
         if selected == SEC_VNC_AUTH && secret.is_none() {
@@ -857,6 +979,8 @@ pub(crate) fn decompress_zlib_rect(
 enum DecodedRect {
     Last,
     Frame(Vec<u8>),
+    /// One colour over a rect (x, y, w, h) too large for one frame: drawn in strips.
+    Fill((u16, u16, u16, u16), [u8; 4]),
     ResizeRejected,
     Resize {
         screen: Option<Screen>,
@@ -864,6 +988,24 @@ enum DecodedRect {
         height: u16,
         frame: Vec<u8>,
     },
+}
+
+/// The frames of a `DecodedRect::Fill`, made one at a time.
+fn fill_strips(
+    (x, y, w, h): (u16, u16, u16, u16),
+    px: [u8; 4],
+) -> impl Iterator<Item = Vec<u8>> + Send {
+    let row = usize::from(w.max(1)) * 4;
+    let rows = (MAX_FRAME_BYTES / 4 / row).max(1);
+    (0..usize::from(h)).step_by(rows).map(move |top| {
+        let height = rows.min(usize::from(h) - top);
+        // Both fit: they lie within `h`
+        let mut frame = new_rect_frame(x, y + top as u16, w, height as u16, row * height);
+        for out in frame[RECT_HEADER_LEN..].as_chunks_mut::<4>().0 {
+            *out = px;
+        }
+        frame
+    })
 }
 
 fn flush_tiles(batch: &mut Vec<u8>, count: &mut u16, send: &impl Fn(Vec<u8>) -> bool) -> bool {
@@ -1040,6 +1182,17 @@ impl LosslessRefresh {
             return false;
         }
         self.changed_at = None;
+        // On a slow link the lossless screen would hold back the reply to the next key press for seconds.
+        quality != VncQuality::Low && self.start(now, quality, fixed)
+    }
+
+    /// Whether one lossless update can start now; its lossy quality comes back when it is in.
+    fn start(
+        &mut self,
+        now: std::time::Instant,
+        quality: VncQuality,
+        fixed: Option<VncQuality>,
+    ) -> bool {
         if quality == VncQuality::Lossless || self.pending.is_some() {
             return false;
         }
@@ -1193,6 +1346,10 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
                 crate::vnc_codec::read_zrle(reader, zrle, (x, y, w, h)).await?,
             ))
         }
+        ENC_TIGHT if usize::from(w) * usize::from(h) * 4 > MAX_FRAME_BYTES => {
+            let px = crate::vnc_codec::read_tight_fill(reader, &mut decoders.tight).await?;
+            Ok(DecodedRect::Fill((x, y, w, h), px))
+        }
         ENC_TIGHT => Ok(DecodedRect::Frame(
             crate::vnc_codec::read_tight(reader, &mut decoders.tight, (x, y, w, h)).await?,
         )),
@@ -1258,6 +1415,15 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
     }
 }
 
+/// Reads and drops `len` bytes: a clipboard over the limit must not end the session.
+async fn discard<R: AsyncRead + Unpin>(reader: &mut R, len: usize) -> io::Result<()> {
+    let skipped = tokio::io::copy(&mut reader.take(len as u64), &mut tokio::io::sink()).await?;
+    if skipped < len as u64 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+}
+
 // ---------- Session Runner ----------
 
 fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
@@ -1276,6 +1442,10 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let reader_clip = clip.clone();
     let quality_lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
     let reader_quality_lock = quality_lock.clone();
+    let flow: Arc<StdMutex<UpdateFlow>> = Arc::default();
+    let reader_flow = flow.clone();
+    let recover = Arc::new(Notify::new());
+    let reader_recover = recover.clone();
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     let dims = Arc::new(StdMutex::new((initial_width, initial_height)));
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
@@ -1314,7 +1484,6 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let reader_app = app.clone();
 
     let reader_task = tokio::spawn(async move {
-        let mut continuous = false;
         let mut decoders = RectDecoders::default();
         let mut quality = INITIAL_QUALITY;
         let mut meter = LinkMeter::default();
@@ -1325,36 +1494,28 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let mut stats_tick = tokio::time::interval(Duration::from_secs(1));
         stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         stats_tick.tick().await;
+        let clipboard_too_large = || {
+            if reader_clip.lock().unwrap().receive && crate::vault::is_unlocked() {
+                let _ = reader_app.emit("vnc-clipboard-too-large", &reader_conn_id);
+            }
+        };
         let read_session = async {
             'messages: loop {
                 reader.in_message = false;
                 let mut msg_type = [0u8; 1];
                 let refresh_due = refresh.due_at();
+                // `Some(forced)`: time for one lossless full update.
+                let mut lossless = None;
                 let read = tokio::select! {
                     _ = tokio::time::sleep_until(tokio::time::Instant::from_std(
                         refresh_due.unwrap_or_else(std::time::Instant::now),
                     )), if refresh_due.is_some() => {
-                        // Held while sending, as for the controller, so a quality the user fixes
-                        // cannot land in between.
-                        let fixed = reader_quality_lock.lock().unwrap();
-                        let now = std::time::Instant::now();
-                        if refresh.idle(now, fixed.unwrap_or(quality), *fixed) {
-                            let (w, h) = *reader_dims.lock().unwrap();
-                            // While continuous updates are on, the server ignores incremental requests but
-                            // must honour non-incremental ones (RFB EnableContinuousUpdates), so CU stays on;
-                            // turning it off would also bring an EndOfContinuousUpdates for the toggle below.
-                            match reader_write_tx.try_reserve_many(2) {
-                                Ok(mut permits) => {
-                                    let lossless = encode_set_encodings(VncQuality::Lossless);
-                                    permits.next().unwrap().send(lossless);
-                                    let full = encode_fb_update_request(false, 0, 0, w, h);
-                                    permits.next().unwrap().send(full);
-                                }
-                                // A full write queue means the screen is not idle; skip this period.
-                                Err(_) => refresh.pending = None,
-                            }
-                        }
-                        continue;
+                        lossless = Some(false);
+                        Ok(0)
+                    }
+                    _ = reader_recover.notified() => {
+                        lossless = Some(true);
+                        Ok(0)
                     }
                     _ = stats_tick.tick() => {
                         let now = std::time::Instant::now();
@@ -1375,6 +1536,39 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     }
                     result = reader.read_exact(&mut msg_type) => result,
                 };
+                if let Some(forced) = lossless {
+                    // Held while sending, as for the controller, so a quality the user fixes cannot land in between.
+                    let fixed = reader_quality_lock.lock().unwrap();
+                    let now = std::time::Instant::now();
+                    let current = fixed.unwrap_or(quality);
+                    let start = if forced {
+                        refresh.start(now, current, *fixed)
+                    } else {
+                        refresh.idle(now, current, *fixed)
+                    };
+                    if !start && !forced {
+                        continue;
+                    }
+                    let hidden = reader_flow.lock().unwrap().hidden;
+                    let (w, h) = *reader_dims.lock().unwrap();
+                    // While continuous updates are on, the server ignores incremental requests but
+                    // must honour non-incremental ones (RFB EnableContinuousUpdates), so CU stays on;
+                    // turning it off would also bring an EndOfContinuousUpdates for the toggle below.
+                    match reader_write_tx.try_reserve_many(2) {
+                        Ok(mut permits) if !hidden => {
+                            if start {
+                                let lossless = encode_set_encodings(VncQuality::Lossless);
+                                permits.next().unwrap().send(lossless);
+                            }
+                            let full = encode_fb_update_request(false, 0, 0, w, h);
+                            permits.next().unwrap().send(full);
+                        }
+                        // A full write queue means the screen is not idle; skip this period.
+                        _ if start => refresh.pending = None,
+                        _ => {}
+                    }
+                    continue;
+                }
                 match read {
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
@@ -1387,13 +1581,45 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     CONTINUOUS_UPDATES => {
                         // The first EndOfContinuousUpdates message confirms server support.
                         let (w, h) = *reader_dims.lock().unwrap();
-                        continuous = !continuous;
-                        let request = if continuous {
-                            enable_continuous(w, h)
-                        } else {
-                            encode_fb_update_request(true, 0, 0, w, h)
+                        let request = {
+                            let mut flow = reader_flow.lock().unwrap();
+                            if flow.ends_due > 0 {
+                                flow.ends_due -= 1;
+                                continue;
+                            }
+                            flow.continuous = !flow.continuous;
+                            if flow.hidden {
+                                continue;
+                            }
+                            if flow.continuous {
+                                set_continuous(true, w, h)
+                            } else {
+                                encode_fb_update_request(true, 0, 0, w, h)
+                            }
                         };
                         if reader_write_tx.send(request).await.is_err() {
+                            break Some("err.vnc.closed".into());
+                        }
+                    }
+                    FENCE => {
+                        let mut hdr = [0u8; 8];
+                        if let Err(e) = reader.read_exact(&mut hdr).await {
+                            break Some(e.to_string());
+                        }
+                        let flags = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+                        let len = usize::from(hdr[7]);
+                        if len > MAX_FENCE_PAYLOAD {
+                            break Some("RFB fence payload too long".into());
+                        }
+                        let mut reply = vec![FENCE, 0, 0, 0];
+                        reply.extend((flags & FENCE_SUPPORTED).to_be_bytes());
+                        reply.push(hdr[7]);
+                        reply.resize(9 + len, 0);
+                        if let Err(e) = reader.read_exact(&mut reply[9..]).await {
+                            break Some(e.to_string());
+                        }
+                        if flags & FENCE_REQUEST != 0 && reader_write_tx.send(reply).await.is_err()
+                        {
                             break Some("err.vnc.closed".into());
                         }
                     }
@@ -1444,6 +1670,22 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                         || !send(frame)
                                     {
                                         break 'messages Some("err.vnc.closed".into());
+                                    }
+                                }
+                                Ok(DecodedRect::Fill(rect, px)) => {
+                                    if !flush_tiles(&mut batch, &mut count, &send) {
+                                        break 'messages Some("err.vnc.closed".into());
+                                    }
+                                    for frame in fill_strips(rect, px) {
+                                        let wait =
+                                            budget.charge(frame.len(), std::time::Instant::now());
+                                        if !wait.is_zero() {
+                                            tokio::time::sleep(wait).await;
+                                        }
+                                        area = area.saturating_add(changed_area(&frame));
+                                        if !send(frame) {
+                                            break 'messages Some("err.vnc.closed".into());
+                                        }
                                     }
                                 }
                                 Ok(DecodedRect::ResizeRejected) => {
@@ -1500,9 +1742,19 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         }
                         stats_updates += 1;
                         let (w, h) = *reader_dims.lock().unwrap();
+                        let (hidden, continuous) = {
+                            let flow = reader_flow.lock().unwrap();
+                            (flow.hidden, flow.continuous)
+                        };
+                        if hidden {
+                            continue;
+                        }
                         if continuous
                             && resized
-                            && reader_write_tx.send(enable_continuous(w, h)).await.is_err()
+                            && reader_write_tx
+                                .send(set_continuous(true, w, h))
+                                .await
+                                .is_err()
                         {
                             break Some("err.vnc.closed".into());
                         }
@@ -1541,7 +1793,11 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             // Extended Clipboard: flags word and payload.
                             let len = len.unsigned_abs() as usize;
                             if len > MAX_CUT_TEXT_LEN + 64 * 1024 {
-                                break Some("ServerCutText exceeds maximum length".to_string());
+                                if let Err(e) = discard(&mut reader, len).await {
+                                    break Some(e.to_string());
+                                }
+                                clipboard_too_large();
+                                continue;
                             }
                             let mut buf = vec![0u8; len];
                             if let Err(e) = reader.read_exact(&mut buf).await {
@@ -1562,10 +1818,12 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                 }
                                 Ok(ExtClipAction::Reply(msg)) => Some(msg),
                                 Ok(ExtClipAction::Text(text)) => {
-                                    if !reader_clip.lock().unwrap().receive
-                                        || !crate::vault::is_unlocked()
                                     {
-                                        continue;
+                                        let mut clip = reader_clip.lock().unwrap();
+                                        if !clip.receive || !crate::vault::is_unlocked() {
+                                            continue;
+                                        }
+                                        clip.last = Some(text.as_str().into());
                                     }
                                     let _ = reader_app.emit(
                                         "vnc-clipboard",
@@ -1574,6 +1832,10 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                             text,
                                         },
                                     );
+                                    None
+                                }
+                                Ok(ExtClipAction::TooLarge) => {
+                                    clipboard_too_large();
                                     None
                                 }
                                 // Malformed clipboard data does not drop the session.
@@ -1585,7 +1847,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                 };
                                 // Permission may have been revoked while compressing or waiting in the queue.
                                 if let Some(previous) = pending {
-                                    let mut clip = reader_clip.lock().unwrap();
+                                    let clip = reader_clip.lock().unwrap();
                                     if !crate::vault::is_unlocked()
                                         || !clip
                                             .pending
@@ -1594,9 +1856,6 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                     {
                                         continue;
                                     }
-                                    if !clip.receive && crate::vnc_codec::is_ext_provide(&msg) {
-                                        clip.pending = None;
-                                    }
                                 }
                                 slot.send(msg);
                             }
@@ -1604,7 +1863,11 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         }
                         let len = len as usize;
                         if len > MAX_CUT_TEXT_LEN {
-                            break Some("ServerCutText exceeds maximum length".to_string());
+                            if let Err(e) = discard(&mut reader, len).await {
+                                break Some(e.to_string());
+                            }
+                            clipboard_too_large();
+                            continue;
                         }
                         let mut buf = vec![0u8; len];
                         if let Err(e) = reader.read_exact(&mut buf).await {
@@ -1616,6 +1879,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let text = String::from_utf8(buf).unwrap_or_else(|e| {
                             e.into_bytes().into_iter().map(char::from).collect()
                         });
+                        reader_clip.lock().unwrap().last = Some(text.as_str().into());
                         let _ = reader_app.emit(
                             "vnc-clipboard",
                             VncClipboardEvent {
@@ -1662,6 +1926,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         on_frame: on_frame_shared,
         view_only,
         quality_lock,
+        flow,
+        recover,
         reader_task,
         writer_task,
         owned_ssh_conn_id,
@@ -1709,6 +1975,7 @@ struct ConnectOpts {
     save_secret: bool,
     profile_id: Option<String>,
     view_only: bool,
+    jump_conn_id: Option<String>,
     owned_ssh_conn_id: Option<String>,
 }
 
@@ -1726,6 +1993,7 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         save_secret,
         profile_id,
         view_only,
+        jump_conn_id,
         owned_ssh_conn_id,
     } = opts;
     let mut stream: Box<dyn VncStream> = Box::new(stream);
@@ -1793,7 +2061,8 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         Ok(Err(e)) => Err(crate::err!("err.vnc.handshake", error = e)),
         Err(_) => Err("err.vnc.timeout".into()),
     };
-    if let Some(cid) = owned_ssh_conn_id {
+    // A connection the caller made stays open for its next attempt (password, certificate).
+    if let Some(cid) = owned_ssh_conn_id.filter(|cid| jump_conn_id.as_ref() != Some(cid)) {
         let _ = ssh::ssh_disconnect(app.clone(), cid).await;
     }
     failed
@@ -1831,11 +2100,19 @@ pub async fn vnc_connect(
         save_secret,
         profile_id,
         view_only,
+        jump_conn_id: req.jump_conn_id.take(),
         owned_ssh_conn_id: None,
     };
     if let Some(jump_id) = jump_profile_id {
-        let (stream, ssh_conn_id) =
-            ssh::open_direct_tcpip_via_jump(&app, &ssh_state, &jump_id, &host, port).await?;
+        let (stream, ssh_conn_id) = ssh::open_direct_tcpip_via_jump(
+            &app,
+            &ssh_state,
+            &jump_id,
+            opts.jump_conn_id.as_deref(),
+            &host,
+            port,
+        )
+        .await?;
         opts.owned_ssh_conn_id = Some(ssh_conn_id);
         finish_connect(&app, &state, stream, opts, on_frame).await
     } else {
@@ -1909,6 +2186,29 @@ pub fn vnc_set_clipboard(
     state.set_clipboard(&conn_id, enabled)
 }
 
+/// Sends the operating system's clipboard to the server if its text changed (focus, Ctrl+V).
+#[tauri::command]
+pub async fn vnc_sync_os_clipboard(
+    app: AppHandle,
+    state: State<'_, VncManager>,
+    conn_id: String,
+) -> CmdResult<()> {
+    if !state.clipboard_synced(&conn_id)? {
+        return Ok(());
+    }
+    let text = crate::rdp::read_os_clipboard(&app).await?;
+    state.sync_clipboard(&conn_id, text)
+}
+
+#[tauri::command]
+pub fn vnc_set_output_visible(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    visible: bool,
+) -> CmdResult<()> {
+    state.set_output_visible(&conn_id, visible)
+}
+
 #[tauri::command]
 pub fn vnc_set_view_only(
     state: State<'_, VncManager>,
@@ -1976,10 +2276,15 @@ pub fn vnc_request_refresh(
     state: State<'_, VncManager>,
     conn_id: String,
     full: bool,
+    lossless: bool,
 ) -> CmdResult<()> {
     let (tx, w, h) = {
         let map = state.sessions.lock().unwrap();
         let s = map.get(&conn_id).ok_or("err.vnc.notFound")?;
+        if lossless {
+            s.recover.notify_one();
+            return Ok(());
+        }
         let (w, h) = *s.dims.lock().unwrap();
         (s.write_tx.clone(), w, h)
     };
@@ -2071,6 +2376,38 @@ mod tests {
         }
     }
 
+    /// A blank 8K screen comes as one rect larger than a frame may be.
+    #[tokio::test]
+    async fn a_solid_fill_of_a_huge_screen_is_drawn_in_strips() {
+        let (w, h) = (7680u16, 4320u16);
+        let mut wire = Vec::new();
+        for v in [0, 0, w, h] {
+            wire.extend(v.to_be_bytes());
+        }
+        wire.extend(ENC_TIGHT.to_be_bytes());
+        let read = async |body: &[u8]| {
+            let wire = [&wire[..], body].concat();
+            read_framebuffer_rect(&mut wire.as_slice(), &mut RectDecoders::default(), (w, h)).await
+        };
+        assert!(read(&[0x00, 1, 2, 3]).await.is_err());
+        let DecodedRect::Fill(rect, px) = read(&[0x80, 1, 2, 3]).await.unwrap() else {
+            panic!("not a fill");
+        };
+        let mut next = 0;
+        for frame in fill_strips(rect, px) {
+            assert!(frame.len() <= RECT_HEADER_LEN + MAX_FRAME_BYTES);
+            let at = |i: usize| u16::from_le_bytes([frame[i], frame[i + 1]]);
+            assert_eq!((at(1), at(3), at(5)), (0, next, w));
+            assert_eq!(
+                frame.len(),
+                RECT_HEADER_LEN + usize::from(w) * usize::from(at(7)) * 4
+            );
+            assert!(frame.ends_with(&[1, 2, 3, 0xFF]));
+            next += at(7);
+        }
+        assert_eq!(next, h);
+    }
+
     #[test]
     fn frame_budget_paces_past_the_burst() {
         const MB: usize = 1024 * 1024;
@@ -2112,7 +2449,7 @@ mod tests {
     #[test]
     fn continuous_updates_dimensions_and_clipboard() {
         assert_eq!(
-            enable_continuous(800, 600),
+            set_continuous(true, 800, 600),
             [150, 1, 0, 0, 0, 0, 3, 32, 2, 88]
         );
         let encodings = encode_set_encodings(VncQuality::Lossless);
@@ -2130,6 +2467,8 @@ mod tests {
         assert!(check_dimensions(0, 1080).is_err());
         assert!(check_dimensions(65535, 65535).is_err());
         assert!(check_dimensions(3840, 2160).is_ok());
+        assert!(check_dimensions(3 * 3840, 2160).is_ok());
+        assert!(check_dimensions(7680, 4320).is_ok());
         assert!(encode_client_cut_text("İğüş").is_err());
         assert_eq!(&encode_client_cut_text("ö").unwrap()[8..], &[246]);
         assert!(encode_client_cut_text(&"x".repeat(MAX_CUT_TEXT_LEN + 1)).is_err());
@@ -2252,7 +2591,7 @@ mod tests {
                                     .await
                                     .unwrap();
                             }
-                            ExtClipAction::Ignore => {}
+                            ExtClipAction::TooLarge | ExtClipAction::Ignore => {}
                         }
                     }
                     150 => {}
@@ -2351,9 +2690,9 @@ mod tests {
         assert_eq!(r.update(FULL, FULL, at(2150), High, None), None);
         // New activity re-arms it; a refresh split into several rects closes it by their total area.
         r = LosslessRefresh::default();
-        assert_eq!(r.update(BUSY, FULL, at(3000), Low, None), None);
-        assert!(r.idle(at(4500), Low, None));
-        assert_eq!(r.update(FULL + 1, FULL, at(4600), Low, None), Some(Low));
+        assert_eq!(r.update(BUSY, FULL, at(3000), High, None), None);
+        assert!(r.idle(at(4500), High, None));
+        assert_eq!(r.update(FULL + 1, FULL, at(4600), High, None), Some(High));
 
         // No-op in lossless mode, and the timer is disarmed so it cannot spin.
         r.update(BUSY, FULL, at(5000), Lossless, None);
@@ -2526,6 +2865,8 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
                 quality_lock: Arc::default(),
+                flow: Arc::default(),
+                recover: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
@@ -2540,7 +2881,8 @@ mod tests {
         mgr.send_clipboard("v1", "eski".into()).unwrap();
         rx.try_recv().unwrap();
         mgr.set_clipboard("v1", false).unwrap();
-        assert!(clip.lock().unwrap().pending.is_none());
+        assert!(!clip.lock().unwrap().receive);
+        assert_eq!(clip.lock().unwrap().pending.as_deref(), Some("eski"));
         mgr.set_clipboard("v1", true).unwrap();
         assert!(clip.lock().unwrap().receive);
         mgr.send_clipboard("v1", "ğüş".into()).unwrap();
@@ -2584,6 +2926,8 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: true,
                 quality_lock: lock.clone(),
+                flow: Arc::default(),
+                recover: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
@@ -2614,6 +2958,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hidden_session_stops_updates_and_clipboard_text_survives_a_tab_switch() {
+        let mgr = VncManager::default();
+        let (write_tx, mut rx) = mpsc::channel(8);
+        let flow: Arc<StdMutex<UpdateFlow>> = Arc::default();
+        let clip = Arc::new(StdMutex::new(ClipState::default()));
+        mgr.sessions.lock().unwrap().insert(
+            "v1".into(),
+            VncSessionHandle {
+                screen: Arc::default(),
+                write_tx,
+                releases: HashMap::new(),
+                pointer: (0, 0),
+                dims: Arc::new(StdMutex::new((800, 600))),
+                clip: clip.clone(),
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                view_only: false,
+                quality_lock: Arc::default(),
+                flow: flow.clone(),
+                recover: Arc::default(),
+                reader_task: tokio::spawn(async {}),
+                writer_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        let full = encode_fb_update_request(false, 0, 0, 800, 600);
+        // Without continuous updates hiding only stops our requests.
+        mgr.set_output_visible("v1", false).unwrap();
+        assert!(rx.try_recv().is_err());
+        assert!(flow.lock().unwrap().hidden);
+        mgr.set_output_visible("v1", true).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), full);
+
+        flow.lock().unwrap().continuous = true;
+        mgr.set_output_visible("v1", false).unwrap();
+        mgr.set_output_visible("v1", false).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), set_continuous(false, 800, 600));
+        assert_eq!(flow.lock().unwrap().ends_due, 1);
+        mgr.set_output_visible("v1", true).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
+        assert_eq!(rx.try_recv().unwrap(), full);
+
+        // The server fetches the text at paste time, maybe after the user looked at another tab.
+        clip.lock().unwrap().ext = true;
+        mgr.set_clipboard("v1", true).unwrap();
+        mgr.sync_clipboard("v1", "kopya".into()).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), crate::vnc_codec::ext_notify(true));
+        mgr.set_clipboard("v1", false).unwrap();
+        assert_eq!(clip.lock().unwrap().pending.as_deref(), Some("kopya"));
+        // Nothing goes out while the tab is behind another one, nor twice for the same text.
+        mgr.sync_clipboard("v1", "arkada".into()).unwrap();
+        mgr.set_clipboard("v1", true).unwrap();
+        mgr.sync_clipboard("v1", "kopya".into()).unwrap();
+        assert!(rx.try_recv().is_err());
+        // Turning the sync off withdraws it.
+        mgr.send_clipboard("v1", String::new()).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), crate::vnc_codec::ext_notify(false));
+        assert!(clip.lock().unwrap().pending.is_none());
+        // An old server that cannot take the text is no error for the automatic sync.
+        clip.lock().unwrap().ext = false;
+        mgr.sync_clipboard("v1", "İğüş".into()).unwrap();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn lossless_refresh_skips_slow_links_but_recovery_does_not() {
+        let t0 = std::time::Instant::now();
+        let later = t0 + LosslessRefresh::IDLE;
+        let mut r = LosslessRefresh::default();
+        r.update(1 << 20, 1 << 20, t0, VncQuality::Low, None);
+        assert!(!r.idle(later, VncQuality::Low, None));
+        assert!(r.due_at().is_none());
+        assert!(r.start(later, VncQuality::Low, None));
+        assert_eq!(
+            r.update(1 << 20, 1 << 20, later, VncQuality::Low, None),
+            Some(VncQuality::Low)
+        );
+        assert!(!r.start(later, VncQuality::Lossless, None));
+    }
+
+    #[tokio::test]
+    async fn unsupported_sign_in_names_what_the_server_offers() {
+        for (types, tls, want) in [
+            (&[30u8, 33][..], None, "err.vnc.authUnsupported"),
+            (&[19][..], None, "err.vnc.needsTls"),
+            (&[2][..], Some(("vnc.test", None)), "err.vnc.noTls"),
+        ] {
+            let (mut server, client) = tokio::io::duplex(256);
+            let types = types.to_vec();
+            let peer = tokio::spawn(async move {
+                server.write_all(b"RFB 003.008\n").await.unwrap();
+                server.read_exact(&mut [0u8; 12]).await.unwrap();
+                server.write_u8(types.len() as u8).await.unwrap();
+                server.write_all(&types).await.unwrap();
+                server
+            });
+            let mut stream: Box<dyn VncStream> = Box::new(client);
+            let err = rfb_handshake(&mut stream, None, tls).await.unwrap_err();
+            assert!(err.to_string().contains(want), "{err}");
+            drop(peer);
+        }
+        assert_eq!(security_names(&[1, 30, 77]), "None, Apple (30), 77");
+    }
+
+    #[tokio::test]
     async fn view_only_drops_input_but_not_refresh() {
         let mgr = VncManager::default();
         let (write_tx, mut rx) = mpsc::channel(8);
@@ -2629,6 +3077,8 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
                 quality_lock: Arc::default(),
+                flow: Arc::default(),
+                recover: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,

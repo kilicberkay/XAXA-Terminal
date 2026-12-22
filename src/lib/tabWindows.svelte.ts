@@ -26,10 +26,12 @@ import {
   paneActions,
   reattachDesktopTab,
   releaseMovedTab,
+  sessionTabs,
   setOtherWindowFocusHook,
   tabConns,
   tabScrollback,
   type MovedTab,
+  type SavedTab,
   type Scrollback,
   type Tab,
 } from "./app.svelte";
@@ -85,6 +87,7 @@ type WindowState =
       error?: number;
       done?: number;
       projects?: { key: string; name: string; path?: string; branch?: string | null }[];
+      tabs?: SavedTab[];
     };
 
 const label = windowLabel();
@@ -308,6 +311,7 @@ export function linkWindows(): () => void {
             error: s.error ?? 0,
             done: s.done ?? 0,
             projects: s.projects ?? [],
+            tabs: s.tabs ?? [],
           });
       }),
       // Also when its webview crashed and could not say so
@@ -337,6 +341,7 @@ export function linkWindows(): () => void {
         error: c.error,
         done: c.done,
         projects: openProjects(),
+        tabs: sessionTabs(),
       };
     };
     subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));

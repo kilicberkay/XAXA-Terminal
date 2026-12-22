@@ -71,5 +71,6 @@
   },
   "status.localProcesses": {
     "other": "{count} 个进程"
-  }
+  },
+  "status.transfersPaused": "已暂停或等待中：{count}"
 }

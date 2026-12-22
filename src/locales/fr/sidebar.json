@@ -12,7 +12,7 @@
   "sidebar.quickPlaceholder": "utilisateur@hôte:22",
   "sidebar.quickLabel": "Connexion rapide ([utilisateur@]hôte[:port] ou nom de profil)",
   "sidebar.quickHelp": "Connexion rapide : essaie d'abord l'agent SSH, puis demande un mot de passe. ssh -p, -i et -l sont aussi acceptés",
-  "sidebar.quickFormat": "Format : [utilisateur@]hôte[:port] ou ssh [-p port] [-i clé] [-l utilisateur] hôte",
+  "sidebar.quickFormat": "Format : [utilisateur@]hôte[:port] ou ssh [-p port] [-i clé] [-l utilisateur] hôte · IPv6: utilisateur@[::1]:22",
   "sidebar.sessionList": "Liste des sessions",
   "sidebar.ungrouped": "Sans groupe",
   "sidebar.rowHelp": "{name} — double-clic ou Entrée : terminal SSH",
@@ -190,6 +190,7 @@
   "sidebar.showOnly": "Afficher uniquement celui-ci",
   "sidebar.moveToProjectTab": "Déplacer vers l'onglet du projet",
   "sidebar.moveToNewTab": "Déplacer vers un nouvel onglet",
+  "sidebar.closeTerminal": "Fermer le terminal",
   "sidebar.closeProjectTerminals": "Fermer les terminaux du projet",
   "sidebar.moveToProject": "Déplacer vers le projet",
   "sidebar.nextWaitingInProject": "Agent suivant en attente dans le projet",
@@ -253,5 +254,10 @@
   "sidebar.exited": "Terminé",
   "sidebar.clearRecent": "Effacer",
   "sidebar.clearFilter": "Effacer le filtre",
-  "sidebar.clearAgentStatus": "Effacer l’état"
+  "sidebar.clearAgentStatus": "Effacer l’état",
+  "sidebar.usernameSkipped": {
+    "one": "Nom d'utilisateur inchangé dans {count} session (S3, identité liée ou sans connexion)",
+    "many": "Nom d'utilisateur inchangé dans {count} sessions (S3, identité liée ou sans connexion)",
+    "other": "Nom d'utilisateur inchangé dans {count} sessions (S3, identité liée ou sans connexion)"
+  }
 }

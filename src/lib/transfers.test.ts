@@ -69,9 +69,34 @@ describe("queue", () => {
     expect(m.mirrorBlocked("c2")).toBe(false);
   });
 
-  it("a restored FTP download does not use the part of another session", () => {
-    m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
+  it("a restored transfer without an id does not use a part of another session", async () => {
+    await m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
     expect(byName("b")).toMatchObject({ status: "paused", resume: false });
+  });
+
+  it("a restored upload continues the part it left on the server", async () => {
+    await m.restoreTransfer({ id: "old-id", profile: "p1", protocol: "ftp", direction: "upload", from: "/l/b", to: "/r/b" }, "new");
+    expect(byName("b")).toMatchObject({ id: "old-id", status: "paused", resume: true });
+    expect(io.of("transfer_adopt")).toEqual([{ transferId: "old-id", connId: "new" }]);
+  });
+
+  it("while a part is checked its bytes count as there, not as transferred now", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("a"));
+      await vi.advanceTimersByTimeAsync(0);
+      const send = (done: number, checking?: boolean) => io.emit("transfer-progress", { transferId: t.id, done, total: 1_000_000, current: "a", checking });
+      send(900_000, true);
+      expect(t).toMatchObject({ checking: true, done: 900_000, rate: 0 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      send(900_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      send(910_000);
+      expect(t).toMatchObject({ checking: false, resumedDone: 900_000 });
+      expect(t.rate).toBeCloseTo(10_000, -1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stores the queue without connection ids and opens it paused on the new connection", async () => {
@@ -79,12 +104,12 @@ describe("queue", () => {
     m.enqueue({ ...up("b"), direction: "download", from: "/remote/b", to: "/local/b" }, undefined, true);
     m.enqueue(up("guest", "temp"), undefined, true);
     const raw = JSON.stringify(m.pendingTransfers((id) => id === "c1" ? "profile" : undefined));
-    expect(raw).not.toContain("c1");
+    expect(raw).not.toContain('"c1"');
     expect(raw).not.toContain("guest");
     m.transfers.splice(0);
-    for (const item of m.readPending(raw)) m.restoreTransfer(item, "new");
+    for (const item of m.readPending(raw)) await m.restoreTransfer(item, "new");
     expect(m.transfers).toMatchObject([
-      { connId: "new", name: "a", status: "paused", resume: false },
+      { connId: "new", name: "a", status: "paused", resume: true },
       { connId: "new", name: "b", status: "paused", resume: true },
     ]);
     expect(m.readPending(raw.replace("/local/a", "/x/../unsafe"))).toHaveLength(1);
@@ -890,7 +915,7 @@ describe("FTP", () => {
     // The backend pools transfer connections, so FTP follows the same per-connection limit as SFTP (2 by default)
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "queued", "running"]);
     expect(io.of("ftp_upload")[0]).toEqual({
-      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false,
+      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false, parallel: 2,
     });
     expect(io.of("ftp_download")).toEqual([
       { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite", resume: false, parallel: 2 },
@@ -1437,8 +1462,8 @@ describe("queue management", () => {
       await progress(run.id, 0, 10_000);
       vi.advanceTimersByTime(1_000);
       await progress(run.id, 1_000, 10_000);
-      const rate = (1 - Math.exp(-1_000 / 5_000)) * 1_000;
-      expect(run.rate).toBeCloseTo(rate);
+      // The real speed from the first second on, although the average runs over about five
+      expect(run.rate).toBeCloseTo(1_000);
       expect(byName("part").skippedByPolicy).toBe(2);
       expect(m.transferSummary()).toEqual({ active: 2, queued: 0, paused: 1, failed: 1, partial: 1, done: 1, pct: 10, rate: run.rate, eta: 9_000 / run.rate });
       expect(m.transferSummary("c1")).toMatchObject({ active: 2, failed: 0, done: 0 });
@@ -1448,6 +1473,61 @@ describe("queue management", () => {
       expect(m.transferSummary("c1")).toMatchObject({ rate: 0, eta: null });
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("the speed of a transfer that gets no data falls to zero; time elapsed adds up over a pause", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("slow"));
+      await vi.advanceTimersByTimeAsync(1);
+      await progress(t.id, 0, 10_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await progress(t.id, 1_000, 10_000);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.rate).toBeLessThan(500);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(t).toMatchObject({ rate: 0, stalled: true });
+      await progress(t.id, 2_000, 10_000);
+      expect(t.stalled).toBe(false);
+      expect(t.rate).toBeGreaterThan(0);
+
+      io.handlers.transfer_pause = () => undefined;
+      void m.pauseTransfer(t.id);
+      jobs.get(t.id)!.reject("err.transfer.paused");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.status).toBe("paused");
+      expect(t.elapsed).toBeGreaterThanOrEqual(19_000);
+      expect(t.elapsed).toBeLessThan(20_000);
+      m.resumeTransfer(t.id);
+      await vi.advanceTimersByTimeAsync(5_000);
+      jobs.get(t.id)!.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(t.elapsed).toBeGreaterThanOrEqual(24_000);
+      expect(t.elapsed).toBeLessThan(25_100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an ended transfer is announced to the panes; clearing leaves one that waits for its automatic retry", async () => {
+    const ended: unknown[] = [];
+    const listen = (e: Event) => ended.push((e as CustomEvent).detail);
+    window.addEventListener(m.TRANSFER_END, listen);
+    try {
+      m.enqueue(up("a"));
+      const b = m.enqueue(up("b"));
+      await settle();
+      m.transfers[0].connId = "c2"; // a reconnect moved it
+      jobs.get(m.transfers[0].id)!.resolve();
+      jobs.get(b.id)!.reject("err.ftp.busy");
+      await settle();
+      expect(ended[0]).toEqual({ connId: "c2", to: "/remote/a" });
+      expect(b.retryAt).not.toBeNull();
+      m.clearTransfers("c1", "finished");
+      expect(m.transfers.map((t) => t.name)).toEqual(["a", "b"]);
+    } finally {
+      window.removeEventListener(m.TRANSFER_END, listen);
     }
   });
 
@@ -1467,6 +1547,53 @@ describe("queue management", () => {
       const sum = m.transferSummary("c1");
       expect(sum.pct).toBeCloseTo((1_000 / 11_000) * 100);
       expect(sum.eta).toBeCloseTo(10_000 / a.rate);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a WebDAV upload that finds its target taken can overwrite it; only a lost answer makes the retry check for its own file", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: { ok: () => void; fail: (e: string) => void }[] = [];
+      io.handlers.webdav_upload = () => new Promise<void>((ok, fail) => calls.push({ ok, fail }));
+      const sent = () => io.of("webdav_upload").map((x) => [x.etag, x.retry]);
+      const t = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
+      const next = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
+      await vi.advanceTimersByTimeAsync(10);
+      await progress(t.id, 100, 100);
+      calls[0].fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      // The second job for the same file may run now; it finds another file there
+      calls[1].fail("err.fs.exists");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sent()).toEqual([["", false], ["", false], ["", true]]);
+      expect(m.canOverwrite(next)).toBe(true);
+      expect(m.canOverwrite(t)).toBe(false);
+      calls[2].ok();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.status).toBe("done");
+      // The stored file has a new ETag: the job that waits for it does not check the old one
+      expect(next.etag).toBeUndefined();
+
+      const taken = m.enqueue({ ...up("x"), protocol: "webdav", etag: "e1" });
+      await vi.advanceTimersByTimeAsync(10);
+      calls[3].fail("err.fs.exists");
+      await vi.advanceTimersByTimeAsync(10);
+      m.overwriteTransfer(taken.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent().at(-1)).toEqual([undefined, false]);
+      calls[4].ok();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(taken.status).toBe("done");
+
+      // Cut off before everything was sent: the server cannot have stored it
+      const cut = m.enqueue({ ...up("y"), protocol: "webdav", etag: "" });
+      await vi.advanceTimersByTimeAsync(10);
+      await progress(cut.id, 40, 100);
+      calls[5].fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sent().at(-1)).toEqual(["", false]);
     } finally {
       vi.useRealTimers();
     }

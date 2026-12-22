@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} conexiones perdidas"
   },
-  "session.tunnelsFailed": "No se pudieron iniciar los túneles guardados en los puertos {ports}: {error}"
+  "session.tunnelsFailed": "No se pudieron iniciar los túneles guardados en los puertos {ports}: {error}",
+  "session.logContinues": "La grabación continúa en {path}"
 }

@@ -58,5 +58,6 @@
   "forwards.restart": "إعادة التشغيل",
   "forwards.restartLabel": "إعادة تشغيل النفق {addr}",
   "forwards.dismissLabel": "إزالة {addr} من القائمة",
-  "forwards.edit": "تحميل في النموذج"
+  "forwards.edit": "تحميل في النموذج",
+  "forwards.otherWindow": "في نافذة أخرى"
 }

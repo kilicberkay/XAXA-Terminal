@@ -101,5 +101,6 @@
     "few": "{count} процесса",
     "many": "{count} процессов",
     "other": "{count} процесса"
-  }
+  },
+  "status.transfersPaused": "На паузе или в ожидании: {count}"
 }

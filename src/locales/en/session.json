@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} connections lost"
   },
-  "session.tunnelsFailed": "Saved tunnels on ports {ports} could not start: {error}"
+  "session.tunnelsFailed": "Saved tunnels on ports {ports} could not start: {error}",
+  "session.logContinues": "Recording continues in {path}"
 }

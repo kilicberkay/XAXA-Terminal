@@ -3,5 +3,8 @@
   "app.connecting": "Bağlanıyor…",
   "app.disconnected": "Bağlantı koptu",
   "app.reconnect": "Yeniden bağlan",
-  "app.editProfile": "Profili düzenle"
+  "app.editProfile": "Profili düzenle",
+  "app.vaultConflict": "Eşitleme aracın kasanın bir çakışma kopyasını bırakmış: başka cihazdaki değişiklikler o dosyada, bu kasada henüz yok.",
+  "app.vaultConflictMerge": "Birleştir",
+  "app.vaultConflictMerged": "Birleştirilen çakışma kopyası: {count}"
 }

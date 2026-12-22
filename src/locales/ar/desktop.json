@@ -116,5 +116,6 @@
   "desktop.nativeUnavailable": "برنامج FreeRDP 3 غير مثبت على هذا النظام",
   "desktop.embeddedFallback": "تستخدم هذه الإعدادات المحرك المدمج",
   "desktop.ironLimits": "يتجاهل محرك IronRDP المدمج إعادة توجيه الأجهزة وTLS القديم وخيارات الجلسة، ولا يستطيع الاتصال عبر بوابة سطح المكتب البعيد.",
-  "desktop.lockRequested": "تم إرسال طلب القفل"
+  "desktop.lockRequested": "تم إرسال طلب القفل",
+  "desktop.clipboardTextOnly": "يمكن لصق النص فقط على الكمبيوتر البعيد. لا تُرسل الصور والملفات المنسوخة هنا."
 }

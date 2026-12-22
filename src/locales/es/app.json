@@ -3,5 +3,8 @@
   "app.connecting": "Conectando…",
   "app.disconnected": "Conexión perdida",
   "app.reconnect": "Reconectar",
-  "app.editProfile": "Editar perfil"
+  "app.editProfile": "Editar perfil",
+  "app.vaultConflict": "Tu herramienta de sincronización dejó una copia en conflicto de la bóveda: contiene cambios de otro dispositivo que aún no están aquí.",
+  "app.vaultConflictMerge": "Combinar",
+  "app.vaultConflictMerged": "Copias en conflicto combinadas: {count}"
 }

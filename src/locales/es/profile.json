@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "Puerto de destino",
   "profile.tunnelInvalid": "Cada túnel necesita un puerto válido; -L y -R también necesitan host y puerto de destino",
   "profile.tunnels": "Túneles guardados",
-  "profile.tunnelsHelp": "Se inician automáticamente cuando se conecta el terminal SSH. -L: puerto local hacia un destino a través del servidor; -R: puerto del servidor hacia un destino en este equipo; -D: proxy SOCKS5.",
+  "profile.tunnelsHelp": "Se inician automáticamente al conectar con el servidor. -L: puerto local hacia un destino a través del servidor; -R: puerto del servidor hacia un destino en este equipo; -D: proxy SOCKS5.",
   "profile.signConfirm": "¿Permitir esta firma solicitada por {host} con la clave {key}?",
   "profile.forwardAgent": "Reenviar agente SSH (-A)",
   "profile.sftpLanes": "Canales de subida SFTP (≥ 64 MiB)",
@@ -244,5 +244,7 @@
   "profile.fromGroup": "Del grupo: {value}",
   "profile.maxTransfers": "Transferencias simultáneas",
   "profile.maxTransfersHelp": "Vacío = ajuste de la aplicación. Redúcelo en servidores que limitan las conexiones.",
-  "profile.maxTransfersRange": "Introduce un número entero entre 1 y 10."
+  "profile.maxTransfersRange": "Introduce un número entero entre 1 y 10.",
+  "profile.jumpDirect": "Conectar directamente (ignorar el del grupo)",
+  "profile.secretDrops": "La contraseña guardada se eliminará: pertenece al método de inicio de sesión anterior."
 }

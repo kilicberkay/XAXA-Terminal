@@ -21,7 +21,7 @@ const dialogOpen = vi.hoisted(() => vi.fn());
 const ask = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialogOpen, ask }));
 
-type DragDropCb = (ev: { payload: { type: string; paths: string[]; position: { toLogical: (dpr: number) => { x: number; y: number } } } }) => void;
+type DragDropCb = (ev: { payload: { type: string; paths: string[]; position: { x: number; y: number } } }) => void;
 const osDrop = vi.hoisted(() => ({ tauri: false, cb: null as DragDropCb | null }));
 vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig()), isTauri: () => osDrop.tauri }));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -297,6 +297,62 @@ describe("FileManager: dual panel", () => {
     expect(screen.getByRole("button", { name: "Drag files to desktop" })).toBeTruthy();
   });
 
+  describe("Linux drag to the desktop", () => {
+    async function dragOut(reply: Handler) {
+      osDrop.tauri = true;
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+      onTestFinished(() => ua.mockRestore());
+      const { ipc } = await setup({}, {
+        drag_out_direct: reply,
+        sftp_drag_prepare: () => "/tmp/cache",
+        sftp_download: () => new Promise<void>(() => {}),
+      });
+      const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+      await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+      await flush();
+      return ipc;
+    }
+
+    it("KDE: the items download straight into the folder they were dropped on", async () => {
+      local["/home/me/Desktop"] = [];
+      const ipc = await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }));
+      expect(ipc.called("sftp_drag_prepare")).toBe(false);
+      expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
+    });
+
+    it("KDE: a cancelled drag downloads nothing", async () => {
+      const ipc = await dragOut(() => ({ status: "cancelled" }));
+      expect(ipc.called("sftp_drag_prepare") || ipc.called("sftp_download")).toBe(false);
+    });
+
+    it("other desktops stage the items; released early, they can be saved to a folder instead", async () => {
+      local["/home/me/Desktop"] = [];
+      dialogOpen.mockResolvedValueOnce(null).mockResolvedValueOnce("/home/me/Desktop");
+      const ipc = await dragOut(() => ({ status: "unsupported" }));
+      expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/tmp/cache/b.txt" }]);
+      expect(screen.queryByRole("button", { name: "Save to folder…" })).toBeNull();
+      await fireEvent.pointerUp(document.body, { pointerId: 1, pointerType: "mouse", button: 0, buttons: 0 });
+      // A dismissed dialog keeps what is prepared
+      await fireEvent.click(screen.getByRole("button", { name: "Save to folder…" }));
+      await flush();
+      expect(ipc.called("transfer_cancel")).toBe(false);
+      await fireEvent.click(screen.getByRole("button", { name: "Save to folder…" }));
+      await flush();
+      expect(ipc.called("transfer_cancel")).toBe(true);
+      expect(transfers.some((x) => x.to === "/home/me/Desktop/b.txt")).toBe(true);
+    });
+  });
+
+  it("the context menu downloads to the desktop", async () => {
+    local["/home/me/Desktop"] = [];
+    const { ipc } = await setup({}, { "plugin:path|resolve_directory": () => "/home/me/Desktop", sftp_download: () => undefined });
+    await fireEvent.contextMenu(rowIn("Remote", "b.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Download to desktop" }));
+    await flush();
+    expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
+  });
+
   describe("Windows drag to the desktop", () => {
     async function dragOut(protocol: "sftp" | "ftp", download: Handler, row = "b.txt") {
       osDrop.tauri = true;
@@ -337,16 +393,18 @@ describe("FileManager: dual panel", () => {
       expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: true }]);
     });
 
-    it("lists a dropped folder's files and folders, each folder before its contents", async () => {
+    it("lists a dropped folder's folders first, then its files in the order they are downloaded", async () => {
       remote["/srv"].push(ent("/srv/docs", "dir"));
       remote["/srv/docs"] = [ent("/srv/docs/a.txt"), ent("/srv/docs/link", "symlink"), ent("/srv/docs/sub", "dir")];
+      remote["/srv/docs"].unshift({ ...ent("/srv/docs/big.iso"), size: 20 * 1024 * 1024 });
       remote["/srv/docs/sub"] = [ent("/srv/docs/sub/c.txt")];
       const { ipc } = await dragOut("sftp", () => undefined, "docs");
       expect(ipc.argsOf("drag_out_ready")[0].entries).toEqual([
         { path: ["docs"], dir: true, mtime: null },
-        { path: ["docs", "a.txt"], dir: false, size: 1, mtime: null },
         { path: ["docs", "sub"], dir: true, mtime: null },
+        { path: ["docs", "a.txt"], dir: false, size: 1, mtime: null },
         { path: ["docs", "sub", "c.txt"], dir: false, size: 1, mtime: null },
+        { path: ["docs", "big.iso"], dir: false, size: 20 * 1024 * 1024, mtime: null },
       ]);
     });
 
@@ -525,7 +583,7 @@ describe("FileManager: dual panel", () => {
     const box = pane("Remote").parentElement!;
     vi.spyOn(box, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300 } as DOMRect);
     osDrop.cb?.({
-      payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: { toLogical: () => ({ x: 200, y: 100 }) } },
+      payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: { x: 200, y: 100 } },
     });
     await flush();
     const dlg = screen.getByRole("dialog", { name: "Confirm upload" });
@@ -546,7 +604,7 @@ describe("FileManager: dual panel", () => {
     modal.setAttribute("open", "");
     try {
       osDrop.cb?.({
-        payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: { toLogical: () => ({ x: 200, y: 100 }) } },
+        payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: { x: 200, y: 100 } },
       });
       await flush();
       expect(screen.queryByRole("dialog", { name: "Confirm upload" })).toBeNull();
@@ -562,7 +620,7 @@ describe("FileManager: dual panel", () => {
     const box = pane("Remote").parentElement!;
     vi.spyOn(box, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300 } as DOMRect);
     osDrop.cb?.({
-      payload: { type: "drop", paths: ["/home/me/a.txt", "/dl/x.txt"], position: { toLogical: () => ({ x: 200, y: 100 }) } },
+      payload: { type: "drop", paths: ["/home/me/a.txt", "/dl/x.txt"], position: { x: 200, y: 100 } },
     });
     await flush();
     const dlg = screen.getByRole("dialog", { name: "Confirm upload" });
@@ -1126,7 +1184,7 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
 
     // App.svelte hides inactive tabs with visibility: hidden
     (container as HTMLElement).style.visibility = "hidden";
-    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/hidden.txt"], position: { toLogical: () => ({ x: 50, y: 50 }) } } });
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/hidden.txt"], position: { x: 50, y: 50 } } });
     await flush();
     expect(ipc.called("sftp_upload")).toBe(false);
 
@@ -1135,7 +1193,7 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
       left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}),
     });
-    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/zero.txt"], position: { toLogical: () => ({ x: 0, y: 0 }) } } });
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/zero.txt"], position: { x: 0, y: 0 } } });
     await flush();
     expect(ipc.called("sftp_upload")).toBe(false);
   });
@@ -1202,25 +1260,25 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
       left: 100, right: 400, top: 0, bottom: 300, width: 300, height: 300, x: 100, y: 0, toJSON: () => ({}),
     });
 
-    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { x: 200, y: 100 } } });
     await flush();
     expect(screen.getByText("Drop to upload to /srv")).toBeTruthy();
 
-    osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 10, y: 100 }) } } });
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: { x: 10, y: 100 } } });
     await flush();
     expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
 
-    osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: { x: 200, y: 100 } } });
     await flush();
     expect(screen.getByText("Drop to upload to /srv")).toBeTruthy();
 
-    osDrop.cb?.({ payload: { type: "leave", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    osDrop.cb?.({ payload: { type: "leave", paths: [], position: { x: 200, y: 100 } } });
     await flush();
     expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
 
     // Not shown on a hidden tab
     (container as HTMLElement).style.visibility = "hidden";
-    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { x: 200, y: 100 } } });
     await flush();
     expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
   });
@@ -1267,8 +1325,8 @@ describe("FileManager: FTP", () => {
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
     await dragTo("Local", ["a.txt", "proj"], "Remote");
     expect(ipc.argsOf("ftp_upload").map(({ transferId, ...rest }) => (expect(typeof transferId).toBe("string"), rest))).toEqual([
-      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer", resume: false },
-      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false },
+      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer", resume: false, parallel: 2 },
+      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false, parallel: 2 },
     ]);
     expect(ipc.called("sftp_upload")).toBe(false);
     expect(transfers.map((t) => [t.name, t.protocol, t.status])).toEqual([["proj", "ftp", "done"], ["a.txt", "ftp", "done"]]);
@@ -1493,12 +1551,24 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
       settings.confirmTransfer = false;
       settings.overwriteUpload = rule;
       remote["/srv"].push(ent("/srv/proj", "dir"));
-      const { ipc } = await setup({}, { sftp_upload: () => undefined, fs_remove: () => {} });
+      const files = (local["/home/me/proj"] = [ent("/home/me/proj/kept.txt"), ent("/home/me/proj/changed.txt"), ent("/home/me/proj/sub", "dir")]);
+      local["/home/me/proj/sub"] = [ent("/home/me/proj/sub/deep.txt")];
+      const { ipc } = await setup({}, {
+        sftp_upload: () => {
+          // Written while the folder is transferred
+          local["/home/me/proj"] = [files[0], { ...files[1], size: 99 }, files[2], ent("/home/me/proj/new.txt")];
+        },
+        fs_remove_moved: () => false,
+      });
       await fireEvent.click(rowIn("Local", "proj"));
       await fireEvent.keyDown(gridOf("Local"), { key: "F6", shiftKey: true });
       await flush();
       expect(ipc.argsOf("sftp_upload").map((a) => a.policy)).toEqual([rule]);
-      expect(ipc.called("fs_remove")).toBe(rule === "overwrite");
+      // Never more than what was there before and is unchanged
+      expect(ipc.argsOf("fs_remove_moved")).toEqual(rule === "overwrite"
+        ? [{ path: "/home/me/proj", files: ["/home/me/proj/kept.txt", "/home/me/proj/sub/deep.txt"], dirs: ["/home/me/proj", "/home/me/proj/sub"] }]
+        : []);
+      if (rule === "overwrite") expect(toasts.at(-1)?.message).toContain("“proj” was not removed");
     },
   );
 
@@ -1570,7 +1640,7 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     const { ipc } = await setup({}, { fs_copy: () => {} });
     vi.spyOn(pane("Remote").parentElement!, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300, width: 300, height: 300 } as DOMRect);
     vi.spyOn(pane("Local").parentElement!, "getBoundingClientRect").mockReturnValue({ left: 0, right: 99, top: 0, bottom: 300, width: 99, height: 300 } as DOMRect);
-    const at = (x: number) => ({ toLogical: () => ({ x, y: 100 }) });
+    const at = (x: number) => ({ x, y: 100 });
     const hit = { el: null as Element | null };
     document.elementFromPoint = () => hit.el;
     onTestFinished(() => void delete (document as { elementFromPoint?: unknown }).elementFromPoint);
@@ -1630,11 +1700,15 @@ describe("Sync preview", () => {
       ["copy", "/r/d/a"], ["delete", "/r/extra/a"], ["delete", "/r/extra"], ["skip", "/r/link"],
     ]);
   });
-  it("does not trust a path supplied by the server and rejects ambiguous names", async () => {
+  it("does not trust a path supplied by the server and skips unusable or ambiguous names", async () => {
     for (const entries of [[item("..")], [item("a/b")], [item("a"), item("a")]]) {
-      await expect(mirrorPlan("/l", "/r", false, "time", async () => [], async () => entries, () => false))
-        .rejects.toBe("err.fs.invalidPath");
+      const plan = await mirrorPlan("/l", "/r", false, "time", async () => [], async () => [...entries, item("ok")], () => false);
+      expect(plan.map((row) => [row.action, row.badName ?? false])).toEqual([["skip", true], ["copy", false]]);
+      // The mask leaves a bad name out like any other
+      expect(await mirrorPlan("/l", "/r", false, "time", async () => [], async () => entries, () => false, "a .*")).toEqual([]);
     }
+    const [newer] = await mirrorPlan("/l", "/r", true, "time", async () => [item("x")], async () => [{ ...item("x"), mtime: 10 }], () => false);
+    expect(newer).toMatchObject({ action: "copy", newer: true });
     const [row] = await mirrorPlan("/l", "/r", false, "time", async () => [],
       async () => [{ ...item("x"), path: "/outside" }], () => false);
     expect([row.from, row.to]).toEqual(["/r/x", "/l/x"]);

@@ -312,6 +312,47 @@ describe("panes", () => {
     a.settings.confirmCloseTab = false;
   });
 
+  it("closing a project terminal shows its project's next terminal, then another project's; other tabs keep the neighbor", async () => {
+    a.settings.confirmCloseTab = false;
+    for (const cwd of ["/w/a", "/w/b", "/w/a"]) a.openLocalIn(null, cwd);
+    a.openLocal(null);
+    const [a1, b1, a2, plain] = [...a.app.tabs];
+    a.app.activeId = a1.id;
+    await a.requestClosePane(a1, a1.panes[0].id);
+    expect(a.app.activeId).toBe(a2.id);
+    await a.requestClosePane(a2, a2.panes[0].id);
+    expect(a.app.activeId).toBe(b1.id);
+    await a.requestClosePane(b1, b1.panes[0].id);
+    expect(a.app.activeId).toBe(plain.id);
+  });
+
+  it("the reopen toast brings back that terminal, not the last closed one; split panes too; plain tabs get no toast", async () => {
+    a.settings.confirmCloseTab = false;
+    a.openLocalIn(null, "/w/a");
+    const t = tab();
+    await a.requestClosePane(t, t.panes[0].id);
+    const undo = lastToast()!.action!.run;
+    a.openLocal(null);
+    a.closeTab(tab().id);
+    undo();
+    expect(a.app.tabs.map((x) => x.panes[0].localCwd)).toEqual(["/w/a"]);
+    expect(a.closedTabCount()).toBe(1);
+    // Used up: a second run opens nothing
+    undo();
+    expect(a.app.tabs).toHaveLength(1);
+
+    a.splitPane(tab(), "row", { localCwd: "/w/a" });
+    await a.requestClosePane(tab(), tab().panes[1].id);
+    lastToast()!.action!.run();
+    expect(a.app.tabs.map((x) => x.panes[0].localCwd)).toEqual(["/w/a", "/w/a"]);
+
+    a.toasts.length = 0;
+    a.openLocal(null);
+    a.splitPane(tab());
+    await a.requestClosePane(tab(), tab().panes[1].id);
+    expect(a.toasts).toHaveLength(0);
+  });
+
   it("closing tabs that would cancel transfers asks even with the setting off; a connection another tab keeps doesn't count", async () => {
     a.settings.confirmCloseTab = false;
     a.io.handlers.sftp_upload = () => new Promise(() => {});

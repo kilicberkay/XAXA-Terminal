@@ -8,6 +8,8 @@
   "terminal.recording": "Rec",
   "terminal.stopRecording": "Stop session recording",
   "terminal.stopRecordingShort": "Stop recording",
+  "terminal.closed": "Terminal closed",
+  "terminal.reopenClosed": "Reopen",
   "terminal.closePane": "Close pane",
   "terminal.searchPlaceholder": "Search",
   "terminal.search": "Search in terminal",

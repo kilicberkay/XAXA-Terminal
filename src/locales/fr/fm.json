@@ -254,5 +254,14 @@
     "other": "{count} éléments copiés"
   },
   "fm.mirrorExclude": "Exclure",
-  "fm.mirrorExcludeHelp": "Noms à ignorer, séparés par des virgules ou des espaces. * et ? remplacent n’importe quels caractères ; tout autre texte correspond à une partie du nom. Les éléments exclus ne sont ni copiés ni supprimés."
+  "fm.mirrorExcludeHelp": "Noms à ignorer, séparés par des virgules ou des espaces. * et ? remplacent n’importe quels caractères ; tout autre texte correspond à une partie du nom. Les éléments exclus ne sont ni copiés ni supprimés.",
+  "fm.chmodProgress": "Modification des droits… {done}/{count}",
+  "fm.chmodStop": "Arrêter la modification des droits",
+  "fm.preparing": "Préparation du transfert de {name}…",
+  "fm.transferDropped": "{name} n'a pas été transféré : son panneau s'est fermé ou reconnecté avant la mise en file. Relancez le transfert.",
+  "fm.mirrorTargetNewer": "plus récent à la destination",
+  "fm.mirrorBadName": "ce nom ne peut pas être synchronisé",
+  "fm.mirrorOverwriteNewer": "Remplacer aussi les fichiers plus récents à la destination ({count})",
+  "fm.mirrorDatesNotKept": "Ce serveur enregistre l'heure de l'envoi et non la date du fichier : les fichiers envoyés y sont considérés comme plus récents et sont ignorés jusqu'à leur modification ici.",
+  "fm.mirrorBadNames": "Certains noms ne sont pas utilisables de l’autre côté. Renommez ces éléments ou ajoutez-les à « {exclude} »."
 }

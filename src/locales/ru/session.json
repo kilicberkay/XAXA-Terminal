@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "Потеряно соединений: {count}"
   },
-  "session.tunnelsFailed": "Не удалось запустить сохранённые туннели на портах {ports}: {error}"
+  "session.tunnelsFailed": "Не удалось запустить сохранённые туннели на портах {ports}: {error}",
+  "session.logContinues": "Запись продолжается в {path}"
 }

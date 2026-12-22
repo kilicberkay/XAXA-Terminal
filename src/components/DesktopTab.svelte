@@ -20,17 +20,18 @@
     attachDesktopFrameSink,
     connectRdpTab,
     connectVncTab,
+    desktopSizes,
     disconnectDesktopTab,
     getRdpCapabilities,
     rdpMonitorInputs,
+    setDesktopOverrides,
     setDesktopSize,
     setDesktopViewOnly,
-    setRdpClipboard,
     tabStatus,
     type Tab,
   } from "../lib/app.svelte";
   import { DesktopAudioPlayer } from "../lib/desktopAudio";
-  import { cursorEventToCss, rgbaToCssCursor } from "../lib/desktopCursor";
+  import { cursorEventToCss, rgbaToCssCursor, type RdpCursorEvent } from "../lib/desktopCursor";
   import {
     DesktopCanvasRenderer,
     desktopPreviews,
@@ -54,7 +55,7 @@
     RDP_WIN_R,
     type RdpScancode,
   } from "../lib/rdpScancodes";
-  import { desktopWheelSpeed, settings } from "../lib/settings.svelte";
+  import { desktopWheelSpeed, isMac, onWindows, settings } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { recordClip } from "../lib/clipboard.svelte";
@@ -62,6 +63,7 @@
     decodeVncFrame,
     yuvPlanesToRgba,
     domButtonsToVncMask,
+    KeyGate,
     keyEventToKeysym,
     mapSlicePoint,
     rdpWheelEvents,
@@ -73,6 +75,7 @@
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
   import Icon from "./Icon.svelte";
   import ScreenshotAnnotator from "./ScreenshotAnnotator.svelte";
@@ -106,9 +109,16 @@
   let rootEl: HTMLDivElement | undefined = $state();
   let viewportEl: HTMLDivElement | undefined = $state();
   let force2d = $state(false);
-  let canvasEl: HTMLCanvasElement | undefined = $state();
-
   const isRdp = $derived(tab.kind === "rdp");
+  let canvasEl: HTMLCanvasElement | undefined = $state();
+  /**
+   * VNC sends characters, so dead keys and input methods must compose them here: only a text field does that.
+   * shortcut: not on macOS, whose text fields answer a held key with the accent popup instead of repeats; use it there
+   * too once the app sets ApplePressAndHoldEnabled to false.
+   */
+  const composesText = untrack(() => !isRdp) && !isMac();
+  let imeEl: HTMLTextAreaElement | undefined = $state();
+
   const status = $derived(tabStatus(tab));
   const connected = $derived(status === "connected" && !!tab.connId);
   const desktopTabs = $derived(app.tabs.filter((t) => t.kind === "rdp" || t.kind === "vnc"));
@@ -140,7 +150,18 @@
   // Display & scaling state
   let scaleMode = $state<ScaleMode>(initialScaleMode);
   let zoomLevel = $state(1);
-  let dpiScale = $state(untrack(() => tab.rdpReq?.scaleFactor ?? profile?.rdpScaleFactor ?? 100));
+  // RDP desktops in Auto mode are as large as the viewport in physical pixels; VNC has no DPI, so it stays in CSS pixels
+  let pixelRatio = $state(untrack(() => (isRdp && window.devicePixelRatio) || 1));
+  let dpiScale = $state(
+    untrack(
+      () =>
+        tab.rdpReq?.scaleFactor ??
+        profile?.rdpScaleFactor ??
+        (initialScaleMode === "auto" ? scaleForPixelRatio(100, 1, pixelRatio, DPI_OPTIONS) : 100),
+    ),
+  );
+  let dpiChanged = false;
+  let lastSize: { width: number; height: number } | null = null;
   let fbWidth = $state(0);
   let fbHeight = $state(0);
   let viewW = $state(0);
@@ -152,11 +173,13 @@
   let viewOnly = $state(untrack(() => tab.rdpReq?.viewOnly ?? tab.vncReq?.viewOnly ?? false));
   let keyboardGrab = $state(true);
   let unicodeInput = $state(false);
-  let clipboardSync = $state(untrack(() => tab.rdpReq?.clipboard ?? profile?.rdpClipboard ?? true));
+  let clipboardSync = $state(untrack(() => tab.rdpReq?.clipboard ?? tab.desktopOverrides?.clipboard ?? profile?.rdpClipboard ?? true));
   let audioMuted = $state(false);
   const audioPlayer = new DesktopAudioPlayer();
   let captured = $state(false);
-  let remoteCursor = $state(untrack(() => isRdp ? "default" : "crosshair"));
+  let vncCursor = $state("crosshair");
+  let rdpCursor = $state.raw<RdpCursorEvent | null>(null);
+  const remoteCursor = $derived(!isRdp ? vncCursor : rdpCursor ? cursorEventToCss(rdpCursor, scaleMode === "auto" ? pixelRatio : 1) : "default");
   let needsLockSync = false;
 
   // Capabilities
@@ -223,7 +246,7 @@
   let gfxBytesPerSec = $state(0);
   let vncQuality = $state<string | null>(null);
   /** Quality the user fixed for this VNC session; "auto" follows the link speed */
-  let vncQualityMode = $state<"auto" | "lossless" | "high" | "low">("auto");
+  let vncQualityMode = $state<"auto" | "lossless" | "high" | "low">(untrack(() => tab.desktopOverrides?.vncQuality ?? "auto"));
   const VNC_QUALITY_MODES = ["auto", "lossless", "high", "low"] as const;
   let latencyMs = $state(0);
   let jitterMs = $state(0);
@@ -247,6 +270,11 @@
 
   function clampEven(n: number, min: number, max: number): number {
     return Math.max(min, Math.min(max, Math.round(n / 2) * 2));
+  }
+
+  /** The remote desktop size that fills a viewport of w×h CSS pixels */
+  function autoSize(w: number, h: number): { width: number; height: number } {
+    return { width: clampEven(w * pixelRatio, 640, 8192), height: clampEven(h * pixelRatio, 480, 8192) };
   }
 
   function formatDuration(totalSecs: number): string {
@@ -437,6 +465,7 @@
       fbHeight = meta.height;
       customW = meta.width;
       customH = meta.height;
+      if (!primarySlice && multiMonitorCount === 1) lastSize = { width: meta.width, height: meta.height };
     }
     if (canvas && meta.width > 0 && meta.height > 0) {
       const targetW = primarySlice ? primarySlice.vw : meta.width;
@@ -467,7 +496,8 @@
     yuvRgba = undefined;
     fbCanvas = null;
     fbCtx = null;
-    remoteCursor = isRdp ? "default" : "crosshair";
+    vncCursor = "crosshair";
+    rdpCursor = null;
     stopRecording();
     heldKeys.clear();
     heldRdpKeys.clear();
@@ -488,6 +518,12 @@
   $effect(() => {
     if (!isRdp || !connected || !tab.connId || multiMonitorCount < 2) return;
     void emit("rdp-monitor-input", { connId: tab.connId, keyboardGrab, unicodeInput, viewOnly }).catch(() => {});
+  });
+
+  // The quality the user fixed for this tab also applies after a reconnect
+  $effect(() => {
+    const connId = !isRdp && connected ? tab.connId : null;
+    if (connId && untrack(() => vncQualityMode) !== "auto") untrack(() => void setVncQuality(vncQualityMode));
   });
 
   // Keep background sessions from changing the system clipboard.
@@ -557,6 +593,7 @@
       !tab.connecting &&
       autoReconnect &&
       tab.lastError &&
+      !tab.sessionEnded &&
       reconnectAttempt < MAX_RECONNECT_ATTEMPTS &&
       vaultUnlocked &&
       online
@@ -595,7 +632,6 @@
       serverFps = 0;
       gfxBytesPerSec = 0;
       vncQuality = null;
-      vncQualityMode = "auto";
       latencyMs = 0;
       jitterMs = 0;
       streamDrops = 0;
@@ -630,8 +666,7 @@
   function sendAutoResize(force = false): void {
     if (!canResize || !connected || !tab.connId || scaleMode !== "auto" || applyingMultiMonitor || multiMonitorCount > 1) return;
     if (viewW < 320 || viewH < 240) return;
-    const targetW = clampEven(viewW, 640, 3840);
-    const targetH = clampEven(viewH, 480, 2160);
+    const { width: targetW, height: targetH } = autoSize(viewW, viewH);
     if (!force && fbWidth > 0 && fbHeight > 0) {
       if (targetW === fbWidth && targetH === fbHeight) return;
       if (Math.abs(targetW - fbWidth) < 16 && Math.abs(targetH - fbHeight) < 16) return;
@@ -647,11 +682,13 @@
     const _mode = scaleMode;
     const _conn = connected ? tab.connId : null;
     const _multi = multiMonitorCount;
+    const _ratio = pixelRatio;
     clearResizeTimer();
     if (!canResize || !_conn || _mode !== "auto" || _multi > 1 || _w < 320 || _h < 240) return;
     resizeTimer = setTimeout(() => {
       resizeTimer = null;
-      sendAutoResize(_ready && (fbWidth === 0 || fbHeight === 0));
+      sendAutoResize(dpiChanged || (_ready && (fbWidth === 0 || fbHeight === 0)));
+      dpiChanged = false;
     }, 350);
     return () => clearResizeTimer();
   });
@@ -672,10 +709,28 @@
       const scale = scaleForPixelRatio(dpiScale, ratio, next, DPI_OPTIONS);
       ratio = next;
       watch();
-      if (scale !== dpiScale) void applyDpiScale(scale);
+      const rescaled = scale !== dpiScale;
+      if (scaleMode === "auto" && multiMonitorCount === 1) {
+        // The size changes by the same ratio: one resize request carries both
+        dpiScale = scale;
+        dpiChanged = rescaled;
+      } else if (rescaled) void applyDpiScale(scale);
+      pixelRatio = next;
     }
     watch();
     return () => query?.removeEventListener("change", onChange);
+  });
+
+  // The size a (re)connect starts with: what fills the viewport, or the last size chosen for this tab
+  $effect(() => {
+    const id = tab.id;
+    if (!isRdp) return;
+    desktopSizes.set(id, () => {
+      if (scaleMode !== "auto") return lastSize && { ...lastSize, scaleFactor: dpiScale };
+      if (!viewportEl || viewportEl.clientWidth < 320 || viewportEl.clientHeight < 240) return null;
+      return { ...autoSize(viewportEl.clientWidth, viewportEl.clientHeight), scaleFactor: dpiScale };
+    });
+    return () => desktopSizes.delete(id);
   });
 
   // Observe viewport dimensions
@@ -738,6 +793,8 @@
   function catchUpHidden(): void {
     if (!hiddenStale || !connected || !tab.connId) return;
     hiddenStale = false;
+    // A VNC session that was suppressed gets its full refresh when its output is turned on again
+    if (!isRdp && suppressedConn === tab.connId) return;
     if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
     else requestRefresh();
   }
@@ -752,29 +809,34 @@
   const OUTPUT_HIDE_DELAY_MS = 3000;
   const OUTPUT_RETRY_MS = 1000;
   let disposedOutput = false;
-  const outputShown = () => app.activeId === tab.id || recording || multiMonitorCount > 1;
+  // Also false while the window is minimized
+  let pageVisible = $state(!document.hidden);
+  const outputShown = () => (app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1;
+  const sendOutputVisible = (connId: string, visible: boolean) =>
+    (isRdp ? api.rdpSetOutputVisible : api.vncSetOutputVisible)(connId, visible);
   let suppressedConn: string | null = null;
   let outputTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** While nothing shows this RDP session the server stops sending frames (MS-RDPBCGR Suppress Output). */
-  function setRdpOutput(shown: boolean): void {
+  /** While nothing shows this session the server stops sending frames (RDP Suppress Output; no VNC update requests). */
+  function setOutput(shown: boolean): void {
     if (outputTimer) {
       clearTimeout(outputTimer);
       outputTimer = null;
     }
     const connId = tab.connId;
-    if (!isRdp || !connId) return;
+    if (!connId) return;
     if (shown) {
       if (suppressedConn === connId) {
         // A lost request would leave the session frozen: keep it marked so the next show retries.
-        void api.rdpSetOutputVisible(connId, true).catch(() => {
+        if (!isRdp) hiddenStale = false;
+        void sendOutputVisible(connId, true).catch(() => {
           if (disposedOutput || !connected || tab.connId !== connId || suppressedConn !== null) return;
           suppressedConn = connId;
           // Retry shortly while the session is on screen (the control queue may have been full).
           if (!outputShown()) return;
           outputTimer = setTimeout(() => {
             outputTimer = null;
-            if (tab.connId === connId && outputShown()) setRdpOutput(true);
+            if (tab.connId === connId && outputShown()) setOutput(true);
           }, OUTPUT_RETRY_MS);
         });
       }
@@ -785,14 +847,14 @@
       outputTimer = null;
       if (tab.connId !== connId || suppressedConn === connId) return;
       suppressedConn = connId;
-      void api.rdpSetOutputVisible(connId, false).catch(() => {});
+      void sendOutputVisible(connId, false).catch(() => {});
     }, OUTPUT_HIDE_DELAY_MS);
   }
 
   $effect(() => {
     if (!connected || !tab.connId) return;
     const shown = outputShown();
-    untrack(() => setRdpOutput(shown));
+    untrack(() => setOutput(shown));
     return () => {
       if (outputTimer) clearTimeout(outputTimer);
       outputTimer = null;
@@ -802,7 +864,7 @@
   onDestroy(() => {
     disposedOutput = true;
     // The tab may move to another window with its live connection: the new view starts unsuppressed.
-    if (suppressedConn) void api.rdpSetOutputVisible(suppressedConn, true).catch(() => {});
+    if (suppressedConn) void sendOutputVisible(suppressedConn, true).catch(() => {});
     suppressedConn = null;
   });
 
@@ -816,8 +878,8 @@
       previewUntil = performance.now() + 4000;
       if (app.activeId !== tab.id && !recording && multiMonitorCount <= 1) {
         // The wall shows this hidden session: keep frames coming until it stops asking.
-        setRdpOutput(true);
-        setRdpOutput(false);
+        setOutput(true);
+        setOutput(false);
       }
       catchUpHidden();
       if (revisions.get(target) === previewRevision) return;
@@ -917,7 +979,7 @@
     const frame = decodeVncFrame(data);
     if (!frame) return;
     if (frame.op === 9) {
-      remoteCursor = frame.w && frame.h ? rgbaToCssCursor(frame.w, frame.h, frame.x, frame.y, frame.rgba) ?? "default" : "none";
+      vncCursor = frame.w && frame.h ? rgbaToCssCursor(frame.w, frame.h, frame.x, frame.y, frame.rgba) ?? "default" : "none";
       return;
     }
     if (frame.op === 4) {
@@ -1096,9 +1158,8 @@
       refreshing = true;
       const refresh = async () => {
         if (isRdp) return api.rdpRepaint(conn);
-        // In a dense JPEG stream, a full refresh at the same compression overflows the queue again.
-        if ((reason === "decode" || reason === "overflow") && vncQualityMode !== "lossless") await setVncQuality("lossless");
-        if (!cancelled && conn === tab.connId) await api.vncRequestRefresh(conn, true);
+        // In a dense JPEG stream, a full refresh at the same compression overflows the queue again: this one is lossless.
+        await api.vncRequestRefresh(conn, true, reason !== "draw");
       };
       void refresh().catch(e => toast(errorText(e), "error")).finally(() => { refreshing = false; });
     });
@@ -1225,7 +1286,7 @@
       track(
         onRdpCursor((ev) => {
           if (!tab.connId || ev.connId !== tab.connId) return;
-          remoteCursor = cursorEventToCss(ev);
+          rdpCursor = ev;
         }),
       );
       track(
@@ -1236,12 +1297,16 @@
           yuvRgba = undefined;
           fbCanvas = null;
           fbCtx = null;
-          const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
-          const targetH = viewH >= 240 ? clampEven(viewH, 480, 2160) : fbHeight || 720;
+          const auto = autoSize(viewW, viewH);
+          const targetW = viewW >= 320 ? auto.width : fbWidth || 1280;
+          const targetH = viewH >= 240 ? auto.height : fbHeight || 720;
           api.rdpResize(e.connId, targetW, targetH, dpiScale).catch(() => {});
         }),
       );
     } else {
+      track(listen<string>("vnc-clipboard-too-large", (e) => {
+        if (tab.connId === e.payload && app.activeId === tab.id) toast(t("err.vnc.clipboardLimit"), "error");
+      }));
       track(listen<string>("vnc-resize-rejected", (e) => {
         if (tab.connId !== e.payload) return;
         if (scaleMode === "auto") scaleMode = "fit";
@@ -1345,7 +1410,7 @@
       e.preventDefault();
       return;
     }
-    canvasEl?.focus();
+    focusRemote();
     if (viewOnly) return;
     e.preventDefault();
     cancelPendingMove();
@@ -1398,6 +1463,50 @@
     }
   }
 
+  /** The element that takes the keyboard for the remote screen */
+  function focusRemote(): void {
+    (imeEl ?? canvasEl)?.focus();
+  }
+
+  /** The focus ring is for keyboard users: whether the last input before the focus was a key */
+  let lastInputWasKey = false;
+  let focusRing = $state(false);
+
+  function onRemoteFocus(): void {
+    captured = true;
+    focusRing = lastInputWasKey;
+    needsLockSync = true;
+    void syncOsClipboard(true);
+  }
+
+  function onRemoteBlur(): void {
+    captured = false;
+    focusRing = false;
+    composing = false;
+    releasePointer();
+    releaseHeldKeys(true);
+  }
+
+  const keyGate = new KeyGate();
+  const sendKey = (key: () => Promise<unknown>): void => keyGate.send(key);
+
+  let composing = false;
+
+  /** Text a dead key, a compose sequence or an input method has put into the hidden field */
+  function flushComposed(): void {
+    if (composing || !imeEl?.value) return;
+    const text = imeEl.value;
+    imeEl.value = "";
+    const connId = tab.connId;
+    if (!connected || !connId || viewOnly) return;
+    for (const key of text) {
+      const sym = keyEventToKeysym({ key, code: "", location: 0 });
+      if (sym === null) continue;
+      sendKey(() => api.vncKey(connId, sym, true));
+      sendKey(() => api.vncKey(connId, sym, false));
+    }
+  }
+
   function releaseHeldKeys(notifyRdp = false): void {
     if (!tab.connId) {
       heldKeys.clear();
@@ -1407,19 +1516,19 @@
     }
     const connId = tab.connId;
     for (const sym of heldKeys.values()) {
-      api.vncKey(connId, sym, false).catch(() => {});
+      sendKey(() => api.vncKey(connId, sym, false));
     }
     heldKeys.clear();
     for (const sc of heldRdpKeys.values()) {
-      api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
+      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
     }
     heldRdpKeys.clear();
     for (const ch of heldUnicodeKeys.values()) {
-      api.rdpUnicodeKey(connId, ch, false).catch(() => {});
+      sendKey(() => api.rdpUnicodeKey(connId, ch, false));
     }
     heldUnicodeKeys.clear();
     if (notifyRdp && isRdp) {
-      api.rdpReleaseAll(connId).catch(() => {});
+      sendKey(() => api.rdpReleaseAll(connId));
     }
   }
 
@@ -1432,7 +1541,7 @@
       e.stopPropagation();
       api.desktopSetKeyboardGrab(false).catch(() => {});
       releaseHeldKeys(true);
-      canvasEl?.blur();
+      (imeEl ?? canvasEl)?.blur();
       // Keep the toolbar reachable by keyboard in full screen
       if (fullscreen) {
         barVisible = true;
@@ -1449,18 +1558,25 @@
     }
     if (!connected || !tab.connId || viewOnly) return;
     if (!keyboardGrab && isLocalShortcut(e)) return;
+    const connId = tab.connId;
 
-    if (isRdp) {
-      if (clipboardSync && (e.code === "ControlLeft" || e.code === "ControlRight" || (e.ctrlKey && e.code === "KeyV"))) {
-        syncOsClipboardToRemote();
+    if (clipboardSync && !e.repeat) {
+      const paste = (e.ctrlKey || e.metaKey) && e.code === "KeyV";
+      if (paste || e.code === "ControlLeft" || e.code === "ControlRight") void syncOsClipboard();
+      if (paste) {
+        if (clipSync) keyGate.hold(clipSync);
+        void (clipSync ?? Promise.resolve()).then(warnUnpastable);
       }
+    }
+    if (isRdp) {
       if (needsLockSync && typeof e.getModifierState === "function") {
         needsLockSync = false;
         api
           .rdpSyncLocks(
             tab.connId,
             e.getModifierState("ScrollLock"),
-            e.getModifierState("NumLock"),
+            // macOS has no NumLock: its keypad always types digits
+            isMac() || e.getModifierState("NumLock"),
             e.getModifierState("CapsLock"),
           )
           .catch(() => {});
@@ -1470,7 +1586,8 @@
         e.preventDefault();
         e.stopPropagation();
         heldUnicodeKeys.set(e.code, unicode ?? e.key);
-        api.rdpUnicodeKey(tab.connId, unicode ?? e.key, true).catch(() => {});
+        const ch = unicode ?? e.key;
+        sendKey(() => api.rdpUnicodeKey(connId, ch, true));
         return;
       }
       const sc = codeToRdpScancode(e.code);
@@ -1478,26 +1595,43 @@
       e.preventDefault();
       e.stopPropagation();
       heldRdpKeys.set(e.code, sc);
-      api.rdpKey(tab.connId, sc.scancode, sc.extended, true).catch(() => {});
+      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, true));
       return;
+    }
+    // Being composed: the text arrives in the hidden field (flushComposed)
+    if (e.isComposing || e.keyCode === 229 || e.key === "Dead") return;
+    if (onWindows()) {
+      // Windows reports AltGr as left Ctrl plus right Alt: with that Ctrl held, AltGr+Q would be Ctrl+@
+      if (e.code === "ControlLeft" && heldKeys.has("AltRight")) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const ctrl = e.key === "AltGraph" ? heldKeys.get("ControlLeft") : undefined;
+      if (ctrl !== undefined) {
+        heldKeys.delete("ControlLeft");
+        sendKey(() => api.vncKey(connId, ctrl, false));
+      }
     }
     const sym = heldKeys.get(e.code || e.key) ?? keyEventToKeysym(e);
     if (sym === null) return;
     e.preventDefault();
     e.stopPropagation();
     heldKeys.set(e.code || e.key, sym);
-    api.vncKey(tab.connId, sym, true).catch(() => {});
+    sendKey(() => api.vncKey(connId, sym, true));
   }
 
   function onKeyUp(e: KeyboardEvent): void {
     if (!connected || !tab.connId || viewOnly) return;
+    const connId = tab.connId;
+    releaseAfterCommand(e);
     if (isRdp) {
       const heldChar = heldUnicodeKeys.get(e.code);
       if (heldChar !== undefined) {
         e.preventDefault();
         e.stopPropagation();
         heldUnicodeKeys.delete(e.code);
-        api.rdpUnicodeKey(tab.connId, heldChar, false).catch(() => {});
+        sendKey(() => api.rdpUnicodeKey(connId, heldChar, false));
         return;
       }
       const sc = heldRdpKeys.get(e.code);
@@ -1505,7 +1639,7 @@
       e.preventDefault();
       e.stopPropagation();
       heldRdpKeys.delete(e.code);
-      api.rdpKey(tab.connId, sc.scancode, sc.extended, false).catch(() => {});
+      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
       return;
     }
     const sym = heldKeys.get(e.code || e.key);
@@ -1513,7 +1647,24 @@
     e.preventDefault();
     e.stopPropagation();
     heldKeys.delete(e.code || e.key);
-    api.vncKey(tab.connId, sym, false).catch(() => {});
+    sendKey(() => api.vncKey(connId, sym, false));
+  }
+
+  /** macOS sends no keyup for a key released while Cmd is held: it is released together with Cmd */
+  function releaseAfterCommand(e: KeyboardEvent): void {
+    if (!isMac() || e.key !== "Meta" || !tab.connId) return;
+    const connId = tab.connId;
+    const isModifier = (code: string) => /^(Shift|Control|Alt|Meta|OS)/.test(code);
+    for (const [code, sym] of [...heldKeys]) {
+      if (isModifier(code)) continue;
+      heldKeys.delete(code);
+      sendKey(() => api.vncKey(connId, sym, false));
+    }
+    for (const [code, sc] of [...heldRdpKeys]) {
+      if (isModifier(code)) continue;
+      heldRdpKeys.delete(code);
+      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
+    }
   }
 
   async function sendKeyChord(keysyms: number[]): Promise<void> {
@@ -1579,13 +1730,35 @@
   }
 
   let lastOsClipSyncAt = 0;
+  /** The clipboard sync on its way, if any */
+  let clipSync: Promise<void> | null = null;
+  let clipUnpastable = false;
+  let unpastableWarned = false;
 
-  function syncOsClipboardToRemote(force = false): void {
-    if (!isRdp || !tab.connId || !clipboardSync || !canSendClipboard(tab.connId)) return;
+  /** Announces the local clipboard to the remote side, so that pasting there gives what was copied here */
+  function syncOsClipboard(force = false): Promise<void> {
+    const connId = tab.connId;
+    if (!connId || !clipboardSync || !canSendClipboard(connId)) return Promise.resolve();
     const now = Date.now();
-    if (!force && now - lastOsClipSyncAt < 350) return;
+    if (!force && now - lastOsClipSyncAt < 350) return clipSync ?? Promise.resolve();
     lastOsClipSyncAt = now;
-    api.rdpSyncOsClipboard(tab.connId).catch(() => {});
+    const run: Promise<void> = (isRdp ? api.rdpSyncOsClipboard : api.vncSyncOsClipboard)(connId)
+      .then((unpastable) => {
+        clipUnpastable = unpastable;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (clipSync === run) clipSync = null;
+      });
+    clipSync = run;
+    return run;
+  }
+
+  /** Once per tab: an image or files copied here cannot be pasted on the remote side */
+  function warnUnpastable(): void {
+    if (!clipUnpastable || unpastableWarned) return;
+    unpastableWarned = true;
+    toast(t("desktop.clipboardTextOnly"), "info");
   }
 
   async function readLocalClipboard(): Promise<string> {
@@ -1655,13 +1828,16 @@
     if (!connected || !tab.connId) return;
     const next = !clipboardSync;
     if (!isRdp) {
+      setDesktopOverrides(tab, { clipboard: next });
       clipboardSync = next;
+      // Text the server has not fetched yet is withdrawn
+      if (!next) void api.vncClipboard(tab.connId, "").catch(() => {});
       toast(t(next ? "desktop.clipboardSyncOn" : "desktop.clipboardSyncOff"), "success");
       return;
     }
     try {
       await api.rdpSetClipboard(tab.connId, next);
-      setRdpClipboard(tab, next);
+      setDesktopOverrides(tab, { clipboard: next });
       clipboardSync = next;
       toast(t(next ? "desktop.clipboardSyncOn" : "desktop.clipboardSyncOff"), "success");
     } catch (e) {
@@ -2006,7 +2182,7 @@
       if (on) {
         // The remote screen must have the focus for shortcuts to reach the remote side
         await tick();
-        canvasEl?.focus();
+        focusRemote();
       } else {
         barVisible = false;
       }
@@ -2091,6 +2267,7 @@
     vncQualityMode = mode;
     try {
       await api.vncSetQuality(tab.connId, mode === "auto" ? null : mode);
+      setDesktopOverrides(tab, { vncQuality: mode });
     } catch (e) {
       vncQualityMode = previous;
       toast(errorText(e), "error");
@@ -2188,7 +2365,7 @@
       await api.desktopFullscreenMonitor(primaryMon.index);
       fullscreen = true;
       await tick();
-      canvasEl?.focus();
+      focusRemote();
       if (chosen.length === 1) {
         multiMonitorCount = 1;
         primarySlice = null;
@@ -2253,8 +2430,9 @@
       yuvRgba = undefined;
       fbCanvas = null;
       fbCtx = null;
-      const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
-      const targetH = viewH >= 240 ? clampEven(viewH, 480, 2160) : fbHeight || 720;
+      const auto = autoSize(viewW, viewH);
+      const targetW = viewW >= 320 ? auto.width : fbWidth || 1280;
+      const targetH = viewH >= 240 ? auto.height : fbHeight || 720;
       await api.rdpResize(connId, targetW, targetH, dpiScale);
       if (fullscreen) {
         void setFullscreen(false);
@@ -2504,6 +2682,7 @@
   }
 
   function onWindowKeyDown(e: KeyboardEvent): void {
+    lastInputWasKey = true;
     if (e.key === "Escape" && openPopover) {
       e.preventDefault();
       openPopover = null;
@@ -2513,6 +2692,7 @@
   }
 
   function onWindowPointerDown(e: PointerEvent): void {
+    lastInputWasKey = false;
     if (!openPopover) return;
     const node = e.target as HTMLElement | null;
     if (node?.closest("[data-desktop-popover]") || node?.closest("[data-desktop-popover-trigger]")) return;
@@ -2557,6 +2737,7 @@
   }
 </script>
 
+<svelte:document onvisibilitychange={() => (pageVisible = !document.hidden)} />
 <svelte:window
   onkeydown={onWindowKeyDown}
   onpointerdown={onWindowPointerDown}
@@ -2578,6 +2759,7 @@
     <div class="toolbar">
       <Icon name="monitor" size={14} class="shrink-0 text-muted" />
       <span class="min-w-0 truncate font-mono text-xs text-fg-2" title={target} dir="ltr">{target}</span>
+      {#if tab.offerSave && connected}<SaveOffer {tab} />{/if}
 
       {#if fbWidth > 0 && fbHeight > 0}
         {#if canResize}
@@ -2825,7 +3007,7 @@
       onclick={() => {
         // After a button's action the focus returns to the remote screen (an opened menu keeps it)
         void tick().then(() => {
-          if (!activeMenu && !openPopover && fullscreen) canvasEl?.focus();
+          if (!activeMenu && !openPopover && fullscreen) focusRemote();
         });
       }}
     >
@@ -3321,16 +3503,38 @@
   >
     {#if connected}
       {#key force2d}
+        {#if composesText}
+          <!-- Off screen, not display:none: it takes the focus for the canvas -->
+          <textarea
+            bind:this={imeEl}
+            data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+            aria-label={t("desktop.canvasLabel", { target })}
+            class="pointer-events-none absolute top-0 left-0 h-px w-px resize-none opacity-0"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            onkeydown={onKeyDown}
+            onkeyup={onKeyUp}
+            oncompositionstart={() => (composing = true)}
+            oncompositionend={() => {
+              composing = false;
+              flushComposed();
+            }}
+            oninput={flushComposed}
+            onfocus={onRemoteFocus}
+            onblur={onRemoteBlur}
+          ></textarea>
+        {/if}
         <canvas
           bind:this={canvasEl}
-          tabindex="0"
+          tabindex={composesText ? -1 : 0}
           data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
           aria-label={t("desktop.canvasLabel", { target })}
-          class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500 {viewportScrollable
+          class="block outline-none {focusRing ? 'ring-1 ring-primary-500' : ''} {viewportScrollable
             ? 'm-auto shrink-0'
             : 'max-h-full max-w-full'}"
           style={canvasStyle}
-          onmouseenter={() => syncOsClipboardToRemote()}
+          onmouseenter={() => void syncOsClipboard()}
           onmousemove={onMouseMove}
           onmousedown={onMouseDown}
           onmouseup={onMouseUp}
@@ -3339,14 +3543,11 @@
           onkeydown={onKeyDown}
           onkeyup={onKeyUp}
           onfocus={() => {
-            captured = true;
-            needsLockSync = true;
-            syncOsClipboardToRemote(true);
+            if (imeEl) focusRemote();
+            else onRemoteFocus();
           }}
           onblur={() => {
-            captured = false;
-            releasePointer();
-            releaseHeldKeys(true);
+            if (!imeEl) onRemoteBlur();
           }}
         ></canvas>
       {/key}

@@ -48,6 +48,51 @@ describe("notification permission", () => {
   });
 });
 
+describe("audible bell", () => {
+  it("sounds with a sent notification only when chosen, not in the foreground, and not again for a bell's own notification", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const start = vi.fn();
+    const param = { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+    const node = { frequency: param, gain: param, connect: vi.fn(), start, stop: vi.fn() };
+    const resume = vi.fn(async () => {});
+    vi.stubGlobal("AudioContext", class {
+      state = "interrupted";
+      currentTime = 0;
+      resume = resume;
+      createOscillator = () => node;
+      createGain = () => node;
+    });
+    try {
+      n.granted.mockResolvedValue(true);
+      const { settings } = await import("./settings.svelte");
+      const send = async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        m.notifyTransfer("a", "b");
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      settings.bellStyle = "none";
+      await send();
+      expect(n.send).toHaveBeenCalledTimes(1);
+      expect(start).not.toHaveBeenCalled();
+      settings.bellStyle = "sound";
+      await send();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(resume).toHaveBeenCalledTimes(1);
+      settings.notifyBell = true;
+      m.notifyBell("t1", "web-01", "bell");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(n.send).toHaveBeenCalledTimes(3);
+      expect(start).toHaveBeenCalledTimes(1);
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      await send();
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("notification filters", () => {
   it("program notifications (OSC 9/777) are off by default, name their tab and are rate limited per tab", async () => {
     n.granted.mockResolvedValue(true);

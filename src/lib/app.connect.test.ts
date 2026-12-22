@@ -290,6 +290,26 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
+  it.each([
+    ["s3", "s3_connect", { s3: { endpoint: "https://nas:9000", region: "us-east-1", bucket: null, pathStyle: true } }],
+    ["webdavs", "webdav_connect", {}],
+  ] as const)("a self-signed %s server connects once its certificate is trusted", async (protocol, cmd, extra) => {
+    const fingerprint = Array(32).fill("AB").join(":");
+    const answers = [`err.ftp.certUntrusted|${JSON.stringify({ host: "nas", port: "9000", fingerprint, reason: "unknownCa", previous: "" })}`, "h1"];
+    a.io.handlers[cmd] = () => {
+      const r = answers.shift()!;
+      return r === "h1" ? { status: "connected", connId: r } : Promise.reject(r);
+    };
+    a.io.handlers.ftp_trust_cert = () => null;
+    const opened = a.openProfile({ ...jump, protocol, host: "nas", port: 9000, ...extra } as Profile);
+    await reply({ type: "tlsCert", info: { host: "nas", port: 9000, fingerprint, reason: "unknownCa", previous: "" } }, true);
+    await opened;
+    expect(a.io.of("ftp_trust_cert")).toEqual([{ host: "nas", port: 9000, fingerprint }]);
+    expect(a.app.tabs[0]!.connId).toBe("h1");
+    // Renewed keys are read by a new connection: it is offered while the old one still looks alive.
+    expect(a.reconnectState(a.app.tabs[0]!)).toBe("force");
+  });
+
   it("saves the VNC certificate only after approval and retries with TLS", async () => {
     const info = { host: "vnc.example.com", port: 5900, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
     const results = [{ status: "certUntrusted", ...info }, { status: "connected", connId: "v1", width: 800, height: 600, name: "vnc" }];
@@ -338,6 +358,40 @@ describe("connected", () => {
     expect(tab.connId).toBe("r1");
   });
 
+  it("a profile edited to another server neither uses the old connection nor reconnects to the old address", async () => {
+    let n = 0;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: `c${++n}` });
+    const p: Profile = { ...jump, id: "p1", host: "old.example" };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    await a.openProfile(p, "sftp");
+    expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c1"]);
+
+    const edited = { ...p, host: "new.example", port: 2222 };
+    a.app.profiles = [edited];
+    await a.openProfile(edited, "sftp");
+    expect(a.app.tabs[2].connId).toBe("c2");
+    expect(a.io.of("ssh_connect").at(-1)!.req).toMatchObject({ host: "new.example", port: 2222 });
+
+    const first = a.app.tabs[0]!;
+    a.app.connections.c1.status = "closed";
+    await a.connectTab(first);
+    expect(a.io.of("ssh_connect").at(-1)!.req).toMatchObject({ host: "new.example", port: 2222 });
+  });
+
+  it("the toolbar's view-only choice outlives a reconnect with the profile's settings", async () => {
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "" });
+    a.io.handlers.rdp_disconnect = () => null;
+    const p: Profile = { ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    const tab = a.app.tabs[0]!;
+    a.setDesktopViewOnly(tab, true);
+    a.app.profiles = [{ ...p, port: 3390 }];
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ port: 3390, viewOnly: true });
+  });
+
   it("a disconnected desktop tab stays open when its reconnect fails", async () => {
     a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp.example.com" });
     await a.openProfile({ ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 });
@@ -348,14 +402,15 @@ describe("connected", () => {
     expect(a.app.tabs).toContain(tab);
     expect(tab).toMatchObject({ connId: null, connecting: false, lastError: "host unreachable" });
 
-    // One that never connected still closes
+    // Also one that never connected: it offers a retry, Wake-on-LAN and editing the profile
     await a.openProfile({ ...jump, id: "p2", protocol: "rdp", host: "rdp2.example.com", port: 3389 });
-    expect(a.app.tabs).toEqual([tab]);
+    expect(a.app.tabs).toHaveLength(2);
+    expect(a.app.tabs[1]).toMatchObject({ connId: null, lastError: "host unreachable" });
   });
 
   it("native FreeRDP pins an untrusted certificate only after the prompt, then launches again", async () => {
     const info = { host: "rdp.example.com", port: 3389, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
-    const results: unknown[] = [{ status: "certUntrusted", ...info }, { status: "launched", binary: "/usr/bin/xfreerdp3" }];
+    const results: unknown[] = [{ status: "certUntrusted", ...info }, { status: "launched", binary: "/usr/bin/xfreerdp3", launchId: "l1" }];
     a.io.handlers.rdp_native_launch = () => results.shift();
     a.io.handlers.rdp_trust_cert = () => null;
     const rdp: Profile = { ...jump, id: "r", protocol: "rdp", host: info.host, port: info.port, rdpEngine: "freerdp" };
@@ -378,6 +433,63 @@ describe("connected", () => {
     expect(a.io.of("rdp_native_launch")).toHaveLength(3);
     expect(a.io.of("rdp_connect")).toHaveLength(0);
     expect(a.app.tabs).toHaveLength(0);
+  });
+
+  it("native FreeRDP refused after its window opened asks for the password again; other ends show FreeRDP's reason", async () => {
+    let n = 0;
+    a.io.handlers.rdp_native_launch = () => ({ status: "launched", binary: "xfreerdp3", launchId: `l${++n}` });
+    await a.openProfile({ ...jump, id: "r", protocol: "rdp", host: "rdp.example.com", port: 3389, rdpEngine: "freerdp" });
+    a.handleNativeRdpFailed({ launchId: "l1", code: 132, detail: "LOGON_FAILURE", badPassword: true });
+    await reply({ type: "secret", error: "Wrong username or password" }, { secret: "s2", save: true });
+    await settle();
+    expect(a.io.of("rdp_native_launch").at(-1)!.req).toMatchObject({ secret: "s2", saveSecret: true });
+    a.handleNativeRdpFailed({ launchId: "l2", code: 131, detail: "ERRCONNECT_CONNECT_FAILED", badPassword: false });
+    expect(a.toasts.at(-1)!.message).toMatch(/131.*ERRCONNECT_CONNECT_FAILED/);
+  });
+
+  it("a remote desktop's jump host is signed in to with the usual prompts, once, and its connection is handed over", async () => {
+    const hop: Profile = { ...jump, id: "j", forwardAgent: true };
+    a.app.profiles = [hop];
+    const ssh: unknown[] = [{ status: "needSecret", hop: "target", kind: "password" }, { status: "connected", connId: "s1" }];
+    a.io.handlers.ssh_connect = () => ssh.shift();
+    a.io.handlers.ssh_disconnect = () => null;
+    const vnc: unknown[] = [{ status: "needSecret" }, { status: "connected", connId: "v1", width: 800, height: 600, name: "" }];
+    a.io.handlers.vnc_connect = () => vnc.shift();
+    const opened = a.openProfile({ ...jump, id: "d", protocol: "vnc", host: "vnc.example.com", port: 5900, jumpProfileId: "j" });
+    await reply({ type: "secret" }, { secret: "jump-pw", save: false });
+    await reply({ type: "secret" }, { secret: "vnc-pw", save: false });
+    await opened;
+    expect(a.io.of("ssh_connect")).toHaveLength(2);
+    expect(a.io.of("ssh_connect")[0]!.req).toMatchObject({ profileId: "j", forwardAgent: false, forwardX11: false });
+    expect(a.io.of("vnc_connect").map((c) => (c.req as { jumpConnId: string }).jumpConnId)).toEqual(["s1", "s1"]);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+
+    // A desktop that does not connect gives the jump host's connection back
+    ssh.push({ status: "connected", connId: "s2" });
+    a.io.handlers.rdp_connect = () => Promise.reject("host unreachable");
+    await a.openProfile({ ...jump, id: "w", protocol: "rdp", host: "rdp.example.com", port: 3389, jumpProfileId: "j" });
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "s2" }]);
+  });
+
+  it("RDP asks for the size on screen unless the profile has one; a sign-out is no lost connection", async () => {
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1600, height: 900, name: "" });
+    a.io.handlers.rdp_disconnect = () => null;
+    const p: Profile = { ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 };
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    const tab = a.app.tabs[0]!;
+    a.desktopSizes.set(tab.id, () => ({ width: 3000, height: 1600, scaleFactor: 200 }));
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ width: 3000, height: 1600, scaleFactor: 200 });
+    a.app.profiles = [{ ...p, rdpWidth: 1280, rdpHeight: 720 }];
+    await a.connectRdpTab(tab);
+    expect(a.io.of("rdp_connect").at(-1)!.req).toMatchObject({ width: 1280, height: 720 });
+
+    a.handleDesktopClosed("rdp", { connId: "r1", reason: "err.rdp.endedSignOut" });
+    expect(tab).toMatchObject({ sessionEnded: true, lastError: "Signed out of the remote session" });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "info" });
+    await a.connectRdpTab(tab);
+    expect(tab.sessionEnded).toBe(false);
   });
 
   it("RDP profiles pass the FreeRDP 3 options to both engines and the monitor layout at connect", async () => {
@@ -632,10 +744,25 @@ describe("needSecret / authFailed", () => {
     expect(reqs().map((r) => [r.secret, r.saveSecret])).toEqual([[null, false], ["a", true], ["b", false]]);
   });
 
-  it("rejected with a key: the passphrase is asked", async () => {
+  it("a key the server rejects is reported, with a way to the profile; only a wrong passphrase is asked again", async () => {
+    a.app.profiles = [{ ...jump, id: "p1", auth: "key" }];
     script([{ status: "authFailed", message: "Key rejected", hop: "target" }]);
+    expect(await a.connectSsh(base({ auth: "key", keyPath: "/k", profileId: "p1" }), "web-1")).toBeNull();
+    expect(a.prompt.current).toBeNull();
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: Key rejected", action: { label: "Edit session" } });
+
+    script([{ status: "authFailed", message: "err.ssh.badPassphrase", hop: "target" }]);
     const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "web-1");
-    await reply({ type: "secret", kind: "passphrase", error: "Key rejected" }, null);
+    await reply({ type: "secret", kind: "passphrase" }, null);
+    expect(await p).toBeNull();
+  });
+
+  it("in a chain, the one-time code is asked for the jump host that wants it", async () => {
+    const outer = { ...jump, id: "outer", username: "ou", host: "oh", hasTotp: true };
+    a.app.profiles = [{ ...jump, jumpProfileId: "outer" }, outer];
+    script([{ status: "needInteractive", pendingId: "x", hop: "jump", jumpId: "outer", name: "", instructions: "", prompts: [{ text: "Code:", echo: false }] }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    await reply({ type: "interactive", target: "ou@oh", totpProfileId: "outer" }, null);
     expect(await p).toBeNull();
   });
 
@@ -821,9 +948,9 @@ describe("jump host", () => {
 
   it("the jump host rejection type comes from the jump profile's auth method", async () => {
     a.app.profiles = [jump];
-    script([{ status: "authFailed", message: "Key rejected", hop: "jump" }]);
+    script([{ status: "authFailed", message: "err.ssh.badPassphrase", hop: "jump" }]);
     const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
-    await reply({ type: "secret", kind: "passphrase", hop: "jump", error: "Key rejected" }, null);
+    await reply({ type: "secret", kind: "passphrase", hop: "jump" }, null);
     expect(await p).toBeNull();
   });
 
@@ -930,7 +1057,7 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
     expect(a.tabStatus(tab)).toBe("connected");
     expect(tab).toMatchObject({ connId: "x1", lastError: null });
     expect(reqOf(tab)).toMatchObject({ profileId: "j", secret: null, saveSecret: false });
-    expect(a.app.connections.x1).toEqual({ label: "bastion", profileId: "j", status: "connected" });
+    expect(a.app.connections.x1).toEqual({ label: "bastion", profileId: "j", status: "connected", address: expect.any(String) });
     if (kind === "vnc" || kind === "rdp") expect(tab.vncMeta).toEqual({ ...screen, viewOnly: undefined });
     await settle();
     expect(a.io.of("profiles_list")).toHaveLength(1);
@@ -949,8 +1076,11 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
   it.each(kinds)("$kind: a connect error is a toast; a failed reconnect keeps the tab with its error", async ({ kind, protocol, port, ok }) => {
     serve(kind, [new Error("Connection refused by 192.0.2.10")]);
     await a.openProfile(profile(protocol, port));
-    expect(a.app.tabs).toEqual([]);
+    // A desktop tab stays: its screen offers a retry and Wake-on-LAN
+    const desktop = kind === "vnc" || kind === "rdp";
+    expect(a.app.tabs.map((t) => t.lastError)).toEqual(desktop ? ["Connection refused by 192.0.2.10"] : []);
     expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "bastion: Connection refused by 192.0.2.10" });
+    for (const t of [...a.app.tabs]) a.closeTab(t.id);
 
     serve(kind, [ok("x1"), new Error("Network unreachable")]);
     await a.openProfile(profile(protocol, port));

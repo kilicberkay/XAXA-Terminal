@@ -2,7 +2,7 @@
 //! self-signed certificate), Telnet (busybox telnetd), a serial port (socat pty pair), a second OpenSSH as
 //! ProxyJump host and X11 forwarding through OpenSSH. Each test returns early when its variable is not set:
 //! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_FTPS_DATA + XAXA_E2E_FTPS_BAD_DATA,
-//! XAXA_E2E_TELNET, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
+//! XAXA_E2E_TELNET, XAXA_E2E_LRZSZ, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
 //! `lab.sh env` prints them all.
 
 use super::*;
@@ -121,6 +121,7 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 id,
                 false,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -160,6 +161,7 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 format!("lab-denied-{protocol:?}-{round}"),
                 false,
                 None,
+                None,
             )
             .await;
             assert!(
@@ -169,13 +171,20 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 "{case}: {denied:?}"
             );
 
-            ftp::ftp_remove(app().state(), conn.clone(), b, false)
+            ftp::ftp_remove(app().clone(), app().state(), conn.clone(), b, false, None)
                 .await
                 .unwrap();
             assert!(ftp_entries(&conn, &dir).await.is_empty(), "{case}");
-            ftp::ftp_remove(app().state(), conn.clone(), dir.clone(), false)
-                .await
-                .unwrap();
+            ftp::ftp_remove(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                dir.clone(),
+                false,
+                None,
+            )
+            .await
+            .unwrap();
             let names = ftp_entries(&conn, &home).await;
             assert!(
                 !names.iter().any(|(n, _)| dir.ends_with(n.as_str())),
@@ -215,6 +224,79 @@ async fn lab_telnet_login_and_command() {
     sh.write(&format!("{PASSWORD}\r"));
     sh.write("echo lab-$((6*7))-$(id -un)\r");
     sh.wait_for(b"lab-42-xaxa").await;
+    term::term_close(app().state(), sh.id).unwrap();
+}
+
+/// Files over `rz` and `sz` (lrzsz) in a container's shell, streamed: the same bytes arrive, an existing remote file is
+/// kept, and the shell's prompt works after each transfer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_zmodem_with_lrzsz() {
+    let container = match std::env::var("XAXA_E2E_LRZSZ") {
+        Ok(name) => name,
+        _ if require_lab() => panic!("XAXA_E2E_LRZSZ is required"),
+        _ => return,
+    };
+    let (channel, out) = collected();
+    let shell = Some("/bin/sh".to_string());
+    let id = crate::local::local_open(app().clone(), shell, None, 80, 24, channel)
+        .await
+        .unwrap();
+    let sh = Shell { id, out };
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!("zmodem-{}", uuid::Uuid::new_v4());
+    let local = dir.path().join(&name);
+    let body: Vec<u8> = (0..20_000_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(&local, &body).unwrap();
+    let transfer = |path: std::path::PathBuf, upload| {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = shown.clone();
+        let progress = Channel::new(move |body| {
+            sink.lock().unwrap().push(body);
+            Ok(())
+        });
+        let id = sh.id.clone();
+        async move {
+            let started = std::time::Instant::now();
+            let result =
+                term::zmodem::term_zmodem(app().state(), id, path, upload, 0, progress).await;
+            println!("zmodem upload={upload}: {:?}", started.elapsed());
+            assert!(result.is_err() || shown.lock().unwrap().len() > 1);
+            result
+        }
+    };
+    // `rz` and `sz` throw away what is typed in the very moment they exit, so the command is typed again until it runs.
+    let runs = async |command: String, answer: &[u8]| {
+        wait_until("the shell after a transfer", || {
+            sh.write(&command);
+            std::thread::sleep(Duration::from_millis(300));
+            find(&sh.out.lock().unwrap(), answer).is_some()
+        })
+        .await;
+    };
+    sh.write(&format!("exec docker exec -it -w /tmp {container} sh\r"));
+    sh.write("rz\r");
+    sh.wait_for(b"**\x18B01").await;
+    transfer(local.clone(), true).await.unwrap();
+    runs("echo up-$((6*7))\r".into(), b"up-42").await;
+
+    sh.out.lock().unwrap().clear();
+    sh.write("rz\r");
+    sh.wait_for(b"**\x18B01").await;
+    assert_eq!(
+        transfer(local.clone(), true).await.unwrap_err(),
+        "err.fs.exists"
+    );
+    runs("echo again-$((6*7))\r".into(), b"again-42").await;
+
+    sh.write(&format!("sz {name}\r"));
+    sh.wait_for(b"**\x18B00").await;
+    let back = dir.path().join("back");
+    transfer(back.clone(), false).await.unwrap();
+    assert!(std::fs::read(&back).unwrap() == body);
+    runs(format!("rm -f {name}; echo down-$((6*7))\r"), b"down-42").await;
     term::term_close(app().state(), sh.id).unwrap();
 }
 
@@ -584,6 +666,7 @@ async fn lab_ftp_edge_case_files() {
                 id,
                 false,
                 None,
+                None,
             )
             .await
             .unwrap_or_else(|e| panic!("{case}: upload {n:?}: {e}"));
@@ -637,16 +720,25 @@ async fn lab_ftp_edge_case_files() {
         assert_edge_download(case, &all, res);
         // A recursive delete skips backslash names (a path separator on Windows servers): delete that one by itself.
         ftp::ftp_remove(
+            app().clone(),
             app().state(),
             conn.clone(),
             format!("{dir}/back\\slash"),
             false,
+            None,
         )
         .await
         .unwrap();
-        ftp::ftp_remove(app().state(), conn.clone(), dir.clone(), true)
-            .await
-            .unwrap();
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            dir.clone(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
 
         let started = std::time::Instant::now();
         assert_eq!(
@@ -779,6 +871,7 @@ async fn lab_ftps_data_connection_certificate() {
             "ftps-cert-up".into(),
             false,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -805,10 +898,17 @@ async fn lab_ftps_data_connection_certificate() {
             data,
             "{case}: download content"
         );
-        ftp::ftp_remove(app().state(), conn.clone(), remote, false)
-            .await
-            .unwrap();
-        ftp::ftp_remove(app().state(), conn.clone(), dir, false)
+        ftp::ftp_remove(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            remote,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        ftp::ftp_remove(app().clone(), app().state(), conn.clone(), dir, false, None)
             .await
             .unwrap();
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();

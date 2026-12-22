@@ -1261,6 +1261,7 @@ pub(crate) async fn connect_embedded(
         save_secret,
         profile_id,
         view_only,
+        jump_conn_id,
         owned_ssh_conn_id: _,
     } = opts;
 
@@ -1274,19 +1275,32 @@ pub(crate) async fn connect_embedded(
     let (connect_host, connect_port, owned_ssh_conn_id, jump_proxy_task) = if let Some(jump_id) =
         jump_profile_id
     {
-        let (mut remote_stream, ssh_conn_id) =
-            ssh::open_direct_tcpip_via_jump(app, ssh, &jump_id, &host, port).await?;
+        let (mut remote_stream, ssh_conn_id) = ssh::open_direct_tcpip_via_jump(
+            app,
+            ssh,
+            &jump_id,
+            jump_conn_id.as_deref(),
+            &host,
+            port,
+        )
+        .await?;
+        // A connection the caller made stays open for its next attempt (password, certificate).
+        let own = Some(&ssh_conn_id) != jump_conn_id.as_ref();
         let listener = match TcpListener::bind("127.0.0.1:0").await {
             Ok(l) => l,
             Err(e) => {
-                let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                if own {
+                    let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                }
                 return Err(e.to_string());
             }
         };
         let local_port = match listener.local_addr() {
             Ok(addr) => addr.port(),
             Err(e) => {
-                let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                if own {
+                    let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                }
                 return Err(e.to_string());
             }
         };
@@ -1306,16 +1320,18 @@ pub(crate) async fn connect_embedded(
         (host.clone(), port, None, None)
     };
 
-    let cleanup_jump = |proxy: Option<tokio::task::JoinHandle<()>>,
-                        cid: Option<String>,
-                        app_c: AppHandle| async move {
-        if let Some(t) = proxy {
-            t.abort();
-        }
-        if let Some(id) = cid {
-            let _ = ssh::ssh_disconnect(app_c, id).await;
-        }
-    };
+    let cleanup_jump =
+        |proxy: Option<tokio::task::JoinHandle<()>>, cid: Option<String>, app_c: AppHandle| {
+            let cid = cid.filter(|id| Some(id) != jump_conn_id.as_ref());
+            async move {
+                if let Some(t) = proxy {
+                    t.abort();
+                }
+                if let Some(id) = cid {
+                    let _ = ssh::ssh_disconnect(app_c, id).await;
+                }
+            }
+        };
 
     let conn_id = uuid::Uuid::new_v4().to_string();
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
@@ -1529,7 +1545,13 @@ pub(crate) async fn connect_embedded(
             }
             let reason = if err_code != 0 {
                 let msg = cbuf_to_string(&err_buf);
-                if msg.is_empty() {
+                // FreeRDP's error class 1 carries the server's errorInfo code.
+                let ended = (err_code >> 16 == 1)
+                    .then(|| crate::rdp::deliberate_end(err_code & 0xFFFF))
+                    .flatten();
+                if let Some(ended) = ended {
+                    Some(ended.to_string())
+                } else if msg.is_empty() {
                     Some(format!("RDP error 0x{err_code:08x}"))
                 } else {
                     Some(msg)
@@ -1635,16 +1657,17 @@ pub(crate) async fn connect_embedded(
                             }
                         }
                         RdpControl::ClipboardSyncIfChanged(text) => {
-                            if task_cb.clipboard_enabled.load(Ordering::Relaxed) && !text.is_empty() {
+                            if task_cb.clipboard_enabled.load(Ordering::Relaxed) {
+                                // Empty text withdraws the text this session announced (see CMD_CLIPBOARD_SEND).
                                 let should_send = {
                                     let mut slot = task_cb
                                         .local_clipboard_text
                                         .lock()
                                         .unwrap_or_else(|e| e.into_inner());
-                                    if slot.as_deref() == Some(text.as_str()) {
+                                    if slot.as_deref().unwrap_or_default() == text {
                                         false
                                     } else {
-                                        *slot = Some(text.clone());
+                                        *slot = (!text.is_empty()).then(|| text.clone());
                                         true
                                     }
                                 };
@@ -1712,7 +1735,9 @@ pub(crate) async fn connect_embedded(
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
         if let Some(rec) = recorder.take() {
-            tokio::task::spawn_blocking(move || rec.stop());
+            task_app
+                .state::<RdpManager>()
+                .finish_recording(&task_conn_id, rec);
         }
         drop(_jump_proxy);
         drop(handle);

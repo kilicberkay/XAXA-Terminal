@@ -776,7 +776,11 @@ if [ -r "$__xaxa_orig_zdotdir/.zprofile" ]; then
   ZDOTDIR="$__xaxa_orig_zdotdir" builtin source "$__xaxa_orig_zdotdir/.zprofile"
 fi
 "#;
+    // macOS's /etc/zshrc has already put HISTFILE in the wrapper folder: it goes back to the user's own folder.
     let zshrc = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
+case "${HISTFILE:-}" in
+  "$ZDOTDIR"/*) HISTFILE="$__xaxa_orig_zdotdir/${HISTFILE##*/}" ;;
+esac
 ZDOTDIR="$__xaxa_orig_zdotdir"
 unset __XAXA_ORIG_ZDOTDIR
 if [ -r "$ZDOTDIR/.zshrc" ]; then
@@ -1616,8 +1620,13 @@ mod tests {
         )
         .unwrap();
         std::fs::write(home.path().join(".zshrc"), "echo wrong-home-zshrc\n").unwrap();
-        std::fs::write(xdg.join(".zprofile"), "echo xdg-zprofile\n").unwrap();
-        std::fs::write(xdg.join(".zshrc"), "echo xdg-zshrc\n").unwrap();
+        // Stands in for macOS's /etc/zshrc, which sets HISTFILE from ZDOTDIR
+        let zprofile = format!(
+            "echo xdg-zprofile\nHISTFILE={}/.zsh_history\n",
+            wrap.display()
+        );
+        std::fs::write(xdg.join(".zprofile"), zprofile).unwrap();
+        std::fs::write(xdg.join(".zshrc"), "echo xdg-zshrc hist=$HISTFILE\n").unwrap();
         let out = std::process::Command::new(zsh)
             .args(["-l", "-i", "-c", "echo zdotdir=$ZDOTDIR"])
             .env_clear()
@@ -1628,7 +1637,8 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("xdg-zprofile"), "{text}");
-        assert!(text.contains("xdg-zshrc"), "{text}");
+        let history = format!("xdg-zshrc hist={}/.zsh_history", xdg.display());
+        assert!(text.contains(&history), "{text}");
         assert!(!text.contains("wrong-home-zshrc"), "{text}");
         assert!(
             text.contains(&format!("zdotdir={}", xdg.display())),
@@ -2056,7 +2066,7 @@ mod tests {
             send(&app, &id, "exit 3");
             assert_eq!(
                 wait_event(&app, &exits, "termId", &id),
-                serde_json::json!({"termId": id, "code": 3})
+                serde_json::json!({"termId": id, "code": 3, "reason": null})
             );
             // The entry is removed: no leaked session remains.
             assert!(term_write(app.state(), id.clone(), "x".into()).is_err());

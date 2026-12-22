@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} koneksi terputus"
   },
-  "session.tunnelsFailed": "Terowongan tersimpan di port {ports} tidak dapat dimulai: {error}"
+  "session.tunnelsFailed": "Terowongan tersimpan di port {ports} tidak dapat dimulai: {error}",
+  "session.logContinues": "Perekaman berlanjut di {path}"
 }

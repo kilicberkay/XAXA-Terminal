@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "Target port",
   "profile.removeTunnel": "Remove tunnel",
   "profile.addTunnel": "Add tunnel",
-  "profile.tunnelsHelp": "Started automatically when the SSH terminal connects. -L: local port to a target via the server; -R: server port to a target on this computer; -D: SOCKS5 proxy.",
+  "profile.tunnelsHelp": "Started automatically when the server connects. -L: local port to a target via the server; -R: server port to a target on this computer; -D: SOCKS5 proxy.",
   "profile.signConfirm": "Allow this signing request from {host} using key {key}?",
   "profile.forwardAgent": "Forward SSH agent (-A)",
   "profile.sftpLanes": "SFTP upload channels (≥ 64 MiB)",
@@ -244,5 +244,7 @@
   "profile.fromGroup": "From group: {value}",
   "profile.maxTransfers": "Simultaneous transfers",
   "profile.maxTransfersHelp": "Empty = the app setting. Lower it for servers that limit connections.",
-  "profile.maxTransfersRange": "Enter a whole number between 1 and 10."
+  "profile.maxTransfersRange": "Enter a whole number between 1 and 10.",
+  "profile.jumpDirect": "Connect directly (ignore the group's)",
+  "profile.secretDrops": "The saved password will be removed: it belongs to the previous sign-in method."
 }

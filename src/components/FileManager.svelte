@@ -37,7 +37,11 @@
 
   import { canResume, decide, type Decision, type Source, isSafeName, isWinPath, joinPath, caseInsensitiveLocal, excludeMatcher } from "./fm/util";
 
-  type MirrorRow = { action: "mkdir" | "copy" | "delete" | "skip"; from: string; to: string; src?: FileEntry; dst?: FileEntry; etag?: string };
+  type MirrorRow = { action: "mkdir" | "copy" | "delete" | "skip"; from: string; to: string; src?: FileEntry; dst?: FileEntry; etag?: string;
+    /** copy: the file it would replace is newer than the source; skipped unless the user includes these */
+    newer?: boolean;
+    /** skip: the name cannot be stored or addressed safely on both sides */
+    badName?: boolean };
   type Listing = (path: string, metadata?: (free: number | null, used: number | null, tags: Record<string, string>) => void) => Promise<FileEntry[]>;
 
   /** Last exclude mask of each connection's sync preview, for this app run only */
@@ -51,28 +55,35 @@
     const fold = (name: string) => caseInsensitiveLocal(local) ? name.normalize().toLowerCase() : name;
     const index = (items: FileEntry[]) => {
       const entries = new Map<string, FileEntry>();
+      // Names that must not be used, or that stand for two entries: shown as skipped, on both sides
+      const bad = new Map<string, FileEntry>();
       for (const entry of items) {
         const name = entry.name;
+        if (excluded(name)) continue;
         const key = fold(name);
         if (!isSafeName(name) || name.includes("�") || entries.has(key) ||
           (isWinPath(local) && (/[<>:"|?*]|[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name))))
-          throw "err.fs.invalidPath";
-        entries.set(key, entry);
+          bad.set(key, entry);
+        else entries.set(key, entry);
       }
-      return entries;
+      return { entries, bad };
     };
     const source = upload ? readLocal : readRemote;
     const target = upload ? readRemote : readLocal;
     async function walk(from: string, to: string, hasSource: boolean, hasTarget: boolean, depth: number) {
       if (cancelled() || depth > 100 || rows.length > 50000) throw "err.fs.invalidPath";
-      const src = index(hasSource ? await source(from) : []);
+      const { entries: src, bad: badSrc } = index(hasSource ? await source(from) : []);
       let etags: Record<string, string> = {};
-      const dst = index(hasTarget ? await target(to, (_, __, tags) => { etags = tags; }) : []);
+      const { entries: dst, bad: badDst } = index(hasTarget ? await target(to, (_, __, tags) => { etags = tags; }) : []);
       const changed = differences([...src.values()], [...dst.values()], mode, fold);
-      for (const key of [...new Set([...src.keys(), ...dst.keys()])].sort()) {
+      for (const key of [...new Set([...src.keys(), ...dst.keys(), ...badSrc.keys(), ...badDst.keys()])].sort()) {
         if (cancelled() || rows.length >= 50000) throw "err.fs.invalidPath";
+        const unusable = badSrc.get(key) ?? badDst.get(key);
+        if (unusable) {
+          rows.push({ action: "skip", from: joinPath(from, unusable.name), to: joinPath(to, unusable.name), badName: true });
+          continue;
+        }
         const a = src.get(key), b = dst.get(key);
-        if (excluded((a ?? b)!.name)) continue;
         const left = joinPath(from, (a ?? b)!.name), right = joinPath(to, (b ?? a)!.name);
         const row = { from: left, to: right, src: a, dst: b };
         if ((a && b && a.kind !== b.kind) || [a,b].some((e) => e && e.kind !== "file" && e.kind !== "dir")) {
@@ -83,7 +94,8 @@
           if (!b) rows.push({ ...row, action: "mkdir" });
           await walk(left, right, !!a, !!b, depth+1);
         } else if (a && changed.has(a.name)) {
-          rows.push({ ...row, action: "copy", etag: b ? etags[b.path] : "" });
+          const newer = b?.mtime != null && a.mtime !== null && b.mtime - a.mtime > 2;
+          rows.push({ ...row, action: "copy", etag: b ? etags[b.path] : "", ...(newer && { newer }) });
         }
         if (!a) rows.push({ ...row, action: "delete" });
       }
@@ -96,12 +108,13 @@
 
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
-  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { desktopDir } from "@tauri-apps/api/path";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutEnd, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
-  import { fmtDate, locale, t } from "../lib/i18n.svelte";
+  import { fmtDate, fmtNumber, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { settings } from "../lib/settings.svelte";
 
@@ -115,6 +128,8 @@
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
+  import { movedFiles, snapshot, type Snapshot } from "./fm/moveSource";
+  import { dropPoint } from "../lib/dropPosition";
 
   let {
     connId,
@@ -337,11 +352,13 @@
     direction: TransferDirection,
     entries: Source[] = (direction === "upload" ? localPane : remotePane)?.getSelected() ?? [],
     move = false,
+    /** A folder of the target pane the items were dropped on, instead of the one it shows */
+    into: string | null = null,
   ) {
     if (!entries.length) return;
     if (direction === "download" && layout !== "dual") return void downloadIntoFolder(entries, false, move);
     const sourceDir = direction === "upload" ? localPath : remotePath;
-    const targetDir = direction === "upload" ? remotePath : localPath;
+    const targetDir = into ?? (direction === "upload" ? remotePath : localPath);
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     if (!settings.confirmTransfer) {
       void transfer(direction, entries, targetDir, false, move);
@@ -472,14 +489,32 @@
     if (ow) answer("skip");
   });
 
+  /** The panel went away (closed, or rebuilt by a reconnect) before the items were queued */
+  const GONE = Symbol("gone");
+  /** What the current batch is: shown while listing, measuring and checking take longer than a moment */
+  let preparing = $state("");
+  const PREPARING_AFTER_MS = 400;
+
   function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false, move = false) {
-    pending = pending.then(() => prepareTransfer(direction, sources, targetDir, held, move))
-      .catch((e) => { if (!destroyed) toast(errorText(e), "error"); });
+    pending = pending.then(async () => {
+      if (!sources.length) return;
+      const what = sources.length > 1 ? `${sources[0].name} +${fmtNumber(sources.length - 1)}` : sources[0].name;
+      const shown = setTimeout(() => (preparing = what), PREPARING_AFTER_MS);
+      try {
+        await prepareTransfer(direction, sources, targetDir, held, move);
+      } catch (e) {
+        if (e === GONE) toast(t("fm.transferDropped", { name: what }), "error");
+        else if (!destroyed) toast(errorText(e), "error");
+      } finally {
+        clearTimeout(shown);
+        preparing = "";
+      }
+    });
     return pending;
   }
 
   async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
-    if (destroyed || !sources.length) return;
+    if (destroyed) throw GONE;
     if (!caps.canServerCopy && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
@@ -509,7 +544,8 @@
       if (protocol === "sftp") available = await api.sftpAvailable(connId, targetDir).catch(() => null);
       if (available != null && !destroyed) {
         const total = sources.some((s) => s.kind === "dir" || s.size == null)
-          ? await api.fsUploadSize(sources.map((s) => s.path))
+          // An unreadable subfolder: the size is only a warning's, the upload itself reports what it had to skip
+          ? await api.fsUploadSize(sources.map((s) => s.path)).catch(() => 0)
           : sources.reduce((sum, s) => sum + (s.size ?? 0), 0);
         if (total > available && !destroyed) {
           const message = t("fm.lowSpace", { size: formatSize(total, locale()), free: formatSize(available, locale()) });
@@ -536,7 +572,7 @@
     let skipped = 0;
     let batchJob: Transfer | undefined;
     for (const [i, s] of sources.entries()) {
-      if (destroyed) return;
+      if (destroyed) throw GONE;
       // The server-provided name is appended to the local path: names like "../" are rejected
       if (!isSafeName(s.name)) {
         toast(t("fm.invalidNameSkipped", { name: s.name }), "error");
@@ -564,12 +600,18 @@
           d = { action: "write", name: s.name, resume: policy === "resume" };
         } else d = decide(policy, s, dst, isTaken);
       }
-      if (destroyed) return;
+      if (destroyed) throw GONE;
       if (d.action === "skip") {
         skipped++;
         if (batchJob) batchJob.skippedByPolicy = skipped;
         continue;
       }
+      // Before the job starts: only what was there now may be deleted once it is done
+      const list = direction === "upload" ? (path: string) => api.fsList(path, true) : (path: string) => rfs.list(path);
+      const whole = inner === undefined || inner === "overwrite";
+      // null: not fully readable, so the source stays
+      const before = move && s.kind === "dir" && whole ? await snapshot(s.path, list).catch(() => null) : undefined;
+      if (destroyed) throw GONE;
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
@@ -590,15 +632,12 @@
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
         () => {
-          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
           // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files or split retries is kept
-          if (move && job.status === "done" && !job.retried && (inner === undefined || inner === "overwrite")) void removeSource(direction, s);
+          if (move && job.status === "done" && !job.retried && whole && before !== null) void removeSource(direction, s, before);
           // Skipped or failed entries (links, special files, no access): the source stays, said once
-          else if (move && job.status === "error" && job.retryAt === null && !keptShown) {
+          else if (move && (job.status === "error" ? job.retryAt === null : job.status === "done" && before === null) && !keptShown) {
             keptShown = true;
-            const b = moveBurstNow();
-            b.kept.push(s.name);
-            showMoveBurst(b, "info", b.kept.length === 1 ? t("fm.moveSourceKept", { name: s.name }) : t("fm.moveSourceKeptMany", { count: b.kept.length }));
+            sourceKept(moveBurstNow(), s.name);
           }
         },
         held,
@@ -626,14 +665,29 @@
     else toast(text, kind);
   }
 
-  /** Deletes a moved item's source (the local one after an upload, the remote one after a download) */
-  async function removeSource(direction: TransferDirection, s: Source) {
-    const dir = s.kind === "dir";
+  function sourceKept(b: MoveBurst, name: string) {
+    b.kept.push(name);
+    showMoveBurst(b, "info", b.kept.length === 1 ? t("fm.moveSourceKept", { name }) : t("fm.moveSourceKeptMany", { count: b.kept.length }));
+  }
+
+  /**
+   * Deletes a moved item's source (the local one after an upload, the remote one after a download). Of a folder only
+   * what it held `before` the transfer and is unchanged: files that appeared or changed meanwhile were not transferred.
+   */
+  async function removeSource(direction: TransferDirection, s: Source, before?: Snapshot) {
     const b = moveBurstNow();
     b.tried++;
     try {
-      if (direction === "upload") await api.fsRemove(s.path, dir);
-      else await rfs.remove(s.path, dir);
+      if (before) {
+        const upload = direction === "upload";
+        const now = await snapshot(s.path, upload ? (path) => api.fsList(path, true) : (path) => rfs.list(path));
+        const files = movedFiles(before, now);
+        const gone = upload ? await api.fsRemoveMoved(s.path, files, before.dirs)
+          : isFtp ? await api.ftpRemoveMoved(connId, s.path, files, before.dirs)
+          : await api.sftpRemoveMoved(connId, s.path, files, before.dirs);
+        if (!gone && !destroyed) sourceKept(b, s.name);
+      } else if (direction === "upload") await api.fsRemove(s.path, false);
+      else await rfs.remove(s.path, false);
     } catch (e) {
       if (!destroyed) {
         b.failed.push(`${s.name}: ${errorText(e)}`);
@@ -743,29 +797,82 @@
     }
   }
 
+  // KDE tells where the items were dropped, so they download straight there; the other desktops need the staged copies
+  let directDrag = isTauri() && /Linux/i.test(navigator.userAgent);
+
+  async function startDesktopEdgeDrag(entries: FileEntry[], signal: AbortSignal) {
+    if (!directDrag) return prepareDesktop(entries, signal);
+    if (draggingOut || !entries.length) return;
+    draggingOut = true;
+    try {
+      const drop = await api.dragOutDirect();
+      if (drop.status === "dropped") await transfer("download", entries, drop.dir);
+      else if (drop.status === "unsupported") {
+        directDrag = false;
+        if (!signal.aborted) void prepareDesktop(entries, signal);
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      draggingOut = false;
+    }
+  }
+
+  /** Staged copies are only good for dragging: drop them and download into a folder the user picks */
+  function saveStagedTo(batch: DesktopBatch) {
+    void downloadIntoFolder(batch.items.map(({ source }) => source), false, false, () => {
+      if (desktopBatch === batch) desktopBatch = null;
+      stopDownloads(batch.items.map(({ transfer }) => transfer));
+    });
+  }
+
   function answerFetch(id: string, ok: boolean) {
     api.dragOutDone(id, ok).catch((e) => toast(errorText(e), "error"));
   }
 
-  /** Everything a drop holds, each folder before its contents; a selected link is a folder if it can be listed */
+  /** Order the backend downloads in: small files, mid-size ones, big ones (sftp.rs: FOLDER_SMALL_MAX, FOLDER_MID_MAX) */
+  const sizeGroup = (size = 0) => (size <= 1024 * 1024 ? 0 : size <= 16 * 1024 * 1024 ? 1 : 2);
+
+  /**
+   * Everything a drop holds, folders first (each before its contents); a selected link is a folder if it can be listed.
+   * Explorer reads the files in this order, so it is the order they are downloaded in: it never waits for the last one.
+   */
   async function dropListing(entries: FileEntry[]) {
-    const out: DragOutEntry[] = [];
-    async function add(entry: FileEntry, parents: string[]) {
+    type Found = { entry: FileEntry; path: string[] };
+    const dirs: DragOutEntry[] = [];
+    const files: DragOutEntry[] = [];
+    for (const top of entries) {
+      const inside: Found[] = [];
+      let level: Found[] = [{ entry: top, path: [top.name] }];
       // The back end rejects more than this; stop listing there
-      if (out.length > 100_000) return;
-      const path = [...parents, entry.name];
-      const children = entry.kind === "dir" ? await rfs.list(entry.path)
-        : entry.kind !== "file" && !parents.length ? await rfs.list(entry.path).catch(() => null) : null;
-      if (!children) {
-        out.push({ path, dir: false, ...(entry.kind === "file" && { size: entry.size }), mtime: entry.mtime });
-        return;
+      while (level.length && dirs.length + files.length + inside.length <= 100_000) {
+        const next: Found[] = [];
+        const waiting = level.values();
+        const lane = async () => {
+          for (const found of waiting) {
+            const { entry, path } = found;
+            const children = entry.kind === "dir" ? await rfs.list(entry.path)
+              : entry.kind !== "file" && path.length === 1 ? await rfs.list(entry.path).catch(() => null) : null;
+            if (!children) {
+              inside.push(found);
+              continue;
+            }
+            dirs.push({ path, dir: true, mtime: entry.mtime });
+            // Folder downloads skip links and special files inside
+            for (const child of children)
+              if (child.kind === "file") inside.push({ entry: child, path: [...path, child.name] });
+              else if (child.kind === "dir") next.push({ entry: child, path: [...path, child.name] });
+          }
+        };
+        await Promise.all(Array.from({ length: 8 }, lane));
+        level = next;
       }
-      out.push({ path, dir: true, mtime: entry.mtime });
-      // Folder downloads skip links and special files inside
-      for (const child of children) if (child.kind === "file" || child.kind === "dir") await add(child, path);
+      const key = (x: Found) => x.path.join("/");
+      inside.sort((a, b) => sizeGroup(a.entry.size) - sizeGroup(b.entry.size) || (key(a) < key(b) ? -1 : 1));
+      for (const { entry, path } of inside)
+        files.push({ path, dir: false, ...(entry.kind === "file" && { size: entry.size }), mtime: entry.mtime });
     }
-    for (const entry of entries) await add(entry, []);
-    return out;
+    return [...dirs, ...files];
   }
 
   async function fetchDropped(id: string) {
@@ -849,13 +956,24 @@
 
   const LAST_DOWNLOAD_DIR = "xaxa.fm.lastDownloadDir";
 
-  async function downloadIntoFolder(sources: Source[], held = false, move = false) {
+  async function downloadIntoFolder(sources: Source[], held = false, move = false, onpicked = () => {}) {
     try {
       const last = readStore(LAST_DOWNLOAD_DIR);
       const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir"), ...(last && { defaultPath: last }) });
       if (!dest) return;
+      onpicked();
       writeStore(LAST_DOWNLOAD_DIR, dest);
       await transfer("download", sources, dest, held, move);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  /** Straight to the desktop, or to a folder the user picks (context menu) */
+  async function downloadTo(sources: Source[], desktop: boolean) {
+    if (!desktop) return downloadIntoFolder(sources);
+    try {
+      await transfer("download", sources, await desktopDir());
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -873,18 +991,16 @@
     }
   }
 
-  function onDropFrom(from: "local" | "remote") {
-    requestTransfer(from === "local" ? "upload" : "download");
+  function onDropFrom(from: "local" | "remote", dir: string | null) {
+    requestTransfer(from === "local" ? "upload" : "download", undefined, false, dir);
   }
 
-  type Position = { toLogical: (dpr: number) => { x: number; y: number } };
-
   /** Where an OS drop at this point goes: the pane under it, and the folder row under it (else the pane's folder) */
-  function osDropAt(position?: Position): { side: "local" | "remote"; dir: string; row: boolean } | null {
+  function osDropAt(position?: Parameters<typeof dropPoint>[0]): { side: "local" | "remote"; dir: string; row: boolean } | null {
     if (!position) return null;
     // A drop behind an open modal (settings, overwrite question…) is not meant for the panel
     if (document.querySelector("dialog[open]")) return null;
-    const { x, y } = position.toLogical(window.devicePixelRatio);
+    const { x, y } = dropPoint(position);
     for (const [side, box, dir] of [["remote", remoteBox, remotePath], ["local", layout === "dual" ? localBox : undefined, localPath]] as const) {
       if (!box || !dir || getComputedStyle(box).visibility === "hidden") continue;
       const r = box.getBoundingClientRect();
@@ -960,7 +1076,11 @@
   let mirrorExclude = $state(untrack(() => mirrorMasks.get(connId) ?? ""));
   let mirrorError = $state("");
   let mirrorGeneration = 0;
-  const copyRows = $derived(mirrorRows.filter((r) => r.action === "copy" || r.action === "mkdir"));
+  /** Also replace files that are newer at the destination */
+  let mirrorNewer = $state(false);
+  const newerRows = $derived(mirrorRows.filter((r) => r.newer));
+  const copies = (r: MirrorRow) => r.action === "mkdir" || (r.action === "copy" && (!r.newer || mirrorNewer));
+  const copyRows = $derived(mirrorRows.filter(copies));
   const extraRows = $derived(mirrorRows.filter((r) => r.action === "delete"));
   const canDelete = $derived(protocol === "sftp" && !mirrorRows.some((r) => r.action === "skip") &&
     !copyRows.length && extraRows.length > 0 && !mirrorBlocked(connId));
@@ -972,6 +1092,7 @@
     mirrorOpen = true;
     mirrorUpload = upload;
     mirrorDelete = false;
+    mirrorNewer = false;
     mirrorRows = [];
     mirrorBusy = true;
     mirrorError = "";
@@ -1192,7 +1313,8 @@
         ontransfer={download}
         onupload={pickUpload}
         ondesktop={prepareDesktop}
-        ondesktopdrag={virtualDrag ? startVirtualDrag : prepareDesktop}
+        ondesktopdrag={virtualDrag ? startVirtualDrag : startDesktopEdgeDrag}
+        ondownloadto={downloadTo}
         ondropfrom={layout === "dual" ? onDropFrom : undefined}
         onentries={(entries) => (remoteEntries = entries)}
         onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}
@@ -1225,6 +1347,12 @@
       {:else}
         <span class="text-xs text-muted" role="status">{t(failedDesktop ? "dnd.desktopFailed" : desktopGesture ? "dnd.desktopHold" : "dnd.desktopPreparing")}</span>
       {/if}
+      {#if desktopBatch && !desktopGesture}
+        {@const batch = desktopBatch}
+        <button type="button" class="btn btn-xs" onclick={() => saveStagedTo(batch)}>
+          <Icon name="folder" size={14} />{t("dnd.saveToFolder")}
+        </button>
+      {/if}
       <button type="button" class="btn-icon size-6 ms-auto" aria-label={t("dnd.desktopHide")} title={t("dnd.desktopHide")}
         disabled={preparingDesktop} onclick={() => (desktopBatch = null)}>
         <Icon name="x" size={14} />
@@ -1232,6 +1360,12 @@
     </div>
   {/if}
   {#if caps.canExternalEdit}<ExternalEditList {connId} />{/if}
+  {#if preparing && !owOpen}
+    <p class="flex shrink-0 items-center gap-1.5 border-t border-line bg-surface px-2 py-1 text-xs text-muted" role="status">
+      <Icon name="refresh" size={12} class="shrink-0 animate-spin motion-reduce:animate-none" />
+      <span class="truncate">{t("fm.preparing", { name: preparing })}</span>
+    </p>
+  {/if}
   <TransferList {connId} onreveal={reveal} />
 </div>
 
@@ -1418,18 +1552,28 @@
   <ul class="max-h-72 overflow-y-auto text-xs">
     {#each mirrorRows as row}
       <li class="flex items-baseline gap-3 border-b border-line py-1">
-        <span class="shrink-0 font-medium" class:text-warning={row.action === "delete" && mirrorDelete || row.action === "copy" && !!row.dst}>
-          {t(row.action === "mkdir" ? "fm.newFolder" : row.action === "copy" ? row.dst ? "fm.overwrite" : mirrorUpload ? "fm.upload" : "fm.download" :
+        <span class="shrink-0 font-medium" class:text-warning={row.action === "delete" && mirrorDelete || copies(row) && !!row.dst}>
+          {t(row.action === "mkdir" ? "fm.newFolder" : copies(row) ? row.dst ? "fm.overwrite" : mirrorUpload ? "fm.upload" : "fm.download" :
             row.action === "delete" && mirrorDelete ? "fm.deletePermanent" : "fm.skip")}
         </span>
         <bdi class="break-all font-mono">{row.to}</bdi>
+        {#if row.newer || row.badName}
+          <span class="ms-auto shrink-0 text-muted">{t(row.newer ? "fm.mirrorTargetNewer" : "fm.mirrorBadName")}</span>
+        {/if}
       </li>
     {/each}
   </ul>
+  {#if newerRows.length}
+    <label class="check mt-3"><input type="checkbox" disabled={mirrorBusy} bind:checked={mirrorNewer} />
+      {t("fm.mirrorOverwriteNewer", { count: newerRows.length })}</label>
+  {/if}
+  {#if mirrorUpload && compareBy === "time" && (protocol === "s3" || protocol === "ftp")}
+    <p class="help mt-2">{t("fm.mirrorDatesNotKept")}</p>
+  {/if}
   {#if extraRows.length && protocol === "sftp"}
     <label class="check mt-3"><input type="checkbox" disabled={!canDelete || mirrorBusy} bind:checked={mirrorDelete} />
       {t("fm.mirrorDelete")} ({extraRows.length})</label>
-    {#if !canDelete}<p class="help">{t("fm.mirrorRescan")}</p>{/if}
+    {#if !canDelete}<p class="help">{t(mirrorRows.some((r) => r.badName) ? "fm.mirrorBadNames" : "fm.mirrorRescan", { exclude: t("fm.mirrorExclude") })}</p>{/if}
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" disabled={mirrorBusy && !!mirrorRows.length} onclick={() => (mirrorOpen = false)}>{t("common.cancel")}</button>

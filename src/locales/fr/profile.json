@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "Port cible",
   "profile.tunnelInvalid": "Chaque tunnel nécessite un port valide ; -L et -R nécessitent aussi un hôte et un port cibles",
   "profile.tunnels": "Tunnels enregistrés",
-  "profile.tunnelsHelp": "Démarrés automatiquement lorsque le terminal SSH se connecte. -L : port local vers une cible via le serveur ; -R : port du serveur vers une cible sur cet ordinateur ; -D : proxy SOCKS5.",
+  "profile.tunnelsHelp": "Démarrés automatiquement à la connexion au serveur. -L : port local vers une cible via le serveur ; -R : port du serveur vers une cible sur cet ordinateur ; -D : proxy SOCKS5.",
   "profile.signConfirm": "Autoriser cette demande de signature de {host} avec la clé {key} ?",
   "profile.forwardAgent": "Transférer l’agent SSH (-A)",
   "profile.sftpLanes": "Canaux d’envoi SFTP (≥ 64 MiB)",
@@ -244,5 +244,7 @@
   "profile.fromGroup": "Du groupe : {value}",
   "profile.maxTransfers": "Transferts simultanés",
   "profile.maxTransfersHelp": "Vide = réglage de l’application. Réduisez-le pour les serveurs qui limitent les connexions.",
-  "profile.maxTransfersRange": "Saisissez un nombre entier entre 1 et 10."
+  "profile.maxTransfersRange": "Saisissez un nombre entier entre 1 et 10.",
+  "profile.jumpDirect": "Connexion directe (ignorer celui du groupe)",
+  "profile.secretDrops": "Le mot de passe enregistré sera supprimé : il appartient à la méthode de connexion précédente."
 }

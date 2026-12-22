@@ -101,6 +101,7 @@ fn sample_profile(id: &str, name: &str) -> ProfileInput {
         auth: AuthMethod::Password,
         key_path: None,
         jump_profile_id: None,
+        no_jump: false,
         color: None,
         favorite: false,
         startup_command: None,
@@ -1075,7 +1076,7 @@ async fn forward_relay_half_open_and_abrupt_rst_chaos() {
         assert_eq!(server_task.await.unwrap(), request_payload);
         assert_eq!(client_task.await.unwrap(), response_payload);
         assert_eq!(
-            serde_json::to_value(traffic).unwrap(),
+            serde_json::to_value(traffic).unwrap()["traffic"],
             json!([request_payload.len(), response_payload.len()])
         );
     }
@@ -1180,7 +1181,7 @@ async fn forward_relay_half_open_and_abrupt_rst_chaos() {
         assert_eq!(c_task.await.unwrap(), burst_msg);
         assert_eq!(s_task.await.unwrap(), trickle_msg);
         assert_eq!(
-            serde_json::to_value(t_probe).unwrap(),
+            serde_json::to_value(t_probe).unwrap()["traffic"],
             json!([trickle_msg.len(), burst_msg.len()])
         );
     }

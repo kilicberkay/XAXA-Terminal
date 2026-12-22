@@ -62,9 +62,14 @@ pub struct Output(Mutex<Channel>, Mutex<Option<zmodem::Capture>>);
 
 impl Output {
     pub fn log(&self, id: &str, bytes: &[u8]) {
-        if self.1.lock().unwrap().is_none() {
+        if !self.capturing() {
             crate::session_log::tee(id, bytes);
         }
+    }
+
+    /// Whether a ZMODEM transfer takes the output.
+    pub fn capturing(&self) -> bool {
+        self.1.lock().unwrap().is_some()
     }
 
     fn cancel_transfer(&self) {
@@ -387,14 +392,27 @@ pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) ->
 struct TermExit<'a> {
     term_id: &'a str,
     code: Option<i32>,
+    reason: Option<String>,
 }
 
 /// Called by the reader task/thread when the process or channel ends: removes the entry and emits `term-exit`.
 pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
+    ended(app, id, code, None);
+}
+
+/// `finished` with the error that ended the session (a line that dropped, a device pulled out).
+pub fn ended<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>, reason: Option<String>) {
     app.state::<Terminals>().remove(id);
     // Called from the reader's tokio task: does not wait for the log file to reach disk.
     crate::session_log::stop_detached(id);
-    let _ = app.emit("term-exit", TermExit { term_id: id, code });
+    let _ = app.emit(
+        "term-exit",
+        TermExit {
+            term_id: id,
+            code,
+            reason,
+        },
+    );
 }
 
 #[tauri::command]
@@ -828,7 +846,10 @@ mod tests {
         assert!(fake.written.lock().unwrap().is_empty());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("receive");
-        let transfer = zmodem::term_zmodem(app.state(), id.clone(), path.clone(), false, 0);
+        let transfer = {
+            let progress = Channel::new(|_| Ok(()));
+            zmodem::term_zmodem(app.state(), id.clone(), path.clone(), false, 0, progress)
+        };
         let cancel = async {
             while fake.written.lock().unwrap().is_empty() {
                 tokio::task::yield_now().await;
@@ -917,7 +938,10 @@ mod tests {
 
         finished(app.handle(), &id, Some(3));
         let ev = wait_event(&app, &exits, "termId", &id);
-        assert_eq!(ev, serde_json::json!({"termId": id, "code": 3}));
+        assert_eq!(
+            ev,
+            serde_json::json!({"termId": id, "code": 3, "reason": null})
+        );
         crate::types::api_ts::assert_matches("TermExitEvent", &ev);
         assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
         // close is not called when the process ends on its own.

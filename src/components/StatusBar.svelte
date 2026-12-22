@@ -268,6 +268,7 @@
             ...(xfer.eta !== null ? [t("status.transfersLeft", { time: eta(xfer.eta) })] : []),
           ]
         : []),
+      ...(xfer.paused ? [t("status.transfersPaused", { count: fmtNumber(xfer.paused) })] : []),
       ...(failed ? [t("status.transfersFailed", { count: fmtNumber(failed) })] : []),
     ].join(" · "),
   );
@@ -359,7 +360,7 @@
     </div>
   {/if}
 
-  {#if moving || failed}
+  {#if moving || xfer.paused || failed}
     <button
       type="button"
       class="flex shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {drawer.open === 'transfers' ? 'bg-wash text-fg' : ''}"
@@ -368,6 +369,9 @@
     >
       <span class="sr-only">{xferText}</span>
       {#if moving}<span aria-hidden="true">⇅ {fmtNumber(moving)} · {pct}</span>{/if}
+      {#if xfer.paused}
+        <span class="flex items-center gap-1" aria-hidden="true"><Icon name="pause" size={13} />{fmtNumber(xfer.paused)}</span>
+      {/if}
       {#if failed}
         <!-- As the transfer panel's badge: red with a failed job, amber when only folders failed partly -->
         <span class="flex items-center gap-1 {xfer.failed ? 'text-danger' : 'text-warning'}" aria-hidden="true"

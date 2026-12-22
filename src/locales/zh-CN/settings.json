@@ -118,6 +118,7 @@
   "settings.notifyOscHelp": "当后台标签页中的程序请求通知时显示通知 (OSC 9 / OSC 777)，例如等待输入的 AI 代理。文本来自服务器；标题注明标签页。",
   "settings.lineHeight": "行高",
   "settings.bellStyle": "终端响铃",
+  "settings.bellStyleHelp": "声音提醒也会在桌面通知时响起。",
   "settings.bell.none": "关闭",
   "settings.bell.visual": "视觉闪烁",
   "settings.bell.sound": "声音提示",

@@ -1,4 +1,4 @@
-//! TLS server certificate verification with user-pinned fingerprints, shared by FTPS/FTPES and RDP.
+//! TLS server certificate verification with user-pinned fingerprints, shared by FTPS/FTPES, S3, WebDAVS and RDP.
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use rustls::client::WebPkiServerVerifier;
@@ -174,6 +174,83 @@ pub(crate) fn build_tls_config(
     Ok((config, rejected))
 }
 
+/// HTTPS trust of one server (S3, WebDAV): the system's own verification, or the certificate the user pinned for it.
+#[derive(Default)]
+pub(crate) struct HttpTrust {
+    /// Host and port of an HTTPS server
+    server: Option<(String, u16)>,
+    pin: Option<String>,
+}
+
+impl HttpTrust {
+    pub(crate) async fn load(url: &url::Url) -> Self {
+        let server = (url.scheme() == "https")
+            .then(|| Some((url.host_str()?.to_string(), url.port_or_known_default()?)))
+            .flatten();
+        let pin = match &server {
+            Some((host, port)) => cert_pin(cert_pin_key(host, *port)).await,
+            None => None,
+        };
+        HttpTrust { server, pin }
+    }
+
+    pub(crate) fn client_builder(&self) -> CmdResult<reqwest::ClientBuilder> {
+        let builder = reqwest::Client::builder();
+        Ok(match &self.pin {
+            Some(pin) => builder.tls_backend_preconfigured(build_tls_config(Some(pin.clone()))?.0),
+            None => builder,
+        })
+    }
+
+    /// Turns a connection error caused by the server's certificate into the trust prompt's error. The certificate is
+    /// read with a second handshake that sends nothing.
+    pub(crate) async fn explain(&self, error: String) -> String {
+        let Some((host, port)) = &self.server else {
+            return error;
+        };
+        if !error.to_ascii_lowercase().contains("certificate") {
+            return error;
+        }
+        let Ok((config, rejected)) = build_tls_config(self.pin.clone()) else {
+            return error;
+        };
+        let probe = reqwest::Client::builder()
+            .tls_backend_preconfigured(config)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(crate::net::CONNECT_TIMEOUT)
+            .timeout(crate::net::CONNECT_TIMEOUT)
+            .build();
+        if let Ok(client) = probe {
+            let _ = client
+                .head(format!("https://{}/", crate::ftp::format_addr(host, *port)))
+                .send()
+                .await;
+        }
+        let cert = rejected.lock().unwrap().take();
+        match cert {
+            Some(cert) => untrusted_err(host, *port, &cert, self.pin.as_deref()),
+            None => error,
+        }
+    }
+}
+
+/// `err.ftp.certUntrusted` with what the trust prompt shows; a `previous` pin means the certificate changed.
+pub(crate) fn untrusted_err(
+    host: &str,
+    port: u16,
+    cert: &RejectedCert,
+    previous: Option<&str>,
+) -> String {
+    crate::err!(
+        "err.ftp.certUntrusted",
+        host = host.trim_matches(['[', ']']),
+        port = port,
+        fingerprint = cert.fingerprint,
+        reason = cert.reason,
+        previous = previous.unwrap_or(""),
+    )
+}
+
 /// Vault key of a pinned certificate: `host:port` / `[v6]:port`, lowercase.
 pub(crate) fn cert_pin_key(host: &str, port: u16) -> String {
     crate::ftp::format_addr(&host.trim_matches(['[', ']']).to_ascii_lowercase(), port)
@@ -238,6 +315,37 @@ VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwCgYIKoZIzj0EAwID
 RwAwRAIgdN2jPClbOPfXulsPO2gxCwVKdX9L/xVuiB9fFLAGJqsCIFoWnOZuSiHc
 y5AYhbbMqggzYhaK4n2wMGYVIS7OQ5dB
 -----END CERTIFICATE-----";
+
+    /// Against a real server: `openssl s_server -www` with a self-signed certificate, its port in XAXA_TLS_PORT.
+    #[tokio::test]
+    #[ignore = "needs a TLS server"]
+    async fn a_refused_https_certificate_asks_for_trust_and_a_pinned_one_connects() {
+        let port = std::env::var("XAXA_TLS_PORT").unwrap().parse().unwrap();
+        let get = async |pin: Option<String>| {
+            let trust = HttpTrust {
+                server: Some(("localhost".into(), port)),
+                pin,
+            };
+            let client = trust.client_builder().unwrap().build().unwrap();
+            let sent = client
+                .get(format!("https://localhost:{port}/"))
+                .send()
+                .await;
+            match sent {
+                Ok(_) => Ok(()),
+                Err(e) => Err(trust.explain(crate::s3::net_err(e)).await),
+            }
+        };
+        let error = get(None).await.unwrap_err();
+        let json = error.strip_prefix("err.ftp.certUntrusted|").unwrap();
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(v["previous"], "");
+        get(Some(v["fingerprint"].as_str().unwrap().into()))
+            .await
+            .unwrap();
+        let changed = get(Some("AB".into())).await.unwrap_err();
+        assert!(changed.contains("\"previous\":\"AB\""), "{changed}");
+    }
 
     fn pem(s: &str) -> CertificateDer<'static> {
         use rustls::pki_types::pem::PemObject;

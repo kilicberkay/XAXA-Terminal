@@ -41,10 +41,13 @@ echo @@ports; (ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null) | head -n 40'";
 const CONTAINERS_CMD: &str = "env LC_ALL=C sh -c '\
 if command -v docker >/dev/null 2>&1; then \
   out=$(docker ps -a --format \"{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\" 2>/dev/null) && { echo @@runtime:docker; [ -n \"$out\" ] && printf \"%s\\n\" \"$out\" | head -n 200; exit 0; }; \
+  why=$(docker ps 2>&1 >/dev/null | head -n 1); \
 fi; \
 if command -v podman >/dev/null 2>&1; then \
   out=$(podman ps -a --format \"{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\" 2>/dev/null) && { echo @@runtime:podman; [ -n \"$out\" ] && printf \"%s\\n\" \"$out\" | head -n 200; exit 0; }; \
-fi'";
+  why=${why:-$(podman ps 2>&1 >/dev/null | head -n 1)}; \
+fi; \
+[ -z \"$why\" ] || printf \"@@error:%s\\n\" \"$why\"'";
 
 /// Fixed read-only command: lists systemd service units if systemctl is installed and reachable.
 const SERVICES_CMD: &str = "env LC_ALL=C sh -c 'command -v systemctl >/dev/null 2>&1 && systemctl list-units --type=service --all --no-pager --no-legend --plain 2>/dev/null || true'";
@@ -192,7 +195,7 @@ pub async fn ssh_list_containers(
     )
     .await?;
     let text = String::from_utf8_lossy(&out);
-    Ok(parse_containers(&text))
+    read_containers(&text)
 }
 
 #[tauri::command]
@@ -1083,6 +1086,14 @@ fn cpu_percent(prev: (u64, u64), cur: (u64, u64)) -> Option<f64> {
     let total = cur.0.checked_sub(prev.0).filter(|t| *t > 0)?;
     let idle = cur.1.checked_sub(prev.1)?.min(total);
     Some((total - idle) as f64 * 100.0 / total as f64)
+}
+
+/// Docker or Podman installed but unusable (no access to the socket, daemon stopped) is not the same as "no containers".
+fn read_containers(out: &str) -> CmdResult<Vec<ContainerInfo>> {
+    match out.lines().find_map(|l| l.strip_prefix("@@error:")) {
+        Some(error) => Err(crate::err!("err.stats.containers", error = error.trim())),
+        None => Ok(parse_containers(out)),
+    }
 }
 
 /// Parses `CONTAINERS_CMD` output (`@@runtime:docker` / `@@runtime:podman` followed by
@@ -1984,6 +1995,38 @@ ESTAB  0 0   10.0.0.1:22 10.0.0.2:55555
         assert_eq!(parsed.len(), MAX_PORTS);
         assert_eq!(parsed[0].port, 443);
         assert_eq!(parsed[0].process.as_deref(), Some("caddy"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unusable_docker_is_an_error_not_an_empty_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let run = |script: &str| {
+            let docker = dir.path().join("docker");
+            std::fs::write(&docker, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&docker, PermissionsExt::from_mode(0o755)).unwrap();
+            // The real podman, if installed, must not answer for the fake docker.
+            let podman = dir.path().join("podman");
+            std::fs::write(&podman, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&podman, PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("sh")
+                .args(["-c", CONTAINERS_CMD])
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+                .output()
+                .unwrap();
+            read_containers(&String::from_utf8(out.stdout).unwrap())
+        };
+        assert_eq!(
+            run("echo 'permission denied: docker.sock' >&2; exit 1"),
+            Err(crate::err!(
+                "err.stats.containers",
+                error = "permission denied: docker.sock"
+            ))
+        );
+        assert_eq!(run("exit 0"), Ok(vec![]));
+        let rows = run(r"printf 'a1\tweb\tnginx\trunning\tUp\t80\n'").unwrap();
+        assert_eq!(rows[0].name, "web");
     }
 
     #[test]

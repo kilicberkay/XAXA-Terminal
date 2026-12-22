@@ -671,7 +671,7 @@ describe("restore", () => {
     expect(tab().panes.map((p) => p.source ?? null)).toEqual([null, null]);
   });
 
-  it("a serial port tab is stored with device and baud rate; not restored if the device isn't plugged in", async () => {
+  it("a serial port tab is stored with device and baud rate; comes back ended if the device isn't plugged in", async () => {
     await unlock();
     a.openSerial("/dev/ttyUSB0", 115200);
     await persist();
@@ -679,20 +679,18 @@ describe("restore", () => {
       expect.objectContaining({ kind: "serial", serial: expect.objectContaining({ port: "/dev/ttyUSB0", baud: 115200 }) }),
     ]);
 
-    for (const [ports, expected] of [
-      [["/dev/ttyUSB0"], 1],
-      [[], 0],
-    ] as const) {
-      await disposeApp(a);
-      a = await loadApp();
-      localStorage.setItem(
-        SESSION,
-        JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, orientation: "row", sidePanel: true, serial: { port: "/dev/ttyUSB0", baud: 9600 } }], active: 0 }),
-      );
-      a.io.handlers.serial_ports = () => [...ports];
-      await unlock();
-      expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual(expected ? [["serial", 9600]] : []);
-    }
+    // Whether the device is there is found out by opening it: the pane then says so and offers Restart
+    await disposeApp(a);
+    a = await loadApp();
+    const view = { reopen: true, hex: "x", echo: true, lineEnd: "LF" };
+    localStorage.setItem(
+      SESSION,
+      JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, orientation: "row", sidePanel: true, serial: { port: "/dev/ttyUSB0", baud: 9600, view } }], active: 0 }),
+    );
+    a.io.handlers.serial_ports = () => [];
+    await unlock();
+    expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual([["serial", 9600]]);
+    expect(tab().serial?.view).toEqual({ ...view, hex: false });
   });
 
   it("serial line settings are stored and restored; older or invalid records get 8N1 without flow control", async () => {
@@ -714,7 +712,6 @@ describe("restore", () => {
       a = await loadApp();
       const serial = { port: "/dev/ttyUSB0", baud: 9600, ...record };
       localStorage.setItem(SESSION, JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, sidePanel: true, serial }], active: 0 }));
-      a.io.handlers.serial_ports = () => ["/dev/ttyUSB0"];
       await unlock();
       expect(a.app.tabs.map((t) => t.serial)).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, ...expected }]);
     }
@@ -777,6 +774,90 @@ describe("restore", () => {
     await settle();
     expect(a.app.tabs.map((t) => t.kind)).toEqual(["local"]);
     expect(a.app.activeId).toBe(tab().id);
+  });
+
+  it("a tab whose server cannot be reached stays, keeps its place in the record and connects on retry", async () => {
+    store([
+      { kind: "ssh", profileId: "p1", panes: 1 },
+      { kind: "ftp", profileId: "f1", panes: 1 },
+      { kind: "local", shell: null, panes: 1 },
+    ]);
+    a.io.handlers.ssh_connect = () => Promise.reject("Network unreachable");
+    a.io.handlers.ftp_connect = () => Promise.reject("Network unreachable");
+    await unlock([prof("p1"), { ...prof("f1"), protocol: "ftp", port: 21 }]);
+    expect(a.app.tabs.map((t) => [t.kind, t.connId, t.lastError])).toEqual([
+      ["ssh", null, "Network unreachable"],
+      ["ftp", null, "Network unreachable"],
+      ["local", null, undefined],
+    ]);
+    await persist();
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["ssh", "ftp", "local"]);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.connectTab(a.app.tabs[0]);
+    expect(a.app.tabs[0]).toMatchObject({ connId: "c1", lastError: null });
+  });
+
+  it("a server that does not answer keeps the next tabs waiting for a few seconds only", async () => {
+    store([
+      { kind: "ssh", profileId: "p1", panes: 1 },
+      { kind: "ssh", profileId: "p2", panes: 1 },
+    ]);
+    const slow = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = ({ req }) =>
+      (req as { profileId: string }).profileId === "p1" ? slow.promise : { status: "connected", connId: "c2" };
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.app.tabs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual([null, "c2"]);
+    slow.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c2"]);
+  });
+
+  it("a pane whose server does not answer keeps the next tabs waiting for a few seconds only", async () => {
+    store([
+      { kind: "local", shell: null, panes: 2, sources: [null, { kind: "ssh", profileId: "p1" }] },
+      { kind: "ssh", profileId: "p2", panes: 1 },
+    ]);
+    const slow = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = ({ req }) =>
+      (req as { profileId: string }).profileId === "p1" ? slow.promise : { status: "connected", connId: "c2" };
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.app.tabs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(a.app.tabs.map((t) => t.connId)).toEqual([null, "c2"]);
+    slow.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(a.app.tabs[0].panes[1]).toMatchObject({ connecting: false, source: { kind: "ssh", connId: "c1" } });
+  });
+
+  it("the tabs of other windows are saved too, also while quitting closes those windows", async () => {
+    await unlock();
+    a.openLocal(null);
+    const other = { live: true, work: 0, waiting: 0, tabs: [{ kind: "ssh", shell: null, profileId: "p1", panes: 1, layout: a.app.tabs[0].layout, sidePanel: false }] };
+    a.otherWindows.set("tab-1", other as never);
+    await persist();
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["local", "ssh"]);
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    a.io.handlers.app_quit = () => {
+      a.otherWindows.delete("tab-1");
+      return null;
+    };
+    await a.requestQuit();
+    await persist(2000);
+    expect(a.io.of("app_quit")).toHaveLength(1);
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["local", "ssh"]);
+  });
+
+  it("a serial tab keeps its profile (automatic logging and expect rules)", async () => {
+    const serial = { ...prof("s1"), name: "Console", protocol: "serial" as const, host: "/dev/ttyUSB0", port: 115200, autoLog: true };
+    store([{ kind: "serial", profileId: null, panes: 1, serial: { port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" } }]);
+    await unlock([serial as Profile]);
+    expect(tab()).toMatchObject({ kind: "serial", title: "Console" });
+    expect(tab().serial).toMatchObject({ port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" });
   });
 
   it("a restore interrupted by a lock continues on unlock where it left off; opened tabs are not duplicated", async () => {
@@ -992,6 +1073,32 @@ describe("automatic reconnect", () => {
     expect(tab().connId).toBe("c2");
   });
 
+  it("a dropped FTP tab reconnects by itself; a server that wants a password ends the attempts", async () => {
+    a.io.handlers.ftp_connect = () => "f1";
+    a.io.handlers.ftp_disconnect = () => null;
+    await a.openProfile({ ...prof("p1"), protocol: "ftp" });
+    const t = tab();
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.connectFailed");
+    a.handleFtpClosed({ connId: "f1", reason: "err.sftp.timeout" });
+    expect(t.reconnect).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f1", reconnect: { attempt: 2 } });
+    a.io.handlers.ftp_connect = () => "f2";
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f2", reconnect: null, lastError: null });
+    expect(a.toasts.filter((x) => x.kind === "error")).toEqual([]);
+
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.auth");
+    a.handleFtpClosed({ connId: "f2", reason: "err.sftp.timeout" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(t).toMatchObject({ connId: "f2", reconnect: null });
+    expect(a.prompt.current).toBeNull();
+    expect(a.tabStatus(t)).toBe("closed");
+  });
+
   it("closing the tab that retries hands the reconnect to another tab on the connection", async () => {
     const t = await connectedTab();
     await a.openProfile(prof("p1"), "sftp");
@@ -1166,7 +1273,7 @@ describe("automatic reconnect", () => {
     await settle();
     expect(t).toMatchObject({ connId: "c2", connecting: false, reconnect: null });
     expect(t.panes.map((p) => [p.key, p.termId])).toEqual(keys.map((k) => [k + 1, null]));
-    expect(a.app.connections).toEqual({ c2: { label: "server-p1", profileId: "p1", status: "connected" } });
+    expect(a.app.connections).toEqual({ c2: { label: "server-p1", profileId: "p1", status: "connected", address: expect.any(String) } });
     expect(a.io.of("ssh_disconnect")).toEqual([]); // the old connection was already closed
   });
 

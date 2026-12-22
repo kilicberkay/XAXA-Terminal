@@ -53,5 +53,6 @@
   "forwards.restart": "Yeniden başlat",
   "forwards.restartLabel": "{addr} tünelini yeniden başlat",
   "forwards.dismissLabel": "{addr} adresini listeden kaldır",
-  "forwards.edit": "Forma yükle"
+  "forwards.edit": "Forma yükle",
+  "forwards.otherWindow": "Başka pencerede"
 }

@@ -432,6 +432,67 @@ async fn lab_vnc_connect_frames_wrong_password_cut_and_cleanup() {
     wait_resources_back("vnc cut", cut_baseline).await;
 }
 
+/// A fence is answered in order, and a clipboard over the limit is skipped instead of ending the session.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vnc_answers_fences_and_survives_a_huge_clipboard() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"RFB 003.008\n").await.unwrap();
+        s.read_exact(&mut [0u8; 12]).await.unwrap();
+        s.write_all(&[1, 1]).await.unwrap();
+        assert_eq!(s.read_u8().await.unwrap(), 1);
+        s.write_u32(0).await.unwrap();
+        s.read_u8().await.unwrap();
+        let mut init = vec![0u8; 24];
+        init[..4].copy_from_slice(&[0, 64, 0, 48]);
+        s.write_all(&init).await.unwrap();
+        // 3 MiB as plain ServerCutText, then as an extended clipboard message.
+        let len = 3 * 1024 * 1024;
+        for wire_len in [len, -len] {
+            s.write_all(&[3, 0, 0, 0]).await.unwrap();
+            s.write_i32(wire_len).await.unwrap();
+            s.write_all(&vec![b'x'; len as usize]).await.unwrap();
+        }
+        // Fence with Request | BlockBefore | SyncNext and a 3-byte payload.
+        s.write_all(&[248, 0, 0, 0, 0x80, 0, 0, 5, 3, 7, 8, 9])
+            .await
+            .unwrap();
+        let mut seen = Vec::new();
+        let want = [248, 0, 0, 0, 0, 0, 0, 1, 3, 7, 8, 9];
+        while !seen.windows(want.len()).any(|w| w == want) {
+            seen.push(s.read_u8().await.unwrap());
+        }
+        s
+    });
+    let (channel, _log) = FrameLog::channel();
+    let req: vnc::VncConnectRequest =
+        serde_json::from_value(json!({ "host": "127.0.0.1", "port": port, "saveSecret": false }))
+            .unwrap();
+    let res = vnc::vnc_connect(
+        app().clone(),
+        app().state::<vnc::VncManager>(),
+        app().state::<crate::ssh::SshState>(),
+        req,
+        channel,
+    )
+    .await;
+    let Ok(vnc::VncConnectResult::Connected { conn_id, .. }) = res else {
+        panic!("VNC connect failed: {res:?}");
+    };
+    let _socket = tokio::time::timeout(WAIT, server)
+        .await
+        .expect("fence reply after the skipped clipboards")
+        .unwrap();
+    vnc::vnc_pointer(app().state(), conn_id.clone(), 1, 1, 0).unwrap();
+    vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
+        .await
+        .unwrap();
+}
+
 // ---------- RDP ----------
 
 async fn rdp_try(
@@ -749,22 +810,26 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     // Rename a file and a folder; the old paths disappear.
     let renamed_bin = join_remote(&nested, "yeniden.bin");
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         remote_bin.clone(),
         renamed_bin.clone(),
         false,
+        None,
     )
     .await
     .unwrap();
     assert_eq!(s3_names(&conn, &nested).await, ["yeniden.bin"]);
     let renamed_text = join_remote(&root, "taşındı.txt");
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         text_path.clone(),
         renamed_text.clone(),
         false,
+        None,
     )
     .await
     .unwrap();
@@ -795,11 +860,13 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     .await
     .unwrap();
     s3::s3_rename(
+        app().clone(),
         app().state(),
         conn.clone(),
         folder_src.clone(),
         folder_dst.clone(),
         true,
+        None,
     )
     .await
     .unwrap();
@@ -820,27 +887,62 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
     );
 
     // Delete a file and folders recursively, then remove the test root.
-    s3::s3_delete(app().state(), conn.clone(), renamed_bin, false)
-        .await
-        .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        renamed_bin,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert!(
         s3::s3_list(app().state(), conn.clone(), nested.clone())
             .await
             .unwrap()
             .is_empty()
     );
-    s3::s3_delete(app().state(), conn.clone(), nested, true)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), folder_dst, true)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), renamed_text, false)
-        .await
-        .unwrap();
-    s3::s3_delete(app().state(), conn.clone(), root.clone(), true)
-        .await
-        .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        nested,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        folder_dst,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        renamed_text,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        root.clone(),
+        true,
+        None,
+    )
+    .await
+    .unwrap();
     let root_name = root.rsplit('/').next().unwrap().to_string();
     assert!(
         !s3_names(&conn, &format!("/{bucket}"))
@@ -922,10 +1024,12 @@ async fn lab_s3_pagination_and_folder_delete() {
     }
     for i in 0..COUNT {
         s3::s3_delete(
+            app().clone(),
             app().state(),
             conn.clone(),
             join_remote(&root, &format!("k{i:04}")),
             true,
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("delete k{i:04}: {e}"));
@@ -936,7 +1040,7 @@ async fn lab_s3_pagination_and_folder_delete() {
             .unwrap()
             .is_empty()
     );
-    s3::s3_delete(app().state(), conn.clone(), root, true)
+    s3::s3_delete(app().clone(), app().state(), conn.clone(), root, true, None)
         .await
         .unwrap();
     s3::s3_disconnect(app().clone(), app().state(), conn)
@@ -1016,7 +1120,7 @@ async fn lab_s3_multipart_upload_and_download() {
         }
         assert_eq!(total, SIZE);
     }
-    s3::s3_delete(app().state(), conn.clone(), root, true)
+    s3::s3_delete(app().clone(), app().state(), conn.clone(), root, true, None)
         .await
         .unwrap();
     s3::s3_disconnect(app().clone(), app().state(), conn)
@@ -1159,7 +1263,15 @@ async fn lab_s3_stress_150k_objects() {
         "150k-object listing must fail with tooManyEntries: {:?}",
         list.map(|l| l.len())
     );
-    let delete = s3::s3_delete(app().state(), conn.clone(), remote_root.clone(), true).await;
+    let delete = s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        remote_root.clone(),
+        true,
+        None,
+    )
+    .await;
     assert!(
         delete.as_ref().is_err_and(|e| {
             e.starts_with("err.ftp.tooManyEntries") || e.starts_with("err.sftp.tooBig")
@@ -1206,9 +1318,16 @@ async fn lab_s3_stress_150k_objects() {
         out.status.success() || stderr.contains("unsupported characters"),
         "rclone purge failed: {stderr}"
     );
-    s3::s3_delete(app().state(), conn.clone(), remote_root.clone(), true)
-        .await
-        .expect("delete leftover stress root marker");
+    s3::s3_delete(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        remote_root.clone(),
+        true,
+        None,
+    )
+    .await
+    .expect("delete leftover stress root marker");
     assert!(
         s3::s3_list(app().state(), conn.clone(), remote_root)
             .await
@@ -1348,6 +1467,7 @@ async fn lab_webdav_file_operations_encoding_conflict_cut_and_cleanup() {
         src.to_string_lossy().into_owned(),
         remote_bin.clone(),
         format!("dav-up-{}", uuid::Uuid::new_v4()),
+        None,
         None,
     )
     .await

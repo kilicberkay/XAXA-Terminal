@@ -226,5 +226,14 @@
     "other": "已复制 {count} 个项目"
   },
   "fm.mirrorExclude": "排除",
-  "fm.mirrorExcludeHelp": "要跳过的名称，用逗号或空格分隔。* 和 ? 匹配任意字符；其他文本匹配名称的一部分。被排除的项目既不会复制也不会删除。"
+  "fm.mirrorExcludeHelp": "要跳过的名称，用逗号或空格分隔。* 和 ? 匹配任意字符；其他文本匹配名称的一部分。被排除的项目既不会复制也不会删除。",
+  "fm.chmodProgress": "正在更改权限… {done}/{count}",
+  "fm.chmodStop": "停止更改权限",
+  "fm.preparing": "正在准备传输 {name}…",
+  "fm.transferDropped": "{name} 未传输：在加入队列之前，其面板已关闭或重新连接。请重新开始。",
+  "fm.mirrorTargetNewer": "目标位置的更新",
+  "fm.mirrorBadName": "此名称无法同步",
+  "fm.mirrorOverwriteNewer": "同时覆盖目标位置较新的文件（{count}）",
+  "fm.mirrorDatesNotKept": "此服务器保存的是上传时间而不是文件自身的日期：已上传的文件在那里视为较新，在此处更改之前会被跳过。",
+  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。"
 }

@@ -8,6 +8,8 @@
   "terminal.recording": "Kayıt",
   "terminal.stopRecording": "Oturum kaydını durdur",
   "terminal.stopRecordingShort": "Kaydı durdur",
+  "terminal.closed": "Terminal kapatıldı",
+  "terminal.reopenClosed": "Yeniden aç",
   "terminal.closePane": "Bölmeyi kapat",
   "terminal.searchPlaceholder": "Ara",
   "terminal.search": "Terminalde ara",

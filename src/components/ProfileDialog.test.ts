@@ -732,6 +732,48 @@ describe("ProfileDialog — editing", () => {
     hasSecret: true,
   });
 
+  it("changing the sign-in method says that the saved password goes away", async () => {
+    app.profiles = [existing];
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    expect(screen.getByText("Password saved in vault")).toBeTruthy();
+    await fireEvent.click(btn("Password"));
+    expect(screen.getByText(/The saved password will be removed/)).toBeTruthy();
+    expect(screen.queryByText("Password saved in vault")).toBeNull();
+    await fireEvent.click(btn("Private key"));
+    expect(screen.getByText("Password saved in vault")).toBeTruthy();
+  });
+
+  it("an S3 endpoint without a scheme is saved as HTTPS", async () => {
+    const s3 = prof({ id: "s3", name: "Files", protocol: "s3", port: 443, s3: { endpoint: "https://a.example", region: "us-east-1", bucket: null, pathStyle: false } });
+    savedProfile = s3;
+    render(ProfileDialog, { profile: s3, onclose: vi.fn() });
+    await type("Endpoint URL", "minio.local:9000");
+    await submit();
+    expect(api.argsOf("profile_save").at(-1)).toMatchObject({ profile: { s3: { endpoint: "https://minio.local:9000" }, host: "minio.local", port: 9000 } });
+  });
+
+  it("a profile can connect directly although its group has a jump host", async () => {
+    const credentials = await import("../lib/credentials.svelte");
+    const jump = prof({ id: "j", name: "bastion" });
+    const rdp = prof({ id: "r", name: "PC", group: "prod", protocol: "rdp", port: 3389, rdpGateway: "gw.example.com" });
+    app.profiles = [jump, rdp];
+    savedProfile = rdp;
+    credentials.setCredentials({ identities: [], groupDefaults: { prod: { jumpProfileId: "j" } } });
+    try {
+      expect(credentials.resolveProfile(rdp).jumpProfileId).toBeNull(); // the gateway replaces it
+      expect(credentials.resolveProfile({ ...rdp, rdpGateway: null }).jumpProfileId).toBe("j");
+      expect(credentials.resolveProfile({ ...rdp, rdpGateway: null, noJump: true }).jumpProfileId).toBeNull();
+      render(ProfileDialog, { profile: rdp, onclose: vi.fn() });
+      const select = screen.getByLabelText("Jump host (ProxyJump)") as HTMLSelectElement;
+      const direct = [...select.options].find((o) => o.text === "Connect directly (ignore the group's)")!;
+      await fireEvent.change(select, { target: { value: direct.value } });
+      await submit();
+      expect(api.argsOf("profile_save").at(-1)).toMatchObject({ profile: { jumpProfileId: null, noJump: true } });
+    } finally {
+      credentials.setCredentials({ identities: [], groupDefaults: {} });
+    }
+  });
+
   it("title and fields come from the existing profile; saving keeps the same id", async () => {
     savedProfile = existing;
     render(ProfileDialog, { profile: existing, onclose: vi.fn() });

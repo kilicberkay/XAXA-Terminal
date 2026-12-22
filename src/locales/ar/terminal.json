@@ -8,6 +8,8 @@
   "terminal.recording": "تسجيل",
   "terminal.stopRecording": "إيقاف تسجيل الجلسة",
   "terminal.stopRecordingShort": "إيقاف التسجيل",
+  "terminal.closed": "أُغلقت الطرفية",
+  "terminal.reopenClosed": "إعادة الفتح",
   "terminal.closePane": "إغلاق الجزء",
   "terminal.searchPlaceholder": "بحث",
   "terminal.search": "البحث في الطرفية",

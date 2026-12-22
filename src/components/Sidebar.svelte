@@ -44,7 +44,7 @@
   import Rich from "./Rich.svelte";
   import { copyText, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
-  import { creds, identityOf, resolveProfile } from "../lib/credentials.svelte";
+  import { creds, identityOf, resolveProfile, usesLogin } from "../lib/credentials.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
@@ -367,7 +367,7 @@
     return saved;
   }
 
-  /** Leaving every group: what the profile inherited (login, SSH jump host and keepalive) becomes its own */
+  /** Leaving every group: what the profile inherited (login, jump host and SSH keepalive) becomes its own */
   function ownDefaults(p: Profile): Partial<ProfileInput> {
     const r = resolveProfile(p);
     const i = identityOf(p);
@@ -375,7 +375,7 @@
     return {
       ...(i && !p.identityId && { identityId: i.id }),
       ...(r.username !== p.username && { username: r.username }),
-      ...(ssh && r.jumpProfileId !== p.jumpProfileId && { jumpProfileId: r.jumpProfileId }),
+      ...((ssh || p.protocol === "vnc" || p.protocol === "rdp") && r.jumpProfileId !== p.jumpProfileId && { jumpProfileId: r.jumpProfileId }),
       ...(ssh && r.keepaliveSecs !== p.keepaliveSecs && { keepaliveSecs: r.keepaliveSecs }),
     };
   }
@@ -598,12 +598,16 @@
     if (!bulk || bulkError || !Object.values(bulk.on).some(Boolean)) return;
     const b = bulk;
     bulk = null;
+    // An S3 "user name" is its access key, and an identity brings its own login
+    const takesUser = (p: Profile) => usesLogin(p.protocol) && !identityOf(p);
+    const skipped = b.on.username ? b.list.filter((p) => !takesUser(p)).length : 0;
+    if (skipped) toast(t("sidebar.usernameSkipped", { count: skipped }), "info");
     void saveMany(
       b.list,
       (p) => {
         const ssh = isSshProfile(p);
         const c: Partial<ProfileInput> = {};
-        if (b.on.username) c.username = b.username.trim();
+        if (b.on.username && takesUser(p)) c.username = b.username.trim();
         if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
         if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
         if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;

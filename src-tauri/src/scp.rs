@@ -8,6 +8,7 @@ use std::time::Duration;
 use russh::{Channel, ChannelMsg, client::Msg};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
+use crate::sftp::Progress;
 use crate::ssh::SshState;
 use crate::types::CmdResult;
 
@@ -71,6 +72,21 @@ fn file_header(mode: u32, size: u64, filename: &str) -> CmdResult<String> {
         return Err("err.fs.invalidPath".into());
     }
     Ok(format!("C{mode:04o} {size} {filename}\n"))
+}
+
+/// Called with the bytes just moved: waits at the speed limit and reports the progress.
+trait Meter {
+    async fn moved(&mut self, bytes: usize) -> CmdResult<()>;
+}
+
+struct Transfer<'a>(Progress, &'a str);
+
+impl Meter for Transfer<'_> {
+    async fn moved(&mut self, bytes: usize) -> CmdResult<()> {
+        let Self(prog, current) = self;
+        prog.limit().take(bytes, prog.state()).await?;
+        prog.add(bytes as u64, current)
+    }
 }
 
 /// Resolves with the cancel or pause error once the transfer's state flag leaves RUN (polled like run_cancellable).
@@ -214,13 +230,13 @@ async fn open_exec(ssh: &SshState, conn_id: &str, command: String) -> CmdResult<
     Ok(ch)
 }
 
-/// Uploads a single local file to `remote_path` via `scp -t`. `state` is the transfer's cancel/pause flag.
+/// Uploads a single local file to `remote_path` via `scp -t`.
 pub async fn upload(
     ssh: &SshState,
     conn_id: &str,
     local_path: &Path,
     remote_path: &str,
-    state: &AtomicU8,
+    prog: &mut Progress,
 ) -> CmdResult<()> {
     let meta = tokio::fs::metadata(local_path)
         .await
@@ -250,7 +266,12 @@ pub async fn upload(
         .map_err(|e| crate::err!("err.fs.read", error = e))?;
 
     let ch = open_exec(ssh, conn_id, format!("scp -t -- {quoted_dir}")).await?;
-    send_file(ch, state, &header, &mut file, size).await
+    prog.total = size;
+    let current = local_path.to_string_lossy();
+    let meter = Transfer(prog.clone(), &current);
+    send_file(ch, prog.state(), &header, &mut file, size, meter).await?;
+    prog.emit(&current);
+    Ok(())
 }
 
 /// Sends exactly the `size` bytes the header announced: a file that grew meanwhile is cut at `size` (extra bytes
@@ -261,6 +282,7 @@ async fn send_file(
     header: &str,
     file: &mut (impl AsyncRead + Unpin),
     size: u64,
+    mut meter: impl Meter,
 ) -> CmdResult<()> {
     let mut r = ChanReader::new(ch, state);
     let result = async {
@@ -283,6 +305,7 @@ async fn send_file(
             }
             r.send(&chunk[..n]).await?;
             sent += n as u64;
+            meter.moved(n).await?;
         }
         r.send_ack().await?;
         r.read_ack().await
@@ -298,29 +321,37 @@ fn part_path(local_path: &Path) -> CmdResult<PathBuf> {
     Ok(parent.join(format!(".xaxa-{}.part", uuid::Uuid::new_v4())))
 }
 
-/// Downloads a single remote file at `remote_path` to `local_path` via `scp -f`. `state` is the transfer's
-/// cancel/pause flag.
+/// Downloads a single remote file at `remote_path` to `local_path` via `scp -f`.
 pub async fn download(
     ssh: &SshState,
     conn_id: &str,
     remote_path: &str,
     local_path: &Path,
-    state: &AtomicU8,
+    prog: &mut Progress,
 ) -> CmdResult<()> {
     let quoted = shell_quote_path(remote_path)?;
     let tmp_path = part_path(local_path)?;
     let ch = open_exec(ssh, conn_id, format!("scp -f -- {quoted}")).await?;
-    receive_file(ch, state, local_path, &tmp_path).await
+    let meter = |size| {
+        let mut prog = prog.clone();
+        prog.total = size;
+        Transfer(prog, remote_path)
+    };
+    prog.total = receive_file(ch, prog.state(), local_path, &tmp_path, meter).await?;
+    prog.emit(remote_path);
+    Ok(())
 }
 
 /// Receives one file into `tmp_path` (created once the header arrived) and renames it over `local_path`; on any
-/// error the part file is removed. The channel is closed on every exit path.
-async fn receive_file(
+/// error the part file is removed. The channel is closed on every exit path. `started` gets the announced size,
+/// which is also returned.
+async fn receive_file<M: Meter>(
     ch: Channel<Msg>,
     state: &AtomicU8,
     local_path: &Path,
     tmp_path: &Path,
-) -> CmdResult<()> {
+    started: impl FnOnce(u64) -> M,
+) -> CmdResult<u64> {
     let mut r = ChanReader::new(ch, state);
     let result = async {
         r.send_ack().await?;
@@ -362,6 +393,7 @@ async fn receive_file(
             .await
             .map_err(|e| crate::err!("err.fs.write", error = e))?;
 
+        let mut meter = started(size);
         let mut remaining = size;
         while remaining > 0 {
             if !r.fill().await? {
@@ -374,22 +406,25 @@ async fn receive_file(
                 .map_err(|e| crate::err!("err.fs.write", error = e))?;
             r.pos += take;
             remaining -= take as u64;
+            meter.moved(take).await?;
         }
         file.flush()
             .await
             .map_err(|e| crate::err!("err.fs.write", error = e))?;
         r.read_ack().await?;
-        r.send_ack().await
+        r.send_ack().await?;
+        Ok(size)
     }
     .await;
     r.close().await;
-    if let Err(e) = result {
+    if result.is_err() {
         let _ = tokio::fs::remove_file(tmp_path).await;
-        return Err(e);
+        return result;
     }
     tokio::fs::rename(tmp_path, local_path)
         .await
-        .map_err(|e| crate::err!("err.fs.write", error = e))
+        .map_err(|e| crate::err!("err.fs.write", error = e))?;
+    result
 }
 
 #[cfg(test)]
@@ -401,6 +436,13 @@ mod tests {
     use russh::{ChannelId, client};
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
+
+    impl Meter for &mut u64 {
+        async fn moved(&mut self, bytes: usize) -> CmdResult<()> {
+            **self += bytes as u64;
+            Ok(())
+        }
+    }
 
     const RUN: u8 = 0;
     const CANCEL: u8 = 1;
@@ -529,15 +571,17 @@ mod tests {
         let state = AtomicU8::new(RUN);
         let (_handle, ch, seen) = fake_channel(&[0]).await;
         let mut grown: &[u8] = b"0123456789-extra";
-        send_file(ch, &state, "C0644 10 a.txt\n", &mut grown, 10)
+        let mut moved = 0;
+        send_file(ch, &state, "C0644 10 a.txt\n", &mut grown, 10, &mut moved)
             .await
             .unwrap();
+        assert_eq!(moved, 10);
         wait_closed(&seen).await;
         assert_eq!(seen.lock().unwrap().data, b"C0644 10 a.txt\n0123456789\0");
 
         let (_handle, ch, seen) = fake_channel(&[0]).await;
         let mut shrunk: &[u8] = b"01234";
-        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut shrunk, 10)
+        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut shrunk, 10, &mut 0)
             .await
             .unwrap_err();
         assert!(e.starts_with("err.scp.error"), "{e}");
@@ -551,7 +595,7 @@ mod tests {
         let (_handle, ch, seen) = fake_channel(&[0]).await;
         state.store(CANCEL, Ordering::Relaxed);
         let mut file: &[u8] = b"0123456789";
-        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut file, 10)
+        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut file, 10, &mut 0)
             .await
             .unwrap_err();
         assert_eq!(e, "err.sftp.cancelled");
@@ -567,7 +611,10 @@ mod tests {
         let tmp = part_path(&target).unwrap();
         let state = AtomicU8::new(RUN);
         let (_handle, ch, seen) = fake_channel(b"\x01scp: /srv/a.txt: No such file\n").await;
-        let e = receive_file(ch, &state, &target, &tmp).await.unwrap_err();
+        let mut moved = 0;
+        let e = receive_file(ch, &state, &target, &tmp, |_| &mut moved)
+            .await
+            .unwrap_err();
         assert!(e.contains("No such file"), "{e}");
         wait_closed(&seen).await;
         assert!(!tmp.exists());

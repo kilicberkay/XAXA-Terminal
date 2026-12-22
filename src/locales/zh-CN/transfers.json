@@ -42,5 +42,7 @@
   "transfers.kind.unknown.title": "传输失败",
   "transfers.kind.unknown.hint": "如果问题仍然存在，请复制详细信息并分享。",
   "transfers.kind.specialEntry.title": "已跳过链接和特殊文件",
-  "transfers.kind.specialEntry.hint": "符号链接、套接字和设备文件无法直接传输。"
+  "transfers.kind.specialEntry.hint": "符号链接、套接字和设备文件无法直接传输。",
+  "transfers.kind.exists.title": "目标位置已存在",
+  "transfers.kind.exists.hint": "加入队列后，出现了同名文件或该文件已更改。请覆盖它，或重命名其中一个。"
 }

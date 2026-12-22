@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} connexions perdues"
   },
-  "session.tunnelsFailed": "Les tunnels enregistrés sur les ports {ports} n'ont pas pu démarrer : {error}"
+  "session.tunnelsFailed": "Les tunnels enregistrés sur les ports {ports} n'ont pas pu démarrer : {error}",
+  "session.logContinues": "L'enregistrement continue dans {path}"
 }

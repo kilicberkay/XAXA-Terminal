@@ -116,5 +116,6 @@
   "desktop.nativeUnavailable": "此系统未安装 FreeRDP 3",
   "desktop.embeddedFallback": "这些设置将使用内置引擎",
   "desktop.ironLimits": "内置 IronRDP 引擎会忽略设备重定向、旧版 TLS 和会话选项，且无法通过远程桌面网关连接。",
-  "desktop.lockRequested": "已发送锁定请求"
+  "desktop.lockRequested": "已发送锁定请求",
+  "desktop.clipboardTextOnly": "远程计算机上只能粘贴文本。在此处复制的图片和文件不会发送。"
 }

@@ -31,6 +31,8 @@ export XAXA_E2E_RDP_USER=xaxa
 export XAXA_E2E_RDP_PASSWORD=test-password
 export XAXA_E2E_VNC=127.0.0.1:5900
 export XAXA_E2E_VNC_PASSWORD=test-password
+# Container with rz and sz
+export XAXA_E2E_LRZSZ=xaxa-lab-vnc-1
 export XAXA_E2E_S3=http://127.0.0.1:9000
 export XAXA_E2E_S3_ACCESS=xaxa-e2e
 export XAXA_E2E_S3_SECRET=xaxa-e2e-secret

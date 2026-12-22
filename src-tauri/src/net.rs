@@ -15,10 +15,50 @@ use tokio::task::JoinSet;
 const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
 /// Default limit for establishing a connection to a server.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Sent data without any acknowledgement for this long means the link is dead.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DEAD_LINK: Duration = Duration::from_secs(60);
 
 pub async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     let addrs = tokio::net::lookup_host((host, port)).await?.collect();
-    connect_addrs(interleave(addrs)).await
+    let stream = connect_addrs(interleave(addrs)).await?;
+    notice_dead_link(&stream);
+    Ok(stream)
+}
+
+/// A link that died silently (Wi-Fi gone, laptop slept, NAT entry dropped) is reported as an error after about a
+/// minute. The system defaults leave the session frozen for 15 minutes on Linux, and for good when nothing is sent.
+fn notice_dead_link(stream: &TcpStream) {
+    let sock = socket2::SockRef::from(stream);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(30))
+        .with_interval(Duration::from_secs(10))
+        .with_retries(3);
+    let _ = sock.set_tcp_keepalive(&keepalive);
+    // Keepalive probes are not sent while data waits for an acknowledgement; this limits that wait.
+    #[cfg(target_os = "linux")]
+    let _ = sock.set_tcp_user_timeout(Some(DEAD_LINK));
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32;
+        }
+        const IPPROTO_TCP: i32 = 6;
+        const TCP_RXT_CONNDROPTIME: i32 = 0x80; // seconds, netinet/tcp.h
+        let secs = DEAD_LINK.as_secs() as i32;
+        // SAFETY: the descriptor is open for the call and `value` points to an i32 of the given length.
+        unsafe {
+            setsockopt(
+                stream.as_raw_fd(),
+                IPPROTO_TCP,
+                TCP_RXT_CONNDROPTIME,
+                &secs,
+                4,
+            )
+        };
+    }
+    // Windows gives up on its own after about 20 s of retransmits.
 }
 
 /// Alternates address families, starting with the resolver's first choice.
@@ -124,6 +164,20 @@ mod tests {
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn connections_notice_a_dead_link() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stream = connect("127.0.0.1", port).await.unwrap();
+        let sock = socket2::SockRef::from(&stream);
+        assert!(sock.keepalive().unwrap());
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(sock.tcp_user_timeout().unwrap(), Some(DEAD_LINK));
+            assert_eq!(sock.tcp_keepalive_time().unwrap(), Duration::from_secs(30));
+        }
     }
 
     #[test]

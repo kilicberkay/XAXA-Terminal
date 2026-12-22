@@ -1,5 +1,5 @@
 //! SFTP: one session per connection (opened on first use), file operations and transfers.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,12 +11,15 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, Status, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{
+    AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWrite, AsyncWriteExt, SeekFrom,
+};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::keygen::shell_quote;
+use crate::ops::Op;
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
@@ -27,6 +30,15 @@ const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 /// Small files cost ~4-8 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
 /// benchmarks/findings/13-transfer-tuning-sftp.md).
 const FOLDER_WORKERS: usize = 12;
+/// Files up to this size run on `MID_WORKERS` parallel tasks: the round trips around each file would otherwise take
+/// longer than its data. Bigger ones go one by one, so a pause does not leave many half-done files.
+const FOLDER_MID_MAX: u64 = 16 * 1024 * 1024;
+const MID_WORKERS: usize = 4;
+/// End of a part that is compared with the source before it is continued. Covers a whole round of a striped upload
+/// (`striped_upload`), the only place where a lost connection can leave a gap, with some data before it.
+const CHECK_TAIL: u64 = 5 * 1024 * 1024;
+/// End of a finished file (same size and time as the source) that is compared before it is skipped.
+const CHECK_DONE: u64 = 64 * 1024;
 const CANCELLED: &str = "err.sftp.cancelled";
 pub(crate) const PAUSED: &str = "err.transfer.paused";
 
@@ -34,6 +46,11 @@ pub(crate) const PAUSED: &str = "err.transfer.paused";
 pub(crate) const RUN: u8 = 0;
 const CANCEL: u8 = 1;
 const PAUSE: u8 = 2;
+/// A file of the transfer failed: the ones still running stop like on a pause.
+const FAILED: u8 = 3;
+/// How long a stopped transfer may take to finish its last write. A connection that no longer answers would
+/// otherwise hold the pause or cancel for minutes.
+const STOP_GRACE: Duration = Duration::from_secs(3);
 /// Longest a disconnect waits for its cancelled and paused transfers (`settle_transfers`)
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -95,6 +112,50 @@ impl SftpState {
     }
 }
 
+/// Key of one file's part in `SftpState::parts`: the transfer id and the target.
+fn part_key(id: &str, target: &str) -> String {
+    format!("{id}{}{target}", crate::ftp::EXTRA_PART)
+}
+
+/// The transfer a key of `SftpState::parts` belongs to.
+fn part_owner(key: &str) -> Option<&str> {
+    key.split(crate::ftp::EXTRA_PART).next()
+}
+
+impl SftpState {
+    /// Notes the part while it is written, so nothing that ends the transfer (a stop on a dead connection, a crash)
+    /// loses track of it. `save`: also on disk now; otherwise with the next save.
+    fn record_part(&self, key: &str, part: Part, save: bool) {
+        self.parts.lock().unwrap().insert(key.into(), part);
+        if save {
+            self.persist_parts();
+        }
+    }
+
+    fn forget_part(&self, key: &str, save: bool) {
+        self.parts.lock().unwrap().remove(key);
+        if save {
+            self.persist_parts();
+        }
+    }
+
+    /// Takes the part transfer `id` left for a target (`same`), with `resume` also one of a transfer that is over.
+    /// A part another running transfer writes is never taken.
+    fn take_part(&self, id: &str, resume: bool, same: impl Fn(&Part) -> bool) -> Option<Part> {
+        let running = self.transfers.lock().unwrap();
+        let mut parts = self.parts.lock().unwrap();
+        let key = parts
+            .iter()
+            .filter(|(_, part)| same(part))
+            .filter_map(|(key, _)| Some((part_owner(key)?, key)))
+            .filter(|(owner, _)| *owner == id || (resume && !running.contains_key(*owner)))
+            .max_by_key(|(owner, _)| *owner == id)?
+            .1
+            .clone();
+        parts.remove(&key)
+    }
+}
+
 /// Each write snapshots the map under the file lock, so the write that runs last always saves the newest state.
 fn write_parts(file: &Mutex<Option<PathBuf>>, parts: &Mutex<HashMap<String, Part>>) {
     // The lock is held for the whole write so concurrent transfers do not race on the same .tmp file.
@@ -135,10 +196,11 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(bytes) = std::fs::read(&path)
         && let Ok(mut map) = serde_json::from_slice::<HashMap<String, Part>>(&bytes)
     {
+        // A remote part waits for its transfer to be restored (`transfer_adopt`).
+        // shortcut: one whose transfer is not restored stays noted; give the entries an age if the file ever gets big.
         map.retain(|_, p| match p {
             Part::Local { path, .. } => path.is_file(),
-            // Connection ids are random per connection: a previous run's remote part can never be matched again.
-            Part::Remote { .. } => false,
+            Part::Remote { .. } => true,
         });
         *st.parts.lock().unwrap() = map;
         st.persist_parts();
@@ -614,6 +676,7 @@ pub(crate) fn too_many() -> String {
 fn skippable(e: &str) -> bool {
     matches!(e, "err.fs.denied" | "err.fs.notFound" | SPECIAL_ENTRY)
         || e.starts_with("err.fs.targetIsDir|")
+        || e.starts_with("err.ftp.targetNotDir|")
 }
 
 /// `io_err` that keeps the per-entry kinds (see `skippable`) apart from disk errors such as a full disk.
@@ -680,28 +743,48 @@ fn skipped_result(skipped: &[(String, String)], roots: &[&str]) -> CmdResult<()>
     Err(skipped_err("err.sftp.skipped", skipped, roots))
 }
 
-/// Creates the remote folders of a plan, parents first. A subfolder that cannot be created (no access) is skipped
-/// together with its contents; the root (`plan.dirs[0]`) and other errors abort.
-async fn create_remote_dirs<S>(s: &SftpSession, plan: &mut Plan<S, String>) -> CmdResult<()> {
+/// Creates the remote folders of a plan, level by level. A subfolder that cannot be created (no access, a file or
+/// link in its place) is skipped together with its contents; the root (`plan.dirs[0]`) and other errors abort.
+async fn create_remote_dirs<S>(
+    s: &Arc<SftpSession>,
+    plan: &mut Plan<S, String>,
+    state: &Arc<AtomicU8>,
+) -> CmdResult<()> {
+    let root = plan.dirs.first().cloned();
     let mut failed: Vec<String> = Vec::new();
-    for (i, d) in plan.dirs.iter().enumerate() {
-        if failed.iter().any(|f| d.starts_with(f)) {
-            continue;
-        }
-        if let Err(e) = s.create_dir(d.as_str()).await {
-            // An already existing folder is fine.
-            if !s
-                .symlink_metadata(d.as_str())
-                .await
-                .is_ok_and(|m| m.is_dir())
-            {
-                let e = sftp_err(e);
-                if i == 0 || !skippable(&e) {
-                    return Err(e);
-                }
-                failed.push(format!("{d}/"));
-                plan.skipped.push((d.clone(), e));
+    let mut levels = std::collections::BTreeMap::<usize, Vec<String>>::new();
+    for d in &plan.dirs {
+        let depth = d.matches('/').count();
+        levels.entry(depth).or_default().push(d.clone());
+    }
+    for level in levels.into_values() {
+        let mut jobs = Vec::new();
+        for d in level {
+            if failed.iter().any(|f| d.starts_with(f)) {
+                continue;
             }
+            let (s, state) = (s.clone(), state.clone());
+            jobs.push(async move {
+                check_state(&state)?;
+                let r = match s.create_dir(d.as_str()).await {
+                    Ok(()) => Ok(()),
+                    Err(e) => match s.symlink_metadata(d.as_str()).await {
+                        // An already existing folder is fine.
+                        Ok(m) if m.is_dir() => Ok(()),
+                        Ok(_) => Err(crate::err!("err.ftp.targetNotDir", path = d)),
+                        Err(_) => Err(sftp_err(e)),
+                    },
+                };
+                CmdResult::Ok((d, r))
+            });
+        }
+        for (d, r) in run_bounded(jobs).await? {
+            let Err(e) = r else { continue };
+            if Some(&d) == root.as_ref() || !skippable(&e) {
+                return Err(e);
+            }
+            failed.push(format!("{d}/"));
+            plan.skipped.push((d, e));
         }
     }
     plan.links
@@ -872,15 +955,18 @@ pub async fn sftp_rename(
 
 #[tauri::command]
 pub async fn sftp_remove(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     path: String,
     recursive: bool,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     if is_protected_remove_path(&path) {
         return Err("err.fs.protected".into());
     }
+    let op = Op::begin(&app, op_id);
     let s = session(&ssh, &st, &conn_id).await?;
     let err = |e| session_err(&st, &conn_id, &s, e);
     if !s.symlink_metadata(&path).await.map_err(err)?.is_dir() {
@@ -892,15 +978,81 @@ pub async fn sftp_remove(
         }
         return s.remove_dir(path).await.map_err(err);
     }
+    op.until_cancelled(remove_tree(&st, &conn_id, &s, path, &op))
+        .await
+}
+
+/// Whether every path is `root` or something in it, and `root` itself may be deleted
+pub(crate) fn all_inside(root: &str, paths: &[String]) -> bool {
+    let prefix = format!("{}/", root.trim_end_matches('/'));
+    !is_protected_remove_path(root)
+        && paths.iter().all(|p| {
+            (p == root || p.starts_with(&prefix))
+                && !p.contains('\0')
+                && !p.split('/').any(|s| s == "..")
+        })
+}
+
+/// The end of a move, see `fs_local::fs_remove_moved`.
+#[tauri::command]
+pub async fn sftp_remove_moved(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+    files: Vec<String>,
+    dirs: Vec<String>,
+) -> CmdResult<bool> {
+    if !all_inside(&path, &files) || !all_inside(&path, &dirs) {
+        return Err("err.fs.protected".into());
+    }
+    let s = session(&ssh, &st, &conn_id).await?;
+    let err = |e| session_err(&st, &conn_id, &s, e);
+    let jobs = files.into_iter().map(|f| {
+        let s = s.clone();
+        async move {
+            let result = s.remove_file(f.as_str()).await;
+            entry_result(f, result)
+        }
+    });
+    let results = run_bounded(jobs.collect()).await.map_err(err)?;
+    let failed: Vec<(String, String)> = results
+        .into_iter()
+        .filter_map(|(p, r)| Some((p, r.err()?)))
+        .collect();
+    let mut gone = false;
+    for dir in dirs.iter().rev() {
+        match s.remove_dir(dir.as_str()).await {
+            Ok(()) => gone = *dir == path,
+            // It holds something that was not moved
+            Err(e) if entry_refused(&e) => gone = false,
+            Err(e) => return Err(err(e)),
+        }
+    }
+    crate::ops::partial("err.fs.removePartial", &failed, &path)?;
+    Ok(gone)
+}
+
+/// Deletes a folder with everything in it. An entry the server refuses is reported at the end; the rest is deleted.
+async fn remove_tree(
+    st: &SftpState,
+    conn_id: &str,
+    s: &Arc<SftpSession>,
+    path: String,
+    op: &Arc<Op>,
+) -> CmdResult<()> {
+    let err = |e| session_err(st, conn_id, s, e);
+    let root = path.clone();
     // Folders are walked level by level (each level in parallel); deleting the levels in reverse order removes
     // children before parents.
     let mut levels = vec![vec![path]];
-    let mut touched = 0usize;
     let mut unreadable = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let entries = list_level(&s, levels.last().unwrap(), None)
+        let (entries, refused) = list_level(s, levels.last().unwrap(), None)
             .await
             .map_err(err)?;
+        failed.extend(refused);
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
@@ -909,53 +1061,74 @@ pub async fn sftp_remove(
                 unreadable += 1;
                 continue;
             }
-            touched += 1;
-            if touched > MAX_RECURSIVE_ENTRIES {
-                return Err(too_many());
-            }
             found.push((join(&dir, &name), e.file_type()));
         }
-        let next: Vec<String> = run_bounded(
-            found
-                .into_iter()
-                .map(|(p, ft)| {
-                    let s = s.clone();
-                    async move {
-                        if real_type(&s, &p, ft).await? == FileType::Dir {
-                            return Ok(Some(p));
-                        }
-                        s.remove_file(p).await.map(|()| None)
+        let mut next = Vec::new();
+        let jobs = found.into_iter().map(|(p, ft)| {
+            let (s, op) = (s.clone(), op.clone());
+            async move {
+                let result = async {
+                    if real_type(&s, &p, ft).await? == FileType::Dir {
+                        return Ok(true);
                     }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?
-        .into_iter()
-        .flatten()
-        .collect();
+                    s.remove_file(p.as_str()).await.map(|()| false)
+                }
+                .await;
+                op.step();
+                entry_result(p, result)
+            }
+        });
+        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            match result {
+                Ok(true) => next.push(p),
+                Ok(false) => {}
+                Err(e) => failed.push((p, e)),
+            }
+        }
         if next.is_empty() {
             break;
         }
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        let removed = run_bounded(
-            level
-                .into_iter()
-                .map(|d| {
-                    let s = s.clone();
-                    async move { s.remove_dir(d).await }
-                })
-                .collect(),
-        )
-        .await;
-        // The folders holding an unreadable name cannot be emptied: remove the rest and report the names.
-        if unreadable == 0 {
-            removed.map_err(err)?;
+        let jobs = level.into_iter().map(|d| {
+            let s = s.clone();
+            async move {
+                let result = s.remove_dir(d.as_str()).await;
+                entry_result(d, result)
+            }
+        });
+        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            // A folder still holding a failed or unreadable entry cannot be deleted: that entry is what is reported.
+            let inside = format!("{}/", d.trim_end_matches('/'));
+            if let Err(e) = result
+                && unreadable == 0
+                && !failed
+                    .iter()
+                    .any(|(p, _)| *p == d || p.starts_with(&inside))
+            {
+                failed.push((d, e));
+            }
         }
     }
+    crate::ops::partial("err.fs.removePartial", &failed, &root)?;
     unreadable_names(unreadable)
+}
+
+/// Splits an entry's own refusal (no permission, vanished) from an error of the connection, which ends the walk.
+fn entry_result<T>(
+    path: String,
+    result: Result<T, SftpError>,
+) -> Result<(String, CmdResult<T>), SftpError> {
+    match result {
+        Ok(v) => Ok((path, Ok(v))),
+        Err(e) if entry_refused(&e) => Ok((path, Err(sftp_err(e)))),
+        Err(e) => Err(e),
+    }
+}
+
+fn entry_refused(e: &SftpError) -> bool {
+    matches!(e, SftpError::Status(s) if !matches!(s.status_code, StatusCode::NoConnection | StatusCode::ConnectionLost))
 }
 
 /// Recursive delete and chmod skip entries whose names are not valid UTF-8 (russh-sftp decodes them lossily, so
@@ -992,32 +1165,41 @@ where
     }
 }
 
-/// Lists the folders of one walk level in parallel: (folder, entry) pairs. `open`: attributes set on each folder
-/// before it is listed.
+type LevelEntries = Vec<(String, russh_sftp::client::fs::DirEntry)>;
+
+/// Lists the folders of one walk level in parallel: (folder, entry) pairs, and the folders the server refused to list.
+/// `open`: attributes set on each folder before it is listed.
 async fn list_level(
     s: &Arc<SftpSession>,
     dirs: &[String],
     open: Option<FileAttributes>,
-) -> Result<Vec<(String, russh_sftp::client::fs::DirEntry)>, SftpError> {
+) -> Result<(LevelEntries, Vec<(String, String)>), SftpError> {
     let listed = run_bounded(
         dirs.iter()
             .map(|d| {
                 let (s, d, open) = (s.clone(), d.clone(), open.clone());
                 async move {
-                    if let Some(open) = open {
-                        s.set_metadata(d.as_str(), open).await?;
+                    let entries = async {
+                        if let Some(open) = open {
+                            s.set_metadata(d.as_str(), open).await?;
+                        }
+                        s.read_dir(d.as_str()).await
                     }
-                    let entries = s.read_dir(d.as_str()).await?;
-                    Ok::<_, SftpError>((d, entries))
+                    .await;
+                    entry_result(d, entries)
                 }
             })
             .collect(),
     )
     .await?;
-    Ok(listed
-        .into_iter()
-        .flat_map(|(d, entries)| entries.map(move |e| (d.clone(), e)))
-        .collect())
+    let (mut entries, mut refused) = (Vec::new(), Vec::new());
+    for (d, listing) in listed {
+        match listing {
+            Ok(list) => entries.extend(list.map(|e| (d.clone(), e))),
+            Err(e) => refused.push((d, e)),
+        }
+    }
+    Ok((entries, refused))
 }
 
 pub(crate) const MAX_RECURSIVE_ENTRIES: usize = 100_000;
@@ -1057,6 +1239,7 @@ async fn apply_metadata_recursive(
     path: String,
     attrs: FileAttributes,
     recursive: bool,
+    op: &Arc<Op>,
 ) -> CmdResult<()> {
     let err = |e| session_err(st, conn_id, s, e);
     if !recursive {
@@ -1072,17 +1255,25 @@ async fn apply_metadata_recursive(
     // must not cut off access to subfolders before the walk finishes. Each level runs in parallel.
     // Temporary owner rwx for the walk (the final pass sets the full mode): OpenSSH silently drops
     // entries from the listing of a folder without x permission.
-    let open = attrs.permissions.map(|m| FileAttributes {
+    // A folder needs x wherever it is readable, or nothing in it can be opened: 0644 for files means 0755 for folders.
+    let dir_attrs = FileAttributes {
+        permissions: attrs.permissions.map(|m| m | ((m & 0o444) >> 2)),
+        ..attrs.clone()
+    };
+    // The folder's mode, not the files': it stays if the walk is stopped before the final pass.
+    let open = dir_attrs.permissions.map(|m| FileAttributes {
         permissions: Some(m | 0o700),
         ..Default::default()
     });
+    let root = path.clone();
     let mut levels = vec![vec![path]];
-    let mut touched = 1usize;
     let mut unreadable = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let entries = list_level(s, levels.last().unwrap(), open.clone())
+        let (entries, refused) = list_level(s, levels.last().unwrap(), open.clone())
             .await
             .map_err(err)?;
+        failed.extend(refused);
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
@@ -1090,72 +1281,83 @@ async fn apply_metadata_recursive(
                 unreadable += 1;
                 continue;
             }
-            touched += 1;
-            if touched > MAX_RECURSIVE_ENTRIES {
-                return Err(too_many());
-            }
             found.push((join(&dir, &name), e.file_type()));
         }
-        let next: Vec<String> = run_bounded(
-            found
-                .into_iter()
-                .map(|(p, ft)| {
-                    let (s, attrs) = (s.clone(), attrs.clone());
-                    async move {
-                        match real_type(&s, &p, ft).await? {
-                            FileType::Symlink => Ok(None),
-                            FileType::Dir => Ok(Some(p)),
-                            _ => set_meta(&s, p, attrs).await.map(|()| None),
-                        }
+        let mut next = Vec::new();
+        let jobs = found.into_iter().map(|(p, ft)| {
+            let (s, attrs, op) = (s.clone(), attrs.clone(), op.clone());
+            async move {
+                let result = async {
+                    match real_type(&s, &p, ft).await? {
+                        FileType::Symlink => Ok(false),
+                        FileType::Dir => Ok(true),
+                        _ => set_meta(&s, p.clone(), attrs).await.map(|()| false),
                     }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?
-        .into_iter()
-        .flatten()
-        .collect();
+                }
+                .await;
+                op.step();
+                entry_result(p, result)
+            }
+        });
+        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            match result {
+                Ok(true) => next.push(p),
+                Ok(false) => {}
+                Err(e) => failed.push((p, e)),
+            }
+        }
         if next.is_empty() {
             break;
         }
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        run_bounded(
-            level
-                .into_iter()
-                .map(|d| {
-                    let (s, attrs) = (s.clone(), attrs.clone());
-                    async move { set_meta(&s, d, attrs).await }
-                })
-                .collect(),
-        )
-        .await
-        .map_err(err)?;
+        let jobs = level.into_iter().map(|d| {
+            let (s, attrs) = (s.clone(), dir_attrs.clone());
+            async move {
+                let result = set_meta(&s, d.clone(), attrs).await;
+                entry_result(d, result)
+            }
+        });
+        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+            if let Err(e) = result
+                && !failed.iter().any(|(p, _)| *p == d)
+            {
+                failed.push((d, e));
+            }
+        }
     }
+    crate::ops::partial("err.fs.changePartial", &failed, &root)?;
     unreadable_names(unreadable)
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_chmod(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     path: String,
     mode: u32,
     recursive: Option<bool>,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     let attrs = FileAttributes {
         permissions: Some(mode & 0o7777),
         ..Default::default()
     };
     let s = session(&ssh, &st, &conn_id).await?;
-    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+    let op = Op::begin(&app, op_id);
+    let recursive = recursive.unwrap_or(false);
+    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    op.until_cancelled(work).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_chown(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
@@ -1163,6 +1365,7 @@ pub async fn sftp_chown(
     uid: Option<u32>,
     gid: Option<u32>,
     recursive: Option<bool>,
+    op_id: Option<String>,
 ) -> CmdResult<()> {
     if uid.is_none() && gid.is_none() {
         return Ok(());
@@ -1173,7 +1376,10 @@ pub async fn sftp_chown(
         ..Default::default()
     };
     let s = session(&ssh, &st, &conn_id).await?;
-    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+    let op = Op::begin(&app, op_id);
+    let recursive = recursive.unwrap_or(false);
+    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    op.until_cancelled(work).await
 }
 
 #[tauri::command]
@@ -1387,7 +1593,8 @@ pub async fn ssh_remote_find(
         .collect();
     let pattern = format!("*{escaped_query}*");
     let cmd = format!(
-        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n {}",
+        // -H: a folder opened through a link is searched, links inside it are not followed
+        "find -H {} -maxdepth 5 -iname {} 2>/dev/null | head -n {}",
         shell_quote(dir),
         shell_quote(&pattern),
         REMOTE_FIND_LIMIT + 1
@@ -1395,6 +1602,54 @@ pub async fn ssh_remote_find(
     let (stdout, _, _) =
         run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(20), 256 * 1024).await?;
     Ok(remote_find_result(&String::from_utf8_lossy(&stdout)))
+}
+
+/// A folder on a server without SFTP: its absolute path and the names in it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ShellListing {
+    dir: String,
+    /// (name, is a folder)
+    names: Vec<(String, bool)>,
+}
+
+/// What `cd <dir> && pwd && ls -1Ap` printed.
+fn shell_listing(stdout: &str) -> CmdResult<ShellListing> {
+    let mut lines = stdout.lines();
+    let dir = lines.next().filter(|dir| remote_abs(dir));
+    Ok(ShellListing {
+        dir: dir.ok_or("err.fs.invalidPath")?.into(),
+        names: lines
+            .map(|line| match line.strip_suffix('/') {
+                Some(name) => (name.into(), true),
+                None => (line.into(), false),
+            })
+            .collect(),
+    })
+}
+
+/// Lists a folder (`None`: the home folder) over the shell, for servers whose files are only reachable by SCP.
+#[tauri::command]
+pub async fn ssh_shell_list(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    dir: Option<String>,
+) -> CmdResult<ShellListing> {
+    let cd = match &dir {
+        Some(dir) if remote_abs(dir) => format!("cd {}", shell_quote(dir)),
+        Some(_) => return Err("err.fs.invalidPath".into()),
+        None => "cd".into(),
+    };
+    let cmd = format!("{cd} && pwd && ls -1Ap");
+    let (out, stderr, code) = run_ssh_exec(
+        &ssh,
+        &conn_id,
+        &cmd,
+        Duration::from_secs(20),
+        4 * 1024 * 1024,
+    )
+    .await?;
+    check_exec_status(code, &stderr)?;
+    shell_listing(&String::from_utf8_lossy(&out))
 }
 
 /// SHA-256 of a remote file and of a local one, for "Compare checksum" after a transfer.
@@ -1571,7 +1826,8 @@ pub async fn ssh_remote_extract(
     }
     let lower = archive_path.to_ascii_lowercase();
     let quoted = shell_quote(archive_path);
-    let (names_cmd, long_cmd, cmd) = if lower.ends_with(".zip") {
+    let zip = lower.ends_with(".zip");
+    let (names_cmd, long_cmd, cmd) = if zip {
         (
             // `unzip -Z` is zipinfo mode: works where unzip is installed but the zipinfo link is not
             format!("unzip -Z1 {quoted}"),
@@ -1603,20 +1859,23 @@ pub async fn ssh_remote_extract(
         return Err("err.sftp.unsupportedArchive".into());
     };
     // Zip Slip / tar path traversal guard; fails closed when the archive cannot be listed completely.
-    let names = list_archive(&ssh, &conn_id, &names_cmd).await?;
-    let long = list_archive(&ssh, &conn_id, &long_cmd).await?;
-    check_archive_listing(&names, &long)?;
+    // Each listing reads the whole archive, so both run at once.
+    let (names, long) = tokio::try_join!(
+        list_archive(&ssh, &conn_id, &names_cmd),
+        list_archive(&ssh, &conn_id, &long_cmd)
+    )?;
+    check_archive_listing(&names, &long, zip)?;
     let (_, stderr, exit_code) =
         run_ssh_exec(&ssh, &conn_id, &cmd, ARCHIVE_TIMEOUT, 16 * 1024).await?;
     check_exec_status(exit_code, &stderr)
 }
 
-const ARCHIVE_LIST_MAX: usize = 8 * 1024 * 1024;
+const ARCHIVE_LIST_MAX: usize = 64 * 1024 * 1024;
 
 /// Runs an archive listing command; a failed (e.g. missing unzip) or cut-off listing is an error.
 async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<String> {
     let (out, stderr, code) =
-        run_ssh_exec(ssh, conn_id, cmd, Duration::from_secs(30), ARCHIVE_LIST_MAX).await?;
+        run_ssh_exec(ssh, conn_id, cmd, ARCHIVE_TIMEOUT, ARCHIVE_LIST_MAX).await?;
     check_exec_status(code, &stderr)?;
     if out.len() >= ARCHIVE_LIST_MAX {
         return Err(crate::err!(
@@ -1628,21 +1887,75 @@ async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<Str
 }
 
 /// `names`: one entry per line (`zipinfo -1` / `tar -tf`); `long`: the verbose listing (`zipinfo` / `tar -tvf`).
-/// Absolute entries, `..` components and link entries are rejected: a symlink or hard link could point outside
-/// the destination and a later entry would be written through it. A file name containing " -> " or " link to "
-/// is rejected too (fail closed: GNU/BSD/BusyBox tar print link targets that way).
-fn check_archive_listing(names: &str, long: &str) -> CmdResult<()> {
-    let unsafe_name = |entry: &str| {
-        let entry = entry.trim();
-        entry.starts_with(['/', '\\']) || entry.split(['/', '\\']).any(|seg| seg == "..")
+/// Refuses what could be written outside the destination: absolute entries, `..` components, links that lead out and
+/// entries below a link. A listing that cannot be read for sure is refused too.
+fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
+    let refuse = |entry: &str| Err(crate::err!("err.sftp.archiveUnsafe", entry = entry));
+    let leads_out = |path: &str| {
+        path.starts_with(['/', '\\']) || path.split(['/', '\\']).any(|seg| seg == "..")
     };
-    let link = |line: &str| {
-        line.starts_with(['l', 'h']) || line.contains(" -> ") || line.contains(" link to ")
-    };
-    if names.lines().any(unsafe_name) || long.lines().any(link) {
-        return Err("err.fs.invalidPath".into());
+    let names: Vec<&str> = names.lines().collect();
+    if let Some(entry) = names.iter().find(|name| leads_out(name.trim())) {
+        return refuse(entry);
     }
-    Ok(())
+    if zip {
+        // zipinfo does not show where a link points.
+        return match long.lines().find(|line| line.starts_with('l')) {
+            Some(line) => refuse(line.rsplit(' ').next().unwrap_or(line)),
+            None => Ok(()),
+        };
+    }
+    let clean = |path: &str| {
+        let parts = path.split('/').filter(|seg| !matches!(*seg, "" | "."));
+        parts.map(String::from).collect::<Vec<_>>()
+    };
+    let (mut links, mut hard) = (HashSet::new(), Vec::new());
+    let mut count = 0;
+    // Both listings come in the archive's order, which tells a target from a name that contains " -> ".
+    for (line, name) in long.lines().zip(&names) {
+        count += 1;
+        let target = |arrow: &str| {
+            line.split_once(&format!(" {name}{arrow}"))
+                .map(|(_, target)| target)
+        };
+        if line.starts_with('l') {
+            let Some(target) = target(" -> ") else {
+                return refuse(name);
+            };
+            let path = clean(name);
+            // Steps up may only come first: after a folder name they could start from where another link leads.
+            let up = target.split('/').take_while(|seg| *seg == "..").count();
+            let rest = target.split('/').skip(up).collect::<Vec<_>>().join("/");
+            if (up == 0 && target.starts_with('/')) || leads_out(&rest) || up >= path.len() {
+                return refuse(name);
+            }
+            links.insert(path);
+        } else if let Some(target) = target(" link to ").or_else(|| target(" -> ")) {
+            if leads_out(target) {
+                return refuse(name);
+            }
+            hard.push((*name, clean(target)));
+        } else if !line.ends_with(name) {
+            return refuse(name);
+        }
+    }
+    if count != names.len() || long.lines().count() != count {
+        return refuse("?");
+    }
+    // A second name of a link would lead somewhere else from its own folder.
+    if let Some((name, _)) = hard.iter().find(|(_, target)| links.contains(target)) {
+        return refuse(name);
+    }
+    if links.is_empty() {
+        return Ok(());
+    }
+    match names.iter().find(|name| {
+        let path = clean(name);
+        (1..path.len()).any(|n| links.contains(&path[..n]))
+    }) {
+        Some(name) => refuse(name),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -2228,6 +2541,9 @@ struct TransferProgress<'a> {
     done: u64,
     total: u64,
     current: &'a str,
+    /// What is already there is being compared with the source; nothing is transferred yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    checking: bool,
 }
 
 pub(crate) fn emit_progress<R: Runtime>(
@@ -2245,6 +2561,7 @@ pub(crate) fn emit_progress<R: Runtime>(
             done,
             total,
             current,
+            checking: false,
         },
     );
 }
@@ -2264,6 +2581,16 @@ struct ScanProgress<'a> {
 const PLANNED_PATHS: usize = 100;
 
 /// Final file count of a folder transfer with its first remote paths, sent once planning is done.
+/// Files found so far while a folder is scanned.
+pub(crate) fn emit_scanned(app: &AppHandle, transfer_id: &str, files: usize) {
+    let p = ScanProgress {
+        transfer_id,
+        files,
+        paths: None,
+    };
+    let _ = app.emit("transfer-scan", p);
+}
+
 pub(crate) fn emit_planned<'a>(
     app: &AppHandle,
     transfer_id: &str,
@@ -2319,41 +2646,91 @@ impl FolderPolicy {
     }
 }
 
-struct Progress<'a> {
-    app: &'a AppHandle,
-    id: &'a str,
+/// Progress and stop flag of one transfer, shared by the tasks that carry its files.
+#[derive(Clone)]
+pub(crate) struct Progress {
+    app: AppHandle,
+    id: Arc<str>,
     state: Arc<AtomicU8>,
-    limit: &'a Limiter,
-    total: u64,
-    done: u64,
-    last: Instant,
+    up: bool,
+    pub(crate) total: u64,
+    done: Arc<AtomicU64>,
+    last: Arc<Mutex<Instant>>,
 }
 
-impl Progress<'_> {
-    fn emit(&self, current: &str) {
-        emit_progress(self.app, self.id, self.done, self.total, current);
+impl Progress {
+    fn new(app: &AppHandle, id: &str, state: Arc<AtomicU8>, up: bool) -> Self {
+        Self {
+            app: app.clone(),
+            id: id.into(),
+            state,
+            up,
+            total: 0,
+            done: Arc::default(),
+            last: Arc::new(Mutex::new(Instant::now())),
+        }
     }
 
-    fn scanned(&mut self, files: usize) {
-        if self.last.elapsed() >= Duration::from_millis(100) {
-            self.last = Instant::now();
-            let p = ScanProgress {
-                transfer_id: self.id,
-                files,
-                paths: None,
-            };
-            let _ = self.app.emit("transfer-scan", p);
+    fn sftp(&self) -> &SftpState {
+        self.app.state::<SftpState>().inner()
+    }
+
+    pub(crate) fn limit(&self) -> &Limiter {
+        if self.up {
+            &self.sftp().up_limit
+        } else {
+            &self.sftp().down_limit
         }
+    }
+
+    pub(crate) fn emit(&self, current: &str) {
+        let done = self.done.load(Ordering::Relaxed);
+        emit_progress(&self.app, &self.id, done, self.total, current);
+    }
+
+    /// Whether the next event is due (at most one per 100 ms).
+    fn due(&self) -> bool {
+        let mut last = self.last.lock().unwrap();
+        let due = last.elapsed() >= Duration::from_millis(100);
+        if due {
+            *last = Instant::now();
+        }
+        due
+    }
+
+    fn scanned(&self, files: usize) {
+        if self.due() {
+            emit_scanned(&self.app, &self.id, files);
+        }
+    }
+
+    /// `there`: bytes of the current file that are being checked, shown as already transferred.
+    fn checking(&self, current: &str, there: u64) {
+        if self.due() {
+            let _ = self.app.emit(
+                "transfer-progress",
+                TransferProgress {
+                    transfer_id: &self.id,
+                    done: self.done.load(Ordering::Relaxed) + there,
+                    total: self.total,
+                    current,
+                    checking: true,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn state(&self) -> &AtomicU8 {
+        &self.state
     }
 
     fn check(&self) -> CmdResult<()> {
         check_state(&self.state)
     }
 
-    fn add(&mut self, n: usize, current: &str) -> CmdResult<()> {
-        self.done += n as u64;
-        if self.last.elapsed() >= Duration::from_millis(100) {
-            self.last = Instant::now();
+    pub(crate) fn add(&self, n: u64, current: &str) -> CmdResult<()> {
+        self.done.fetch_add(n, Ordering::Relaxed);
+        if self.due() {
             self.emit(current);
         }
         self.check()
@@ -2382,70 +2759,35 @@ pub(crate) fn check_state(state: &AtomicU8) -> CmdResult<()> {
     }
 }
 
-fn add_shared_progress(
-    app: &AppHandle,
-    id: &str,
-    done: &AtomicU64,
-    last: &Mutex<Instant>,
-    total: u64,
-    n: u64,
-    current: &str,
-) {
-    let cur = done.fetch_add(n, Ordering::Relaxed) + n;
-    let mut guard = last.lock().unwrap();
-    if guard.elapsed() >= Duration::from_millis(100) {
-        *guard = Instant::now();
-        drop(guard);
-        emit_progress(app, id, cur, total, current);
-    }
-}
-
+/// Copies the rest of `src` to `dst`, at the speed limit. `buf`: size of one read.
 async fn pump<R, W>(
     src: &mut R,
     dst: &mut W,
-    prog: &mut Progress<'_>,
+    prog: &Progress,
     current: &str,
-    part_valid: &mut bool,
+    buf: usize,
 ) -> CmdResult<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = vec![0u8; buf];
     loop {
         prog.check()?;
-        let n = src
-            .read(&mut buf[..prog.limit.chunk()])
-            .await
-            .map_err(io_err)?;
+        let want = prog.limit().chunk().min(buf.len());
+        let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
         if n == 0 {
-            break;
+            return Ok(());
         }
-        prog.limit.take(n, &prog.state).await?;
-        write_part(dst, &buf[..n], part_valid).await?;
-        prog.add(n, current)?;
+        prog.limit().take(n, &prog.state).await?;
+        dst.write_all(&buf[..n]).await.map_err(io_err)?;
+        prog.add(n as u64, current)?;
     }
-    Ok(())
 }
 
-async fn write_part<W: AsyncWrite + Unpin>(
-    dst: &mut W,
-    data: &[u8],
-    part_valid: &mut bool,
-) -> CmdResult<()> {
-    dst.write_all(data).await.map_err(|err| {
-        *part_valid = false;
-        io_err(err)
-    })
-}
-
-/// Even after a pause or read error, the part must not be used before pending writes finish. This closes the
-/// part without flushing/fsyncing: a completed upload flushes once right before it replaces the target.
-async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) -> CmdResult<()> {
-    dst.shutdown().await.map_err(|err| {
-        *part_valid = false;
-        io_err(err)
-    })
+/// Read size for a file: no zeroed 1 MiB buffer per small file (noticeable with thousands of files).
+fn read_size(size: u64) -> usize {
+    size.clamp(8 * 1024, CHUNK as u64) as usize
 }
 
 /// Transfer plan: folders to create, (source, target, size) files and the (path, error) of skipped entries.
@@ -2472,8 +2814,31 @@ pub(crate) fn require_absolute(p: &str) -> CmdResult<PathBuf> {
     }
 }
 
-/// Registers the transfer with its state flag, runs it and removes the entry.
+/// Runs an SFTP transfer under the registry. Once it is paused or cancelled it has `STOP_GRACE` to stop by itself; its
+/// parts are recorded while they are written, so dropping it after that loses none.
 async fn run_transfer<F, Fut>(st: &SftpState, id: &str, conns: &[&str], f: F) -> CmdResult<()>
+where
+    F: FnOnce(Arc<AtomicU8>) -> Fut,
+    Fut: Future<Output = CmdResult<()>>,
+{
+    run_registered(st, id, conns, |state| async move {
+        let transfer = f(state.clone());
+        tokio::select! {
+            biased;
+            r = transfer => r,
+            () = async {
+                while !matches!(state.load(Ordering::Relaxed), CANCEL | PAUSE) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                tokio::time::sleep(STOP_GRACE).await;
+            } => check_state(&state),
+        }
+    })
+    .await
+}
+
+/// Registers the transfer with its state flag, runs it and removes the entry.
+async fn run_registered<F, Fut>(st: &SftpState, id: &str, conns: &[&str], f: F) -> CmdResult<()>
 where
     F: FnOnce(Arc<AtomicU8>) -> Fut,
     Fut: Future<Output = CmdResult<()>>,
@@ -2507,7 +2872,7 @@ pub(crate) async fn run_cancellable(
     id: &str,
     transfer: impl Future<Output = CmdResult<()>>,
 ) -> CmdResult<()> {
-    run_transfer(st, id, &[], |state| async move {
+    run_registered(st, id, &[], |state| async move {
         tokio::select! {
             r = transfer => r,
             () = async {
@@ -2528,7 +2893,7 @@ async fn plan_download(
     s: &Arc<SftpSession>,
     st: &SftpState,
     conn: &str,
-    prog: &mut Progress<'_>,
+    prog: &Progress,
     remote_path: &str,
     local: &Path,
     policy: Option<FolderPolicy>,
@@ -2669,32 +3034,299 @@ async fn plan_download(
     Ok((plan, meta.is_dir()))
 }
 
-/// A local file with the remote file's size and modification time whose contents match is already complete
-/// (resume does not download it again).
-async fn already_downloaded(
-    s: &SftpSession,
-    rp: &str,
-    lp: &Path,
-    size: u64,
-    prog: &Progress<'_>,
-) -> CmdResult<bool> {
-    if let Ok(m) = tokio::fs::symlink_metadata(lp).await
-        && m.is_file()
-        && m.len() == size
-    {
-        let remote_mtime = s.metadata(rp).await.ok().and_then(|rm| rm.mtime);
-        if same_mtime(file_mtime_secs(&m), remote_mtime) {
-            return completed_contents_match(
-                tokio::fs::File::open(lp).await.ok(),
-                s.open(rp).await.ok(),
-                size,
-                prog,
-                true,
-            )
-            .await;
+/// Runs one task per file, at most `width` at once. In a `folder` transfer per-entry errors go to `skipped` under the
+/// job's name; after another error nothing new starts and the running files stop like on a pause, so their parts stay usable.
+async fn run_files<F>(
+    prog: &Progress,
+    width: usize,
+    jobs: Vec<(String, F)>,
+    folder: bool,
+    skipped: &mut Vec<(String, String)>,
+) -> CmdResult<()>
+where
+    F: Future<Output = CmdResult<()>> + Send + 'static,
+{
+    let mut jobs = jobs.into_iter();
+    let mut set = tokio::task::JoinSet::new();
+    let mut names = HashMap::new();
+    let mut first_err = None;
+    loop {
+        while first_err.is_none()
+            && set.len() < width
+            && let Some((name, job)) = jobs.next()
+        {
+            names.insert(set.spawn(job).id(), name);
+        }
+        let Some(done) = set.join_next_with_id().await else {
+            return first_err.map_or(Ok(()), Err);
+        };
+        let (task, r) = match done {
+            Ok(done) => done,
+            Err(e) => (e.id(), Err(crate::err!("err.sftp.error", error = e))),
+        };
+        let name = names.remove(&task);
+        match r {
+            Err(e) if folder && skippable(&e) => skipped.extend(name.map(|n| (n, e))),
+            Err(e) if first_err.is_none() => {
+                first_err = Some(e);
+                let relaxed = Ordering::Relaxed;
+                let _ = prog.state.compare_exchange(RUN, FAILED, relaxed, relaxed);
+            }
+            _ => {}
         }
     }
-    Ok(false)
+}
+
+/// The first bytes of `a` and `b` that are the same, up to `len`, judged by their last `window` bytes: what lies before
+/// is not read. 0 if that end does not match well enough to trust it.
+async fn matching_prefix<A, B>(
+    a: &mut A,
+    b: &mut B,
+    len: u64,
+    window: u64,
+    prog: &Progress,
+    current: &str,
+) -> CmdResult<u64>
+where
+    A: AsyncRead + AsyncSeek + Unpin,
+    B: AsyncRead + AsyncSeek + Unpin,
+{
+    /// A difference right at the start of the window says nothing good about the bytes before it.
+    const TRUST: u64 = 64 * 1024;
+    let start = len.saturating_sub(window);
+    a.seek(SeekFrom::Start(start)).await.map_err(io_err)?;
+    b.seek(SeekFrom::Start(start)).await.map_err(io_err)?;
+    let mut buf_a = vec![0; read_size(len - start)];
+    let mut buf_b = buf_a.clone();
+    let mut at = start;
+    // One side is the server, whichever way the transfer goes, so the download limit applies.
+    let limit = &prog.sftp().down_limit;
+    while at < len {
+        prog.check()?;
+        prog.checking(current, len);
+        let n = (len - at).min(limit.chunk().min(buf_a.len()) as u64) as usize;
+        limit.take(n, &prog.state).await?;
+        let read = tokio::try_join!(a.read_exact(&mut buf_a[..n]), b.read_exact(&mut buf_b[..n]));
+        match read {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(0),
+            r => r.map_err(io_err)?,
+        };
+        if let Some(i) = buf_a[..n].iter().zip(&buf_b[..n]).position(|(a, b)| a != b) {
+            let same = at + i as u64;
+            return Ok(if start == 0 || same - start >= TRUST {
+                same
+            } else {
+                0
+            });
+        }
+        at += n as u64;
+    }
+    Ok(len)
+}
+
+/// Whether a file at the target that no transfer of this app left is the beginning of the source: written after the
+/// source last changed (an older version of it is not a partial copy), with the same beginning and end.
+async fn is_partial_copy<A, B>(
+    target: (&mut A, u64, Option<u32>),
+    source: (&mut B, u64, Option<u32>),
+    prog: &Progress,
+    current: &str,
+) -> CmdResult<bool>
+where
+    A: AsyncRead + AsyncSeek + Unpin,
+    B: AsyncRead + AsyncSeek + Unpin,
+{
+    let ((a, len, a_mtime), (b, size, b_mtime)) = (target, source);
+    let newer = matches!((a_mtime, b_mtime), (Some(a), Some(b)) if a >= b);
+    if !newer || len == 0 || len >= size {
+        return Ok(false);
+    }
+    let head = len.min(CHUNK as u64);
+    Ok(
+        matching_prefix(a, b, head, head, prog, current).await? == head
+            && matching_prefix(a, b, len, CHECK_TAIL, prog, current).await? == len,
+    )
+}
+
+/// Downloads one file through a part that is renamed over the target. `save`: the part is noted on disk at once (a small
+/// file is not worth a write each).
+#[allow(clippy::too_many_arguments)]
+async fn download_file(
+    prog: Progress,
+    s: Arc<SftpSession>,
+    rp: String,
+    lp: PathBuf,
+    size: u64,
+    resume: bool,
+    folder: bool,
+    save: bool,
+) -> CmdResult<()> {
+    let st = prog.sftp();
+    let key = part_key(&prog.id, &lp.to_string_lossy());
+    // FTP parts (with a size) are left to FTP.
+    let saved = st.take_part(
+        &prog.id,
+        resume,
+        |p| matches!(p, Part::Local { target, path, src_size: None, .. } if *target == lp && path.is_file()),
+    );
+    let record = |path: &Path, src_mtime| {
+        let part = Part::Local {
+            target: lp.clone(),
+            path: path.to_path_buf(),
+            src_mtime,
+            src_size: None,
+        };
+        st.record_part(&key, part, save);
+    };
+    let local = tokio::fs::symlink_metadata(&lp).await.ok();
+    let local = local.filter(|m| resume && m.is_file());
+    let (part, saved_mtime) = match saved {
+        Some(Part::Local {
+            path, src_mtime, ..
+        }) => {
+            record(&path, src_mtime);
+            (path, Some(src_mtime))
+        }
+        _ => {
+            if let Some(m) = local.as_ref().filter(|m| m.len() == size)
+                && same_mtime(
+                    file_mtime_secs(m),
+                    s.metadata(rp.as_str()).await.ok().and_then(|m| m.mtime),
+                )
+                && let Ok(mut src) = s.open(rp.as_str()).await
+                && let Ok(mut old) = tokio::fs::File::open(&lp).await
+                && matching_prefix(&mut old, &mut src, size, CHECK_DONE, &prog, &rp).await? == size
+            {
+                return prog.add(size, &rp);
+            }
+            let name = format!(".xaxa-{}.part", Uuid::new_v4());
+            (lp.with_file_name(name), None)
+        }
+    };
+    crate::drag_out::writing(&lp, &part);
+    // Whether the part is this transfer's, and whether what it holds can be continued
+    let (mut owned, mut valid) = (saved_mtime.is_some(), true);
+    let r: CmdResult<()> = async {
+        let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
+        let meta = src.metadata().await.ok();
+        let mtime = meta.as_ref().and_then(|m| m.mtime);
+        let mut offset = 0;
+        let mut dst = if let Some(saved_mtime) = saved_mtime {
+            let there = tokio::fs::symlink_metadata(&part).await.map_err(io_err)?;
+            if !there.is_file() {
+                return Err("err.fs.invalidPath".into());
+            }
+            let mut dst = tokio::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&part)
+                .await
+                .map_err(io_err)?;
+            if resume && there.len() <= size && same_mtime(saved_mtime, mtime) {
+                offset = matching_prefix(&mut dst, &mut src, there.len(), CHECK_TAIL, &prog, &rp)
+                    .await?;
+            }
+            dst.set_len(offset).await.map_err(io_err)?;
+            dst.seek(SeekFrom::Start(offset)).await.map_err(io_err)?;
+            dst
+        } else {
+            let mut dst = create_part(&part).await.map_err(entry_io_err)?;
+            owned = true;
+            record(&part, mtime);
+            if let Some(m) = &local
+                && let Ok(mut old) = tokio::fs::File::open(&lp).await
+                && is_partial_copy(
+                    (&mut old, m.len(), file_mtime_secs(m)),
+                    (&mut src, size, mtime),
+                    &prog,
+                    &rp,
+                )
+                .await?
+            {
+                // The file at the target stays as it is until the part replaces it.
+                old.seek(SeekFrom::Start(0)).await.map_err(io_err)?;
+                offset = tokio::io::copy(&mut old.take(m.len()), &mut dst)
+                    .await
+                    .map_err(io_err)?;
+            }
+            dst
+        };
+        if saved_mtime.is_some_and(|saved| saved != mtime) {
+            record(&part, mtime);
+        }
+        src.seek(SeekFrom::Start(offset)).await.map_err(io_err)?;
+        let copy = async {
+            prog.add(offset, &rp)?;
+            pump(&mut src, &mut dst, &prog, &rp, read_size(size)).await
+        }
+        .await;
+        // Also after a pause: the part must not be used before its pending writes are done.
+        let written = dst.shutdown().await;
+        valid = written.is_ok()
+            && !copy
+                .as_ref()
+                .is_err_and(|e| e.starts_with("err.fs.diskFull"));
+        copy?;
+        written.map_err(io_err)?;
+        prog.check()?;
+        dst.sync_all().await.map_err(io_err)?;
+        let dst = dst.into_std().await;
+        apply_local_perms(&dst, meta.as_ref().and_then(|m| m.permissions));
+        apply_local_mtime(&dst, mtime);
+        drop(dst);
+        tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)?;
+        crate::drag_out::progressed();
+        Ok(())
+    }
+    .await;
+    match &r {
+        Ok(()) => st.forget_part(&key, save),
+        // A file of a folder that cannot be read or written is skipped; its part is of no use.
+        Err(e) if owned && (e == CANCELLED || !valid || (folder && skippable(e))) => {
+            let _ = tokio::fs::remove_file(&part).await;
+            st.forget_part(&key, save);
+        }
+        Err(_) => {}
+    }
+    r
+}
+
+/// Splits a transfer's files by the way they are carried: small ones, mid-size ones and big ones (see `FOLDER_WORKERS`,
+/// `FOLDER_MID_MAX`). A small file with a kept part goes with the mid-size ones, which continue it.
+type Files<S, D> = Vec<(S, D, u64)>;
+fn by_size<S: Clone, D: Clone>(
+    files: &[(S, D, u64)],
+    has_part: impl Fn(&D) -> bool,
+) -> (Files<S, D>, Files<S, D>, Files<S, D>) {
+    let (mut small, mut mid, mut big) = (Vec::new(), Vec::new(), Vec::new());
+    for file in files {
+        let group = if file.2 > FOLDER_MID_MAX {
+            &mut big
+        } else if file.2 > FOLDER_SMALL_MAX || files.len() == 1 || has_part(&file.1) {
+            &mut mid
+        } else {
+            &mut small
+        };
+        group.push(file.clone());
+    }
+    (small, mid, big)
+}
+
+/// Deletes the parts a finished transfer still has, for files that are no longer part of it.
+async fn drop_stale_parts(ssh: &SshState, st: &SftpState, id: &str) {
+    let stale: Vec<Part> = {
+        let mut parts = st.parts.lock().unwrap();
+        parts
+            .extract_if(|key, _| part_owner(key) == Some(id))
+            .map(|(_, p)| p)
+            .collect()
+    };
+    if !stale.is_empty() {
+        st.persist_parts();
+    }
+    for part in stale {
+        cleanup_part(ssh, st, part).await;
+    }
 }
 
 /// Creates the local folders of a download plan; a subfolder that cannot be created is skipped with its files.
@@ -2709,7 +3341,14 @@ async fn create_local_dirs(plan: &mut Plan<String, PathBuf>, local: &Path) -> Cm
         }
         match tokio::fs::symlink_metadata(d).await {
             Ok(m) if m.is_dir() => {}
-            Ok(_) => return Err(crate::err!("err.ftp.targetNotDir", path = d.display())),
+            Ok(_) => {
+                let e = crate::err!("err.ftp.targetNotDir", path = d.display());
+                if d == local {
+                    return Err(e);
+                }
+                plan.skipped.push((d.display().to_string(), e));
+                failed.push(d);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 match tokio::fs::create_dir_all(d).await.map_err(entry_io_err) {
                     Err(e) if *d != local && skippable(&e) => {
@@ -2733,140 +3372,6 @@ async fn create_local_dirs(plan: &mut Plan<String, PathBuf>, local: &Path) -> Cm
         .retain(|(_, lp)| !failed.iter().any(|f| lp.starts_with(f)));
     plan.files
         .retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
-    Ok(())
-}
-
-/// Downloads the small files of a folder from `s` on up to `FOLDER_WORKERS` parallel tasks (mirror of `put_small_files`).
-/// Per-entry errors go to `skipped`; the first other error stops the rest.
-async fn get_small_files(
-    app: &AppHandle,
-    s: &Arc<SftpSession>,
-    prog: &mut Progress<'_>,
-    files: Vec<&(String, PathBuf, u64)>,
-    resume: bool,
-    skipped: &mut Vec<(String, String)>,
-) -> CmdResult<()> {
-    let done = Arc::new(AtomicU64::new(prog.done));
-    let last = Arc::new(Mutex::new(prog.last));
-    let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut files = files.into_iter();
-    let mut set = tokio::task::JoinSet::new();
-    let mut names = HashMap::new();
-    let mut first_err: Option<String> = None;
-    loop {
-        while set.len() < FOLDER_WORKERS
-            && !batch_abort.load(Ordering::Relaxed)
-            && let Some((rp, lp, size)) = files.next()
-        {
-            let name = rp.clone();
-            let s = s.clone();
-            let app = app.clone();
-            let id_owned = prog.id.to_string();
-            let state = prog.state.clone();
-            let batch_abort = batch_abort.clone();
-            let done = done.clone();
-            let last = last.clone();
-            let total = prog.total;
-            let rp = rp.clone();
-            let lp = lp.clone();
-            let size = *size;
-            let task = set.spawn(async move {
-                if batch_abort.load(Ordering::Relaxed) {
-                    return Err(CANCELLED.to_string());
-                }
-                check_state(&state)?;
-                let transfers = app.state::<SftpState>();
-                let limit = &transfers.down_limit;
-                let check = Progress {
-                    app: &app,
-                    id: &id_owned,
-                    state: state.clone(),
-                    limit,
-                    total,
-                    done: 0,
-                    last: Instant::now(),
-                };
-                if resume && already_downloaded(&s, &rp, &lp, size, &check).await? {
-                    add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
-                    return Ok(());
-                }
-                let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
-                crate::drag_out::writing(&lp, &part);
-                let r = async {
-                    let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
-                    let remote_meta = src.metadata().await.ok();
-                    let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
-                    let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
-                    let mut dst = create_part(&part).await.map_err(entry_io_err)?;
-                    // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                    let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                    loop {
-                        if batch_abort.load(Ordering::Relaxed) {
-                            return Err(CANCELLED.to_string());
-                        }
-                        check_state(&state)?;
-                        let want = limit.chunk().min(buf.len());
-                        let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                        if n == 0 {
-                            break;
-                        }
-                        limit.take(n, &state).await?;
-                        dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                        add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
-                    }
-                    dst.shutdown().await.map_err(io_err)?;
-                    dst.sync_all().await.map_err(io_err)?;
-                    let std_dst = dst.into_std().await;
-                    apply_local_perms(&std_dst, remote_perms);
-                    apply_local_mtime(&std_dst, remote_mtime);
-                    drop(std_dst);
-                    tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)?;
-                    crate::drag_out::progressed();
-                    Ok::<(), String>(())
-                }
-                .await;
-                if r.is_err() {
-                    let _ = tokio::fs::remove_file(&part).await;
-                }
-                r
-            });
-            names.insert(task.id(), name);
-        }
-        let Some(res) = set.join_next_with_id().await else {
-            break;
-        };
-        match res {
-            Ok((task, Ok(()))) => {
-                names.remove(&task);
-            }
-            Ok((task, Err(e))) if skippable(&e) => {
-                skipped.extend(names.remove(&task).map(|n| (n, e)))
-            }
-            Ok((task, Err(e))) => {
-                names.remove(&task);
-                if first_err.is_none() {
-                    first_err = Some(e);
-                    // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
-                    batch_abort.store(true, Ordering::Relaxed);
-                }
-            }
-            Err(e) if !e.is_cancelled() => {
-                names.remove(&e.id());
-                if first_err.is_none() {
-                    first_err = Some(e.to_string());
-                    batch_abort.store(true, Ordering::Relaxed);
-                }
-            }
-            Err(e) => {
-                names.remove(&e.id());
-            }
-        }
-    }
-    prog.done = done.load(Ordering::Relaxed);
-    prog.last = *last.lock().unwrap();
-    if let Some(e) = first_err {
-        return Err(e);
-    }
     Ok(())
 }
 
@@ -2899,216 +3404,95 @@ pub async fn sftp_download(
 
     // The cancel flag is registered before planning so a cancel during a large folder listing is not lost.
     let id = transfer_id.as_str();
-    let limit = &st.down_limit;
-    let parts = &st.parts;
     let st = st.inner();
     let conn = conn_id.as_str();
-    let r = run_transfer(st, id, &[conn], |state| async move {
+    let r = run_transfer(st, id, &[conn], |state| async {
+        let mut prog = Progress::new(&app, id, state, false);
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::download(&ssh, conn, &remote_path, &local, &state).await;
+                return crate::scp::download(&ssh, conn, &remote_path, &local, &mut prog).await;
             }
             Err(e) => return Err(e),
         };
-        let mut prog = Progress {
-            app: &app,
-            id,
-            state,
-            limit,
-            total: 0,
-            done: 0,
-            last: Instant::now(),
-        };
-        let (mut plan, folder) =
-            plan_download(&s, st, conn, &mut prog, &remote_path, &local, policy,preserve_links).await?;
+        let (mut plan, folder) = plan_download(
+            &s,
+            st,
+            conn,
+            &prog,
+            &remote_path,
+            &local,
+            policy,
+            preserve_links,
+        )
+        .await?;
         create_local_dirs(&mut plan, &local).await?;
         prog.total = plan.total();
         if folder {
-            emit_planned(&app, id, plan.files.len(), plan.files.iter().map(|f| f.0.as_str()));
+            emit_planned(
+                &app,
+                id,
+                plan.files.len(),
+                plan.files.iter().map(|f| f.0.as_str()),
+            );
         }
-        let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
-            Part::Local { target, .. } => Some(target.clone()),
-            _ => None,
-        });
-        // Small files run on parallel workers; a speed limit is shared by the workers (one limiter per direction).
-        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
-            plan.files.iter().partition(|(_, lp, size)| {
-                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(lp)
-            })
-        } else {
-            (Vec::new(), plan.files.iter().collect())
+        let kept: HashSet<PathBuf> = {
+            let parts = st.parts.lock().unwrap();
+            parts
+                .values()
+                .filter_map(|p| match p {
+                    Part::Local { target, .. } => Some(target.clone()),
+                    Part::Remote { .. } => None,
+                })
+                .collect()
         };
-        if !small_files.is_empty() {
-            get_small_files(&app, &s, &mut prog, small_files, resume, &mut plan.skipped).await?;
-        }
+        // The order the files of a drag to Explorer are listed in, which reads them one after another (dropListing).
+        plan.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let (small, mid, big) = by_size(&plan.files, |lp| kept.contains(lp));
+        let jobs = |s: &Arc<SftpSession>, files: Files<String, PathBuf>, save| {
+            let mut jobs = Vec::new();
+            for (rp, lp, size) in files {
+                let (prog, s) = (prog.clone(), s.clone());
+                jobs.push((
+                    rp.clone(),
+                    download_file(prog, s, rp, lp, size, resume, folder, save),
+                ));
+            }
+            jobs
+        };
+        let skipped = &mut plan.skipped;
+        run_files(
+            &prog,
+            FOLDER_WORKERS,
+            jobs(&s, small, false),
+            folder,
+            skipped,
+        )
+        .await?;
         // Large downloads take their own channel if another download already fills the main one.
-        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
+        let slot = if prog.total > FOLDER_SMALL_MAX && !(mid.is_empty() && big.is_empty()) {
             Some(download_session(&ssh, st, conn, &s).await)
         } else {
             None
         };
-        let s = slot.as_ref().map_or_else(|| s.clone(), |d| d.s.clone());
-        for (rp, lp, size) in seq_files {
-            prog.check()?;
-            let saved = {
-                let mut saved = parts.lock().unwrap();
-                if matches!(saved.get(id), Some(Part::Local { target, .. }) if target == lp) {
-                    saved.remove(id)
-                } else if resume {
-                    let match_key = saved
-                        .iter()
-                        // FTP parts (with a size) are left to FTP.
-                        .find(|(_, p)| matches!(p, Part::Local { target, path, src_size: None, .. } if target == lp && path.is_file()))
-                        .map(|(k, _)| k.clone());
-                    match_key.and_then(|k| saved.remove(&k))
-                } else {
-                    None
-                }
-            };
-            // If the entry is unchanged, it is not rewritten to disk for every file.
-            if saved.is_some() {
-                st.persist_parts();
-            }
-            let (part, existed, saved_mtime) = match saved {
-                Some(Part::Local { path, src_mtime, .. }) => (path, true, src_mtime),
-                _ => {
-                    if resume && already_downloaded(&s, rp, lp, *size, &prog).await? {
-                        prog.done += *size;
-                        prog.emit(rp);
-                        continue;
-                    }
-                    (
-                        lp.with_file_name(format!(".xaxa-{}.part", uuid::Uuid::new_v4())),
-                        false,
-                        None,
-                    )
-                }
-            };
-            crate::drag_out::writing(lp, &part);
-            let mut owned = existed;
-            let mut part_valid = true;
-            let mut part_mtime = None;
-            let r = async {
-                let mut src = s.open(rp.as_str()).await.map_err(|e| session_err(st, conn, &s, e))?;
-                let remote_meta = src.metadata().await.ok();
-                let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
-                part_mtime = remote_mtime;
-                let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
-                let mut offset = 0;
-                let mut dst = if existed {
-                    let meta = tokio::fs::symlink_metadata(&part).await.map_err(io_err)?;
-                    if !meta.is_file() {
-                        return Err("err.fs.invalidPath".into());
-                    }
-                    if resume
-                        && meta.len() <= *size
-                        && same_mtime(saved_mtime, remote_mtime)
-                        && let Ok(mut file) = tokio::fs::OpenOptions::new()
-                            .read(true).write(true).open(&part).await
-                        && saved_prefix_matches(&mut file, &mut src, meta.len(), &prog, true).await?
-                    {
-                        offset = meta.len();
-                        file.seek(std::io::SeekFrom::Start(offset)).await.map_err(io_err)?;
-                        file
-                    } else {
-                        tokio::fs::OpenOptions::new()
-                            .write(true)
-                            .truncate(true)
-                            .open(&part)
-                            .await
-                            .map_err(io_err)?
-                    }
-                } else {
-                    let file = create_part(&part).await.map_err(entry_io_err)?;
-                    owned = true;
-                    file
-                };
-                let copy = async {
-                    if !existed
-                        && resume
-                        && let Ok(m) = tokio::fs::symlink_metadata(lp).await
-                        && m.is_file()
-                        && m.len() > 0
-                        && m.len() < *size
-                    {
-                        let input = tokio::fs::File::open(lp).await.map_err(io_err)?;
-                        if let Some(copied) =
-                            copy_prefix(input, &mut src, &mut dst, m.len(), &prog, true, &mut part_valid).await?
-                        {
-                            offset = copied;
-                        } else {
-                            dst.set_len(0).await.map_err(io_err)?;
-                            dst.seek(std::io::SeekFrom::Start(0))
-                                .await
-                                .map_err(io_err)?;
-                        }
-                    }
-                    src.seek(std::io::SeekFrom::Start(offset))
-                        .await
-                        .map_err(io_err)?;
-                    prog.done += offset;
-                    pump(&mut src, &mut dst, &mut prog, rp, &mut part_valid).await
-                }
-                .await;
-                finish_part(&mut dst, &mut part_valid).await?;
-                copy?;
-                prog.check()?;
-                dst.sync_all().await.map_err(io_err)?;
-                let std_dst = dst.into_std().await;
-                apply_local_perms(&std_dst, remote_perms);
-                apply_local_mtime(&std_dst, remote_mtime);
-                drop(std_dst);
-                tokio::fs::rename(&part, lp).await.map_err(entry_io_err)?;
-                crate::drag_out::progressed();
-                Ok::<(), String>(())
-            }
-            .await;
-            if let Err(e) = r {
-                // A file of a folder that cannot be read or written is skipped; its part is of no use.
-                let skip = folder && skippable(&e);
-                // Only a part whose writes were confirmed can be reused.
-                if owned {
-                    if e == CANCELLED || !part_valid || skip {
-                        let _ = tokio::fs::remove_file(&part).await;
-                    } else {
-                        let prev = parts.lock().unwrap().insert(
-                            id.to_string(),
-                            Part::Local {
-                                target: lp.clone(),
-                                path: part.clone(),
-                                src_mtime: part_mtime,
-                                src_size: None,
-                            },
-                        );
-                        st.persist_parts();
-                        if let Some(prev) = prev {
-                            cleanup_part(&ssh, st, prev, Some(PartRef::Local(&part))).await;
-                        }
-                    }
-                }
-                if skip {
-                    plan.skipped.push((rp.clone(), e));
-                    continue;
-                }
-                return Err(e);
-            }
-        }
-        let stale = parts.lock().unwrap().remove(id);
-        if let Some(stale) = stale {
-            st.persist_parts();
-            cleanup_part(&ssh, st, stale, None).await;
-        }
+        let s = slot.as_ref().map_or(&s, |d| &d.s);
+        run_files(&prog, MID_WORKERS, jobs(s, mid, true), folder, skipped).await?;
+        run_files(&prog, 1, jobs(s, big, true), folder, skipped).await?;
+        drop_stale_parts(&ssh, st, id).await;
         for (target, dst) in &plan.links {
             prog.check()?;
             if let Err(e) = crate::fs_local::create_link(target, dst) {
-                plan.skipped.push((dst.display().to_string(), crate::fs_local::link_err(e)));
+                plan.skipped
+                    .push((dst.display().to_string(), crate::fs_local::link_err(e)));
             }
         }
         prog.emit(plan.files.last().map_or("", |f| f.0.as_str()));
         skipped_result(&plan.skipped, &[&remote_path, &local.display().to_string()])
     })
     .await;
+    if r.is_err() {
+        st.persist_parts();
+    }
     evict_if_dead(st, conn, &r).await;
     r
 }
@@ -3132,29 +3516,24 @@ pub async fn sftp_upload(
     let local = require_absolute(&local_path)?;
 
     let id = transfer_id.as_str();
-    let limit = &st.up_limit;
-    let parts = &st.parts;
     let st = st.inner();
     let conn = conn_id.as_str();
-    let r = run_transfer(st, id, &[conn], |state| async move {
+    let r = run_transfer(st, id, &[conn], |state| async {
+        let mut prog = Progress::new(&app, id, state, true);
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::upload(&ssh, conn, &local, &remote_path, &state).await;
+                return crate::scp::upload(&ssh, conn, &local, &remote_path, &mut prog).await;
             }
             Err(e) => return Err(e),
         };
-        let mut prog = Progress {
-            app: &app,
-            id,
-            state,
-            limit,
-            total: 0,
-            done: 0,
-            last: Instant::now(),
-        };
         let mut plan: Plan<PathBuf, String> = Plan::default();
-        let meta = if preserve_links {tokio::fs::symlink_metadata(&local).await} else {tokio::fs::metadata(&local).await}.map_err(io_err)?;
+        let meta = if preserve_links {
+            tokio::fs::symlink_metadata(&local).await
+        } else {
+            tokio::fs::metadata(&local).await
+        }
+        .map_err(io_err)?;
         if meta.is_symlink() {
             match local_link(&local).await {
                 Ok(target) => plan.links.push((target, remote_path.clone())),
@@ -3174,8 +3553,15 @@ pub async fn sftp_upload(
                     // any other error must not turn skip/newer into a silent overwrite.
                     let existing: HashMap<String, (Option<u32>, Option<u64>)> = match policy {
                         Some(_) => match s.read_dir(rdir.as_str()).await {
-                            Ok(rd) => rd.into_iter().map(|e| (e.file_name(), (e.metadata().mtime, e.metadata().size))).collect(),
-                            Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => HashMap::new(),
+                            Ok(rd) => rd
+                                .into_iter()
+                                .map(|e| (e.file_name(), (e.metadata().mtime, e.metadata().size)))
+                                .collect(),
+                            Err(SftpError::Status(e))
+                                if e.status_code == StatusCode::NoSuchFile =>
+                            {
+                                HashMap::new()
+                            }
                             Err(e) => return Err(session_err(st, conn, &s, e)),
                         },
                         None => HashMap::new(),
@@ -3200,7 +3586,8 @@ pub async fn sftp_upload(
                     }
                     // A non-UTF-8 name, or an entry that vanished meanwhile, skips only that entry.
                     let Ok(name) = e.file_name().into_string() else {
-                        plan.skipped.push((e.path().display().to_string(), "err.fs.notUtf8".into()));
+                        plan.skipped
+                            .push((e.path().display().to_string(), "err.fs.notUtf8".into()));
                         continue;
                     };
                     // file_type does not follow symlinks; links are skipped.
@@ -3222,7 +3609,10 @@ pub async fn sftp_upload(
                             m => m?,
                         };
                         if let Some(p) = policy
-                            && !p.writes((file_mtime_secs(&m), Some(m.len())), existing.get(&name).copied())
+                            && !p.writes(
+                                (file_mtime_secs(&m), Some(m.len())),
+                                existing.get(&name).copied(),
+                            )
                         {
                             continue;
                         }
@@ -3236,7 +3626,8 @@ pub async fn sftp_upload(
                             Err(err) => return Err(err),
                         }
                     } else {
-                        plan.skipped.push((e.path().display().to_string(), SPECIAL_ENTRY.into()));
+                        plan.skipped
+                            .push((e.path().display().to_string(), SPECIAL_ENTRY.into()));
                     }
                 }
                 prog.scanned(plan.files.len());
@@ -3245,164 +3636,51 @@ pub async fn sftp_upload(
             // Reading a FIFO/socket/device can block forever.
             return Err("err.fs.invalidPath".into());
         } else {
-            plan.files.push((local.clone(), remote_path.clone(), meta.len()));
+            plan.files
+                .push((local.clone(), remote_path.clone(), meta.len()));
         }
         let folder = meta.is_dir();
-        create_remote_dirs(&s, &mut plan).await?;
+        create_remote_dirs(&s, &mut plan, &prog.state).await?;
         prog.total = plan.total();
         if folder {
-            emit_planned(&app, id, plan.files.len(), plan.files.iter().map(|f| f.1.as_str()));
+            emit_planned(
+                &app,
+                id,
+                plan.files.len(),
+                plan.files.iter().map(|f| f.1.as_str()),
+            );
         }
-
-        let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
-            Part::Remote { conn_id, target, .. } if conn_id == conn => Some(target.clone()),
-            _ => None,
-        });
-        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
-            plan.files.iter().partition(|(_, rp, size)| {
-                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(rp)
-            })
-        } else {
-            (Vec::new(), plan.files.iter().collect())
-        };
-        if !small_files.is_empty() {
-            let files = small_files
-                .into_iter()
-                .map(|(lp, rp, size)| (SmallSrc::Local(lp.clone()), rp.clone(), *size))
-                .collect();
-            put_small_files(&app, &s, &mut prog, files, resume, &mut plan.skipped).await?;
-        }
-        // Large files take their own channel if another upload already fills the main one.
-        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
-            Some(upload_session(&ssh, st, conn, &s).await)
-        } else {
-            None
-        };
-        let mut lanes = Vec::new();
-        if !folder && !resume && prog.total >= 64 * 1024 * 1024 && !ssh.conservative_sftp(conn)
-            && let Some(primary)=&slot {
-            for _ in 1..ssh.sftp_lanes(conn) {
-                let lane=upload_session(&ssh,st,conn,&s).await;
-                if Arc::ptr_eq(&primary.s,&lane.s) || lanes.iter().any(|other: &UploadSlot<'_>| Arc::ptr_eq(&other.s,&lane.s)) {
-                    break;
-                }
-                lanes.push(lane);
-            }
-        }
-        let s = slot.as_ref().map_or_else(|| s.clone(), |u| u.s.clone());
-        for (lp, rp, size) in seq_files {
-            let current = lp.to_string_lossy();
-            prog.check()?;
-            let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&s, rp, folder).await?;
-                let src = tokio::fs::File::open(lp).await.map_err(entry_io_err)?;
-                Ok((target, meta, src))
-            }
-            .await;
-            // A file of a folder that cannot be read here or checked at the target is skipped.
-            let (target, mut meta, mut src) = match opened {
-                Err(e) if folder && skippable(&e) => {
-                    plan.skipped.push((lp.display().to_string(), e));
-                    continue;
-                }
-                opened => opened?,
-            };
-            let local_meta = tokio::fs::metadata(lp).await.ok();
-            let local_mtime = local_meta.as_ref().and_then(file_mtime_secs);
-            if meta.perms.is_none() {
-                meta.perms = local_meta.as_ref().and_then(local_file_perms);
-            }
-            let saved = {
-                let mut saved = parts.lock().unwrap();
-                // Do not pick up another server's part at the same path.
-                let same = |p: &Part| matches!(p, Part::Remote { conn_id, target: prior, .. } if conn_id == conn && prior == &target);
-                if saved.get(id).is_some_and(same) {
-                    saved.remove(id)
-                } else if resume {
-                    let match_key = saved
-                        .iter()
-                        .find(|(_, p)| same(p))
-                        .map(|(k, _)| k.clone());
-                    match_key.and_then(|k| saved.remove(&k))
-                } else {
-                    None
-                }
-            };
-            // If the entry is unchanged, it is not rewritten to disk for every file.
-            if saved.is_some() {
-                st.persist_parts();
-            }
-            let (mut kept, kept_mtime) = match saved {
-                Some(Part::Remote { path, src_mtime, .. }) => (Some(path), src_mtime),
-                _ => (None, None),
-            };
-            if kept.is_none()
-                && resume
-                && let Ok(m) = s.symlink_metadata(&target).await
-                && m.is_regular()
-                && m.len() == *size
-                && same_mtime(local_mtime, m.mtime)
-                && completed_contents_match(
-                    s.open(target.as_str()).await.ok(), tokio::fs::File::open(lp).await.ok(),
-                    *size, &prog, false,
-                ).await?
-            {
-                prog.done += *size;
-                prog.emit(&current);
-                continue;
-            }
-            let r = upload_file(&s, &lanes, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
-            // A file of a folder that cannot be written at the target is skipped; its part is of no use.
-            if folder
-                && let Err(e) = &r
-                && skippable(e)
-            {
-                if let Some(path) = kept {
-                    let _ = s.remove_file(path.as_str()).await;
-                }
-                plan.skipped.push((lp.display().to_string(), e.clone()));
-                continue;
-            }
-            if let Some(path) = kept {
-                let prev = parts.lock().unwrap().insert(
-                    id.to_string(),
-                    Part::Remote {
-                        conn_id: conn.to_string(),
-                        target,
-                        path: path.clone(),
-                        src_mtime: local_mtime,
-                        src_size: None,
-                        old_size: None,
-                    },
-                );
-                st.persist_parts();
-                if let Some(prev) = prev {
-                    cleanup_part(&ssh, st, prev, Some(PartRef::Remote(conn, &path))).await;
-                }
-            }
-            r?;
-        }
-        let stale = parts.lock().unwrap().remove(id);
-        if let Some(stale) = stale {
-            st.persist_parts();
-            cleanup_part(&ssh, st, stale, None).await;
-        }
-        remote_links(&s, &plan.links, &prog, &mut plan.skipped).await?;
-        prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
+        let last = plan.files.last().map_or(String::new(), |f| f.1.clone());
+        let files = plan
+            .files
+            .into_iter()
+            .map(|(lp, rp, size)| (Source::Local(lp), rp, size))
+            .collect();
+        let skipped = &mut plan.skipped;
+        put_files(&ssh, conn, &s, &prog, files, resume, folder, skipped).await?;
+        remote_links(&s, &plan.links, &prog, skipped).await?;
+        prog.emit(&last);
         skipped_result(&plan.skipped, &[&local.display().to_string(), &remote_path])
     })
     .await;
+    if r.is_err() {
+        st.persist_parts();
+    }
     evict_if_dead(st, conn, &r).await;
     r
 }
 
-/// Source of a small file written by `put_small_files`: a local file (upload) or a file on a server (remote copy).
-enum SmallSrc {
+trait ReadSeek: AsyncRead + AsyncSeek + Unpin + Send {}
+impl<T: AsyncRead + AsyncSeek + Unpin + Send> ReadSeek for T {}
+
+/// Source of a file written to a server: a local file (upload) or a file on a server (remote copy).
+#[derive(Clone)]
+enum Source {
     Local(PathBuf),
     Remote(Arc<SftpSession>, String),
 }
 
-impl SmallSrc {
+impl Source {
     fn name(&self) -> String {
         match self {
             Self::Local(p) => p.display().to_string(),
@@ -3410,7 +3688,7 @@ impl SmallSrc {
         }
     }
 
-    async fn open(&self) -> CmdResult<Box<dyn AsyncRead + Unpin + Send>> {
+    async fn open(&self) -> CmdResult<Box<dyn ReadSeek>> {
         Ok(match self {
             Self::Local(p) => Box::new(tokio::fs::File::open(p).await.map_err(entry_io_err)?),
             Self::Remote(s, p) => Box::new(s.open(p.as_str()).await.map_err(sftp_err)?),
@@ -3438,157 +3716,85 @@ impl SmallSrc {
     }
 }
 
-/// Writes the small files of a folder upload or server-to-server copy to `s` on up to `FOLDER_WORKERS` parallel tasks
-/// (round trips, not bandwidth, limit them). Per-entry errors go to `skipped`; the first other error stops the rest.
-async fn put_small_files(
-    app: &AppHandle,
-    s: &Arc<SftpSession>,
-    prog: &mut Progress<'_>,
-    files: Vec<(SmallSrc, String, u64)>,
+/// Writes the files of an upload or server-to-server copy to `conn` (`main` is its session).
+#[allow(clippy::too_many_arguments)]
+async fn put_files(
+    ssh: &SshState,
+    conn: &str,
+    main: &Arc<SftpSession>,
+    prog: &Progress,
+    files: Files<Source, String>,
     resume: bool,
+    folder: bool,
     skipped: &mut Vec<(String, String)>,
 ) -> CmdResult<()> {
-    let done = Arc::new(AtomicU64::new(prog.done));
-    let last = Arc::new(Mutex::new(prog.last));
-    let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut files = files.into_iter();
-    let mut set = tokio::task::JoinSet::new();
-    let mut names = HashMap::new();
-    let mut first_err: Option<String> = None;
-    loop {
-        while set.len() < FOLDER_WORKERS
-            && !batch_abort.load(Ordering::Relaxed)
-            && let Some((src, rp, size)) = files.next()
-        {
-            let name = src.name();
-            let s = s.clone();
-            let app = app.clone();
-            let id_owned = prog.id.to_string();
-            let state = prog.state.clone();
-            let batch_abort = batch_abort.clone();
-            let done = done.clone();
-            let last = last.clone();
-            let total = prog.total;
-            let task = set.spawn(async move {
-                if batch_abort.load(Ordering::Relaxed) {
-                    return Err(CANCELLED.to_string());
-                }
-                check_state(&state)?;
-                let transfers = app.state::<SftpState>();
-                let limit = &transfers.up_limit;
-                let current = src.name();
-                let (target, mut meta) = write_target(&s, &rp, true).await?;
-                let (src_mtime, src_perms) = src.meta().await;
-                if meta.perms.is_none() {
-                    meta.perms = src_perms;
-                }
-                if resume
-                    && let Ok(m) = s.symlink_metadata(&target).await
-                    && m.is_regular()
-                    && m.len() == size
-                    && same_mtime(src_mtime, m.mtime)
-                {
-                    let check = Progress {
-                        app: &app,
-                        id: &id_owned,
-                        state: state.clone(),
-                        limit,
-                        total,
-                        done: 0,
-                        last: Instant::now(),
-                    };
-                    if completed_contents_match(
-                        s.open(target.as_str()).await.ok(),
-                        src.open().await.ok(),
-                        size,
-                        &check,
-                        false,
-                    )
-                    .await?
-                    {
-                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
-                        return Ok(());
-                    }
-                }
-                let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
-                let attrs = FileAttributes {
-                    permissions: meta.perms,
-                    ..Default::default()
+    let st = prog.sftp();
+    // Another server's part at the same path does not count.
+    let kept: HashSet<String> = {
+        let parts = st.parts.lock().unwrap();
+        parts
+            .values()
+            .filter_map(|p| match p {
+                Part::Remote {
+                    conn_id, target, ..
+                } if conn_id == conn => Some(target.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let (small, mid, big) = by_size(&files, |rp| kept.contains(rp));
+    let jobs =
+        |s: &Arc<SftpSession>, lanes: &[Arc<SftpSession>], files: Files<Source, String>, save| {
+            let mut jobs = Vec::new();
+            for (src, rp, size) in files {
+                let file = Upload {
+                    prog: prog.clone(),
+                    s: s.clone(),
+                    lanes: lanes.to_vec(),
+                    conn: conn.to_string(),
+                    resume,
+                    folder,
+                    save,
                 };
-                let r = async {
-                    let mut src = src.open().await?;
-                    let mut dst = s
-                        .open_with_flags_and_attributes(
-                            part.as_str(),
-                            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-                            attrs.clone(),
-                        )
-                        .await
-                        .map_err(sftp_err)?;
-                    // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                    let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                    loop {
-                        if batch_abort.load(Ordering::Relaxed) {
-                            return Err(CANCELLED.to_string());
-                        }
-                        check_state(&state)?;
-                        let want = limit.chunk().min(buf.len());
-                        let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                        if n == 0 {
-                            break;
-                        }
-                        limit.take(n, &state).await?;
-                        dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                        add_shared_progress(
-                            &app, &id_owned, &done, &last, total, n as u64, &current,
-                        );
-                    }
-                    // fsync@openssh.com once before the completed part replaces the target.
-                    dst.flush().await.map_err(io_err)?;
-                    dst.shutdown().await.map_err(io_err)?;
-                    set_part_attrs(&s, &part, &meta, src_mtime).await;
-                    replace(&s, &part, &target).await
-                }
-                .await;
-                if r.is_err() {
-                    let _ = s.remove_file(part.as_str()).await;
-                }
-                r
-            });
-            names.insert(task.id(), name);
-        }
-        let Some(res) = set.join_next_with_id().await else {
-            break;
+                jobs.push((src.name(), file.run(src, rp, size)));
+            }
+            jobs
         };
-        match res {
-            Ok((task, Ok(()))) => {
-                names.remove(&task);
+    run_files(
+        prog,
+        FOLDER_WORKERS,
+        jobs(main, &[], small, false),
+        folder,
+        skipped,
+    )
+    .await?;
+    // Large files take their own channel if another upload already fills the main one.
+    let slot = if prog.total > FOLDER_SMALL_MAX && !(mid.is_empty() && big.is_empty()) {
+        Some(upload_session(ssh, st, conn, main).await)
+    } else {
+        None
+    };
+    let mut lanes: Vec<UploadSlot<'_>> = Vec::new();
+    if let Some(primary) = &slot
+        && matches!(&files[..], [(Source::Local(_), _, size)] if *size >= 64 * 1024 * 1024)
+        && !folder
+        && !ssh.conservative_sftp(conn)
+    {
+        for _ in 1..ssh.sftp_lanes(conn) {
+            let lane = upload_session(ssh, st, conn, main).await;
+            if Arc::ptr_eq(&primary.s, &lane.s) || lanes.iter().any(|l| Arc::ptr_eq(&l.s, &lane.s))
+            {
+                break;
             }
-            Ok((task, Err(e))) if skippable(&e) => {
-                skipped.extend(names.remove(&task).map(|n| (n, e)))
-            }
-            Ok((task, Err(e))) => {
-                names.remove(&task);
-                if first_err.is_none() {
-                    first_err = Some(e);
-                    batch_abort.store(true, Ordering::Relaxed);
-                }
-            }
-            Err(e) if !e.is_cancelled() => {
-                names.remove(&e.id());
-                if first_err.is_none() {
-                    first_err = Some(e.to_string());
-                    batch_abort.store(true, Ordering::Relaxed);
-                }
-            }
-            Err(e) => {
-                names.remove(&e.id());
-            }
+            lanes.push(lane);
         }
     }
-    prog.done = done.load(Ordering::Relaxed);
-    prog.last = *last.lock().unwrap();
-    first_err.map_or(Ok(()), Err)
+    let s = slot.as_ref().map_or(main, |u| &u.s);
+    let lane_sessions: Vec<_> = lanes.iter().map(|l| l.s.clone()).collect();
+    run_files(prog, MID_WORKERS, jobs(s, &[], mid, true), folder, skipped).await?;
+    run_files(prog, 1, jobs(s, &lane_sessions, big, true), folder, skipped).await?;
+    drop_stale_parts(ssh, st, &prog.id).await;
+    Ok(())
 }
 
 async fn local_link(path: &Path) -> CmdResult<String> {
@@ -3605,7 +3811,7 @@ async fn local_link(path: &Path) -> CmdResult<String> {
 async fn remote_links(
     s: &SftpSession,
     links: &[(String, String)],
-    prog: &Progress<'_>,
+    prog: &Progress,
     skipped: &mut Vec<(String, String)>,
 ) -> CmdResult<()> {
     for (target, dst) in links {
@@ -3645,6 +3851,8 @@ async fn remote_link(s: &SftpSession, target: &str, dst: &str) -> Result<bool, S
 }
 
 async fn plan_remote_copy(
+    state: &Arc<AtomicU8>,
+    scanned: impl Fn(usize),
     src_s: &Arc<SftpSession>,
     src_root: &str,
     dst_root: &str,
@@ -3679,13 +3887,15 @@ async fn plan_remote_copy(
     let mut level = vec![(src_root.to_string(), dst_root.to_string())];
     let mut touched = 0usize;
     while !level.is_empty() {
+        check_state(state)?;
         // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
         let listed = run_bounded(
             level
                 .drain(..)
                 .map(|(sr, dr)| {
-                    let s = src_s.clone();
+                    let (s, state) = (src_s.clone(), state.clone());
                     async move {
+                        check_state(&state)?;
                         let entries = s.read_dir(sr.as_str()).await;
                         CmdResult::Ok((sr, dr, entries))
                     }
@@ -3758,6 +3968,7 @@ async fn plan_remote_copy(
                 Ok(_) => plan.skipped.push((sp, SPECIAL_ENTRY.into())),
             }
         }
+        scanned(plan.files.len());
     }
     Ok(plan)
 }
@@ -3788,145 +3999,60 @@ pub async fn sftp_remote_copy(
         return Err("err.fs.invalidPath".into());
     }
     let st = st.inner();
-    let parts = &st.parts;
-    let r = run_transfer(st, &transfer_id, &[&src_conn_id, &dst_conn_id], |state| async {
+    let id = transfer_id.as_str();
+    let r = run_transfer(st, id, &[&src_conn_id, &dst_conn_id], |state| async {
+        let mut prog = Progress::new(&app, id, state, true);
         let src_s = session(&ssh, st, &src_conn_id).await?;
         let dst_s = session(&ssh, st, &dst_conn_id).await?;
         if src_conn_id == dst_conn_id && is_self_copy(&src_s, &src_path, &dst_path).await {
             return Err("err.fs.invalidPath".into());
         }
-        let mut plan = plan_remote_copy(&src_s, &src_path, &dst_path,preserve_links).await?;
+        let mut plan = plan_remote_copy(
+            &prog.state,
+            |files| prog.scanned(files),
+            &src_s,
+            &src_path,
+            &dst_path,
+            preserve_links,
+        )
+        .await?;
         let folder = !plan.dirs.is_empty();
-        create_remote_dirs(&dst_s, &mut plan).await?;
-        let mut prog = Progress {
-            app: &app,
-            id: &transfer_id,
-            done: 0,
-            total: plan.total(),
-            last: Instant::now() - Duration::from_secs(1),
-            state,
-            limit: &st.up_limit,
-        };
+        create_remote_dirs(&dst_s, &mut plan, &prog.state).await?;
+        prog.total = plan.total();
         if folder {
-            emit_planned(&app, &transfer_id, plan.files.len(), plan.files.iter().map(|f| f.0.as_str()));
+            emit_planned(
+                &app,
+                id,
+                plan.files.len(),
+                plan.files.iter().map(|f| f.0.as_str()),
+            );
         }
-        prog.emit(&src_path);
-        let saved_target = parts.lock().unwrap().get(&transfer_id).and_then(|p| match p {
-            Part::Remote { conn_id, target, .. } if *conn_id == dst_conn_id => Some(target.clone()),
-            _ => None,
-        });
-        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
-            plan.files.iter().partition(|(_, dp, size)| {
-                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(dp)
-            })
-        } else {
-            (Vec::new(), plan.files.iter().collect())
-        };
-        if !small_files.is_empty() {
-            let files = small_files
-                .into_iter()
-                .map(|(sp, dp, size)| (SmallSrc::Remote(src_s.clone(), sp.clone()), dp.clone(), *size))
-                .collect();
-            put_small_files(&app, &dst_s, &mut prog, files, resume, &mut plan.skipped).await?;
-        }
-        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
-            Some(upload_session(&ssh, st, &dst_conn_id, &dst_s).await)
-        } else {
-            None
-        };
-        let dst_s = slot.as_ref().map_or_else(|| dst_s.clone(), |u| u.s.clone());
-        for (sp, dp, size) in seq_files {
-            prog.check()?;
-            let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&dst_s, dp, folder).await?;
-                let src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
-                Ok((target, meta, src_file))
-            }
-            .await;
-            // A file of a folder that cannot be read at the source or checked at the target is skipped.
-            let (target, mut meta, mut src_file) = match opened {
-                Err(e) if folder && skippable(&e) => {
-                    plan.skipped.push((sp.clone(), e));
-                    continue;
-                }
-                opened => opened?,
-            };
-            let src_meta = src_s.metadata(sp).await.ok();
-            let src_mtime = src_meta.as_ref().and_then(|m| m.mtime);
-            if meta.perms.is_none() {
-                meta.perms = src_meta.as_ref().and_then(|m| m.permissions.map(|p| p & 0o777));
-            }
-            let saved = {
-                let mut map = parts.lock().unwrap();
-                let keep = matches!(
-                    map.get(&transfer_id),
-                    Some(Part::Remote { conn_id, target: t, .. }) if conn_id == &dst_conn_id && t == &target
-                );
-                if keep { map.remove(&transfer_id) } else { None }
-            };
-            if saved.is_some() {
-                st.persist_parts();
-            }
-            let (mut kept, kept_mtime) = match saved {
-                Some(Part::Remote { path, src_mtime, .. }) => (Some(path), src_mtime),
-                _ => (None, None),
-            };
-            if kept.is_none()
-                && resume
-                && let Ok(m) = dst_s.symlink_metadata(&target).await
-                && m.is_regular()
-                && m.len() == *size
-                && same_mtime(src_mtime, m.mtime)
-                && completed_contents_match(
-                    dst_s.open(target.as_str()).await.ok(), src_s.open(sp).await.ok(),
-                    *size, &prog, false,
-                ).await?
-            {
-                prog.done += *size;
-                prog.emit(sp);
-                continue;
-            }
-            let r = upload_file(&dst_s, &[], &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
-            // A file of a folder that cannot be written at the target is skipped; its part is of no use.
-            if folder
-                && let Err(e) = &r
-                && skippable(e)
-            {
-                if let Some(path) = kept {
-                    let _ = dst_s.remove_file(path.as_str()).await;
-                }
-                plan.skipped.push((sp.clone(), e.clone()));
-                continue;
-            }
-            if let Some(path) = kept {
-                let prev = parts.lock().unwrap().insert(
-                    transfer_id.clone(),
-                    Part::Remote {
-                        conn_id: dst_conn_id.clone(),
-                        target,
-                        path: path.clone(),
-                        src_mtime,
-                        src_size: None,
-                        old_size: None,
-                    },
-                );
-                st.persist_parts();
-                if let Some(prev) = prev {
-                    cleanup_part(&ssh, st, prev, Some(PartRef::Remote(&dst_conn_id, &path))).await;
-                }
-            }
-            r?;
-        }
-        let stale = parts.lock().unwrap().remove(&transfer_id);
-        if let Some(stale) = stale {
-            st.persist_parts();
-            cleanup_part(&ssh, st, stale, None).await;
-        }
-        remote_links(&dst_s, &plan.links, &prog, &mut plan.skipped).await?;
-        prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
+        let last = plan.files.last().map_or(String::new(), |f| f.1.clone());
+        let files = plan
+            .files
+            .into_iter()
+            .map(|(sp, dp, size)| (Source::Remote(src_s.clone(), sp), dp, size))
+            .collect();
+        let skipped = &mut plan.skipped;
+        put_files(
+            &ssh,
+            &dst_conn_id,
+            &dst_s,
+            &prog,
+            files,
+            resume,
+            folder,
+            skipped,
+        )
+        .await?;
+        remote_links(&dst_s, &plan.links, &prog, skipped).await?;
+        prog.emit(&last);
         skipped_result(&plan.skipped, &[&src_path, &dst_path])
     })
     .await;
+    if r.is_err() {
+        st.persist_parts();
+    }
     evict_if_dead(st, &src_conn_id, &r).await;
     evict_if_dead(st, &dst_conn_id, &r).await;
     r
@@ -3962,126 +4088,39 @@ fn is_same_or_under(src: &str, dst: &str) -> bool {
     dst == src || dst.starts_with(&format!("{src}/")) || src.is_empty()
 }
 
-/// While copying the target's first bytes, keep the target file until the final replace.
-async fn copy_prefix<R, S, W>(
-    mut existing: R,
-    source: &mut S,
-    dst: &mut W,
-    size: u64,
-    prog: &Progress<'_>,
-    downloading: bool,
-    part_valid: &mut bool,
-) -> CmdResult<Option<u64>>
-where
-    R: AsyncRead + Unpin,
-    S: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    let mut buf = vec![0; CHUNK];
-    let mut expected = vec![0; CHUNK];
-    let mut copied = 0;
-    while copied < size {
-        prog.check()?;
-        let chunk = (size - copied).min(prog.limit.chunk() as u64) as usize;
-        let n = existing.read(&mut buf[..chunk]).await.map_err(io_err)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        if downloading {
-            prog.limit.take(n, &prog.state).await?;
-        }
-        source
-            .read_exact(&mut expected[..n])
-            .await
-            .map_err(io_err)?;
-        if buf[..n] != expected[..n] {
-            return Ok(None);
-        }
-        if !downloading {
-            prog.limit.take(n, &prog.state).await?;
-        }
-        write_part(dst, &buf[..n], part_valid).await?;
-        copied += n as u64;
-    }
-    Ok(Some(copied))
-}
-
-async fn saved_prefix_matches(
-    mut existing: impl AsyncRead + Unpin,
-    source: &mut (impl AsyncRead + Unpin),
-    size: u64,
-    prog: &Progress<'_>,
-    downloading: bool,
-) -> CmdResult<bool> {
-    let mut sink = tokio::io::sink();
-    let mut valid = true;
-    let matched = copy_prefix(
-        &mut existing,
-        source,
-        &mut sink,
-        size,
-        prog,
-        downloading,
-        &mut valid,
-    )
-    .await?;
-    let exact = matched.is_some() && existing.read(&mut [0]).await.map_err(io_err)? == 0;
-    prog.check()?;
-    Ok(exact)
-}
-
-/// Equal size and timestamp only select candidate files for comparison.
-async fn completed_contents_match(
-    existing: Option<impl AsyncRead + Unpin>,
-    source: Option<impl AsyncRead + Unpin>,
-    size: u64,
-    prog: &Progress<'_>,
-    downloading: bool,
-) -> CmdResult<bool> {
-    let (Some(existing), Some(mut source)) = (existing, source) else {
-        return Ok(false);
-    };
-    if !saved_prefix_matches(existing, &mut source, size, prog, downloading).await? {
-        return Ok(false);
-    }
-    let equal = source.read(&mut [0]).await.map_err(io_err)? == 0;
-    prog.check()?;
-    Ok(equal)
-}
-
-#[allow(clippy::too_many_arguments)]
+/// Sends `src` from `offset` on over several channels: rounds of one block per channel, each round complete before the
+/// next. With a speed limit the blocks go out one by one, so the progress does not jump.
 async fn striped_upload(
     src: &mut (impl AsyncRead + Unpin),
     primary: &mut russh_sftp::client::fs::File,
-    lanes: &[UploadSlot<'_>],
+    lanes: &[Arc<SftpSession>],
     part: &str,
-    size: u64,
-    prog: &mut Progress<'_>,
+    range: std::ops::Range<u64>,
+    prog: &Progress,
     current: &str,
-    part_valid: &mut bool,
 ) -> CmdResult<()> {
-    // The part's length may cover ranges not written yet
-    *part_valid = false;
     let mut extra = Vec::new();
     for lane in lanes {
-        if let Ok(file) = lane.s.open_with_flags(part, OpenFlags::WRITE).await {
+        if let Ok(file) = lane.open_with_flags(part, OpenFlags::WRITE).await {
             extra.push(file);
         }
     }
     let mut buffer = vec![0; CHUNK * (1 + extra.len())];
     let copy = async {
-        let mut offset = 0;
-        while offset < size {
+        let mut offset = range.start;
+        while offset < range.end {
             prog.check()?;
-            let n = (size - offset).min(buffer.len() as u64) as usize;
+            let round = match prog.limit().chunk() {
+                CHUNK => buffer.len(),
+                limited => limited,
+            };
+            let n = (range.end - offset).min(round as u64) as usize;
             src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
-            for block in buffer[..n].chunks(prog.limit.chunk()) {
-                prog.limit.take(block.len(), &prog.state).await?;
-            }
+            prog.limit().take(n, &prog.state).await?;
             let writers = std::iter::once(&mut *primary).chain(extra.iter_mut());
             let tasks = writers.zip(buffer[..n].chunks(CHUNK)).enumerate().map(
                 |(i, (file, bytes))| async move {
-                    file.seek(std::io::SeekFrom::Start(offset + (i * CHUNK) as u64))
+                    file.seek(SeekFrom::Start(offset + (i * CHUNK) as u64))
                         .await
                         .map_err(io_err)?;
                     file.write_all(bytes).await.map_err(io_err)
@@ -4089,180 +4128,226 @@ async fn striped_upload(
             );
             futures_util::future::try_join_all(tasks).await?;
             offset += n as u64;
-            prog.add(n, current)?;
+            prog.add(n as u64, current)?;
         }
         Ok(())
     }
     .await;
-    // A pause falls between two rounds: the part has no gap once the extra channels have written their blocks
     if copy.as_ref().err().is_none_or(|e| e == PAUSED) {
         for file in &mut extra {
             file.shutdown().await.map_err(io_err)?;
         }
-        *part_valid = true;
     }
     copy
 }
 
-/// The remote file is written to a temp part; the existing target stays in place until the final replace.
-#[allow(clippy::too_many_arguments)]
-async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
-    s: &SftpSession,
-    lanes: &[UploadSlot<'_>],
-    target: &str,
-    meta: TargetMeta,
-    src: &mut S,
-    size: u64,
-    local_mtime: Option<u32>,
-    kept_mtime: Option<u32>,
+/// How the files of one upload or server-to-server copy are written.
+struct Upload {
+    prog: Progress,
+    s: Arc<SftpSession>,
+    /// Extra channels for a single big file
+    lanes: Vec<Arc<SftpSession>>,
+    conn: String,
     resume: bool,
-    prog: &mut Progress<'_>,
-    current: &str,
-    kept: &mut Option<String>,
-) -> CmdResult<()> {
-    let mut existed = kept.is_some();
-    let mut part = kept
-        .clone()
-        .unwrap_or_else(|| sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4())));
-    let attrs = FileAttributes {
-        // Writable while it is a part, so a resume can open a read-only file again; `set_part_attrs` sets the real mode
-        permissions: meta.perms.map(|p| p | 0o600),
-        ..Default::default()
-    };
-    let mut part_valid = true;
-    let result = async {
-        let mut offset = 0;
-        let mut f = if existed {
-            match s.symlink_metadata(part.as_str()).await {
-                Ok(meta) => {
-                    if !meta.is_regular() {
-                        return Err("err.fs.invalidPath".into());
-                    }
-                    if resume
-                        && meta.len() <= size
-                        && same_mtime(kept_mtime, local_mtime)
-                        && let Ok(mut f) = s
-                            .open_with_flags(part.as_str(), OpenFlags::READ | OpenFlags::WRITE)
-                            .await
-                        && saved_prefix_matches(&mut f, src, meta.len(), prog, false).await?
-                    {
-                        offset = meta.len();
-                        f.seek(std::io::SeekFrom::Start(offset))
-                            .await
-                            .map_err(io_err)?;
-                        f
-                    } else {
-                        s.open_with_flags(part.as_str(), OpenFlags::TRUNCATE | OpenFlags::WRITE)
-                            .await
-                            .map_err(sftp_err)?
-                    }
-                }
-                Err(_) => {
-                    // If the previous .part file is gone from the server, start over with a clean temp part.
-                    existed = false;
-                    part = sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4()));
-                    let f = s
-                        .open_with_flags_and_attributes(
-                            part.as_str(),
-                            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-                            attrs.clone(),
-                        )
-                        .await
-                        .map_err(sftp_err)?;
-                    *kept = Some(part.clone());
-                    f
-                }
+    folder: bool,
+    /// Whether the part is noted on disk at once (a small file is not worth a write each)
+    save: bool,
+}
+
+impl Upload {
+    /// Writes one file through a part next to the target; the existing target stays in place until the final replace.
+    async fn run(self, src: Source, rp: String, size: u64) -> CmdResult<()> {
+        let Self { prog, s, .. } = &self;
+        let (resume, st) = (self.resume, prog.sftp());
+        let current = src.name();
+        let (target, mut meta) = write_target(s, &rp, self.folder).await?;
+        let mut input = src.open().await?;
+        let (mtime, perms) = src.meta().await;
+        meta.perms = meta.perms.or(perms);
+        let key = part_key(&prog.id, &target);
+        let saved = st.take_part(
+            &prog.id,
+            resume,
+            |p| matches!(p, Part::Remote { conn_id, target: t, .. } if *conn_id == self.conn && *t == target),
+        );
+        let record = |path: &str, src_mtime| {
+            let part = Part::Remote {
+                conn_id: self.conn.clone(),
+                target: target.clone(),
+                path: path.to_string(),
+                src_mtime,
+                src_size: None,
+                old_size: None,
+            };
+            st.record_part(&key, part, self.save);
+        };
+        // The kept part, unless it is gone from the server
+        let mut kept = None;
+        if let Some(Part::Remote {
+            path, src_mtime, ..
+        }) = saved
+        {
+            record(&path, src_mtime);
+            match s.symlink_metadata(path.as_str()).await {
+                Ok(m) if m.is_regular() => kept = Some((path, src_mtime, m.len())),
+                Ok(_) => return Err("err.fs.invalidPath".into()),
+                Err(SftpError::Status(_)) => st.forget_part(&key, self.save),
+                Err(e) => return Err(sftp_err(e)),
             }
-        } else {
-            let f = s
-                .open_with_flags_and_attributes(
-                    part.as_str(),
-                    OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-                    attrs.clone(),
+        }
+        if kept.is_none()
+            && resume
+            && let Ok(m) = s.symlink_metadata(&target).await
+            && m.is_regular()
+        {
+            if m.len() == size
+                && same_mtime(mtime, m.mtime)
+                && let Ok(mut old) = s.open(target.as_str()).await
+                && matching_prefix(&mut old, &mut input, size, CHECK_DONE, prog, &current).await?
+                    == size
+            {
+                return prog.add(size, &current);
+            }
+            // Copying what is there into a part would send it all again, so the rest is added in place.
+            if !self.folder
+                && let Ok(mut old) = s
+                    .open_with_flags(target.as_str(), OpenFlags::READ | OpenFlags::WRITE)
+                    .await
+                && is_partial_copy(
+                    (&mut old, m.len(), m.mtime),
+                    (&mut input, size, mtime),
+                    prog,
+                    &current,
                 )
+                .await?
+            {
+                self.fill(
+                    &mut input,
+                    old,
+                    &target,
+                    m.len()..size,
+                    &current,
+                    &mut false,
+                )
+                .await?;
+                set_part_attrs(s, &target, &meta, mtime).await;
+                return Ok(());
+            }
+        }
+        let mut offset = 0;
+        let (part, out) = if let Some((part, saved_mtime, len)) = kept {
+            let flags = if resume && len <= size && same_mtime(saved_mtime, mtime) {
+                OpenFlags::READ | OpenFlags::WRITE
+            } else {
+                OpenFlags::TRUNCATE | OpenFlags::WRITE
+            };
+            let mut out = s
+                .open_with_flags(part.as_str(), flags)
                 .await
                 .map_err(sftp_err)?;
-            *kept = Some(part.clone());
-            f
-        };
-        let copy = async {
-            if !existed
-                && resume
-                && let Ok(m) = s.symlink_metadata(target).await
-                && m.is_regular()
-                && !m.is_empty()
-                && m.len() < size
-            {
-                let input = s.open(target).await.map_err(sftp_err)?;
-                if let Some(copied) =
-                    copy_prefix(input, src, &mut f, m.len(), prog, false, &mut part_valid).await?
-                {
-                    offset = copied;
-                } else {
-                    finish_part(&mut f, &mut part_valid).await?;
-                    f = s
+            if flags.contains(OpenFlags::READ) {
+                offset =
+                    matching_prefix(&mut out, &mut input, len, CHECK_TAIL, prog, &current).await?;
+                if offset == 0 {
+                    // Nothing of it can be trusted: what a later pause leaves must not end in old data.
+                    let _ = out.shutdown().await;
+                    out = s
                         .open_with_flags(part.as_str(), OpenFlags::TRUNCATE | OpenFlags::WRITE)
                         .await
                         .map_err(sftp_err)?;
                 }
             }
-            src.seek(std::io::SeekFrom::Start(offset))
+            record(&part, mtime);
+            (part, out)
+        } else {
+            let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
+            let attrs = FileAttributes {
+                // Writable while it is a part, so a resume can open a read-only file again; `set_part_attrs` sets the real mode
+                permissions: meta.perms.map(|p| p | 0o600),
+                ..Default::default()
+            };
+            let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+            let out = s
+                .open_with_flags_and_attributes(part.as_str(), flags, attrs)
+                .await
+                .map_err(sftp_err)?;
+            record(&part, mtime);
+            (part, out)
+        };
+        // Set when the server could not store what was written
+        let mut lost = false;
+        let r = async {
+            self.fill(&mut input, out, &part, offset..size, &current, &mut lost)
+                .await?;
+            prog.check()?;
+            set_part_attrs(s, &part, &meta, mtime).await;
+            // In a task of its own: a cancel that gives up on a slow server must not stop it between its two renames
+            let (conn, from, to) = (s.clone(), part.clone(), target.clone());
+            tokio::spawn(async move { replace(&conn, &from, &to).await })
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        .await;
+        match &r {
+            Ok(()) => st.forget_part(&key, self.save),
+            // A part whose writes failed is compared before it is continued, so it is kept like after a pause. One that
+            // cannot be removed (connection lost) stays recorded: discarding the transfer deletes it.
+            Err(e)
+                if (e == CANCELLED || lost || (self.folder && skippable(e)))
+                    && s.remove_file(part.as_str()).await.is_ok() =>
+            {
+                st.forget_part(&key, self.save);
+            }
+            Err(_) => {}
+        }
+        r
+    }
+
+    /// Writes `range` of the source to `path` (open as `out`) and what the source grew by meanwhile, flushed and closed.
+    async fn fill(
+        &self,
+        input: &mut Box<dyn ReadSeek>,
+        mut out: russh_sftp::client::fs::File,
+        path: &str,
+        range: std::ops::Range<u64>,
+        current: &str,
+        lost: &mut bool,
+    ) -> CmdResult<()> {
+        let prog = &self.prog;
+        let copy = async {
+            input
+                .seek(SeekFrom::Start(range.start))
                 .await
                 .map_err(io_err)?;
-            prog.done += offset;
-            if lanes.is_empty() || existed || resume {
-                pump(src, &mut f, prog, current, &mut part_valid).await?;
-            } else {
+            prog.add(range.start, current)?;
+            let mut at = range.start;
+            if !self.lanes.is_empty() {
+                at = range.end;
                 striped_upload(
-                    src,
-                    &mut f,
-                    lanes,
-                    &part,
-                    size,
+                    input,
+                    &mut out,
+                    &self.lanes,
+                    path,
+                    range.clone(),
                     prog,
                     current,
-                    &mut part_valid,
                 )
                 .await?;
-                // What the source grew by meanwhile follows, like in the single-channel upload
-                f.seek(std::io::SeekFrom::Start(size))
-                    .await
-                    .map_err(io_err)?;
-                pump(src, &mut f, prog, current, &mut part_valid).await?;
             }
-            Ok::<(), String>(())
+            out.seek(SeekFrom::Start(at)).await.map_err(io_err)?;
+            pump(input, &mut out, prog, current, read_size(range.end)).await
         }
         .await;
         // One fsync@openssh.com before the completed part replaces the target, like the local sync_all of a
         // download; a no-op on servers without the extension. A paused or failed copy is not flushed.
-        let flushed = if copy.is_ok() {
-            f.flush().await.map_err(|err| {
-                part_valid = false;
-                io_err(err)
-            })
-        } else {
-            Ok(())
+        let flushed = match copy {
+            Ok(()) => out.flush().await.map_err(io_err),
+            Err(_) => Ok(()),
         };
-        finish_part(&mut f, &mut part_valid).await?;
-        copy?;
-        flushed?;
-        prog.check()?;
-        set_part_attrs(s, &part, &meta, local_mtime).await;
-        replace(s, &part, target).await
+        *lost = flushed.is_err();
+        let closed = out.shutdown().await.map_err(io_err);
+        copy.and(flushed).and(closed)
     }
-    .await;
-    match &result {
-        Err(e) if e == CANCELLED || !part_valid => {
-            // A part that cannot be removed (connection lost mid-write) stays recorded instead of being orphaned on
-            // the server: a resume compares its content before continuing it, and discarding the transfer deletes it.
-            if kept.is_some() && s.remove_file(part.as_str()).await.is_ok() {
-                *kept = None;
-            }
-        }
-        Ok(()) => *kept = None,
-        Err(_) => {}
-    }
-    result
 }
 
 fn set_state(st: &SftpState, id: &str, state: u8) {
@@ -4285,22 +4370,13 @@ pub fn transfer_pause(st: State<'_, SftpState>, transfer_id: String) -> CmdResul
     Ok(())
 }
 
-enum PartRef<'a> {
-    Local(&'a Path),
-    Remote(&'a str, &'a str),
-}
-
-async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part, keep: Option<PartRef<'_>>) {
+async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part) {
     match part {
         Part::Local { path, .. } => {
-            if !matches!(keep, Some(PartRef::Local(k)) if k == path.as_path()) {
-                let _ = tokio::fs::remove_file(path).await;
-            }
+            let _ = tokio::fs::remove_file(path).await;
         }
         Part::Remote { conn_id, path, .. } => {
-            if !matches!(keep, Some(PartRef::Remote(kc, kp)) if kc == conn_id && kp == path)
-                && let Ok(s) = session(ssh, st, &conn_id).await
-            {
+            if let Ok(s) = session(ssh, st, &conn_id).await {
                 let _ = s.remove_file(path).await;
             }
         }
@@ -4331,6 +4407,19 @@ pub fn transfer_rebind_conn(
     Ok(())
 }
 
+/// After a restart: the remote parts of a restored transfer are reached through its new connection.
+#[tauri::command]
+pub fn transfer_adopt(st: State<'_, SftpState>, transfer_id: String, conn_id: String) {
+    for (key, part) in st.parts.lock().unwrap().iter_mut() {
+        if part_owner(key) == Some(&transfer_id)
+            && let Part::Remote { conn_id: old, .. } = part
+        {
+            old.clone_from(&conn_id);
+        }
+    }
+    st.persist_parts();
+}
+
 /// Deletes the kept part of a paused or failed transfer (when removed from the queue).
 #[tauri::command]
 pub async fn transfer_discard(
@@ -4339,16 +4428,27 @@ pub async fn transfer_discard(
     ftp: State<'_, crate::ftp::FtpState>,
     transfer_id: String,
 ) -> CmdResult<()> {
-    let part = st.parts.lock().unwrap().remove(&transfer_id);
-    if let Some(part) = part {
-        st.persist_parts();
+    ftp.forget(&transfer_id);
+    let mine = |key: &str| part_owner(key) == Some(&transfer_id);
+    let parts: Vec<Part> = {
+        let mut parts = st.parts.lock().unwrap();
+        parts
+            .extract_if(|key, _| mine(key))
+            .map(|(_, p)| p)
+            .collect()
+    };
+    if parts.is_empty() {
+        return Ok(());
+    }
+    st.persist_parts();
+    for part in parts {
         // An FTP upload's part is deleted over its FTP connection.
         if let Part::Remote { conn_id, path, .. } = &part
             && ftp.remove_part(conn_id, path).await
         {
-            return Ok(());
+            continue;
         }
-        cleanup_part(&ssh, &st, part, None).await;
+        cleanup_part(&ssh, &st, part).await;
     }
     Ok(())
 }
@@ -4424,6 +4524,8 @@ pub async fn sftp_drag_prepare(
 ) -> CmdResult<String> {
     validate_drag_names(&names)?;
     let id = Uuid::parse_str(&id).map_err(|_| "err.fs.invalidPath".to_string())?;
+    // Also while the app stays open for days, not only when it starts
+    clean_drag_cache(&app);
     let root = drag_root(&app)?;
     let mut dirs = tokio::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -4485,6 +4587,7 @@ pub async fn sftp_drag_start(
         .map_err(|e| crate::err!("err.drag.start", error = e))?
 }
 
+#[cfg(not(target_os = "linux"))]
 const DRAG_ICON: &[u8] = include_bytes!("../icons/32x32.png");
 
 #[cfg(not(target_os = "linux"))]
@@ -4505,56 +4608,23 @@ fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
 
 #[cfg(target_os = "linux")]
 fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
-    use gtk::prelude::*;
-    use std::{cell::Cell, rc::Rc};
-
     // GTK receivers read file names as URIs; space, percent and # must be escaped.
     let uris: Vec<_> = paths
         .iter()
         .map(tauri::Url::from_file_path)
         .collect::<Result<_, _>>()
         .map_err(|_| "err.fs.invalidPath".to_string())?;
-    let widget = window
-        .gtk_window()
-        .map_err(|e| crate::err!("err.drag.start", error = e))?;
     let targets = gtk::TargetList::new(&[]);
     targets.add_uri_targets(0);
-    let data_handler = widget.connect_drag_data_get(move |_, _, selection, _, _| {
-        let uris: Vec<_> = uris.iter().map(tauri::Url::as_str).collect();
-        selection.set_uris(&uris);
-    });
-    let event = gtk::current_event();
-    let ctx = widget.drag_begin_with_coordinates(
+    crate::drag_out::linux::begin(
+        window,
         &targets,
-        gtk::gdk::DragAction::COPY,
-        1,
-        event.as_ref(),
-        -1,
-        -1,
-    );
-    let Some(ctx) = ctx else {
-        widget.disconnect(data_handler);
-        return Err(crate::err!("err.drag.start", error = "GTK"));
-    };
-    let end = Rc::new(Cell::new(None));
-    let cleanup = end.clone();
-    let data_handler = Cell::new(Some(data_handler));
-    end.set(Some(widget.connect_drag_end(move |widget, _| {
-        if let Some(id) = data_handler.take() {
-            widget.disconnect(id);
-        }
-        if let Some(id) = cleanup.take() {
-            widget.disconnect(id);
-        }
-    })));
-    let loader = gtk::gdk_pixbuf::PixbufLoader::new();
-    if loader.write(DRAG_ICON).is_ok()
-        && loader.close().is_ok()
-        && let Some(icon) = loader.pixbuf()
-    {
-        ctx.drag_set_icon_pixbuf(&icon, 0, 0);
-    }
-    Ok(())
+        move |selection| {
+            let uris: Vec<_> = uris.iter().map(tauri::Url::as_str).collect();
+            selection.set_uris(&uris);
+        },
+        |_| {},
+    )
 }
 
 /// For e2e tests: number of registered (in-progress) transfers.
@@ -4651,29 +4721,71 @@ mod tests {
     use futures_util::StreamExt as _;
 
     #[test]
-    fn archive_listing_rejects_traversal_and_links() {
-        let tar_long = "drwxr-xr-x alice/alice 0 2024-01-01 00:00 source/\n\
-                        -rw-r--r-- alice/alice 3 2024-01-01 00:00 source/a b.txt\n";
-        assert_eq!(
-            check_archive_listing("source/\nsource/a b.txt\n", tar_long),
-            Ok(())
-        );
+    fn archive_listing_rejects_what_leads_outside() {
+        let check = |entries: &[(&str, &str)]| {
+            let names: Vec<_> = entries.iter().map(|(name, _)| *name).collect();
+            let long: Vec<_> = entries
+                .iter()
+                .map(|(name, kind)| {
+                    let (kind, rest) = kind.split_at(1);
+                    format!("{kind}rw-r--r-- alice/alice 0 2024-01-01 00:00 {name}{rest}")
+                })
+                .collect();
+            check_archive_listing(&names.join("\n"), &long.join("\n"), false)
+        };
+        for ok in [
+            &[("source/", "d"), ("source/a b.txt", "-")][..],
+            &[
+                ("./app/.bin/x", "l -> ../pkg/x.js"),
+                ("./app/pkg/x.js", "-"),
+            ],
+            &[("a -> b", "-"), ("dir/up", "l -> ..")],
+            &[("a", "-"), ("b", "h link to a"), ("c", "- -> a")],
+            &[("deep/er/link", "l -> ../../top/file")],
+        ] {
+            assert_eq!(check(ok), Ok(()), "{ok:?}");
+        }
+        for bad in [
+            &[("/etc/passwd", "-")][..],
+            &[("a/../../x", "-")],
+            &[("..\\x", "-")],
+            &[("ok", "-"), ("../x", "-")],
+            &[("link", "l -> /etc")],
+            &[("link", "l -> ..")],
+            &[("a/link", "l -> ../../x")],
+            // Up again after another link
+            &[("a/up", "l -> .."), ("x", "l -> a/up/../y")],
+            &[("b", "h link to ../../x")],
+            &[("b", "- -> ../../x")],
+            &[("a/b/l", "l -> ../../x"), ("h", "h link to a/b/l")],
+            // Written through a link
+            &[("d/l", "l -> ../e"), ("d/l/file", "-")],
+        ] {
+            assert!(check(bad).is_err(), "{bad:?}");
+        }
+        // Listings that do not belong together
+        assert!(check_archive_listing("a\nb", "-rw a", false).is_err());
+        assert!(check_archive_listing("a", "-rw other", false).is_err());
+
         let zip_long = "Archive:  /srv/a.zip\n\
                         -rw-r--r--  3.0 unx        3 tx stor 24-Jan-01 00:00 a.txt\n\
                         1 file, 3 bytes uncompressed, 3 bytes compressed:  0.0%\n";
-        assert_eq!(check_archive_listing("a.txt\n", zip_long), Ok(()));
-        let bad = Err("err.fs.invalidPath".to_string());
-        for names in ["/etc/passwd", "a/../../x", "..\\x", "\\x", "ok\n../x"] {
-            assert_eq!(check_archive_listing(names, ""), bad, "{names:?}");
-        }
-        for long in [
-            "lrwxrwxrwx alice/alice 0 2024-01-01 00:00 link -> /etc",
-            "hrw-r--r-- alice/alice 0 2024-01-01 00:00 b link to ../../x",
-            "-rw-r--r-- 0 alice alice 0 Jan  1 00:00 b -> ../../x",
-            "lrwxrwxrwx  3.0 unx        4 bx stor 24-Jan-01 00:00 link",
-        ] {
-            assert_eq!(check_archive_listing("ok", long), bad, "{long:?}");
-        }
+        assert_eq!(check_archive_listing("a.txt\n", zip_long, true), Ok(()));
+        let link = "lrwxrwxrwx  3.0 unx        4 bx stor 24-Jan-01 00:00 link";
+        assert!(check_archive_listing("link", link, true).is_err());
+        assert!(check_archive_listing("../x", "", true).is_err());
+    }
+
+    #[test]
+    fn a_shell_listing_gives_the_folder_and_its_names() {
+        assert_eq!(
+            shell_listing("/root\nconfig/\na b.txt\n"),
+            Ok(ShellListing {
+                dir: "/root".into(),
+                names: vec![("config".into(), true), ("a b.txt".into(), false)],
+            })
+        );
+        assert!(shell_listing("").is_err());
     }
 
     #[test]
@@ -4760,43 +4872,51 @@ mod tests {
         assert!(st.sessions.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn cleanup_part_removes_replaced_local_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let old_part = dir.path().join(".xaxa-old.part");
-        let new_part = dir.path().join(".xaxa-new.part");
-        std::fs::write(&old_part, "old").unwrap();
-        std::fs::write(&new_part, "new").unwrap();
-        let ssh = SshState::default();
+    #[test]
+    fn a_transfer_takes_its_own_part_and_never_a_running_ones() {
         let st = SftpState::default();
-        cleanup_part(
-            &ssh,
-            &st,
-            Part::Local {
-                target: dir.path().join("a.txt"),
-                path: old_part.clone(),
-                src_mtime: None,
-                src_size: None,
-            },
-            Some(PartRef::Local(&new_part)),
-        )
-        .await;
-        assert!(!old_part.exists());
-        assert!(new_part.exists());
-        // The same part path is kept.
-        cleanup_part(
-            &ssh,
-            &st,
-            Part::Local {
-                target: dir.path().join("a.txt"),
-                path: new_part.clone(),
-                src_mtime: None,
-                src_size: None,
-            },
-            Some(PartRef::Local(&new_part)),
-        )
-        .await;
-        assert!(new_part.exists());
+        let part = |path: &str| Part::Remote {
+            conn_id: "c1".into(),
+            target: "/a".into(),
+            path: path.into(),
+            src_mtime: None,
+            src_size: None,
+            old_size: None,
+        };
+        let take = |id: &str, resume| match st.take_part(id, resume, |_| true) {
+            Some(Part::Remote { path, .. }) => Some(path),
+            _ => None,
+        };
+        let key = part_key("other", "/a");
+        st.record_part(&key, part("other.part"), false);
+        assert_eq!(take("mine", false), None);
+        let running = (Arc::new(AtomicU8::new(RUN)), vec![]);
+        st.transfers.lock().unwrap().insert("other".into(), running);
+        assert_eq!(take("mine", true), None, "still being written");
+        st.record_part(&part_key("mine", "/a"), part("mine.part"), false);
+        assert_eq!(take("mine", false).as_deref(), Some("mine.part"));
+        st.transfers.lock().unwrap().clear();
+        assert_eq!(take("mine", true).as_deref(), Some("other.part"));
+        assert!(st.parts.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn files_are_grouped_by_size() {
+        let mb = 1024 * 1024;
+        let files = [
+            ("a", "a", 10),
+            ("b", "b", 5 * mb),
+            ("c", "c", 20 * mb),
+            ("d", "d", 10),
+        ];
+        let names = |files: Files<&str, &str>| files.iter().map(|f| f.0).collect::<String>();
+        let (small, mid, big) = by_size(&files, |dst| *dst == "d");
+        assert_eq!(
+            (names(small), names(mid), names(big)),
+            ("a".into(), "bd".into(), "c".into())
+        );
+        // A single file is always worth continuing
+        assert_eq!(names(by_size(&files[..1], |_| false).1), "a");
     }
 
     #[tokio::test(start_paused = true)]
@@ -4853,7 +4973,14 @@ mod tests {
             run_cancellable(
                 &st,
                 "t1",
-                crate::s3::download_to_file(body, 100, &local, &Limiter::default(), |_, _| {}),
+                crate::s3::download_to_file(
+                    body,
+                    100,
+                    None,
+                    &local,
+                    &Limiter::default(),
+                    |_, _| {},
+                ),
             ),
         )
         .await
@@ -5461,7 +5588,9 @@ mod tests {
             ("/src/sub/b.txt", 0o100644, 1000, 1000),
         ])
         .await;
-        let plan = plan_remote_copy(&s, "/src", "/dst", false).await.unwrap();
+        let plan = plan_remote_copy(&Arc::default(), |_| {}, &s, "/src", "/dst", false)
+            .await
+            .unwrap();
         let files: Vec<&str> = plan.files.iter().map(|f| f.0.as_str()).collect();
         assert_eq!(files, ["/src/a.txt", "/src/sub/b.txt"]);
         let mut skipped = plan.skipped.clone();
@@ -5507,9 +5636,17 @@ mod tests {
             uid: Some(42),
             ..Default::default()
         };
-        apply_metadata_recursive(&st, "c", &s, "/d".into(), uid_only, true)
-            .await
-            .unwrap();
+        apply_metadata_recursive(
+            &st,
+            "c",
+            &s,
+            "/d".into(),
+            uid_only,
+            true,
+            &Arc::new(Op::silent()),
+        )
+        .await
+        .unwrap();
         let mut owners: Vec<(String, Option<u32>, Option<u32>)> = setstat
             .lock()
             .unwrap()

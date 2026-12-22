@@ -8,8 +8,8 @@
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
   import { codeToRdpScancode, isLocalShortcut, type RdpScancode } from "../lib/rdpScancodes";
-  import { desktopWheelSpeed } from "../lib/settings.svelte";
-  import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
+  import { desktopWheelSpeed, isMac } from "../lib/settings.svelte";
+  import { decodeVncFrame, KeyGate, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
   import Icon from "./Icon.svelte";
 
   let {
@@ -395,30 +395,45 @@
     }
   }
 
-  function sendKey(key: RdpScancode | string, down: boolean): void {
-    const sent = typeof key === "string"
+  function sendKey(key: RdpScancode | string, down: boolean): Promise<void> {
+    return typeof key === "string"
       ? api.rdpUnicodeKey(connId, key, down)
       : api.rdpKey(connId, key.scancode, key.extended, down);
-    void sent.catch(() => {});
   }
 
+  const keyGate = new KeyGate();
+  const queueKey = (key: RdpScancode | string, down: boolean): void => keyGate.send(() => sendKey(key, down));
+
   function releaseHeldKeys(): void {
-    for (const key of heldKeys.values()) sendKey(key, false);
+    for (const key of heldKeys.values()) queueKey(key, false);
     heldKeys.clear();
   }
 
-  function syncClipboard(): void {
-    if (!closed && !controls.viewOnly) api.rdpSyncOsClipboard(connId).catch(() => {});
+  let unpastableWarned = false;
+
+  function syncClipboard(paste = false): void {
+    if (closed || controls.viewOnly) return;
+    const sync = api.rdpSyncOsClipboard(connId).then(
+      (unpastable) => {
+        if (!paste || !unpastable || unpastableWarned) return;
+        unpastableWarned = true;
+        toast(t("desktop.clipboardTextOnly"), "info");
+      },
+      () => {},
+    );
+    if (paste) keyGate.hold(sync);
   }
 
   function onKeyDown(e: KeyboardEvent): void {
     reportActivity();
     if (closed || controls.viewOnly || (!controls.keyboardGrab && isLocalShortcut(e))) return;
-    if (!e.repeat && (e.key === "Control" || (e.ctrlKey && e.code === "KeyV"))) syncClipboard();
+    const paste = e.ctrlKey && e.code === "KeyV";
+    if (!e.repeat && (paste || e.key === "Control")) syncClipboard(paste);
     if (needsLockSync) {
       needsLockSync = false;
       api
-        .rdpSyncLocks(connId, e.getModifierState("ScrollLock"), e.getModifierState("NumLock"), e.getModifierState("CapsLock"))
+        // macOS has no NumLock: its keypad always types digits
+        .rdpSyncLocks(connId, e.getModifierState("ScrollLock"), isMac() || e.getModifierState("NumLock"), e.getModifierState("CapsLock"))
         .catch(() => {});
     }
     const unicode = controls.unicodeInput && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
@@ -427,16 +442,24 @@
     e.preventDefault();
     e.stopPropagation();
     heldKeys.set(e.code, key);
-    sendKey(key, true);
+    queueKey(key, true);
   }
 
   function onKeyUp(e: KeyboardEvent): void {
+    // macOS sends no keyup for a key released while Cmd is held: it is released together with Cmd
+    if (isMac() && e.key === "Meta") {
+      for (const [code, held] of [...heldKeys]) {
+        if (/^(Shift|Control|Alt|Meta|OS)/.test(code)) continue;
+        heldKeys.delete(code);
+        queueKey(held, false);
+      }
+    }
     const key = heldKeys.get(e.code);
     if (closed || !key) return;
     e.preventDefault();
     e.stopPropagation();
     heldKeys.delete(e.code);
-    sendKey(key, false);
+    queueKey(key, false);
   }
 
   function closeMonitor(): void {
@@ -508,7 +531,7 @@
       }),
       onRdpCursor((e) => {
         if (e.connId !== connId) return;
-        cursorCss = cursorEventToCss(e);
+        cursorCss = cursorEventToCss(e, window.devicePixelRatio || 1);
       }),
     ]) {
       p.then(

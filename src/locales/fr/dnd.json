@@ -18,5 +18,8 @@
   "dnd.desktopDrag": "Glisser les fichiers vers le bureau",
   "dnd.desktopFailed": "Échec de la préparation. Vérifiez la file de transfert.",
   "dnd.desktopHide": "Masquer la barre de glissement",
-  "dnd.desktopHold": "Préparation des éléments. Maintenez le bouton de la souris enfoncé au bord de la fenêtre."
+  "dnd.desktopHold": "Préparation des éléments. Maintenez le bouton de la souris enfoncé au bord de la fenêtre.",
+  "dnd.toDesktop": "Télécharger sur le bureau",
+  "dnd.toFolder": "Télécharger dans un dossier…",
+  "dnd.saveToFolder": "Enregistrer dans un dossier…"
 }

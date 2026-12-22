@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "الاتصالات المنقطعة: {count}"
   },
-  "session.tunnelsFailed": "تعذّر بدء الأنفاق المحفوظة على المنافذ {ports}: {error}"
+  "session.tunnelsFailed": "تعذّر بدء الأنفاق المحفوظة على المنافذ {ports}: {error}",
+  "session.logContinues": "يستمر التسجيل في {path}"
 }
