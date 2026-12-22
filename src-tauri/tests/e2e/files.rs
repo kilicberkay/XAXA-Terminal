@@ -817,6 +817,133 @@ async fn ftp_folder_download_uses_parallel_sessions() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+/// A tree is created, scanned and deleted over several sessions, but never more than the limit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_trees_use_parallel_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("tree");
+    for d in 0..12 {
+        for sub in ["", "x/y", "z"] {
+            let folder = local.join(format!("d{d:02}")).join(sub);
+            std::fs::create_dir_all(&folder).unwrap();
+            for f in 0..3 {
+                std::fs::write(folder.join(format!("f{f}")), format!("{d}{sub}{f}")).unwrap();
+            }
+        }
+    }
+    let server = mem_ftp_server(mem_tree(&[("/", None)]), true).await;
+    let conn = mem_connect(&server).await;
+    let id = "ftp-tree".to_string();
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    tokio::time::timeout(
+        WAIT,
+        ftp::ftp_upload(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            path(&local),
+            "/tree".into(),
+            id.clone(),
+            false,
+            None,
+            Some(4),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(server.count("MKD"), 1 + 12 * 4);
+    let logins = server.count("USER");
+    // The browsing session and at most four for the transfer (the probe's is one of them).
+    assert!((3..=5).contains(&logins), "{logins}");
+
+    let dest = dir.path().join("back");
+    tokio::time::timeout(
+        WAIT,
+        ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/tree".into(),
+            path(&dest),
+            id,
+            false,
+            None,
+            Some(4),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(local_tree(&dest), local_tree(&local));
+
+    ftp::ftp_remove(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/tree".into(),
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.count("RMD"), 1 + 12 * 4);
+    assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A file just listed is downloaded without asking for its size and time again; after an upload it is asked again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_listed_file_downloads_with_one_command() {
+    let server = mem_ftp_server(mem_tree(&[("/", None), ("/a.txt", Some(b"one"))]), true).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("a.txt");
+    let path = local.to_string_lossy().into_owned();
+    let download = async |id: &str| {
+        let (remote, path) = ("/a.txt".to_string(), path.clone());
+        let id = id.to_string();
+        let state = app().state();
+        ftp::ftp_download(
+            app().clone(),
+            state,
+            conn.clone(),
+            remote,
+            path,
+            id,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        std::fs::read(&local).unwrap()
+    };
+    ftp_names(&conn, "/").await;
+    assert_eq!(download("listed-1").await, b"one");
+    assert_eq!((server.count("SIZE"), server.count("MDTM")), (0, 0));
+
+    std::fs::write(&local, b"longer").unwrap();
+    ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        path.clone(),
+        "/a.txt".into(),
+        "listed-2".into(),
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(download("listed-3").await, b"longer");
+    assert_eq!(server.count("MDTM"), 1);
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 /// The global speed limit (Settings > Transfers) applies to FTP like SFTP: download and upload each follow their own limit.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]

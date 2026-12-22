@@ -284,6 +284,8 @@ export interface FtpConnectRequest {
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
   ftpLatin1?: boolean;
+  /** The profile's own limit of simultaneous transfers */
+  maxTransfers?: number;
 }
 
 export interface S3ConnectRequest {

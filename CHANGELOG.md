@@ -21,9 +21,15 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Replacing a large file on Nextcloud** goes in pieces too, so a dropped connection no longer costs the whole upload. A file that changed there in the meantime is still not replaced.
 - **S3 and WebDAV downloads with a speed limit** go on after a dropped connection instead of starting over.
 - **Renaming S3 folders** survives a busy server: each copy is tried again before everything is undone.
+- **FTP servers that allow one login**: after a cancelled or cut-off transfer the old session is closed before the next login, so the server no longer refuses it, and measuring the faster data mode no longer blocks browsing.
+- **FTP connection limits**: when a server refused more sessions once, the connection tries one more every two minutes instead of keeping the lower number until the app restarts. "Simultaneous transfers" now also limits the extra sessions of folder transfers and deletes.
+- **FTP uploads of folders with many files** no longer slow down with the number of files already there, and a file whose name differs only in upper and lower case no longer lends its permissions to another.
+- **FTP previews** no longer block browsing while a large file loads.
 
 ### Changed
 
+- **FTP folders** are scanned, created and deleted over several sessions, and files up to 16 MB (1 MB before) are shared between them. With 20 ms of delay and 4 sessions: deleting 1000 files took 23 s before and 6 s now, 20 files of 4 MiB upload in 0.4 s instead of 1.5 s and download in 0.4 s instead of 1.1 s. A session that drops on the way is replaced.
+- **Single FTP files** need fewer round trips: a session just used is not checked again, size and time come from the listing (MLSD), and replacing a small file that everyone may read opens one data connection instead of two.
 - **Small files**: over SFTP, S3 and WebDAV, up to 8 files of 1 MB or less transfer at once. A limit set in the profile holds as before, and so does "Simultaneous transfers" set to 1.
 - **Long transfer queues** no longer make the window stutter. With 2000 finished transfers in the list (measured in a test environment), adding 2000 more took 11 s before and 0.03 s now, clearing them 8 s before and 0.04 s now.
 - **SFTP uploads into large folders** start sooner: only the names being uploaded are checked, not the whole folder.

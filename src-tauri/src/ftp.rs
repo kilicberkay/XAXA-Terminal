@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
 use suppaftp::list::{File as FtpListFile, ListParser};
@@ -90,6 +91,12 @@ const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 const FTP_TOO_MANY: &str = "err.ftp.tooManyConnections";
 /// The limit may have been filled by another client for a moment, so a second login is tried again after this.
 const SINGLE_LOGIN_RETRY: Duration = Duration::from_secs(120);
+/// A transfer session given back this recently is used again without asking the server first (NOOP).
+const FRESH_SESSION: Duration = Duration::from_secs(5);
+/// Sessions a folder delete uses, unless the profile limits them.
+const DELETE_SESSIONS: usize = 4;
+/// Folders listed in one go while a tree is walked: keeps the wait between two progress reports short.
+const SCAN_BATCH: usize = 256;
 
 /// The inner error of an `err.ftp.originalMoved` failure, if there is one.
 fn original_moved_cause(error: &str) -> Option<String> {
@@ -137,6 +144,15 @@ async fn noop(session: &mut FtpSession, closed: &watch::Sender<bool>) -> CmdResu
         .unwrap_or_else(|_| Err(FTP_TIMEOUT.into()))
     })
     .await
+}
+
+/// Whether nothing arrived on an idle session: neither the server's goodbye (421) nor the end of the connection.
+async fn quiet(session: &FtpSession) -> bool {
+    let seen = match &session.stream {
+        FtpStream::Plain(s) => s.get_ref().await.peek(&mut [0]).now_or_never(),
+        FtpStream::Tls(s) => s.get_ref().await.peek(&mut [0]).now_or_never(),
+    };
+    seen.is_none()
 }
 
 /// The data connection could not be established: unless the profile forces active mode, the connection switches to
@@ -230,7 +246,8 @@ fn probe_in_background(connection: &Arc<FtpConnection>, connected: bool) {
     let connection = connection.clone();
     tokio::spawn(async move {
         let closed = &connection.closed;
-        let Ok(Some(mut lease)) = connection.take(closed, true).await else {
+        // Only on a session of its own: on a server that allows one login, browsing would wait for the probe.
+        let Ok(Some(mut lease)) = connection.take(closed, false).await else {
             return;
         };
         let mode = &connection.params.mode;
@@ -322,6 +339,9 @@ pub struct FtpConnectRequest {
     pub ftp_active: bool,
     #[serde(default)]
     pub ftp_latin1: bool,
+    /// The profile's own limit of simultaneous transfers.
+    #[serde(default)]
+    pub max_transfers: Option<usize>,
 }
 
 impl Drop for FtpConnectRequest {
@@ -357,6 +377,8 @@ struct Listing {
     /// Seconds the server's LIST times are ahead of UTC (they carry no time zone); None until measured.
     shift: Option<i64>,
     recent: Option<RecentListing>,
+    /// The server has no SITE CHMOD: an existing file is overwritten in place without trying it again.
+    no_chmod: bool,
 }
 
 /// The folder listed last, for the modes of single files transferred from or to it.
@@ -373,6 +395,7 @@ impl Listing {
             latin1,
             shift: None,
             recent: None,
+            no_chmod: false,
         }
     }
 
@@ -385,6 +408,16 @@ impl Listing {
                 .map(|e| (e.name.clone(), e.clone()))
                 .collect(),
         });
+    }
+
+    /// The file is about to be written: what the listing says about it no longer holds.
+    fn forget(&mut self, path: &str) {
+        if let Some(recent) = &mut self.recent
+            && let Some((dir, name)) = path.rsplit_once('/')
+            && recent.dir.trim_end_matches('/') == dir
+        {
+            recent.entries.remove(name);
+        }
     }
 }
 
@@ -443,8 +476,8 @@ type Servers = Arc<StdMutex<HashMap<String, Server>>>;
 struct Server {
     /// Data mode (true = active), probed or switched to: later connections start in it without probing.
     active: Option<bool>,
-    /// Transfer connections the server accepted before it refused another login (see FtpConnection::take).
-    transfer_sessions: Option<usize>,
+    /// Transfer connections the server accepted before it refused another login, and when (see Pool::grow).
+    transfer_sessions: Option<(usize, Instant)>,
 }
 
 /// Data connection mode of one connection. Its sessions (browsing and transfer) apply it before each operation, so a
@@ -528,6 +561,8 @@ struct FtpConnection {
     quitting: AtomicBool,
     /// Opened from a saved profile.
     saved: bool,
+    /// Transfer sessions a folder delete may use.
+    delete_sessions: usize,
     listing: Arc<StdMutex<Listing>>,
 }
 
@@ -551,6 +586,44 @@ impl FtpConnection {
         let mut session = open_session(&self.params).await?;
         session.listing = self.listing.clone();
         Ok(session)
+    }
+
+    /// Replaces a session that cannot be used any more. It is closed first: a server that allows one login would
+    /// refuse the new one.
+    async fn replace(&self, stop: &watch::Sender<bool>, session: &mut FtpSession) -> CmdResult<()> {
+        // Broken until the new login succeeds: a caller that gives up leaves it to the next one.
+        session.broken = true;
+        hang_up(session).await;
+        let fresh = match ftp_step(stop, self.reopen()).await {
+            // The server may need a moment to notice that the old one is gone.
+            Err(e) if e.split('|').next() == Some(FTP_TOO_MANY) => {
+                until_closed(stop, async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Ok(())
+                })
+                .await?;
+                ftp_step(stop, self.reopen()).await?
+            }
+            fresh => fresh?,
+        };
+        *session = fresh;
+        Ok(())
+    }
+
+    fn for_delete(&self) -> Option<Extra<'_>> {
+        Some(Extra {
+            connection: self,
+            sessions: self.delete_sessions,
+        })
+    }
+
+    /// One more session for a folder transfer or delete that may use `sessions` in all, if there is room for one now.
+    /// Everything that runs on the connection counts, so several folders share the limit.
+    async fn take_extra(&self, stop: &watch::Sender<bool>, sessions: usize) -> Option<Lease<'_>> {
+        if self.pool.in_use() >= sessions {
+            return None;
+        }
+        self.take(stop, false).await.ok().flatten()
     }
 
     /// Stops the main session and running transfers.
@@ -621,7 +694,7 @@ impl FtpConnection {
         if single.is_none_or(|at| at.elapsed() >= SINGLE_LOGIN_RETRY) {
             let mode = &self.params.mode;
             match self.pool.take(stop, wait, mode, || self.reopen()).await {
-                Err(e) if wait && e.split('|').next() == Some(FTP_TOO_MANY) => {
+                Err(e) if e.split('|').next() == Some(FTP_TOO_MANY) => {
                     *self.single.lock().unwrap() = Some(Instant::now());
                 }
                 result => return result,
@@ -632,7 +705,7 @@ impl FtpConnection {
         }
         let mut session = until_closed(stop, async { Ok(self.session.lock().await) }).await?;
         if session.broken {
-            *session = ftp_step(stop, self.reopen()).await?;
+            self.replace(stop, &mut session).await?;
         }
         Ok(Some(Lease::Browsing(session)))
     }
@@ -646,6 +719,9 @@ struct Pool {
     /// One permit per session in use; `size` permits in all.
     slots: Semaphore,
     size: AtomicUsize,
+    /// When a pool the server's limit has shrunk may try one more login: the limit may have been filled by another
+    /// client.
+    grow_at: StdMutex<Option<Instant>>,
     /// Serializes shrinking: concurrent refusals must not forget the last remaining permit too.
     shrink: StdMutex<()>,
     /// Held while the keep-alive has the idle session out for its NOOP: a caller waits for it instead of logging in
@@ -678,9 +754,42 @@ impl Pool {
             idle: StdMutex::default(),
             slots: Semaphore::new(size),
             size: AtomicUsize::new(size),
+            grow_at: StdMutex::default(),
             shrink: StdMutex::default(),
             checking: AsyncMutex::default(),
             waiting: AtomicUsize::new(0),
+        }
+    }
+
+    /// A pool for a server whose limit an earlier connection learned.
+    fn for_server(mode: &DataMode) -> Self {
+        match mode.server(|s| s.transfer_sessions) {
+            Some((size, at)) => {
+                let pool = Pool::new(size);
+                *pool.grow_at.lock().unwrap() = Some(at + SINGLE_LOGIN_RETRY);
+                pool
+            }
+            None => Pool::new(MAX_TRANSFER_SESSIONS),
+        }
+    }
+
+    fn in_use(&self) -> usize {
+        self.size
+            .load(Ordering::Acquire)
+            .saturating_sub(self.slots.available_permits())
+    }
+
+    /// Makes room for one more session if every place is taken and the server's last refusal is long enough ago.
+    fn grow(&self) {
+        let _guard = self.shrink.lock().unwrap();
+        let mut grow_at = self.grow_at.lock().unwrap();
+        if self.slots.available_permits() == 0
+            && self.size.load(Ordering::Acquire) < MAX_TRANSFER_SESSIONS
+            && grow_at.is_some_and(|at| at <= Instant::now())
+        {
+            *grow_at = Some(Instant::now() + SINGLE_LOGIN_RETRY);
+            self.size.fetch_add(1, Ordering::AcqRel);
+            self.slots.add_permits(1);
         }
     }
 
@@ -701,11 +810,12 @@ impl Pool {
         }
         let new_size = cur_size.saturating_sub(gone).max(1);
         self.size.store(new_size, Ordering::Release);
-        mode.server(|s| s.transfer_sessions = Some(new_size));
+        *self.grow_at.lock().unwrap() = Some(Instant::now() + SINGLE_LOGIN_RETRY);
+        mode.server(|s| s.transfer_sessions = Some((new_size, Instant::now())));
         true
     }
 
-    /// A session and its place in the pool: an idle one (checked with NOOP), else a new login
+    /// A session and its place in the pool: an idle one (checked with NOOP unless just used), else a new login
     /// (`open`) while fewer than `size` are in use. Waits for a free place if `wait`, otherwise returns None.
     ///
     /// A server that refuses another login (421, or 530 "too many") while other sessions are open has reached its
@@ -718,6 +828,7 @@ impl Pool {
         open: impl Fn() -> F,
     ) -> CmdResult<Option<Lease<'a>>> {
         loop {
+            self.grow();
             let permit = if wait {
                 let mut stopped = stop.subscribe();
                 let _waiting = Waiting::new(&self.waiting);
@@ -735,15 +846,28 @@ impl Pool {
             drop(until_closed(stop, async { Ok(self.checking.lock().await) }).await?);
             // The server or a NAT may have dropped an idle session: check it before reuse.
             let idle = self.idle.lock().unwrap().pop();
-            if let Some((mut session, _)) = idle
-                && !noop(&mut session, stop)
-                    .await
-                    .is_err_and(|e| ends_session(&e))
-            {
-                return Ok(Some(Lease::new(self, permit, session)));
+            if let Some((mut session, since)) = idle {
+                let unchecked = since.elapsed() < FRESH_SESSION && quiet(&session).await;
+                if unchecked
+                    || !noop(&mut session, stop)
+                        .await
+                        .is_err_and(|e| ends_session(&e))
+                {
+                    let mut lease = Lease::new(self, permit, session);
+                    if let Lease::Pool { unchecked: u, .. } = &mut lease {
+                        *u = unchecked;
+                    }
+                    return Ok(Some(lease));
+                }
             }
             match ftp_step(stop, open()).await {
-                Ok(session) => return Ok(Some(Lease::new(self, permit, session))),
+                Ok(session) => {
+                    // The server takes more logins again: the next one need not wait to find out.
+                    if let Some(at) = &mut *self.grow_at.lock().unwrap() {
+                        *at = Instant::now();
+                    }
+                    return Ok(Some(Lease::new(self, permit, session)));
+                }
                 Err(e) if e.split('|').next() == Some(FTP_TOO_MANY) => {
                     if !self.shrink_on_too_many(permit, mode) {
                         return Err(e);
@@ -763,6 +887,8 @@ enum Lease<'a> {
     Pool {
         pool: &'a Pool,
         session: Option<Box<FtpSession>>,
+        /// Used again without a NOOP: the server may have dropped it after all.
+        unchecked: bool,
         // Released after the session is back, so whoever gets the place finds it idle.
         _permit: SemaphorePermit<'a>,
     },
@@ -774,8 +900,21 @@ impl<'a> Lease<'a> {
         Lease::Pool {
             pool,
             session: Some(Box::new(session)),
+            unchecked: false,
             _permit: permit,
         }
+    }
+
+    /// Whether `error` only shows that the session was already gone when it was taken: the work can start again on
+    /// another one.
+    fn was_gone(&self, error: Option<&String>) -> bool {
+        matches!(
+            self,
+            Lease::Pool {
+                unchecked: true,
+                ..
+            }
+        ) && error.is_some_and(|e| server_closed(e))
     }
 
     fn session(&mut self) -> &mut FtpSession {
@@ -837,8 +976,8 @@ async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
                 _ => continue,
             }
         }
-        match ftp_step(&connection.closed, connection.reopen()).await {
-            Ok(fresh) => *session = fresh,
+        match connection.replace(&connection.closed, &mut session).await {
+            Ok(()) => {}
             // Report why logging in again failed: the NOOP error is usually just "connection closed".
             Err(reason) => {
                 drop(session);
@@ -935,7 +1074,7 @@ impl FtpState {
         let mode = &connection.params.mode;
         if session.broken {
             // Still broken if this fails: the next command logs in again.
-            *session = ftp_step(&connection.closed, connection.reopen()).await?;
+            connection.replace(&connection.closed, &mut session).await?;
         }
         let mut result = in_mode(&mut session, &connection.closed, mode, &make).await;
         // The server dropped the (usually idle) control connection, or a failed active data connection switched the
@@ -947,18 +1086,22 @@ impl FtpState {
         };
         if result.as_ref().is_err_and(retry)
             && !*connection.closed.borrow()
-            && let Ok(fresh) = ftp_step(&connection.closed, connection.reopen()).await
+            && connection
+                .replace(&connection.closed, &mut session)
+                .await
+                .is_ok()
         {
-            *session = fresh;
             result = in_mode(&mut session, &connection.closed, mode, &make).await;
         }
         // One command took too long: only the browsing session is lost with it. Transfers run on their own sessions and
         // go on if the server still lets us in.
         if result.as_ref().is_err_and(|e| e == FTP_TIMEOUT)
             && !*connection.closed.borrow()
-            && let Ok(fresh) = ftp_step(&connection.closed, connection.reopen()).await
+            && connection
+                .replace(&connection.closed, &mut session)
+                .await
+                .is_ok()
         {
-            *session = fresh;
             return result;
         }
         if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
@@ -1017,20 +1160,31 @@ impl FtpState {
         make: impl Fn() -> Op,
     ) -> CmdResult<T>
     where
-        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>, &FtpConnection) -> CmdResult<T>,
     {
         let connection = self.sessions.lock().unwrap().get(conn_id).cloned();
         let connection = connection.ok_or(FTP_CLOSED)?;
+        let conn: &FtpConnection = &connection;
         // Disconnecting stops it like a cancel.
         let mut closed = connection.closed.subscribe();
         let work = async {
-            let mut lease = connection.take(cancel, true).await?.ok_or(FTP_CLOSED)?;
-            let mode = &connection.params.mode;
-            let result = in_mode(lease.session(), cancel, mode, make).await;
-            if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
-                lease.discard();
+            loop {
+                let mut lease = conn.take(cancel, true).await?.ok_or(FTP_CLOSED)?;
+                let result = in_mode(lease.session(), cancel, &conn.params.mode, || {
+                    let op = make();
+                    async move |session: &mut FtpSession, cancel: &watch::Sender<bool>| {
+                        op(session, cancel, conn).await
+                    }
+                })
+                .await;
+                let again = !*cancel.borrow() && lease.was_gone(result.as_ref().err());
+                if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
+                    lease.discard();
+                }
+                if !again {
+                    return result;
+                }
             }
-            result
         };
         tokio::pin!(work);
         let result = tokio::select! {
@@ -1044,6 +1198,28 @@ impl FtpState {
             Err(_) if *cancel.borrow() => Err(CANCELLED.into()),
             result => result,
         }
+    }
+
+    /// Reads a file on a transfer session if one is free, so browsing goes on meanwhile; else on the browsing session.
+    async fn read<T, Op>(&self, conn_id: &str, make: impl Fn() -> Op) -> CmdResult<T>
+    where
+        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+    {
+        let connection = self.sessions.lock().unwrap().get(conn_id).cloned();
+        let connection = connection.ok_or(FTP_CLOSED)?;
+        let closed = &connection.closed;
+        if let Ok(Some(mut lease)) = connection.take(closed, false).await {
+            let mode = &connection.params.mode;
+            let result = in_mode(lease.session(), closed, mode, &make).await;
+            let gone = result.as_ref().is_err_and(|e| server_closed(e));
+            if result.as_ref().is_err_and(|e| ends_session(e)) {
+                lease.discard();
+            }
+            if !gone {
+                return result;
+            }
+        }
+        self.run(conn_id, make).await
     }
 
     /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
@@ -1131,14 +1307,26 @@ impl FtpState {
         let conn: &FtpConnection = &connection;
         let mut lease = None;
         let result = async {
-            let lease = lease.insert(conn.take(&cancel, true).await?.ok_or(FTP_CLOSED)?);
-            in_mode(lease.session(), &cancel, &conn.params.mode, || {
-                let op = make();
-                async move |session: &mut FtpSession, cancel: &watch::Sender<bool>| {
-                    op(session, cancel, conn).await
+            loop {
+                let held = lease.insert(conn.take(&cancel, true).await?.ok_or(FTP_CLOSED)?);
+                let result = in_mode(held.session(), &cancel, &conn.params.mode, || {
+                    let op = make();
+                    async move |session: &mut FtpSession, cancel: &watch::Sender<bool>| {
+                        op(session, cancel, conn).await
+                    }
+                })
+                .await;
+                let again = held.was_gone(result.as_ref().err())
+                    && !*cancel.borrow()
+                    && partial.lock().unwrap().is_none()
+                    && rest.lock().unwrap().is_empty();
+                if !again {
+                    return result;
                 }
-            })
-            .await
+                if let Some(lease) = lease.take() {
+                    lease.discard();
+                }
+            }
         }
         .await;
         if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
@@ -2026,7 +2214,8 @@ async fn list_lines<T: TokioTlsStream + Send>(
         match data_lines(stream, listing, closed, format!("LIST -a {path}")).await? {
             Ok(lines) => {
                 let entries = parse_list_output(path, &lines);
-                if !entries.is_empty() {
+                // `.` in the output: the server knows the option, and the folder is empty.
+                if !entries.is_empty() || lines.iter().any(|l| l.ends_with(" .")) {
                     return Ok(entries);
                 }
                 // Empty: only a plain LIST tells an empty folder from an ignored `-a`. Some servers answer an empty
@@ -2115,33 +2304,37 @@ fn listed_name_ok(name: &str) -> bool {
 
 async fn remove_moved<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     root: &str,
     files: &[String],
     dirs: &[String],
+    extra: Option<Extra<'_>>,
 ) -> CmdResult<bool> {
     let mut failed: Vec<(String, String)> = Vec::new();
-    for file in files {
-        match ftp_step(closed, async { stream.rm(file).await.map_err(ftp_err) }).await {
-            Ok(()) => {}
-            Err(e) if ends_session(&e) => return Err(e),
-            Err(e) => failed.push((file.clone(), e)),
+    let errands: Vec<_> = files.iter().map(|f| Errand::Rm(f)).collect();
+    let removed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
+    for (file, outcome) in files.iter().zip(removed) {
+        if let Err(e) = outcome {
+            failed.push((file.clone(), e));
         }
     }
     let mut gone = false;
-    for dir in dirs.iter().rev() {
-        match ftp_step(closed, async { stream.rmdir(dir).await.map_err(ftp_err) }).await {
-            Ok(()) => gone = dir == root,
-            Err(e) if ends_session(&e) => return Err(e),
-            // It holds something that was not moved
-            Err(_) => gone = false,
-        }
+    for level in deepest_first(dirs.to_vec()) {
+        let errands: Vec<_> = level.iter().map(|d| Errand::Rmdir(d)).collect();
+        let removed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
+        // One that stays holds something that was not moved.
+        gone = level
+            .iter()
+            .zip(removed)
+            .any(|(d, r)| d == root && r.is_ok());
     }
     crate::ops::partial("err.fs.removePartial", &failed, root)?;
     Ok(gone)
 }
 
 /// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
+#[allow(clippy::too_many_arguments)]
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &StdMutex<Listing>,
@@ -2149,6 +2342,7 @@ async fn remove_path<T: TokioTlsStream + Send>(
     path: &str,
     recursive: bool,
     op: &Op,
+    extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
     // Try deleting as a file first; done if it succeeds.
     let rm_err = match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
@@ -2170,7 +2364,7 @@ async fn remove_path<T: TokioTlsStream + Send>(
         };
     }
 
-    // Collect folders breadth-first; deleting in reverse order removes children before parents.
+    // Folders breadth-first, their files deleted on the way; then the folders, children before parents.
     let initial_entries = match list_dir(stream, listing, closed, path).await {
         Ok(entries) => entries,
         Err(e) if ends_session(&e) => return Err(e),
@@ -2183,54 +2377,58 @@ async fn remove_path<T: TokioTlsStream + Send>(
 
     let mut dirs = vec![path.to_string()];
     let mut i = 0usize;
-    let mut first_entries = Some(initial_entries);
+    let mut listings = vec![Ok(initial_entries)];
     // Entries the server refuses to delete are reported at the end; the rest is deleted.
     let mut failed: Vec<(String, String)> = Vec::new();
-    while let Some(dir) = dirs.get(i).cloned() {
-        i += 1;
-        let entries = match first_entries.take() {
-            Some(entries) => entries,
-            None => match list_dir(stream, listing, closed, &dir).await {
+    let step = |outcome: &Outcome| {
+        if outcome.is_ok() {
+            op.step();
+        }
+    };
+    while i < dirs.len() {
+        let (mut files, mut inner) = (Vec::new(), Vec::new());
+        for (dir, entries) in dirs[i..].iter().zip(std::mem::take(&mut listings)) {
+            i += 1;
+            let entries = match entries {
                 Ok(entries) => entries,
-                Err(e) if ends_session(&e) => return Err(e),
                 Err(e) => {
-                    failed.push((dir, e));
+                    failed.push((dir.clone(), e));
                     continue;
                 }
-            },
-        };
-        for entry in entries {
+            };
             // Never delete outside the folder; a skipped entry makes its folder's RMD fail ("not empty").
-            if !listed_name_ok(&entry.name) {
-                continue;
-            }
-            if entry.kind == EntryKind::Dir {
-                dirs.push(entry.path);
-                continue;
-            }
-            let removed = ftp_step(closed, async {
-                stream.rm(&entry.path).await.map_err(ftp_err)
-            });
-            match removed.await {
-                Ok(()) => op.step(),
-                Err(e) if ends_session(&e) => return Err(e),
-                Err(e) => failed.push((entry.path, e)),
+            for entry in entries.into_iter().filter(|e| listed_name_ok(&e.name)) {
+                if entry.kind == EntryKind::Dir {
+                    inner.push(entry.path);
+                } else {
+                    files.push(entry.path);
+                }
             }
         }
+        dirs.extend(inner);
+        let errands: Vec<_> = files.iter().map(|f| Errand::Rm(f)).collect();
+        let removed = run_errands(stream, listing, closed, extra, &errands, step).await?;
+        for (file, outcome) in files.iter().zip(removed) {
+            if let Err(e) = outcome {
+                failed.push((file.clone(), e));
+            }
+        }
+        let batch = &dirs[i..dirs.len().min(i + SCAN_BATCH)];
+        let errands: Vec<_> = batch.iter().map(|d| Errand::List(d)).collect();
+        listings = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
     }
 
-    for d in dirs.into_iter().rev() {
-        let removed = ftp_step(closed, async { stream.rmdir(&d).await.map_err(ftp_err) }).await;
-        let inside = format!("{}/", d.trim_end_matches('/'));
-        match removed {
-            Ok(()) => op.step(),
-            Err(e) if ends_session(&e) => return Err(e),
-            // It still holds an entry that failed, which is what is reported.
-            Err(_)
-                if failed
-                    .iter()
-                    .any(|(p, _)| *p == d || p.starts_with(&inside)) => {}
-            Err(e) => failed.push((d, e)),
+    for level in deepest_first(dirs) {
+        let errands: Vec<_> = level.iter().map(|d| Errand::Rmdir(d)).collect();
+        let removed = run_errands(stream, listing, closed, extra, &errands, step).await?;
+        for (d, outcome) in level.iter().zip(removed) {
+            let inside = format!("{}/", d.trim_end_matches('/'));
+            // It may still hold an entry that failed, which is what is reported.
+            if let Err(e) = outcome
+                && !failed.iter().any(|(p, _)| p == d || p.starts_with(&inside))
+            {
+                failed.push((d.clone(), e));
+            }
         }
     }
     crate::ops::partial("err.fs.removePartial", &failed, path)
@@ -2430,6 +2628,7 @@ async fn write_text_to<T: TokioTlsStream + Send>(
     content: &[u8],
 ) -> CmdResult<()> {
     let existing = remote_entry(stream, listing, closed, path).await?;
+    listing.lock().unwrap().forget(path);
     if existing
         .as_ref()
         .is_some_and(|e| e.kind == EntryKind::Symlink)
@@ -2569,7 +2768,8 @@ struct Progress<'a> {
     id: &'a str,
     done: AtomicU64,
     total: AtomicU64,
-    last: StdMutex<Instant>,
+    /// When the last event was sent; None before the first.
+    last: StdMutex<Option<Instant>>,
 }
 
 impl<'a> Progress<'a> {
@@ -2579,15 +2779,20 @@ impl<'a> Progress<'a> {
             id,
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
-            last: StdMutex::new(Instant::now()),
+            last: StdMutex::new(None),
         }
+    }
+
+    /// Whether the last event is long enough ago for another one; the first is always due.
+    fn due(&self) -> bool {
+        let last = *self.last.lock().unwrap();
+        last.is_none_or(|at| at.elapsed() >= Duration::from_millis(100))
     }
 
     /// Files found so far while a folder is scanned.
     fn scanned(&self, files: usize) {
-        let mut last = self.last.lock().unwrap();
-        if last.elapsed() >= Duration::from_millis(100) {
-            *last = Instant::now();
+        if self.due() {
+            *self.last.lock().unwrap() = Some(Instant::now());
             crate::sftp::emit_scanned(self.app, self.id, files);
         }
     }
@@ -2597,7 +2802,7 @@ impl<'a> Progress<'a> {
     }
 
     fn emit(&self, current: &str) {
-        *self.last.lock().unwrap() = Instant::now();
+        *self.last.lock().unwrap() = Some(Instant::now());
         let done = self.done.load(Ordering::Relaxed);
         let total = self.total.load(Ordering::Relaxed).max(done);
         emit_progress(self.app, self.id, done, total, current);
@@ -2605,7 +2810,7 @@ impl<'a> Progress<'a> {
 
     fn add(&self, n: u64, current: &str) {
         self.done.fetch_add(n, Ordering::Relaxed);
-        if self.last.lock().unwrap().elapsed() >= Duration::from_millis(100) {
+        if self.due() {
             self.emit(current);
         }
     }
@@ -2782,8 +2987,7 @@ async fn download_from<T: TokioTlsStream + Send>(
         src_mtime,
         src_size: size,
     });
-    prog.done.fetch_add(offset, Ordering::Relaxed);
-    prog.emit(current);
+    prog.add(offset, current);
     let copy = async {
         let mut file = if offset > 0 {
             tokio::fs::OpenOptions::new()
@@ -2839,7 +3043,10 @@ async fn download_from<T: TokioTlsStream + Send>(
                 }
                 // A data connection cut off early can still end with 226: retried, resuming the part. More than the
                 // listed size is fine: a file still growing (a log) or a listing that got the size wrong.
-                if let Some(size) = size.filter(|size| written < *size) {
+                // The size may also come from an older listing, and the file be shorter by now.
+                if let Some(size) = size.filter(|size| written < *size)
+                    && ftp_step(closed, remote_size(stream, remote_path)).await? != Some(written)
+                {
                     return Err(crate::err!(
                         "err.ftp.dataFailed",
                         reply = format!("{written} / {size} B")
@@ -2880,7 +3087,6 @@ async fn download_from<T: TokioTlsStream + Send>(
         Err(_) => {}
     }
     result?;
-    prog.emit(current);
     Ok(())
 }
 
@@ -3012,13 +3218,20 @@ async fn rename_upload_over<T: TokioTlsStream + Send>(
 /// Makes the temp copy as private as the target before any content is written into it.
 async fn set_temp_mode<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     path: &str,
     mode: u32,
 ) -> CmdResult<()> {
     let command = chmod_command(path, mode)?;
     ftp_step(closed, async {
-        stream.site(&command).await.map(drop).map_err(ftp_err)
+        stream.site(&command).await.map(drop).map_err(|e| {
+            // The command itself is unknown, whatever the file: not tried again on this connection.
+            if matches!(&e, FtpError::UnexpectedResponse(r) if matches!(r.status.code(), 500 | 502 | 504)) {
+                listing.lock().unwrap().no_chmod = true;
+            }
+            ftp_err(e)
+        })
     })
     .await
 }
@@ -3069,7 +3282,6 @@ async fn upload_in_place<T: TokioTlsStream + Send>(
     }
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
     *resume.partial.lock().unwrap() = None;
-    prog.emit(current);
     Ok(())
 }
 
@@ -3111,6 +3323,7 @@ async fn settled_size<T: TokioTlsStream + Send>(
 #[allow(clippy::too_many_arguments)]
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &Progress<'_>,
     resume: &Resume<'_>,
@@ -3130,6 +3343,11 @@ async fn upload_to<T: TokioTlsStream + Send>(
     let target_perms = existing
         .filter(|e| e.kind == EntryKind::File)
         .and_then(|e| e.perms);
+    let no_chmod = {
+        let mut listing = listing.lock().unwrap();
+        listing.forget(remote_path);
+        listing.no_chmod
+    };
     // Only a known regular file with a known mode is replaced through a temp name: a symlink must be written in
     // place so the link itself is kept, and without the mode a rename would silently change the file's permissions
     // (MLSD without unix.mode, DOS listings), so the direct upload is kept instead.
@@ -3226,6 +3444,69 @@ async fn upload_to<T: TokioTlsStream + Send>(
         if dropped {
             st.persist_parts();
         }
+        if offset == 0 && no_chmod {
+            // The temp copy could not get the target's mode.
+            return upload_in_place(
+                stream,
+                closed,
+                prog,
+                resume,
+                &mut file,
+                remote_path,
+                size,
+                src_mtime,
+                old_size,
+                current,
+            )
+            .await;
+        }
+        // Everyone may read the target already, so the content of its temp copy needs no hiding until the mode is set:
+        // one data connection instead of two. Only small files: if the mode is refused, the content is sent again.
+        if offset == 0 && size <= WHOLE_FILE && mode & 0o044 == 0o044 && !st.up_limit.slow() {
+            let mut content = Vec::new();
+            (&mut file)
+                .take(WHOLE_FILE + 1)
+                .read_to_end(&mut content)
+                .await
+                .map_err(io_err)?;
+            // Grown past the limit since: the way for large files below.
+            if content.len() as u64 <= WHOLE_FILE {
+                ftp_step(closed, st.up_limit.take(content.len(), &AtomicU8::new(RUN))).await?;
+                let replaced = match store_bytes(stream, closed, &transfer_path, &content).await {
+                    Err(e) if temp_refused(&e) => false,
+                    Err(e) => return Err(e),
+                    Ok(()) => {
+                        match set_temp_mode(stream, listing, closed, &transfer_path, mode).await {
+                            Ok(()) => true,
+                            Err(e) if ends_session(&e) => return Err(e),
+                            Err(_) => {
+                                remove_temp_path(stream, closed, &transfer_path).await?;
+                                false
+                            }
+                        }
+                    }
+                };
+                if !replaced {
+                    return upload_in_place(
+                        stream,
+                        closed,
+                        prog,
+                        resume,
+                        &mut file,
+                        remote_path,
+                        size,
+                        src_mtime,
+                        old_size,
+                        current,
+                    )
+                    .await;
+                }
+                rename_upload_over(stream, closed, &transfer_path, remote_path).await?;
+                *resume.partial.lock().unwrap() = None;
+                prog.add(content.len() as u64, current);
+                return Ok(());
+            }
+        }
         // The empty temp copy exists before its mode is set; no content is written until then.
         if offset == 0 {
             let created = store_bytes(stream, closed, &transfer_path, b"").await;
@@ -3247,7 +3528,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
             }
             created?;
         }
-        if let Err(e) = set_temp_mode(stream, closed, &transfer_path, mode).await {
+        if let Err(e) = set_temp_mode(stream, listing, closed, &transfer_path, mode).await {
             if ends_session(&e) {
                 return Err(e);
             }
@@ -3293,8 +3574,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 .await;
             }
         };
-        prog.done.fetch_add(offset, Ordering::Relaxed);
-        prog.emit(current);
+        prog.add(offset, current);
         if let Err(error) =
             stream_upload(closed, prog, &mut transfer, &mut file, offset, current).await
         {
@@ -3309,7 +3589,6 @@ async fn upload_to<T: TokioTlsStream + Send>(
         }
         rename_upload_over(stream, closed, &transfer_path, remote_path).await?;
         *resume.partial.lock().unwrap() = None;
-        prog.emit(current);
         return Ok(());
     }
 
@@ -3351,8 +3630,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
         st.persist_parts();
     }
 
-    prog.done.fetch_add(offset, Ordering::Relaxed);
-    prog.emit(current);
+    prog.add(offset, current);
     if let Err(error) = stream_upload(closed, prog, &mut transfer, &mut file, offset, current).await
     {
         abort_transfer(stream, closed, transfer, &error).await?;
@@ -3365,12 +3643,15 @@ async fn upload_to<T: TokioTlsStream + Send>(
         return Err(crate::err!("err.ftp.resumeMismatch"));
     }
     *resume.partial.lock().unwrap() = None;
-    prog.emit(current);
     Ok(())
 }
 
-/// Files at most this big may go to the extra sessions of a folder transfer.
-const SMALL_FILE: u64 = 1024 * 1024;
+/// Files at most this big may go to the extra sessions of a folder transfer (like SFTP).
+const SMALL_FILE: u64 = 16 * 1024 * 1024;
+/// Files at most this big replace an existing one with a single data connection (see upload_to).
+const WHOLE_FILE: u64 = 1024 * 1024;
+/// How often a folder transfer replaces an extra session that dropped.
+const EXTRA_RETRIES: usize = 3;
 
 /// More transfer sessions for a folder transfer, `sessions` in all (with the main one). They are taken from the pool
 /// only while it has room, so other transfers do not wait for them.
@@ -3415,8 +3696,15 @@ impl<T: Copy> Files<T> {
     /// Extra sessions worth using: each may need a login of its own, which costs about what a few small files do.
     fn extra_sessions(&self, sessions: usize) -> usize {
         let queue = self.queue.lock().unwrap();
-        let small = queue.iter().filter(|(size, _)| *size <= SMALL_FILE).count();
-        (sessions.saturating_sub(1)).min(small / 4)
+        let small = queue.iter().map(|(size, _)| *size);
+        let (count, bytes) = small
+            .filter(|size| *size <= SMALL_FILE)
+            .fold((0, 0), |(count, bytes), size| (count + 1, bytes + size));
+        // The main session takes one of them itself.
+        let worth = (count / 4)
+            .max((bytes / (4 * 1024 * 1024)) as usize)
+            .min(count.saturating_sub(1));
+        sessions.saturating_sub(1).min(worth)
     }
 
     fn has_small(&self) -> bool {
@@ -3428,17 +3716,19 @@ impl<T: Copy> Files<T> {
         self.failed.lock().unwrap().get_or_insert(error);
     }
 
-    fn fail_extra(&self, lease: Lease<'_>, file: T, error: String, closed: bool) {
+    /// An extra session failed on `file`. True if only the session is lost: another one may take its place.
+    fn fail_extra(&self, lease: Lease<'_>, file: T, error: String, closed: bool) -> bool {
         if ends_session(&error) {
             // A cancel can leave an unread reply on the control connection.
             lease.discard();
             if !closed {
                 // Whatever its size: the main session picks it up.
                 self.queue.lock().unwrap().push_front((u64::MAX, file));
-                return;
+                return true;
             }
         }
         self.fail(error);
+        false
     }
 }
 
@@ -3485,12 +3775,29 @@ async fn download_more(
     resume: &Resume<'_>,
     files: &Files<Download<'_>>,
 ) {
+    // A session that dropped is replaced, but not forever: a server that keeps closing them gets the main one only.
+    for _ in 0..=EXTRA_RETRIES {
+        if !download_on_extra(extra, closed, prog, resume, files).await {
+            return;
+        }
+    }
+}
+
+/// True if the session dropped with files left to do.
+async fn download_on_extra(
+    extra: Extra<'_>,
+    closed: &watch::Sender<bool>,
+    prog: &Progress<'_>,
+    resume: &Resume<'_>,
+    files: &Files<Download<'_>>,
+) -> bool {
     let mode = &extra.connection.params.mode;
     if !files.has_small() {
-        return;
+        return false;
     }
-    let Ok(Some(mut lease)) = extra.connection.take(closed, false).await else {
-        return;
+    let taken = extra.connection.take_extra(closed, extra.sessions).await;
+    let Some(mut lease) = taken else {
+        return false;
     };
     while extra.connection.pool.waiting.load(Ordering::Relaxed) == 0
         && let Some(f) = files.next(true)
@@ -3529,6 +3836,165 @@ async fn download_more(
             Err(e) => return files.fail_extra(lease, f, e, *closed.borrow()),
         }
     }
+    false
+}
+
+/// A command of a folder scan, upload or delete; any session can run it.
+enum Errand<'a> {
+    List(&'a str),
+    Mkdir(&'a str),
+    Rm(&'a str),
+    Rmdir(&'a str),
+}
+
+/// The entries of a listed folder; empty for the other commands.
+type Outcome = CmdResult<Vec<FileEntry>>;
+
+async fn run_errand<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    errand: &Errand<'_>,
+) -> Outcome {
+    if let Errand::List(path) = errand {
+        return list_dir(stream, listing, closed, path).await;
+    }
+    ftp_step(closed, async {
+        match errand {
+            Errand::List(_) => Ok(()),
+            Errand::Mkdir(path) => stream.mkdir(path).await,
+            Errand::Rm(path) => stream.rm(path).await,
+            Errand::Rmdir(path) => stream.rmdir(path).await,
+        }
+        .map_err(ftp_err)
+    })
+    .await
+    .map(|()| Vec::new())
+}
+
+/// Whether a command had been carried out on the session that dropped before its answer came.
+async fn was_done<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    errand: &Errand<'_>,
+) -> CmdResult<bool> {
+    match errand {
+        Errand::List(_) => Ok(false),
+        Errand::Mkdir(path) => remote_is_dir(stream, closed, path).await,
+        Errand::Rmdir(path) => Ok(!remote_is_dir(stream, closed, path).await?),
+        Errand::Rm(path) => {
+            ftp_step(closed, async {
+                match stream.size(path).await {
+                    Err(FtpError::UnexpectedResponse(r)) => Ok(r.status == Status::FileUnavailable),
+                    result => result.map(|_| false).map_err(ftp_err),
+                }
+            })
+            .await
+        }
+    }
+}
+
+/// Runs commands that do not depend on each other on this session and, if they are worth a login, on more. The
+/// answers come in the order of the commands; `done` hears of each at once. An Err: this session ended.
+async fn run_errands<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    extra: Option<Extra<'_>>,
+    errands: &[Errand<'_>],
+    done: impl Fn(&Outcome),
+) -> CmdResult<Vec<Outcome>> {
+    let left = StdMutex::new((0..errands.len()).collect::<VecDeque<_>>());
+    // Commands of an extra session that dropped: this one finds out whether they were carried out.
+    let dropped = StdMutex::new(Vec::new());
+    let outcomes = StdMutex::new(
+        errands
+            .iter()
+            .map(|_| None)
+            .collect::<Vec<Option<Outcome>>>(),
+    );
+    let next = || left.lock().unwrap().pop_front();
+    let settle = |i: usize, outcome: Outcome| {
+        done(&outcome);
+        outcomes.lock().unwrap()[i] = Some(outcome);
+    };
+    // A listing takes about four round trips, the other commands one; a login up to eight.
+    let per_login = match errands.first() {
+        Some(Errand::List(_)) => 2,
+        _ => 8,
+    };
+    let worth = errands.len() / per_login;
+    let helpers = extra
+        .into_iter()
+        .flat_map(|extra| (1..extra.sessions.min(worth + 1)).map(move |_| extra))
+        .map(async |extra: Extra<'_>| {
+            let taken = extra.connection.take_extra(closed, extra.sessions).await;
+            let Some(mut lease) = taken else {
+                return;
+            };
+            let mode = &extra.connection.params.mode;
+            while extra.connection.pool.waiting.load(Ordering::Relaxed) == 0
+                && let Some(i) = next()
+            {
+                let errand = &errands[i];
+                let outcome = in_mode(lease.session(), closed, mode, || {
+                    async |session: &mut FtpSession, closed: &watch::Sender<bool>| {
+                        let listing = &session.listing;
+                        match &mut session.stream {
+                            FtpStream::Plain(s) => run_errand(s, listing, closed, errand).await,
+                            FtpStream::Tls(s) => run_errand(s, listing, closed, errand).await,
+                        }
+                    }
+                })
+                .await;
+                if outcome.as_ref().is_err_and(|e| ends_session(e)) {
+                    dropped.lock().unwrap().push(i);
+                    return lease.discard();
+                }
+                settle(i, outcome);
+            }
+        })
+        .collect();
+    let main = async {
+        while let Some(i) = next() {
+            let outcome = run_errand(stream, listing, closed, &errands[i]).await;
+            if let Err(e) = &outcome
+                && ends_session(e)
+            {
+                left.lock().unwrap().clear();
+                return Err(e.clone());
+            }
+            settle(i, outcome);
+        }
+        Ok(())
+    };
+    let (main, ()) = tokio::join!(main, join_all(helpers));
+    main?;
+    let dropped = dropped.into_inner().unwrap();
+    for i in dropped {
+        let outcome = if was_done(stream, closed, &errands[i]).await? {
+            Ok(Vec::new())
+        } else {
+            run_errand(stream, listing, closed, &errands[i]).await
+        };
+        if let Err(e) = &outcome
+            && ends_session(e)
+        {
+            return Err(e.clone());
+        }
+        settle(i, outcome);
+    }
+    let outcomes = outcomes.into_inner().unwrap();
+    Ok(outcomes.into_iter().flatten().collect())
+}
+
+/// Folders grouped by depth, the deepest first: a folder can only be removed after the ones inside it.
+fn deepest_first(mut dirs: Vec<String>) -> Vec<Vec<String>> {
+    let depth = |dir: &String| dir.trim_end_matches('/').matches('/').count();
+    dirs.sort_by_key(|dir| std::cmp::Reverse(depth(dir)));
+    dirs.chunk_by(|a, b| depth(a) == depth(b))
+        .map(<[String]>::to_vec)
+        .collect()
 }
 
 /// Runs the futures concurrently on the current task (unlike spawned tasks, they may borrow local data).
@@ -3567,15 +4033,23 @@ async fn download<T: TokioTlsStream + Send>(
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
     // Asking the server costs two round trips, a quarter of a small file's download.
-    let listed_file = recent_entry(listing, remote_root).is_some_and(|e| e.kind == EntryKind::File);
-    let root_real = if listed_file {
+    let listed_file = recent_entry(listing, remote_root).filter(|e| e.kind == EntryKind::File);
+    let root_real = if listed_file.is_some() {
         None
     } else {
         real_dir(stream, closed, remote_root, true).await?
     };
     let Some(root_real) = root_real else {
-        let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
-        let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
+        // MLSD gives the exact size and time. A resumed part must match the file as it is now, so that asks.
+        let exact = listing.lock().unwrap().command == ListCommand::Mlsd && !resume.on;
+        let listed = listed_file.filter(|e| exact && e.size > 0 && e.mtime.is_some());
+        let (size, mtime) = match listed {
+            Some(e) => (Some(e.size), e.mtime),
+            None => (
+                ftp_step(closed, remote_size(stream, remote_root)).await?,
+                ftp_step(closed, remote_mtime(stream, remote_root)).await?,
+            ),
+        };
         let perms = known_entry(stream, listing, closed, remote_root)
             .await?
             .filter(|e| e.kind == EntryKind::File)
@@ -3598,6 +4072,9 @@ async fn download<T: TokioTlsStream + Send>(
         )
         .await;
         unresumable.lock().unwrap().remove(prog.id);
+        if result.is_ok() {
+            prog.emit(file_name_of(remote_root));
+        }
         return result;
     };
 
@@ -3619,21 +4096,38 @@ async fn download<T: TokioTlsStream + Send>(
     // Real paths of the folders links were followed to: each is walked once, so links cannot loop.
     let mut followed = HashSet::from([root_real.clone()]);
     let mut touched = 0usize;
-    let mut i = 0usize;
-    while let Some(dir) = dirs.get(i) {
-        let (rdir, ldir) = (dir.remote.clone(), dir.local.clone());
-        let parent = i;
-        i += 1;
-        let entries = match list_dir(stream, listing, closed, &rdir).await {
-            Err(e) if parent > 0 && refused(&e) => {
+    let mut listings = VecDeque::new();
+    let mut parent = 0usize;
+    while parent < dirs.len() {
+        // Every folder known so far, over several sessions; the answers are taken in order.
+        if listings.is_empty() {
+            let batch = &dirs[parent..dirs.len().min(parent + SCAN_BATCH)];
+            let batch: Vec<_> = batch.iter().map(|d| Errand::List(&d.remote)).collect();
+            let found = AtomicUsize::new(files.len());
+            let count = |outcome: &Outcome| {
+                let entries = outcome.iter().flatten();
+                let n = entries.filter(|e| e.kind == EntryKind::File).count();
+                prog.scanned(found.fetch_add(n, Ordering::Relaxed) + n);
+            };
+            listings = run_errands(stream, listing, closed, extra, &batch, count)
+                .await?
+                .into();
+        }
+        let Some(entries) = listings.pop_front() else {
+            break;
+        };
+        let (rdir, ldir) = (dirs[parent].remote.clone(), dirs[parent].local.clone());
+        let this = parent;
+        parent += 1;
+        let entries = match entries {
+            Err(e) if this > 0 && refused(&e) => {
                 skipped.push((rdir, e));
-                unlisted.insert(parent);
+                unlisted.insert(this);
                 continue;
             }
             entries => entries?,
         };
         let mut seen_lower = std::collections::HashSet::new();
-        prog.scanned(files.len());
         for e in entries {
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
@@ -3652,7 +4146,7 @@ async fn download<T: TokioTlsStream + Send>(
             let item = Item {
                 local: ldir.join(&e.name),
                 remote: e.path,
-                parent,
+                parent: this,
                 name: e.name,
                 size: e.size,
                 mtime: e.mtime,
@@ -3873,8 +4367,9 @@ async fn upload<T: TokioTlsStream + Send>(
         } else {
             None
         };
-        return upload_to(
+        upload_to(
             stream,
+            listing,
             closed,
             prog,
             resume,
@@ -3884,7 +4379,9 @@ async fn upload<T: TokioTlsStream + Send>(
             old_size,
             existing.as_ref(),
         )
-        .await;
+        .await?;
+        prog.emit(file_name_of(remote_root));
+        return Ok(());
     }
     if !meta.is_dir() {
         return Err("err.fs.invalidPath".into());
@@ -3973,27 +4470,33 @@ async fn upload<T: TokioTlsStream + Send>(
 
     // Contents of folders that already exist at the target (for the conflict rule); newly created ones are empty (None).
     let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());
-    for (idx, dir) in dirs.iter().enumerate() {
-        let exists = if idx == 0 {
-            remote_is_dir(stream, closed, &dir.remote).await?
-        } else {
-            match listed[dir.parent].as_ref().and_then(|m| m.get(&dir.name)) {
-                Some(e) if e.kind == EntryKind::Dir => true,
-                Some(_) => return Err(not_dir(&dir.remote)),
-                None => false,
-            }
-        };
-        if exists {
-            let entries = list_dir(stream, listing, closed, &dir.remote).await?;
-            listed.push(Some(
-                entries.into_iter().map(|e| (e.name.clone(), e)).collect(),
-            ));
-        } else {
-            ftp_step(closed, async {
-                stream.mkdir(&dir.remote).await.map_err(ftp_err)
-            })
-            .await?;
-            listed.push(None);
+    while listed.len() < dirs.len() {
+        let start = listed.len();
+        // The folders whose parent is settled: one level at a time (parents come first in the list).
+        let level = &dirs[start..];
+        let end = level.iter().position(|d| d.parent >= start);
+        let level = &level[..end.unwrap_or(level.len()).max(1)];
+        let mut errands = Vec::with_capacity(level.len());
+        for dir in level {
+            let exists = if start == 0 {
+                remote_is_dir(stream, closed, &dir.remote).await?
+            } else {
+                match listed[dir.parent].as_ref().and_then(|m| m.get(&dir.name)) {
+                    Some(e) if e.kind == EntryKind::Dir => true,
+                    Some(_) => return Err(not_dir(&dir.remote)),
+                    None => false,
+                }
+            };
+            errands.push(if exists {
+                Errand::List(&dir.remote)
+            } else {
+                Errand::Mkdir(&dir.remote)
+            });
+        }
+        let outcomes = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
+        for (errand, entries) in errands.iter().zip(outcomes) {
+            let entries = entries?.into_iter().map(|e| (e.name.clone(), e));
+            listed.push(matches!(errand, Errand::List(_)).then(|| entries.collect()));
         }
     }
     // The partial files the upload stopped in are in the listing too: they are continued first, whatever the rule.
@@ -4018,6 +4521,8 @@ async fn upload<T: TokioTlsStream + Send>(
         None
     }
     .unwrap_or_default();
+    // Names of the folders by lower case, made when a folder first needs them.
+    let mut lower: HashMap<usize, HashMap<String, &FileEntry>> = HashMap::new();
     let mut queue = VecDeque::new();
     for f in &files {
         let resumed = resuming.contains(&f.remote);
@@ -4042,9 +4547,15 @@ async fn upload<T: TokioTlsStream + Send>(
             continue;
         }
         // Case-insensitive servers (IIS) may hold the target under another case: treat that as existing too.
-        let old = listed[f.parent]
-            .as_ref()
-            .and_then(|m| m.values().find(|e| e.name.eq_ignore_ascii_case(&f.name)));
+        // The exact name goes first: elsewhere both can be there.
+        let old = existing.or_else(|| {
+            let entries = listed[f.parent].as_ref()?;
+            let names = lower.entry(f.parent).or_insert_with(|| {
+                let names = entries.values().map(|e| (e.name.to_ascii_lowercase(), e));
+                names.collect()
+            });
+            names.get(&f.name.to_ascii_lowercase()).copied()
+        });
         if resumed {
             queue.push_front((f.size, (f, old)));
         } else {
@@ -4059,7 +4570,7 @@ async fn upload<T: TokioTlsStream + Send>(
         .collect();
     let main = async {
         while let Some(f) = files.next(false) {
-            if let Err(e) = upload_one(stream, closed, prog, resume, f, &files).await {
+            if let Err(e) = upload_one(stream, listing, closed, prog, resume, f, &files).await {
                 files.fail(e);
             }
         }
@@ -4067,7 +4578,7 @@ async fn upload<T: TokioTlsStream + Send>(
     tokio::join!(main, join_all(extras));
     // Files an extra session gave back after the main one had run out.
     while let Some(f) = files.next(false) {
-        if let Err(e) = upload_one(stream, closed, prog, resume, f, &files).await {
+        if let Err(e) = upload_one(stream, listing, closed, prog, resume, f, &files).await {
             files.fail(e);
         }
     }
@@ -4082,6 +4593,7 @@ async fn upload<T: TokioTlsStream + Send>(
 /// skipped; an Err stops the whole upload.
 async fn upload_one<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &Progress<'_>,
     resume: &Resume<'_>,
@@ -4106,6 +4618,7 @@ async fn upload_one<T: TokioTlsStream + Send>(
     let old_size = old.filter(|e| e.kind == EntryKind::File).map(|e| e.size);
     let result = upload_to(
         stream,
+        listing,
         closed,
         prog,
         resume,
@@ -4165,12 +4678,29 @@ async fn upload_more(
     resume: &Resume<'_>,
     files: &Files<Upload<'_>>,
 ) {
+    // A session that dropped is replaced, but not forever: a server that keeps closing them gets the main one only.
+    for _ in 0..=EXTRA_RETRIES {
+        if !upload_on_extra(extra, closed, prog, resume, files).await {
+            return;
+        }
+    }
+}
+
+/// True if the session dropped with files left to do.
+async fn upload_on_extra(
+    extra: Extra<'_>,
+    closed: &watch::Sender<bool>,
+    prog: &Progress<'_>,
+    resume: &Resume<'_>,
+    files: &Files<Upload<'_>>,
+) -> bool {
     let mode = &extra.connection.params.mode;
     if !files.has_small() {
-        return;
+        return false;
     }
-    let Ok(Some(mut lease)) = extra.connection.take(closed, false).await else {
-        return;
+    let taken = extra.connection.take_extra(closed, extra.sessions).await;
+    let Some(mut lease) = taken else {
+        return false;
     };
     while extra.connection.pool.waiting.load(Ordering::Relaxed) == 0
         && let Some(f) = files.next(true)
@@ -4181,10 +4711,14 @@ async fn upload_more(
             ..*resume
         };
         let result = in_mode(lease.session(), closed, mode, || {
-            async |session: &mut FtpSession, closed: &watch::Sender<bool>| match &mut session.stream
-            {
-                FtpStream::Plain(s) => upload_one(s, closed, prog, &own, f, files).await,
-                FtpStream::Tls(s) => upload_one(s, closed, prog, &own, f, files).await,
+            async |session: &mut FtpSession, closed: &watch::Sender<bool>| {
+                let listing = &session.listing;
+                match &mut session.stream {
+                    FtpStream::Plain(s) => {
+                        upload_one(s, listing, closed, prog, &own, f, files).await
+                    }
+                    FtpStream::Tls(s) => upload_one(s, listing, closed, prog, &own, f, files).await,
+                }
             }
         })
         .await;
@@ -4197,6 +4731,7 @@ async fn upload_more(
             return files.fail_extra(lease, f, e, *closed.borrow());
         }
     }
+    false
 }
 
 // ---------- Tauri commands ----------
@@ -4476,21 +5011,22 @@ pub async fn ftp_connect(
     }
 
     let conn_id = Uuid::new_v4().to_string();
-    let size = params
-        .mode
-        .server(|s| s.transfer_sessions)
-        .unwrap_or(MAX_TRANSFER_SESSIONS);
+    let pool = Pool::for_server(&params.mode);
     let connection = Arc::new(FtpConnection {
         app,
         closed: watch::channel(false).0,
         params,
-        pool: Pool::new(size),
+        pool,
         single: StdMutex::default(),
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
         closing: AtomicBool::new(false),
         quitting: AtomicBool::new(false),
         saved: req.profile_id.is_some(),
+        delete_sessions: req
+            .max_transfers
+            .unwrap_or(DELETE_SESSIONS)
+            .clamp(1, DELETE_SESSIONS),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
     });
@@ -4512,6 +5048,16 @@ async fn quit(session: &mut FtpSession) {
         }
     })
     .await;
+}
+
+/// Closes a session in an unknown state: a goodbye with little patience, then the socket.
+async fn hang_up(session: &mut FtpSession) {
+    let _ = tokio::time::timeout(Duration::from_secs(1), quit(session)).await;
+    let both = std::net::Shutdown::Both;
+    let _ = match &session.stream {
+        FtpStream::Plain(s) => socket2::SockRef::from(&*s.get_ref().await).shutdown(both),
+        FtpStream::Tls(s) => socket2::SockRef::from(&*s.get_ref().await).shutdown(both),
+    };
 }
 
 #[tauri::command]
@@ -4583,7 +5129,7 @@ pub async fn ftp_checksum(
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
     let cancel = watch::channel(false).0;
     let remote = state.on_pool(&conn_id, &cancel, || {
-        async |session, cancel| {
+        async |session, cancel, _| {
             if !session.hash {
                 return Err("err.fs.checksumUnsupported".into());
             }
@@ -4673,15 +5219,15 @@ pub async fn ftp_remove(
     // A large folder takes minutes: on a transfer session, so the user can go on browsing.
     state
         .on_pool(&conn_id, op.cancel_signal(), || {
-            async |session, closed| {
+            async |session, closed, connection| {
                 let listing = &session.listing;
-                let op = &op;
+                let (op, extra) = (&op, connection.for_delete());
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
-                        remove_path(s, listing, closed, &path, recursive, op).await
+                        remove_path(s, listing, closed, &path, recursive, op, extra).await
                     }
                     FtpStream::Tls(s) => {
-                        remove_path(s, listing, closed, &path, recursive, op).await
+                        remove_path(s, listing, closed, &path, recursive, op, extra).await
                     }
                 }
             }
@@ -4708,9 +5254,16 @@ pub async fn ftp_remove_moved(
     let op = Op::silent();
     state
         .on_pool(&conn_id, op.cancel_signal(), || {
-            async |session, closed| match &mut session.stream {
-                FtpStream::Plain(s) => remove_moved(s, closed, &path, &files, &dirs).await,
-                FtpStream::Tls(s) => remove_moved(s, closed, &path, &files, &dirs).await,
+            async |session, closed, connection| {
+                let (listing, extra) = (&session.listing, connection.for_delete());
+                match &mut session.stream {
+                    FtpStream::Plain(s) => {
+                        remove_moved(s, listing, closed, &path, &files, &dirs, extra).await
+                    }
+                    FtpStream::Tls(s) => {
+                        remove_moved(s, listing, closed, &path, &files, &dirs, extra).await
+                    }
+                }
             }
         })
         .await
@@ -4724,7 +5277,7 @@ pub async fn ftp_read_text(
 ) -> CmdResult<String> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
-        .run(&conn_id, || {
+        .read(&conn_id, || {
             async |session, closed| match &mut session.stream {
                 FtpStream::Plain(s) => read_text_from(s, closed, &path).await,
                 FtpStream::Tls(s) => read_text_from(s, closed, &path).await,
@@ -4742,7 +5295,7 @@ pub async fn ftp_read_bytes(
 ) -> CmdResult<String> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     let buf = state
-        .run(&conn_id, || {
+        .read(&conn_id, || {
             async |session, closed| match &mut session.stream {
                 FtpStream::Plain(s) => read_bytes_from(s, closed, &path).await,
                 FtpStream::Tls(s) => read_bytes_from(s, closed, &path).await,
@@ -5636,8 +6189,8 @@ mod tests {
         assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
     }
 
-    /// An existing regular file is uploaded under an empty temp name, gets the target's mode before any content is
-    /// appended, and is renamed over the target; a server that refuses to rename over an existing file gets the
+    /// An existing regular file is uploaded under a temp name, gets the target's mode (before any content is
+    /// appended, unless everyone may read the target) and is renamed over the target; a server that refuses to rename over an existing file gets the
     /// target moved aside and back.
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread")]
@@ -5646,14 +6199,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("local.bin");
         std::fs::write(&local, b"new").unwrap();
-        for swap in [false, true] {
-            let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+        for (swap, private) in [(false, true), (true, true), (false, false), (true, false)] {
+            let old = if private {
+                "-rw-------    1 alice users      3 Jan 15 10:30 old.txt"
+            } else {
+                "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt"
+            };
+            let mode = if private { "600" } else { "644" };
             let rnto_calls = Arc::new(AtomicUsize::new(0));
             let rnto = rnto_calls.clone();
             let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
                 "SIZE /old.txt" => ("213 3", vec![]),
                 "LIST -a /" => ("150", vec![old]),
-                c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+                c if c.starts_with(&format!("SITE CHMOD {mode} /.old.txt.xaxa-")) => {
+                    ("200 ok", vec![])
+                }
                 c if c.starts_with("STOR /.old.txt.xaxa-") => ("150", vec![]),
                 c if c.starts_with("APPE /.old.txt.xaxa-") => ("150", vec![]),
                 c if c.starts_with("RNFR /.old.txt.xaxa-") || c == "RNFR /old.txt" => {
@@ -5715,15 +6275,19 @@ mod tests {
             );
             let chmod = seen
                 .iter()
-                .position(|c| c == &format!("SITE CHMOD 644 {temp}"));
+                .position(|c| c == &format!("SITE CHMOD {mode} {temp}"));
             let append = seen.iter().position(|c| c == &format!("APPE {temp}"));
             let ren = seen.iter().position(|c| c == &format!("RNFR {temp}"));
-            assert!(
-                chmod.is_some()
-                    && append.is_some_and(|a| chmod.unwrap() < a)
-                    && ren.is_some_and(|r| append.unwrap() < r),
-                "mode is set before content, rename last: {swap}: {seen:?}"
-            );
+            assert!(chmod.is_some() && chmod < ren, "{swap}: {seen:?}");
+            if private {
+                assert!(
+                    append.is_some() && chmod < append && append < ren,
+                    "mode is set before content, rename last: {swap}: {seen:?}"
+                );
+            } else {
+                // Everyone may read the target: its copy is sent at once.
+                assert_eq!(append, None, "{swap}: {seen:?}");
+            }
             assert!(
                 seen.iter().any(|c| c == "RNTO /old.txt"),
                 "{swap}: {seen:?}"
@@ -5787,14 +6351,29 @@ mod tests {
             None,
         )
         .await;
+        // The next file does not ask again.
+        let second = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+            None,
+        )
+        .await;
         drop(session);
         let seen = server.await.unwrap();
-        assert_eq!(result, Ok(()), "{seen:?}");
+        assert_eq!((result, second), (Ok(()), Ok(())), "{seen:?}");
         assert!(partial.lock().unwrap().is_none());
         let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
-        assert_eq!(stores.len(), 2, "{seen:?}");
+        assert_eq!(stores.len(), 3, "{seen:?}");
         assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
-        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
+        assert_eq!(stores[1..], ["STOR /old.txt"; 2], "{seen:?}");
+        let chmods = seen.iter().filter(|c| c.starts_with("SITE ")).count();
+        assert_eq!(chmods, 1, "{seen:?}");
         assert!(
             seen.iter()
                 .any(|c| c.starts_with("DELE /.old.txt.xaxa-") && c.ends_with(".part")),
@@ -5812,11 +6391,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("local.bin");
         std::fs::write(&local, b"new").unwrap();
-        let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+        let old = "-rw-------    1 alice users      3 Jan 15 10:30 old.txt";
         let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
             "SIZE /old.txt" => ("213 3", vec![]),
             "LIST -a /" => ("150", vec![old]),
-            c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+            c if c.starts_with("SITE CHMOD 600 /.old.txt.xaxa-") => ("200 ok", vec![]),
             c if c.starts_with("STOR /.old.txt.xaxa-") || c == "STOR /old.txt" => ("150", vec![]),
             c if c.starts_with("APPE /.old.txt.xaxa-") => ("502 APPE not implemented", vec![]),
             c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
@@ -5950,79 +6529,88 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("empty.bin");
         std::fs::write(&local, b"").unwrap();
-        let old = "-rw-r--r--    1 alice users      5 Jan 15 10:30 old.txt";
-        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
-            "SIZE /old.txt" => ("213 5", vec![]),
-            "LIST -a /" => ("150", vec![old]),
-            c if c.starts_with("STOR /.old.txt.xaxa-") => ("150", vec![]),
-            c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
-            c if c.starts_with("APPE /.old.txt.xaxa-") => {
-                ("150|426 Connection closed; transfer aborted.", vec![])
-            }
-            _ => ("500 unknown", vec![]),
-        }))
-        .await;
-        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
-            .await
-            .unwrap();
-        let prog = Progress::new(bench::app(), "interrupted-upload");
-        let partial = StdMutex::new(None);
-        let resume = Resume {
-            on: false,
-            conn_id: "c",
-            partial: &partial,
-            rest: &StdMutex::default(),
-        };
-        let closed = watch::channel(false).0;
-        let listing = session.listing.clone();
-        let FtpStream::Plain(s) = &mut session.stream else {
-            panic!("plain FTP");
-        };
-        let result = upload(
-            s,
-            &listing,
-            &closed,
-            &prog,
-            &resume,
-            &local,
-            "/old.txt",
-            FolderPolicy::Overwrite,
-            None,
-        )
-        .await;
-        drop(session);
-        let seen = server.await.unwrap();
-        let error = result.unwrap_err();
-        assert!(error.starts_with("err.ftp.dataFailed"), "{error}");
-        assert!(
-            !seen
+        for private in [true, false] {
+            let old = if private {
+                "-rw-------    1 alice users      5 Jan 15 10:30 old.txt"
+            } else {
+                "-rw-r--r--    1 alice users      5 Jan 15 10:30 old.txt"
+            };
+            let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+                "SIZE /old.txt" => ("213 5", vec![]),
+                "LIST -a /" => ("150", vec![old]),
+                c if c.starts_with("STOR /.old.txt.xaxa-") && private => ("150", vec![]),
+                c if c.starts_with("STOR /.old.txt.xaxa-") => {
+                    ("150|426 Connection closed; transfer aborted.", vec![])
+                }
+                c if c.starts_with("SITE CHMOD 600 /.old.txt.xaxa-") => ("200 ok", vec![]),
+                c if c.starts_with("APPE /.old.txt.xaxa-") => {
+                    ("150|426 Connection closed; transfer aborted.", vec![])
+                }
+                _ => ("500 unknown", vec![]),
+            }))
+            .await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+                .await
+                .unwrap();
+            let prog = Progress::new(bench::app(), "interrupted-upload");
+            let partial = StdMutex::new(None);
+            let resume = Resume {
+                on: false,
+                conn_id: "c",
+                partial: &partial,
+                rest: &StdMutex::default(),
+            };
+            let closed = watch::channel(false).0;
+            let listing = session.listing.clone();
+            let FtpStream::Plain(s) = &mut session.stream else {
+                panic!("plain FTP");
+            };
+            let result = upload(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                &local,
+                "/old.txt",
+                FolderPolicy::Overwrite,
+                None,
+            )
+            .await;
+            drop(session);
+            let seen = server.await.unwrap();
+            let error = result.unwrap_err();
+            assert!(error.starts_with("err.ftp.dataFailed"), "{error}");
+            assert!(
+                !seen
+                    .iter()
+                    .any(|c| c == "STOR /old.txt" || c == "RNTO /old.txt" || c == "RNFR /old.txt"),
+                "the existing target is never touched: {seen:?}"
+            );
+            assert!(
+                seen.iter()
+                    .any(|c| c.starts_with("STOR /.old.txt.xaxa-") && c.ends_with(".part")),
+                "{seen:?}"
+            );
+            // Mode is set on the empty temp before APPE sends any content.
+            let chmod = seen
                 .iter()
-                .any(|c| c == "STOR /old.txt" || c == "RNTO /old.txt" || c == "RNFR /old.txt"),
-            "the existing target is never touched: {seen:?}"
-        );
-        assert!(
-            seen.iter()
-                .any(|c| c.starts_with("STOR /.old.txt.xaxa-") && c.ends_with(".part")),
-            "{seen:?}"
-        );
-        // Mode is set on the empty temp before APPE sends any content.
-        let chmod = seen
-            .iter()
-            .position(|c| c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-"));
-        let append = seen
-            .iter()
-            .position(|c| c.starts_with("APPE /.old.txt.xaxa-"));
-        assert!(
-            chmod.is_some() && append.is_some_and(|a| chmod.unwrap() < a),
-            "{seen:?}"
-        );
-        let part = partial.lock().unwrap().take().unwrap();
-        assert!(
-            matches!(&part, Part::Remote { conn_id, target, path, src_size: Some(0), old_size: Some(5), .. }
+                .position(|c| c.starts_with("SITE CHMOD 600 /.old.txt.xaxa-"));
+            let append = seen
+                .iter()
+                .position(|c| c.starts_with("APPE /.old.txt.xaxa-"));
+            assert!(
+                !private || (chmod.is_some() && append.is_some_and(|a| chmod.unwrap() < a)),
+                "{seen:?}"
+            );
+            let part = partial.lock().unwrap().take().unwrap();
+            assert!(
+                matches!(&part, Part::Remote { conn_id, target, path, src_size: Some(0), old_size: Some(5), .. }
                 if conn_id == "c" && target == "/old.txt"
                     && path.starts_with("/.old.txt.xaxa-") && path.ends_with(".part")),
-            "the kept part is the temp file of the existing target"
-        );
+                "the kept part is the temp file of the existing target"
+            );
+        }
     }
 
     /// A resumed upload of an existing file continues its temp part with APPE and then renames it over the target.
@@ -7229,6 +7817,10 @@ mod tests {
         ))
     }
 
+    fn learned(mode: &DataMode) -> Option<usize> {
+        mode.server(|s| s.transfer_sessions).map(|(size, _)| size)
+    }
+
     fn remembered(mode: &DataMode) -> Option<bool> {
         mode.server(|s| s.active)
     }
@@ -7400,7 +7992,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(pool.size.load(Ordering::Relaxed), 2);
-        assert_eq!(mode.server(|s| s.transfer_sessions), Some(2));
+        assert_eq!(learned(&mode), Some(2));
         assert_eq!(attempts.load(Ordering::Relaxed), 3);
         drop(first);
         let mut third = waiting.await.unwrap().unwrap();
@@ -7478,7 +8070,7 @@ mod tests {
             pool.slots.available_permits(),
             pool.size.load(Ordering::Acquire)
         );
-        assert!(mode.server(|s| s.transfer_sessions).unwrap_or(1) >= 1);
+        assert!(learned(&mode).unwrap_or(1) >= 1);
 
         let (addr, _) = limited_server(1).await;
         let mode = data_mode(false);
@@ -7501,7 +8093,7 @@ mod tests {
         })
         .await;
         assert_eq!(pool.size.load(Ordering::Acquire), 1);
-        assert_eq!(mode.server(|s| s.transfer_sessions), Some(1));
+        assert_eq!(learned(&mode), Some(1));
         drop(first);
         let first_done = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::select! {
@@ -7525,6 +8117,268 @@ mod tests {
         .unwrap()
         .unwrap();
         drop(got2);
+    }
+
+    /// The server's limit may have been filled by another client: after a while the pool tries one more login, and
+    /// goes on growing once that works.
+    #[tokio::test]
+    async fn pool_grows_again_when_the_server_lets_more_in() {
+        let (addr, attempts) = limited_server(3).await;
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let params = test_params(addr, Protocol::Ftp, mode.clone());
+        let old = Instant::now() - SINGLE_LOGIN_RETRY;
+        mode.server(|s| s.transfer_sessions = Some((1, old)));
+        let pool = Pool::for_server(&mode);
+        let take = |wait| pool.take(&stop, wait, &mode, || open_session(&params));
+        let _first = take(false).await.unwrap().unwrap();
+        let _second = take(false).await.unwrap().unwrap();
+        let third = take(false).await.unwrap().unwrap();
+        // The fourth is refused: three places from now on, without trying again at once.
+        assert!(take(false).await.unwrap().is_none());
+        assert_eq!((pool.in_use(), learned(&mode)), (3, Some(3)));
+        assert!(take(false).await.unwrap().is_none());
+        assert_eq!(attempts.load(Ordering::Relaxed), 4);
+        drop(third);
+        assert!(take(false).await.unwrap().is_some());
+
+        // Just learned: a new connection starts with the known size.
+        mode.server(|s| s.transfer_sessions = Some((1, Instant::now())));
+        let pool = Pool::for_server(&mode);
+        pool.grow();
+        assert_eq!(pool.size.load(Ordering::Relaxed), 1);
+    }
+
+    /// A session given back a moment ago is used again without a NOOP, unless the server ended it meanwhile.
+    #[tokio::test]
+    async fn just_used_sessions_are_not_asked_again() {
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let (addr, server) = fake_server(logged_in(|_| ("500 no", vec![]))).await;
+        let params = test_params(addr, Protocol::Ftp, mode.clone());
+        let pool = Pool::new(1);
+        for _ in 0..3 {
+            let lease = pool
+                .take(&stop, true, &mode, || open_session(&params))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!lease.was_gone(None));
+        }
+        let old = Instant::now() - FRESH_SESSION;
+        pool.idle.lock().unwrap()[0].1 = old;
+        drop(
+            pool.take(&stop, true, &mode, || open_session(&params))
+                .await
+                .unwrap(),
+        );
+        pool.idle.lock().unwrap().clear();
+        let noops = server
+            .await
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "NOOP")
+            .count();
+        assert_eq!(noops, 1);
+
+        // The server closes the connection while it is idle.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let served = tokio::spawn(async move {
+            let (control, _) = listener.accept().await.unwrap();
+            let reply: Reply = Arc::new(logged_in(|_| ("500 no", vec![])));
+            let gone = tokio::time::timeout(Duration::from_millis(300), {
+                serve(control, Data::default(), reply)
+            });
+            assert!(gone.await.is_err());
+        });
+        let session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        assert!(quiet(&session).await);
+        served.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!quiet(&session).await);
+    }
+
+    async fn connected(addr: &str) -> (String, Arc<FtpConnection>) {
+        let port = addr.rsplit_once(':').unwrap().1.parse::<u16>().unwrap();
+        let request = serde_json::json!({
+            "host": "127.0.0.1", "port": port, "protocol": "ftp",
+            "username": "alice", "secret": "pw", "saveSecret": false
+        });
+        let app = bench::app();
+        let request = serde_json::from_value(request).unwrap();
+        let id = ftp_connect(app.clone(), app.state(), request)
+            .await
+            .unwrap();
+        let state = app.state::<FtpState>();
+        let connection = state.sessions.lock().unwrap()[&id].clone();
+        (id, connection)
+    }
+
+    /// On a server that allows one login a transfer borrows the browsing session. If that ends in an unknown state,
+    /// it is closed before the next login, which the server would refuse otherwise.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib single_login -- --ignored"]
+    async fn single_login_session_is_closed_before_the_next_login() {
+        let (addr, attempts) = limited_server(1).await;
+        let (id, connection) = connected(&addr).await;
+        let stop = watch::channel(false).0;
+        // No second login: only a caller that waits gets the browsing session.
+        assert!(connection.take(&stop, false).await.unwrap().is_none());
+        let lease = connection.take(&stop, true).await.unwrap().unwrap();
+        assert!(matches!(lease, Lease::Browsing(_)));
+        let before = attempts.load(Ordering::Relaxed);
+        lease.discard();
+        let state = bench::app().state::<FtpState>();
+        let pwd = state
+            .command(&id, || {
+                async |session: &mut FtpSession, _: &watch::Sender<bool>| {
+                    assert!(!session.broken);
+                    Ok(())
+                }
+            })
+            .await;
+        assert_eq!(pwd, Ok(()));
+        assert!(attempts.load(Ordering::Relaxed) > before);
+        ftp_disconnect(state, id).await.unwrap();
+    }
+
+    /// Extra sessions that keep dropping are replaced a few times; their files stay for the main session.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib dropped_extra -- --ignored"]
+    async fn dropped_extra_sessions_are_replaced_a_few_times() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let count = dropped.clone();
+        tokio::spawn(async move {
+            while let Ok((control, _)) = listener.accept().await {
+                let count = count.clone();
+                let reply: Reply = Arc::new(logged_in(move |cmd| {
+                    if cmd.starts_with("RETR ") {
+                        count.fetch_add(1, Ordering::Relaxed);
+                        return ("421 going away", vec![]);
+                    }
+                    ("500 no", vec![])
+                }));
+                tokio::spawn(serve(control, Data::default(), reply));
+            }
+        });
+        let (id, connection) = connected(&addr).await;
+        let dir = tempfile::tempdir().unwrap();
+        let items: Vec<_> = (0..10)
+            .map(|i| Item {
+                remote: format!("/f{i}"),
+                local: dir.path().join(format!("f{i}")),
+                name: format!("f{i}"),
+                parent: 0,
+                size: 1,
+                mtime: None,
+                perms: None,
+            })
+            .collect();
+        let files = Files::new(items.iter().map(|f| (1, f)).collect(), Vec::new());
+        let prog = Progress::new(bench::app(), "dropped-extra");
+        let resume = Resume {
+            on: false,
+            conn_id: &id,
+            partial: &StdMutex::new(None),
+            rest: &StdMutex::default(),
+        };
+        let extra = Extra {
+            connection: &connection,
+            sessions: 4,
+        };
+        let stop = watch::channel(false).0;
+        download_more(extra, &stop, &prog, &resume, &files).await;
+        assert_eq!(dropped.load(Ordering::Relaxed), EXTRA_RETRIES + 1);
+        assert!(files.failed.lock().unwrap().is_none());
+        assert_eq!(files.queue.lock().unwrap().len(), items.len());
+        ftp_disconnect(bench::app().state(), id).await.unwrap();
+    }
+
+    #[test]
+    fn extra_sessions_follow_the_number_and_size_of_the_files() {
+        let extras = |sizes: &[u64]| {
+            let queue = sizes.iter().map(|size| (*size, ())).collect();
+            Files::new(queue, Vec::new()).extra_sessions(4)
+        };
+        let mib = 1024 * 1024;
+        assert_eq!(extras(&[1; 3]), 0);
+        assert_eq!(extras(&[1; 9]), 2);
+        assert_eq!(extras(&[1; 100]), 3);
+        // A few medium files are worth a login, one file alone is not.
+        assert_eq!(extras(&[8 * mib, 8 * mib, 8 * mib]), 2);
+        assert_eq!(extras(&[16 * mib]), 0);
+        // Files that are not shared do not count.
+        assert_eq!(extras(&[17 * mib; 8]), 0);
+    }
+
+    /// `.` in the output of `LIST -a` shows that the server knows the option: an empty folder is listed once.
+    #[tokio::test]
+    async fn empty_folder_is_listed_once() {
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "LIST -a /d" => (
+                "150",
+                vec![
+                    "drwxr-xr-x 1 a a 1 Jan 15 10:30 .",
+                    "drwxr-xr-x 1 a a 1 Jan 15 10:30 ..",
+                ],
+            ),
+            _ => ("550 no", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let (listing, closed) = (session.listing.clone(), watch::channel(false).0);
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        assert!(
+            list_dir(s, &listing, &closed, "/d")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(session);
+        let seen = server.await.unwrap();
+        assert_eq!(seen.iter().filter(|c| c.starts_with("LIST")).count(), 1);
+    }
+
+    #[test]
+    fn folders_are_removed_deepest_first() {
+        let dirs = ["/d", "/d/a", "/d/b", "/d/a/x", "/d/b/y/z", "/d/b/y"];
+        assert_eq!(
+            deepest_first(dirs.map(String::from).to_vec()),
+            [
+                vec!["/d/b/y/z"],
+                vec!["/d/a/x", "/d/b/y"],
+                vec!["/d/a", "/d/b"],
+                vec!["/d"]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_written_file_leaves_the_recent_listing() {
+        let entry = |name: &str| {
+            parse_list_output("/d", &[format!("-rw-r--r-- 1 a a 1 Jan 15 10:30 {name}")]).remove(0)
+        };
+        let listing = StdMutex::new(Listing::new(ListCommand::Mlsd, false));
+        listing
+            .lock()
+            .unwrap()
+            .remember("/d", &[entry("a"), entry("b")]);
+        listing.lock().unwrap().forget("/other/b");
+        listing.lock().unwrap().forget("/d/a");
+        assert!(recent_entry(&listing, "/d/a").is_none());
+        assert!(recent_entry(&listing, "/d/b").is_some());
+        listing.lock().unwrap().remember("/", &[entry("a")]);
+        listing.lock().unwrap().forget("/a");
+        assert!(recent_entry(&listing, "/a").is_none());
     }
 
     #[test]
@@ -7824,7 +8678,7 @@ mod tests {
             panic!("plain FTP");
         };
         let op = Op::silent();
-        let error = remove_path(s, &listing, &closed, "/d", true, &op)
+        let error = remove_path(s, &listing, &closed, "/d", true, &op, None)
             .await
             .unwrap_err();
         assert!(error.starts_with("err.fs.removePartial|"), "{error}");

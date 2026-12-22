@@ -153,10 +153,10 @@ describe("connected", () => {
 
   it("an FTP profile in active mode asks for it on connect and reconnect", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
-    await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true });
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true, maxTransfers: 2 });
     await a.openProfile({ ...jump, id: "p2", protocol: "ftpes", port: 21 });
     const sent = a.io.of("ftp_connect").map((x) => x.req as Record<string, unknown>);
-    expect(sent[0]).toMatchObject({ protocol: "ftp", profileId: "j", ftpActive: true });
+    expect(sent[0]).toMatchObject({ protocol: "ftp", profileId: "j", ftpActive: true, maxTransfers: 2 });
     expect(sent[1]).not.toHaveProperty("ftpActive");
 
     a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });

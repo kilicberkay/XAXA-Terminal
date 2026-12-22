@@ -905,6 +905,7 @@ function ftpProfileReq(p: Profile): FtpConnectRequest {
     saveSecret: false,
     ...(p.ftpActive ? { ftpActive: true } : {}),
     ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
+    ...(p.maxTransfers ? { maxTransfers: p.maxTransfers } : {}),
   };
 }
 
