@@ -27,14 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.34: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.36: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
-<summary><b>Watch live product walkthrough (23 s real recording — SSH, SFTP, split multi-exec, command palette, theme switch &amp; FreeRDP 3)</b></summary>
+<summary><b>Watch the product walkthrough (21 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="Live XAXA Terminal v0.9.34 product walkthrough recorded from the compiled release binary" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.36 product walkthrough with sample data" src="docs/demos/overview.gif" width="100%">
 </details>
+
+<sub>Screenshots and demos show the real v0.9.36 interface running on a simulated backend: hosts, files, remote desktops and all figures in them are sample data.</sub>
 
 ---
 
@@ -86,27 +88,27 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (real v0.9.34 recordings — SSH+SFTP, Split Multi-Exec, Command Palette &amp; FreeRDP 3 desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.36, sample data — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/demos/ssh-sftp-transfer.gif"><img alt="Live SSH and SFTP side panel demo in XAXA Terminal" src="docs/demos/ssh-sftp-transfer.gif" width="100%"></a>
-      <p align="center"><b>SSH + SFTP side panel</b> — live terminal, remote folder actions &amp; server telemetry</p>
+      <a href="docs/demos/ssh-sftp-transfer.gif"><img alt="SSH and SFTP side panel demo in XAXA Terminal" src="docs/demos/ssh-sftp-transfer.gif" width="100%"></a>
+      <p align="center"><b>SSH + SFTP side panel</b> — terminal, remote folder actions, uploads &amp; server telemetry</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/demos/split-multi-exec.gif"><img alt="Live split terminal and Multi-exec broadcast demo in XAXA Terminal" src="docs/demos/split-multi-exec.gif" width="100%"></a>
+      <a href="docs/demos/split-multi-exec.gif"><img alt="Split terminal and Multi-exec broadcast demo in XAXA Terminal" src="docs/demos/split-multi-exec.gif" width="100%"></a>
       <p align="center"><b>Split panes &amp; Multi-exec</b> — type once, execute simultaneously across panes</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/demos/command-palette-themes.gif"><img alt="Live Command Palette and Dark/Light theme switching demo in XAXA Terminal" src="docs/demos/command-palette-themes.gif" width="100%"></a>
+      <a href="docs/demos/command-palette-themes.gif"><img alt="Command Palette and Dark/Light theme switching demo in XAXA Terminal" src="docs/demos/command-palette-themes.gif" width="100%"></a>
       <p align="center"><b>Command palette &amp; themes</b> — instant fuzzy search, Dark/Light &amp; terminal settings</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/demos/remote-desktop.gif"><img alt="Live FreeRDP 3 Ubuntu desktop session and live stats popover demo in XAXA Terminal" src="docs/demos/remote-desktop.gif" width="100%"></a>
-      <p align="center"><b>Embedded RDP (FreeRDP 3)</b> — live Linux desktop stream with FPS, bandwidth &amp; channel telemetry</p>
+      <a href="docs/demos/remote-desktop.gif"><img alt="RDP session with a sample desktop and the session stats popover in XAXA Terminal" src="docs/demos/remote-desktop.gif" width="100%"></a>
+      <p align="center"><b>Embedded RDP (FreeRDP 3)</b> — remote desktop in a tab with FPS, bandwidth &amp; channel telemetry</p>
     </td>
   </tr>
 </table>
@@ -164,12 +166,12 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/vnc-desktop-dark.png"><img alt="Live VNC session streaming an Ubuntu Linux desktop with htop, Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/vnc-desktop-dark.png" width="100%"></a>
-      <p align="center"><b>VNC (RFB 3.8)</b> — live Linux desktop with VeNCrypt TLS, lossless refresh &amp; stats</p>
+      <a href="docs/screenshots/vnc-desktop-dark.png"><img alt="VNC session with a sample desktop and the Session info stats popover" src="docs/screenshots/vnc-desktop-dark.png" width="100%"></a>
+      <p align="center"><b>VNC (RFB 3.8)</b> — remote desktop with VeNCrypt TLS, lossless refresh &amp; stats</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/rdp-desktop-dark.png"><img alt="Live RDP FreeRDP 3 session streaming an Ubuntu Linux desktop with htop, nginx.conf in Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/rdp-desktop-dark.png" width="100%"></a>
-      <p align="center"><b>RDP (FreeRDP 3 / IronRDP)</b> — live desktop, multi-monitor, audio &amp; redactable screenshots</p>
+      <a href="docs/screenshots/rdp-desktop-dark.png"><img alt="RDP session with a sample desktop and the Session info stats popover" src="docs/screenshots/rdp-desktop-dark.png" width="100%"></a>
+      <p align="center"><b>RDP (FreeRDP 3 / IronRDP)</b> — remote desktop, multi-monitor, audio &amp; redactable screenshots</p>
     </td>
   </tr>
 </table>
@@ -180,7 +182,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/ftp-s3-files-dark.png"><img alt="Dual-pane S3 object storage browser connected to MinIO" src="docs/screenshots/ftp-s3-files-dark.png" width="100%"></a>
+      <a href="docs/screenshots/ftp-s3-files-dark.png"><img alt="Dual-pane S3 object storage browser next to the local files" src="docs/screenshots/ftp-s3-files-dark.png" width="100%"></a>
       <p align="center"><b>S3, WebDAV &amp; FTP/FTPS</b> in the same dual-pane file workspace</p>
     </td>
     <td width="50%" valign="top">
@@ -240,7 +242,7 @@ Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full
 | **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | IronRDP (official `.dmg` does not bundle the FreeRDP 3 bridge; external FreeRDP launcher supported) |
 | **Remote file drag-out** | Direct to the drop folder on KDE, download-first elsewhere (GTK) | Direct to the drop folder (desktop, open Explorer folder), virtual COM streaming (`IDataObject`) elsewhere | Download-first (`drag`) |
 | **Screenshot protection** | Not enforced by Linux compositors | Supported | Supported |
-| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Nightly UI E2E on Windows Server 2022 + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
+| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Benchmarks | CI + Nightly UI E2E on Windows Server 2022 + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
 
 ---
 
@@ -285,7 +287,7 @@ XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.34 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.36 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---
