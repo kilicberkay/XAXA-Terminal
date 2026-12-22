@@ -968,7 +968,7 @@
     const rows = [...(undoScope?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
     const gone = (r: HTMLElement) => ids.includes(r.dataset.id ?? "");
     const at = Math.max(rows.indexOf((menu?.trigger ?? document.activeElement) as HTMLElement), rows.findIndex(gone));
-    const neighbour = rows.slice(at).find((r) => !gone(r)) ?? rows.slice(0, Math.max(at, 0)).findLast((r) => !gone(r));
+    const neighbour = rows.slice(at).find((r) => !gone(r)) ?? rows.slice(0, Math.max(at, 0)).filter((r) => !gone(r)).at(-1);
     void tick().then(() => {
       if (document.activeElement === document.body) (neighbour ?? undoScope?.querySelector<HTMLElement>("[data-header]"))?.focus();
     });
