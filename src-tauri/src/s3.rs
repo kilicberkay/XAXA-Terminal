@@ -2508,6 +2508,14 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: Into<Box<dyn std::error:
     limit: &Limiter,
     progress: impl Fn(u64, u64),
 ) -> CmdResult<()> {
+    // Windows drops a trailing dot or space (`a.txt.` would replace `a.txt`) and takes `a:b` for a stream of `a`.
+    if cfg!(windows)
+        && local
+            .file_name()
+            .is_some_and(|n| crate::sftp::is_windows_unsafe_name(&n.to_string_lossy()))
+    {
+        return Err(crate::err!("err.fs.unsafeName", name = local.display()));
+    }
     if let Some(parent) = local.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -4032,5 +4040,21 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.starts_with("err.ftp.serverError|"), "{err}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_download_never_replaces_the_file_windows_would_shorten_its_name_to() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "old").unwrap();
+        for name in ["a.txt.", "a.txt ", "a.txt:b"] {
+            let body = futures_util::stream::iter([Ok::<_, std::io::Error>(b"new".to_vec())]);
+            let local = dir.path().join(name);
+            let err = download_to_file(body, 3, None, &local, &Limiter::default(), |_, _| {})
+                .await
+                .unwrap_err();
+            assert!(err.starts_with("err.fs.unsafeName|"), "{err}");
+        }
+        assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"old");
     }
 }
