@@ -5,8 +5,12 @@
 //! so those calls run on COM worker threads and may wait for the listing and the downloads without
 //! blocking the UI thread, which only holds a proxy for `DoDragDrop`. Each file's contents are a
 //! stream that reads the download as it grows (`ReadStream`).
+//!
+//! A drop on a plain folder in Explorer or on the desktop never gets that far: when the button is
+//! released and `win_folder` knows the folder for certain, the drag ends as cancelled for Explorer
+//! and the items download straight into it.
 
-use super::{Contents, Item, Listing};
+use super::{Contents, Item, Listing, win_folder};
 use std::{
     ffi::c_void,
     io::Read,
@@ -22,7 +26,7 @@ use windows::{
         Foundation::{
             DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
             DV_E_LINDEX, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, ERROR_CANCELLED, FILETIME,
-            GlobalFree, OLE_E_ADVISENOTSUPPORTED, S_FALSE, S_OK, STG_E_ACCESSDENIED,
+            GlobalFree, OLE_E_ADVISENOTSUPPORTED, POINT, S_FALSE, S_OK, STG_E_ACCESSDENIED,
             STG_E_INVALIDFUNCTION, STG_E_INVALIDPOINTER, STG_E_READFAULT,
         },
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
@@ -37,7 +41,7 @@ use windows::{
                 StructuredStorage::CoGetInterfaceAndReleaseStream, TYMED_HGLOBAL, TYMED_ISTREAM,
             },
             DataExchange::RegisterClipboardFormatW,
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::{
                 DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, DoDragDrop, IDropSource,
                 IDropSource_Impl, OleInitialize, OleUninitialize,
@@ -45,11 +49,12 @@ use windows::{
             SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
         },
         UI::Shell::{
-            CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI,
-            FD_UNICODE, FD_WRITESTIME, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW,
-            IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl, SHCreateDataObject,
-            SHCreateStdEnumFmtEtc,
+            CFSTR_DROPDESCRIPTION, CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, DROPDESCRIPTION,
+            DROPIMAGE_COPY, FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI, FD_UNICODE, FD_WRITESTIME,
+            FILEDESCRIPTORW, FILEGROUPDESCRIPTORW, IDataObjectAsyncCapability,
+            IDataObjectAsyncCapability_Impl, SHCreateDataObject, SHCreateStdEnumFmtEtc,
         },
+        UI::WindowsAndMessaging::GetCursorPos,
     },
     core::{BOOL, Error, HRESULT, Interface, Ref, Result, implement},
 };
@@ -61,6 +66,8 @@ pub type End = Box<dyn FnOnce() + Send>;
 
 pub enum Outcome {
     Cancelled,
+    /// Released over this folder; the target was told the drag is over.
+    Dropped(String),
     /// The target extracts the data on its own thread and calls `Fetch`.
     Started,
     /// The target accepted the drop but wanted the data synchronously, which would block the UI thread.
@@ -70,21 +77,30 @@ pub enum Outcome {
 /// Runs the drag on the calling (UI, STA) thread and returns when the item is dropped or the drag is cancelled.
 pub fn drag(fetch: Fetch, end: End) -> Result<Outcome> {
     let started = Arc::new(AtomicBool::new(false));
-    let stream = create(fetch, end, started.clone())?;
+    let into = IntoName::default();
+    let folder = Arc::new(OnceLock::new());
+    let stream = create(fetch, end, started.clone(), into.clone())?;
     unsafe {
         OleInitialize(None)?;
         let data = CoGetInterfaceAndReleaseStream::<_, IDataObject>(&stream.0);
         // CoGetInterfaceAndReleaseStream already released it.
         std::mem::forget(stream);
         let result = data.map(|data| {
-            let source: IDropSource = DropSource.into();
+            let source: IDropSource = DropSource {
+                into,
+                folder: folder.clone(),
+                accepted: Mutex::default(),
+            }
+            .into();
             let mut effect = DROPEFFECT_NONE;
             let hr = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
             (hr, effect)
         });
         OleUninitialize();
         let (hr, effect) = result?;
-        Ok(if hr == DRAGDROP_S_DROP && started.load(Ordering::SeqCst) {
+        Ok(if let Some(dir) = folder.get() {
+            Outcome::Dropped(dir.clone())
+        } else if hr == DRAGDROP_S_DROP && started.load(Ordering::SeqCst) {
             Outcome::Started
         } else if hr == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE {
             Outcome::Unsupported
@@ -107,7 +123,7 @@ unsafe impl Send for MtaDataObject {}
 unsafe impl Sync for MtaDataObject {}
 
 /// Creates the data object in the MTA and returns it marshaled for the calling thread.
-fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>) -> Result<SendStream> {
+fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>, into: IntoName) -> Result<SendStream> {
     static MTA: OnceLock<Result<()>> = OnceLock::new();
     // Keeps the MTA (and the object's stub) alive after the creating thread leaves it.
     MTA.get_or_init(|| unsafe { CoIncrementMTAUsage().map(|_| ()) })
@@ -121,6 +137,7 @@ fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>) -> Result<SendStream
                 end: Mutex::new(Some(end)),
                 items: Mutex::new(None),
                 started,
+                into,
                 inner: MtaDataObject(inner),
             }
             .into();
@@ -131,6 +148,34 @@ fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>) -> Result<SendStream
     })
     .join()
     .unwrap_or_else(|_| Err(Error::from(E_INVALIDARG)))
+}
+
+/// The folder name in Explorer's "Copy to <name>" hint, which it keeps up to date on the data object during the
+/// drag: what it would really drop into (the folder shown, or one of its items under the cursor).
+type IntoName = Arc<Mutex<Option<String>>>;
+
+/// The folder name a drop description holds, if the drop would copy into a folder.
+fn copy_into(medium: &STGMEDIUM) -> Option<String> {
+    if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+        return None;
+    }
+    unsafe {
+        let global = medium.u.hGlobal;
+        if GlobalSize(global) < size_of::<DROPDESCRIPTION>() {
+            return None;
+        }
+        let description = GlobalLock(global).cast::<DROPDESCRIPTION>();
+        if description.is_null() {
+            return None;
+        }
+        let DROPDESCRIPTION {
+            r#type, szInsert, ..
+        } = description.read_unaligned();
+        let _ = GlobalUnlock(global);
+        let len = szInsert.iter().position(|&c| c == 0)?;
+        let name = String::from_utf16(&szInsert[..len]).ok()?;
+        (r#type == DROPIMAGE_COPY && !name.is_empty()).then_some(name)
+    }
 }
 
 fn formats() -> (u16, u16) {
@@ -169,6 +214,7 @@ struct DataObject {
     /// `None` until fetched; `Some(None)` when the listing failed.
     items: Mutex<Option<Option<Listing>>>,
     started: Arc<AtomicBool>,
+    into: IntoName,
     /// Keeps the formats the shell stores on the object (drop description, drag image…).
     inner: MtaDataObject,
 }
@@ -223,6 +269,15 @@ impl IDataObject_Impl for DataObject_Impl {
     }
 
     fn SetData(&self, f: *const FORMATETC, medium: *const STGMEDIUM, release: BOOL) -> Result<()> {
+        static DESCRIPTION: OnceLock<u16> = OnceLock::new();
+        let description = *DESCRIPTION
+            .get_or_init(|| unsafe { RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION) as u16 });
+        // Before the inner object takes the medium over.
+        if let (Some(f), Some(medium)) = unsafe { (f.as_ref(), medium.as_ref()) }
+            && f.cfFormat == description
+        {
+            *self.into.lock().unwrap_or_else(PoisonError::into_inner) = copy_into(medium);
+        }
         unsafe { self.inner.0.SetData(f, medium, release.as_bool()) }
     }
 
@@ -511,20 +566,49 @@ impl IStream_Impl for ReadStream_Impl {
 }
 
 #[implement(IDropSource)]
-struct DropSource;
+struct DropSource {
+    into: IntoName,
+    /// Set when the button is released over a folder known for certain.
+    folder: Arc<OnceLock<String>>,
+    /// Where the cursor was when the target last accepted a copy. OLE gives feedback after every `DragOver`, so if
+    /// the cursor is still there on release, `into` is the target's answer for that place and not an earlier one.
+    accepted: Mutex<Option<POINT>>,
+}
+
+fn cursor() -> Option<POINT> {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at) }.ok().map(|()| at)
+}
+
+impl DropSource {
+    /// The folder under the released button, if Explorer named it for this very point.
+    fn released(&self) -> Option<String> {
+        let at = cursor()?;
+        if *self.accepted.lock().unwrap_or_else(PoisonError::into_inner) != Some(at) {
+            return None;
+        }
+        let name = self.into.lock().unwrap_or_else(PoisonError::into_inner);
+        win_folder::at(at, name.clone()?)
+    }
+}
 
 impl IDropSource_Impl for DropSource_Impl {
     fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
         if escape.as_bool() {
             DRAGDROP_S_CANCEL
-        } else if (keys & MK_LBUTTON).0 == 0 {
-            DRAGDROP_S_DROP
-        } else {
+        } else if (keys & MK_LBUTTON).0 != 0 {
             S_OK
+        } else if let Some(dir) = self.released() {
+            let _ = self.folder.set(dir);
+            DRAGDROP_S_CANCEL
+        } else {
+            DRAGDROP_S_DROP
         }
     }
 
-    fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
+    fn GiveFeedback(&self, effect: DROPEFFECT) -> HRESULT {
+        *self.accepted.lock().unwrap_or_else(PoisonError::into_inner) =
+            cursor().filter(|_| (effect & DROPEFFECT_COPY) != DROPEFFECT_NONE);
         DRAGDROP_S_USEDEFAULTCURSORS
     }
 }
@@ -550,6 +634,7 @@ mod tests {
             end: Mutex::new(None),
             items: Mutex::new(None),
             started: Arc::new(AtomicBool::new(true)),
+            into: IntoName::default(),
             inner: MtaDataObject(unsafe {
                 SHCreateDataObject(None, None, None::<&IDataObject>).unwrap()
             }),
@@ -663,5 +748,139 @@ mod tests {
         });
         assert_eq!(read(&stream, 16).0, STG_E_READFAULT);
         cancel.join().unwrap();
+    }
+
+    #[test]
+    fn a_release_without_a_known_folder_is_an_ordinary_drop() {
+        let folder = Arc::new(OnceLock::new());
+        let source: IDropSource = DropSource {
+            into: IntoName::default(),
+            folder: folder.clone(),
+            accepted: Mutex::default(),
+        }
+        .into();
+        let ask = |escape: bool, keys| unsafe { source.QueryContinueDrag(escape, keys) };
+        assert_eq!(ask(false, MK_LBUTTON), S_OK);
+        // Not accepted, then accepted by a target that names no folder
+        assert_eq!(ask(false, MODIFIERKEYS_FLAGS(0)), DRAGDROP_S_DROP);
+        let _ = unsafe { source.GiveFeedback(DROPEFFECT_COPY) };
+        assert_eq!(ask(false, MODIFIERKEYS_FLAGS(0)), DRAGDROP_S_DROP);
+        assert_eq!(ask(true, MK_LBUTTON), DRAGDROP_S_CANCEL);
+        assert!(folder.get().is_none());
+    }
+
+    /// Drags our object, marshaled as in a real drag, over a real Explorer view in a window that is never shown.
+    #[test]
+    fn explorer_names_the_folder_under_the_cursor() {
+        use windows::{
+            Win32::{
+                Foundation::{POINTL, RECT},
+                System::{Com::CLSCTX_INPROC_SERVER, Com::CoCreateInstance, Ole::IDropTarget},
+                UI::{
+                    Shell::{
+                        ExplorerBrowser, FOLDERSETTINGS, FVM_DETAILS, IExplorerBrowser, IShellItem,
+                        IShellView, SHCreateItemFromParsingName,
+                    },
+                    WindowsAndMessaging::{
+                        CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetPropW,
+                        GetWindowRect, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE,
+                        WS_OVERLAPPEDWINDOW,
+                    },
+                },
+            },
+            core::{HSTRING, w},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let shown = dir.path().join("shown");
+        std::fs::create_dir_all(shown.join("sub")).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), shown.join("app.exe")).unwrap();
+        unsafe {
+            OleInitialize(None).unwrap();
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                800,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let browser: IExplorerBrowser =
+                CoCreateInstance(&ExplorerBrowser, None, CLSCTX_INPROC_SERVER).unwrap();
+            let area = RECT {
+                right: 700,
+                bottom: 500,
+                ..Default::default()
+            };
+            let settings = FOLDERSETTINGS {
+                ViewMode: FVM_DETAILS.0 as u32,
+                fFlags: 0,
+            };
+            browser.Initialize(window, &area, Some(&settings)).unwrap();
+            let folder: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(shown.as_os_str()), None).unwrap();
+            browser.BrowseToObject(&folder, 0).unwrap();
+
+            let into = IntoName::default();
+            let ended = Arc::new(AtomicBool::new(false));
+            let end = ended.clone();
+            let stream = create(
+                Box::new(|| None),
+                Box::new(move || end.store(true, Ordering::SeqCst)),
+                Default::default(),
+                into.clone(),
+            )
+            .unwrap();
+            let data: IDataObject = CoGetInterfaceAndReleaseStream(&stream.0).unwrap();
+            std::mem::forget(stream);
+
+            // The view lists its items in the background: look until both kinds of target were seen.
+            let mut seen = std::collections::BTreeSet::new();
+            let expected = [None, Some("shown".to_string()), Some("sub".to_string())];
+            let started = Instant::now();
+            while !expected.iter().all(|e| seen.contains(e)) {
+                assert!(started.elapsed() < Duration::from_secs(20), "{seen:?}");
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+                let view: IShellView = browser.GetCurrentView().unwrap();
+                let view = view.GetWindow().unwrap();
+                let Ok(list) = FindWindowExW(Some(view), None, w!("DirectUIHWND"), None) else {
+                    continue;
+                };
+                // The drop target OLE keeps on the window it is registered for.
+                let raw = GetPropW(list, w!("OleDropTargetInterface")).0;
+                let Some(over) = IDropTarget::from_raw_borrowed(&raw) else {
+                    continue;
+                };
+                let mut at = RECT::default();
+                GetWindowRect(list, &mut at).unwrap();
+                let (x, mut effect) = (at.left + 40, DROPEFFECT_COPY);
+                let y = at.top + 2;
+                over.DragEnter(&data, MK_LBUTTON, POINTL { x, y }, &mut effect)
+                    .unwrap();
+                seen.clear();
+                for y in (y..at.bottom).step_by(6) {
+                    let mut effect = DROPEFFECT_COPY;
+                    over.DragOver(MK_LBUTTON, POINTL { x, y }, &mut effect)
+                        .unwrap();
+                    seen.insert(into.lock().unwrap().clone());
+                }
+                over.DragLeave().unwrap();
+                assert_eq!(*into.lock().unwrap(), None, "a hint left behind");
+            }
+            assert_eq!(seen.len(), expected.len(), "{seen:?}");
+            browser.Destroy().unwrap();
+            DestroyWindow(window).unwrap();
+            drop(data);
+            assert!(ended.load(Ordering::SeqCst), "the view kept the object");
+        }
     }
 }
