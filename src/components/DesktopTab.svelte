@@ -1370,11 +1370,8 @@
     const dragging = buttons !== 0 || dragPoint !== null;
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = mapPointerToRemote(clientX, clientY, dragging);
-    if (isRdp) {
-      api.rdpPointer(tab.connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
-    } else {
-      api.vncPointer(tab.connId, x, y, buttons).catch(() => {});
-    }
+    const connId = tab.connId;
+    sendInput(() => (isRdp ? api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined) : api.vncPointer(connId, x, y, buttons)));
   }
 
   function cancelPendingMove(): void {
@@ -1442,11 +1439,12 @@
     const base = pointerButtons(e.buttons);
     dragPoint = base ? { x: e.clientX, y: e.clientY } : null;
     const { x, y } = mapPointerToRemote(e.clientX, e.clientY, base !== 0);
+    const connId = tab.connId;
     const speed = desktopWheelSpeed();
     timing.input(performance.now());
     if (isRdp) {
       for (const [vy, vx] of rdpWheelEvents(wheel, e, speed)) {
-        api.rdpPointer(tab.connId, x, y, base, vy, vx || undefined).catch(() => {});
+        sendInput(() => api.rdpPointer(connId, x, y, base, vy, vx || undefined));
       }
       return;
     }
@@ -1457,8 +1455,8 @@
     ] as const) {
       const bit = count < 0 ? negBit : posBit;
       for (let i = 0; i < Math.min(VNC_WHEEL_MAX, Math.abs(count)); i += 1) {
-        api.vncPointer(tab.connId, x, y, base | bit).catch(() => {});
-        api.vncPointer(tab.connId, x, y, base).catch(() => {});
+        sendInput(() => api.vncPointer(connId, x, y, base | bit));
+        sendInput(() => api.vncPointer(connId, x, y, base));
       }
     }
   }
@@ -1488,7 +1486,7 @@
   }
 
   const keyGate = new KeyGate();
-  const sendKey = (key: () => Promise<unknown>): void => keyGate.send(key);
+  const sendInput = (input: () => Promise<unknown>): void => keyGate.send(input);
 
   let composing = false;
 
@@ -1502,8 +1500,8 @@
     for (const key of text) {
       const sym = keyEventToKeysym({ key, code: "", location: 0 });
       if (sym === null) continue;
-      sendKey(() => api.vncKey(connId, sym, true));
-      sendKey(() => api.vncKey(connId, sym, false));
+      sendInput(() => api.vncKey(connId, sym, true));
+      sendInput(() => api.vncKey(connId, sym, false));
     }
   }
 
@@ -1516,19 +1514,19 @@
     }
     const connId = tab.connId;
     for (const sym of heldKeys.values()) {
-      sendKey(() => api.vncKey(connId, sym, false));
+      sendInput(() => api.vncKey(connId, sym, false));
     }
     heldKeys.clear();
     for (const sc of heldRdpKeys.values()) {
-      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
+      sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
     }
     heldRdpKeys.clear();
     for (const ch of heldUnicodeKeys.values()) {
-      sendKey(() => api.rdpUnicodeKey(connId, ch, false));
+      sendInput(() => api.rdpUnicodeKey(connId, ch, false));
     }
     heldUnicodeKeys.clear();
     if (notifyRdp && isRdp) {
-      sendKey(() => api.rdpReleaseAll(connId));
+      sendInput(() => api.rdpReleaseAll(connId));
     }
   }
 
@@ -1587,7 +1585,7 @@
         e.stopPropagation();
         heldUnicodeKeys.set(e.code, unicode ?? e.key);
         const ch = unicode ?? e.key;
-        sendKey(() => api.rdpUnicodeKey(connId, ch, true));
+        sendInput(() => api.rdpUnicodeKey(connId, ch, true));
         return;
       }
       const sc = codeToRdpScancode(e.code);
@@ -1595,7 +1593,7 @@
       e.preventDefault();
       e.stopPropagation();
       heldRdpKeys.set(e.code, sc);
-      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, true));
+      sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, true));
       return;
     }
     // Being composed: the text arrives in the hidden field (flushComposed)
@@ -1610,7 +1608,7 @@
       const ctrl = e.key === "AltGraph" ? heldKeys.get("ControlLeft") : undefined;
       if (ctrl !== undefined) {
         heldKeys.delete("ControlLeft");
-        sendKey(() => api.vncKey(connId, ctrl, false));
+        sendInput(() => api.vncKey(connId, ctrl, false));
       }
     }
     const sym = heldKeys.get(e.code || e.key) ?? keyEventToKeysym(e);
@@ -1618,7 +1616,7 @@
     e.preventDefault();
     e.stopPropagation();
     heldKeys.set(e.code || e.key, sym);
-    sendKey(() => api.vncKey(connId, sym, true));
+    sendInput(() => api.vncKey(connId, sym, true));
   }
 
   function onKeyUp(e: KeyboardEvent): void {
@@ -1631,7 +1629,7 @@
         e.preventDefault();
         e.stopPropagation();
         heldUnicodeKeys.delete(e.code);
-        sendKey(() => api.rdpUnicodeKey(connId, heldChar, false));
+        sendInput(() => api.rdpUnicodeKey(connId, heldChar, false));
         return;
       }
       const sc = heldRdpKeys.get(e.code);
@@ -1639,7 +1637,7 @@
       e.preventDefault();
       e.stopPropagation();
       heldRdpKeys.delete(e.code);
-      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
+      sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
       return;
     }
     const sym = heldKeys.get(e.code || e.key);
@@ -1647,7 +1645,7 @@
     e.preventDefault();
     e.stopPropagation();
     heldKeys.delete(e.code || e.key);
-    sendKey(() => api.vncKey(connId, sym, false));
+    sendInput(() => api.vncKey(connId, sym, false));
   }
 
   /** macOS sends no keyup for a key released while Cmd is held: it is released together with Cmd */
@@ -1658,12 +1656,12 @@
     for (const [code, sym] of [...heldKeys]) {
       if (isModifier(code)) continue;
       heldKeys.delete(code);
-      sendKey(() => api.vncKey(connId, sym, false));
+      sendInput(() => api.vncKey(connId, sym, false));
     }
     for (const [code, sc] of [...heldRdpKeys]) {
       if (isModifier(code)) continue;
       heldRdpKeys.delete(code);
-      sendKey(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
+      sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
     }
   }
 

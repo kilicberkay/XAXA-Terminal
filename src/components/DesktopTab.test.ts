@@ -1037,7 +1037,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("vnc_key")).toHaveLength(2);
     field.value = "ñ!";
     await fireEvent.compositionEnd(field);
-    expect(vncKeys(m).slice(2)).toEqual([[0xf1, true], [0xf1, false], [0x21, true], [0x21, false]]);
+    await waitFor(() => expect(vncKeys(m).slice(2)).toEqual([[0xf1, true], [0xf1, false], [0x21, true], [0x21, false]]));
   });
 
   it("on Windows AltGr characters go without the Ctrl that Windows adds to AltGr", async () => {
@@ -1379,7 +1379,7 @@ describe("DesktopTab", () => {
       const { container, unmount } = render(DesktopTab, { tab: makeVncTab() });
       await fireEvent.mouseDown(container.querySelector("canvas")!, { buttons: 1 });
       unmount();
-      expect(m.argsOf("vnc_pointer").map((p) => p.buttons)).toEqual([1, 0]);
+      await waitFor(() => expect(m.argsOf("vnc_pointer").map((p) => p.buttons)).toEqual([1, 0]));
     });
 
     it("clears the attach retry timer when the view closes", async () => {

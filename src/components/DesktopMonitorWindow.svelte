@@ -337,7 +337,7 @@
     const dragging = buttons !== 0 || dragPoint !== null;
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = toVirtualPoint(clientX, clientY, dragging);
-    api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
+    keyGate.send(() => api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined));
   }
 
   function cancelPendingMove(): void {
