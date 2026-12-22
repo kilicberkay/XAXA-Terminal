@@ -297,7 +297,8 @@ impl VncManager {
                 .try_send(crate::vnc_codec::ext_notify(false))
                 .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"));
         }
-        let text: Arc<str> = text.into();
+        // RFC 6143 7.5.6: lines end with a newline alone; `ext_provide` adds its own CRLF.
+        let text: Arc<str> = text.replace("\r\n", "\n").into();
         let msg = if clip.ext {
             if !crate::vnc_codec::ext_text_fits(&text) {
                 return Err("err.vnc.clipboardLimit".into());
@@ -331,6 +332,8 @@ impl VncManager {
         if text.is_empty() || !self.clipboard_synced(conn_id)? {
             return Ok(());
         }
+        // The Windows clipboard has CRLF; the server's own text, kept in `last`, has LF.
+        let text = text.replace("\r\n", "\n");
         {
             let map = self.sessions.lock().unwrap();
             let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
@@ -3051,6 +3054,15 @@ mod tests {
         assert!(clip.lock().unwrap().pending.is_none());
         // An old server that cannot take the text is no error for the automatic sync.
         clip.lock().unwrap().ext = false;
+        // The server's own text comes back from the Windows clipboard with CRLF: it is not echoed.
+        clip.lock().unwrap().last = Some("a\nb".into());
+        mgr.sync_clipboard("v1", "a\r\nb".into()).unwrap();
+        assert!(rx.try_recv().is_err());
+        mgr.sync_clipboard("v1", "c\r\nd".into()).unwrap();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            encode_client_cut_text("c\nd").unwrap()
+        );
         mgr.sync_clipboard("v1", "İğüş".into()).unwrap();
         assert!(rx.try_recv().is_err());
     }
