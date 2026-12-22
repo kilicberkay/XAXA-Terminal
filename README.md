@@ -13,7 +13,7 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 [![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square&color=4A4A52)](LICENSE)
 
-**[Download v0.9.35](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.35)** &nbsp;·&nbsp;
+**[Download v0.9.36](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.36)** &nbsp;·&nbsp;
 [Protocols](#supported-protocols) &nbsp;·&nbsp;
 [Showcase](#feature-showcase) &nbsp;·&nbsp;
 [Benchmarks](#verified-performance-v0934) &nbsp;·&nbsp;
@@ -42,14 +42,14 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 Pre-built installers for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest) alongside `SHA256SUMS.txt` and GitHub SLSA build provenance attestations.
 
-| Platform | Package (v0.9.35) | Size | Install |
+| Platform | Package (v0.9.36) | Size (v0.9.35) | Install |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.35_x64-setup.exe` | 6.49 MiB | Per-user NSIS installer (bundles ConPTY) |
-| **Windows Portable** | `XAXA.Terminal_0.9.35_x64-portable.zip` | 8.51 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
-| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.35_aarch64.dmg` / `XAXA.Terminal_0.9.35_x64.dmg` | 8.50 / 9.09 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu** | `XAXA.Terminal_0.9.35_amd64.deb` | 9.69 MiB | `sudo apt install ./XAXA.Terminal_0.9.35_amd64.deb` |
-| **Fedora / openSUSE** | `XAXA.Terminal-0.9.35-1.x86_64.rpm` | 9.69 MiB | `sudo dnf install ./XAXA.Terminal-0.9.35-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.35_amd64.AppImage` | 83.77 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Windows (x64)** | `XAXA.Terminal_0.9.36_x64-setup.exe` | 6.49 MiB | Per-user NSIS installer (bundles ConPTY) |
+| **Windows Portable** | `XAXA.Terminal_0.9.36_x64-portable.zip` | 8.51 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
+| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.36_aarch64.dmg` / `XAXA.Terminal_0.9.36_x64.dmg` | 8.50 / 9.09 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu** | `XAXA.Terminal_0.9.36_amd64.deb` | 9.69 MiB | `sudo apt install ./XAXA.Terminal_0.9.36_amd64.deb` |
+| **Fedora / openSUSE** | `XAXA.Terminal-0.9.36-1.x86_64.rpm` | 9.69 MiB | `sudo dnf install ./XAXA.Terminal-0.9.36-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.36_amd64.AppImage` | 83.77 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
 > [!IMPORTANT]
@@ -74,8 +74,8 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 | --- | --- | --- |
 | **SSH** | `russh 0.66` (`ring`) | Password, keys, certs, FIDO2/`ssh-agent`, TOTP 2FA, post-quantum `mlkem768x25519`, multi-hop `ProxyJump`, `ProxyCommand`, `-L`/`-R`/`-D` tunnels, X11, Linux `/proc` server telemetry |
 | **SFTP + SCP** | `russh-sftp 4.0` + `scp` | Side panel or dual-pane manager, automatic SCP fallback, pooled 4-channel transfers, pause/resume, SHA-256 verification, external editor round-trip, remote file version history |
-| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pinned TLS certificates; atomic temp+rename saves with in-place fallback |
-| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, binary/image preview; S3 rejects `.`/`..` key segments and disables redirects; WebDAV ETag `If-Match` safe saves, quota display, and write redirects refused |
+| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pause/resume, pinned TLS certificates; atomic temp+rename saves with in-place fallback |
+| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, large downloads over up to 8 connections, binary/image preview; S3 rejects `.`/`..` key segments and disables redirects; WebDAV ETag `If-Match` safe saves, quota display, and write redirects refused |
 | **RDP** | `ironrdp 0.13` + `libfreerdp3` | NLA/TLS only (no plain RDP), cert pinning, SSH jump tunnel, clipboard, audio, multi-monitor; runtime FreeRDP 3 bridge in Linux packages adds GFX H.264, RD Gateway & device redirection (official macOS `.dmg` uses IronRDP only) |
 | **VNC** | Pure-Rust RFB 3.8 | Tight/JPEG/ZRLE with lossless settle, VeNCrypt X509 TLS pinning, SSH jump tunnel, dynamic resize, UTF-8 clipboard |
 | **Local PTY** | `portable-pty` + ConPTY | `/etc/shells` on Linux/macOS; PowerShell 7, Windows PowerShell, `cmd`, Git Bash & WSL distros on Windows; per-terminal local CPU/RAM monitor |
@@ -240,7 +240,7 @@ Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full
 | **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | IronRDP (official `.dmg` does not bundle the FreeRDP 3 bridge; external FreeRDP launcher supported) |
 | **Remote file drag-out** | Direct to the drop folder on KDE, download-first elsewhere (GTK) | Direct to the drop folder (desktop, open Explorer folder), virtual COM streaming (`IDataObject`) elsewhere | Download-first (`drag`) |
 | **Screenshot protection** | Not enforced by Linux compositors | Supported | Supported |
-| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Self-hosted Win11 UI E2E + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
+| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Nightly UI E2E on Windows Server 2022 + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
 
 ---
 
@@ -281,7 +281,7 @@ All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Li
 
 ## Technical Architecture
 
-XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**44 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**278 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
+XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**48 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**291 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
