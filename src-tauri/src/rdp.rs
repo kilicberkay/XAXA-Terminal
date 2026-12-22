@@ -36,6 +36,8 @@ use ironrdp::pdu::geometry::InclusiveRectangle;
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
+use ironrdp::pdu::rdp::headers::ShareDataPdu;
+use ironrdp::pdu::rdp::suppress_output::SuppressOutputPdu;
 use ironrdp::session::fast_path::ProcessorBuilder as FastPathProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
@@ -1798,6 +1800,18 @@ fn deliberate_end_text(description: &str) -> Option<&'static str> {
     .and_then(|code| deliberate_end(code as u32))
 }
 
+/// [MS-RDPBCGR] 2.2.11.3.1: a client whose window is hidden asks the server for no display updates.
+fn suppress_output(visible: bool, width: u16, height: u16) -> ShareDataPdu {
+    ShareDataPdu::SuppressOutput(SuppressOutputPdu {
+        desktop_rect: visible.then(|| InclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: width.saturating_sub(1),
+            bottom: height.saturating_sub(1),
+        }),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
@@ -2437,8 +2451,18 @@ where
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
                         }
-                        // shortcut: IronRDP keeps receiving updates for hidden tabs, send the Suppress Output PDU here if its CPU use matters
-                        RdpControl::SetOutputVisible(_) => {}
+                        RdpControl::SetOutputVisible(visible) => {
+                            let mut buf = WriteBuf::new();
+                            let sent = match active_stage
+                                .encode_static(&mut buf, suppress_output(visible, image.width(), image.height()))
+                            {
+                                Ok(_) => framed.write_all(buf.filled()).await.map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            if let Err(e) = sent {
+                                break Some(e);
+                            }
+                        }
                         RdpControl::StartRecord { path, reply } => {
                             record_dirty = true;
                             let result = RdpRecorder::begin(&mut recorder, &path, image.width(), image.height());
@@ -4642,6 +4666,18 @@ pub(crate) use tests::tls_fixture;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hidden_output_is_suppressed_and_shown_for_the_whole_desktop() {
+        let encode = |visible| {
+            let ShareDataPdu::SuppressOutput(pdu) = suppress_output(visible, 1920, 1080) else {
+                panic!("wrong PDU");
+            };
+            ironrdp::core::encode_vec(&pdu).unwrap()
+        };
+        assert_eq!(encode(false), [0, 0, 0, 0]);
+        assert_eq!(encode(true), [1, 0, 0, 0, 0, 0, 0, 0, 0x7f, 7, 0x37, 4]);
+    }
+
     #[test]
     fn deliberate_ends_are_told_apart_from_lost_connections() {
         use ironrdp::pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
