@@ -30,6 +30,8 @@ const MAX_DESKTOP_NAME_LEN: usize = 4096;
 pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_CUT_TEXT_LEN: usize = 2 * 1024 * 1024;
 const IO_STALL: Duration = Duration::from_secs(30);
+/// How long closing a session waits for its last messages to go out.
+const CLOSE_FLUSH: Duration = Duration::from_secs(1);
 const WRITE_QUEUE_CAP: usize = 256;
 
 const SEC_NONE: u8 = 1;
@@ -203,6 +205,24 @@ impl VncSessionHandle {
                 None => encode_pointer_event(self.pointer.0, self.pointer.1, 0),
             });
         }
+    }
+}
+
+impl VncSessionHandle {
+    /// Ends the session after the queued input and the releases of held keys and buttons went out: a server that
+    /// does not release them itself would keep a Ctrl pressed. Returns the SSH connection the session owned.
+    async fn close(mut self) -> Option<String> {
+        self.release_inputs();
+        self.reader_task.abort();
+        // The writer ends once every sender is gone.
+        drop(self.write_tx);
+        if tokio::time::timeout(CLOSE_FLUSH, &mut self.writer_task)
+            .await
+            .is_err()
+        {
+            self.writer_task.abort();
+        }
+        self.owned_ssh_conn_id
     }
 }
 
@@ -2137,9 +2157,7 @@ pub async fn vnc_disconnect(
     conn_id: String,
 ) -> CmdResult<()> {
     if let Some(session) = state.take(&conn_id) {
-        session.reader_task.abort();
-        session.writer_task.abort();
-        if let Some(ssh_cid) = session.owned_ssh_conn_id {
+        if let Some(ssh_cid) = session.close().await {
             let _ = ssh::ssh_disconnect(app.clone(), ssh_cid).await;
         }
         let _ = app.emit(
@@ -2942,6 +2960,55 @@ mod tests {
             mgr.send_clipboard("v1", "x".repeat(MAX_CUT_TEXT_LEN + 1)),
             Err("err.vnc.clipboardLimit".to_string())
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_releases_held_keys_but_does_not_wait_for_a_stuck_server() {
+        for stuck in [false, true] {
+            let mgr = VncManager::default();
+            let (write_tx, mut rx) = mpsc::channel::<Vec<u8>>(8);
+            let (seen_tx, mut seen) = mpsc::unbounded_channel();
+            mgr.sessions.lock().unwrap().insert(
+                "v1".into(),
+                VncSessionHandle {
+                    screen: Arc::default(),
+                    write_tx,
+                    releases: HashMap::new(),
+                    pointer: (0, 0),
+                    dims: Arc::new(StdMutex::new((800, 600))),
+                    clip: Arc::default(),
+                    on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                    frames: Arc::default(),
+                    view_only: false,
+                    quality_lock: Arc::default(),
+                    flow: Arc::default(),
+                    recover: Arc::default(),
+                    reader_task: tokio::spawn(std::future::pending()),
+                    writer_task: tokio::spawn(async move {
+                        while let Some(msg) = rx.recv().await {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            if stuck {
+                                std::future::pending::<()>().await;
+                            }
+                            let _ = seen_tx.send(msg);
+                        }
+                    }),
+                    owned_ssh_conn_id: Some("s1".into()),
+                },
+            );
+            let ctrl = 0xffe3;
+            mgr.send_cmd("v1", encode_key_event(ctrl, true), true)
+                .unwrap();
+            let started = tokio::time::Instant::now();
+            let session = mgr.take("v1").unwrap();
+            assert_eq!(session.close().await.as_deref(), Some("s1"));
+            assert!(started.elapsed() <= CLOSE_FLUSH);
+            if !stuck {
+                assert_eq!(seen.recv().await, Some(encode_key_event(ctrl, true)));
+                assert_eq!(seen.recv().await, Some(encode_key_event(ctrl, false)));
+            }
+            assert_eq!(seen.recv().await, None);
+        }
     }
 
     #[tokio::test]
