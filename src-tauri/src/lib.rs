@@ -1038,6 +1038,7 @@ pub fn run() {
             vnc::vnc_disconnect,
             vnc::vnc_pointer,
             vnc::vnc_key,
+            vnc::vnc_type_keys,
             vnc::vnc_clipboard,
             vnc::vnc_resize,
             vnc::vnc_request_refresh,

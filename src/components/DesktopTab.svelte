@@ -1164,10 +1164,10 @@
       void refresh().catch(e => toast(errorText(e), "error")).finally(() => { refreshing = false; });
     });
     readQueue = orderedReceive.stats;
-    function receiveFrame(data: Uint8Array): void {
-      if (data[0] === 4 || data[0] === 9) return applyFrame(data);
-      if (data[0] !== 3 && dropWhileHidden(data)) return;
-      orderedReceive(data);
+    function receiveFrame(data: Uint8Array, drawn?: () => void): void {
+      if (data[0] === 4 || data[0] === 9) applyFrame(data);
+      else if (data[0] === 3 || !dropWhileHidden(data)) return orderedReceive(data, drawn);
+      drawn?.();
     }
     const detachSink = untrack(() => attachDesktopFrameSink(id, receiveFrame));
     let ws: WebSocket | null = null;
@@ -1776,6 +1776,7 @@
     return connected && tab.connId === connId && !viewOnly && app.activeId === tab.id && app.vault !== "locked";
   }
 
+  const TYPE_KEYS = 16;
   async function typeClipboard(): Promise<void> {
     const connId = tab.connId;
     if (!connId || !canSendClipboard(connId)) return;
@@ -1785,18 +1786,19 @@
       if (isRdp) {
         await api.rdpTypeText(connId, text);
       } else {
-        for (const ch of text.replace(/\r\n/g, "\n")) {
-          if (!canSendClipboard(connId)) return;
-          const sym =
+        const keys = [...text.replace(/\r\n/g, "\n")]
+          .map((ch) =>
             ch === "\n" || ch === "\r"
               ? 0xff0d
               : ch === "\t"
                 ? 0xff09
-                : keyEventToKeysym({ key: ch, code: "", location: 0 });
-          if (sym !== null) {
-            await api.vncKey(connId, sym, true);
-            await api.vncKey(connId, sym, false);
-          }
+                : keyEventToKeysym({ key: ch, code: "", location: 0 }),
+          )
+          .filter((sym) => sym !== null);
+        // In pieces: typing stops when the user leaves the tab, and the server is not flooded
+        for (let i = 0; i < keys.length; i += TYPE_KEYS) {
+          if (!canSendClipboard(connId)) return;
+          await api.vncTypeKeys(connId, keys.slice(i, i + TYPE_KEYS));
         }
       }
       toast(t("desktop.clipboardTyped"), "success");

@@ -12,7 +12,7 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 | **FTP / FTPS / FTPES** | `ftp.rs`, `tls.rs` | `suppaftp 13.1` + `rustls 0.23` | Plain FTP (21), Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), cert pinning; atomic temp+rename saves (in-place fallback) |
 | **S3 (compatible)** | `s3.rs` | `reqwest 0.13` + `rustls` + AWS SigV4 (`hmac`/`sha2`) | HTTPS / custom endpoints (AWS S3, Cloudflare R2, MinIO, B2, Spaces, Hetzner); redirects disabled, `.`/`..` key segments rejected |
 | **WebDAV / WebDAVS** | `webdav.rs` | `reqwest 0.13` + `rustls` + `quick-xml` | HTTPS/HTTP Basic Auth, ETag conflict checks (`If-Match`), quota reporting; write redirects refused, same-origin safe GET/HEAD/PROPFIND redirects only |
-| **VNC** | `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
+| **VNC** | `vnc.rs`, `vnc_codec.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
 | **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
 | **Telnet** | `telnet.rs` | Pure-Rust async RFC 854 | TCP (ECHO, SGA, BINARY, NAWS, TTYPE, NEW-ENVIRON, RFC 2217) |
 | **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*`; a port opens in one tab only; line end, hex view, local echo and reopening are kept in the session |

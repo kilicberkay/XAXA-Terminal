@@ -1661,17 +1661,14 @@ describe("DesktopTab", () => {
   it("stops typing the VNC clipboard when the tab changes and releases the key", async () => {
     const tab = makeVncTab();
     const m = mockApi({
-      desktop_clipboard_read: () => "ab",
-      vnc_key: () => { app.activeId = "other"; },
+      desktop_clipboard_read: () => "a".repeat(40),
+      vnc_type_keys: () => { app.activeId = "other"; },
       vnc_set_view_only: () => undefined,
     });
     render(DesktopTab, { tab });
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
-    await waitFor(() => expect(m.argsOf("vnc_key")).toEqual([
-      { connId: "v1", keysym: 97, down: true },
-      { connId: "v1", keysym: 97, down: false },
-    ]));
+    await waitFor(() => expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: Array(16).fill(97) }]));
   });
 
   it("normalizes CRLF in VNC typeClipboard to a single Enter keysym (0xff0d)", async () => {
@@ -1681,7 +1678,7 @@ describe("DesktopTab", () => {
       configurable: true,
     });
     const m = mockApi({
-      vnc_key: () => undefined,
+      vnc_type_keys: () => undefined,
       vnc_set_view_only: () => undefined,
     });
     const tab = makeVncTab();
@@ -1691,14 +1688,7 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
 
     await waitFor(() => {
-      expect(m.argsOf("vnc_key")).toEqual([
-        { connId: "v1", keysym: 0x61, down: true },
-        { connId: "v1", keysym: 0x61, down: false },
-        { connId: "v1", keysym: 0xff0d, down: true },
-        { connId: "v1", keysym: 0xff0d, down: false },
-        { connId: "v1", keysym: 0x62, down: true },
-        { connId: "v1", keysym: 0x62, down: false },
-      ]);
+      expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: [0x61, 0xff0d, 0x62] }]);
     });
   });
 

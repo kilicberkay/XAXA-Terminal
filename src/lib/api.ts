@@ -1079,9 +1079,17 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
 }
 
 const VNC_ACK_BYTES = 4 * 1024 * 1024;
+const PACK = 10;
 
-/** Frame channel that reports what arrived, so the backend never queues more than the webview takes. */
-function vncChannel(onFrame: TermOutput, id?: string) {
+/** One frame; `drawn` is called once it is on the canvas or dropped */
+export type VncOutput = (frame: Uint8Array, drawn: () => void) => void;
+
+/** What a frame counts in the backend's limit (vnc.rs frame_cost): a JPEG tile by its decoded pixels */
+const frameCost = (frame: Uint8Array): number =>
+  frame[0] === 8 ? (frame[5] | (frame[6] << 8)) * (frame[7] | (frame[8] << 8)) * 4 : frame.byteLength;
+
+/** Frame channel that reports what was drawn, so the backend never queues more than about two screens. */
+function vncChannel(onFrame: VncOutput, id?: string) {
   let connId = id;
   let received = 0;
   const report = () => {
@@ -1089,10 +1097,21 @@ function vncChannel(onFrame: TermOutput, id?: string) {
     void invoke<void>("vnc_ack", { connId, bytes: received });
     received = 0;
   };
+  const deliver = (frame: Uint8Array) => {
+    const cost = frameCost(frame);
+    onFrame(frame, () => {
+      received += cost;
+      report();
+    });
+  };
   const channel = outputChannel((data) => {
-    received += data.byteLength;
-    report();
-    onFrame(data);
+    if (data[0] !== PACK) return deliver(data);
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (let at = 1; at < data.byteLength; ) {
+      const end = at + 4 + view.getUint32(at, true);
+      deliver(data.subarray(at + 4, end));
+      at = end;
+    }
   });
   /** Frames can arrive before the connection id: they are reported once it is known, as no later one may come. */
   const connected = (id: string) => {
@@ -1694,7 +1713,7 @@ export const api = {
   sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),
 
   // VNC remote desktop
-  vncConnect: async (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) => {
+  vncConnect: async (req: VncConnectRequest, onFrame: VncOutput) => {
     const { channel, connected } = vncChannel(onFrame);
     const res = await invoke<VncConnectResult>("vnc_connect", { req, onFrame: channel });
     if (res.status === "connected") connected(res.connId);
@@ -1704,6 +1723,8 @@ export const api = {
   vncPointer: (connId: string, x: number, y: number, buttons: number) =>
     pointerInOrder(connId, "vnc_pointer", { x, y, buttons }),
   vncKey: (connId: string, keysym: number, down: boolean) => sendInOrder(connId, "vnc_key", { connId, keysym, down }),
+  /** Presses and releases each key in turn */
+  vncTypeKeys: (connId: string, keysyms: number[]) => sendInOrder(connId, "vnc_type_keys", { connId, keysyms }),
   vncSetClipboard: (connId: string, enabled: boolean) => invoke<void>("vnc_set_clipboard", { connId, enabled }),
   vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
@@ -1718,7 +1739,7 @@ export const api = {
   /** Fixes the VNC image quality; null follows the link speed again */
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
     invoke<void>("vnc_set_quality", { connId, quality }),
-  vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+  vncAttach: (connId: string, onFrame: VncOutput) =>
     invoke<void>("vnc_attach", { connId, onFrame: vncChannel(onFrame, connId).channel }),
 
   // RDP remote desktop

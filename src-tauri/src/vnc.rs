@@ -21,7 +21,7 @@ use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
 use crate::vnc_codec::{
     ENC_COMPRESS_LEVEL_0, ENC_EXT_CLIPBOARD, ENC_JPEG_QUALITY_0, ENC_TIGHT, ENC_ZRLE,
-    ExtClipAction, TightStreams,
+    ExtClipAction, OP_JPEG, TightStreams,
 };
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -69,6 +69,9 @@ const INITIAL_QUALITY: VncQuality = VncQuality::High;
 
 pub(crate) const OP_RECT: u8 = 1;
 const OP_COPYRECT: u8 = 2;
+/// Several frames in one message, each after its length (u32le): a message of 1 KB or more costs the window's main
+/// thread a script call and a fetch, and one screen arrives as 30 to 130 JPEG tiles.
+const OP_PACK: u8 = 10;
 pub(crate) const OP_RESIZE: u8 = 3;
 /// Length of the `[op, x, y, w, h]` header in front of a rect frame's pixels.
 pub(crate) const RECT_HEADER_LEN: usize = 9;
@@ -1032,7 +1035,7 @@ fn fill_strips(
     })
 }
 
-fn flush_tiles(batch: &mut Vec<u8>, count: &mut u16, send: &impl Fn(Vec<u8>) -> bool) -> bool {
+fn flush_tiles(batch: &mut Vec<u8>, count: &mut u16, send: impl FnOnce(Vec<u8>) -> bool) -> bool {
     if *count == 0 {
         return true;
     }
@@ -1131,8 +1134,8 @@ impl LinkMeter {
     }
 }
 
-/// Bytes in the Tauri channel that the frontend has not received yet (`vnc_ack`). The channel's own queue is
-/// unbounded, so past the limit the reader waits, which stops reading the socket and slows the server through TCP.
+/// Pixels (as `frame_cost`) that the frontend has not drawn yet (`vnc_ack`). Past the limit the reader waits, which stops
+/// reading the socket and slows the server through TCP: a window that draws slowly shows a recent picture, not a queue.
 #[derive(Default)]
 struct FrameFlow {
     unacked: StdMutex<usize>,
@@ -1140,17 +1143,25 @@ struct FrameFlow {
 }
 
 impl FrameFlow {
-    /// Holds a full-size frame (`MAX_FRAME_BYTES`) plus what the frontend acknowledges late.
-    const LIMIT: usize = 96 * 1024 * 1024;
+    /// Two screens, and more than what the frontend acknowledges late (VNC_ACK_BYTES in api.ts).
+    fn limit((w, h): (u16, u16)) -> usize {
+        2 * 4 * usize::from(w) * usize::from(h) + 8 * 1024 * 1024
+    }
 
-    /// Waits until a frame of `bytes` fits; a frame over the limit goes alone.
-    async fn room(&self, bytes: usize) {
+    /// `packed`: what waits in the `FramePacker`
+    fn fits(&self, packed: usize, bytes: usize, limit: usize) -> bool {
+        let waiting = *self.unacked.lock().unwrap() + packed;
+        waiting == 0 || waiting + bytes <= limit
+    }
+
+    /// Waits until `bytes` fit and returns how long; a frame over the limit goes alone.
+    async fn room(&self, bytes: usize, limit: usize) -> Duration {
+        let started = std::time::Instant::now();
         loop {
             // Created before the check, so an ack in between still wakes it.
             let acked = self.acked.notified();
-            let unacked = *self.unacked.lock().unwrap();
-            if unacked == 0 || unacked + bytes <= Self::LIMIT {
-                return;
+            if self.fits(0, bytes, limit) {
+                return started.elapsed();
             }
             acked.await;
         }
@@ -1164,6 +1175,91 @@ impl FrameFlow {
         let mut unacked = self.unacked.lock().unwrap();
         *unacked = unacked.saturating_sub(bytes);
         self.acked.notify_one();
+    }
+}
+
+/// What a frame counts in `FrameFlow`: a JPEG tile takes its pixels' size once it is decoded (frameCost in api.ts).
+fn frame_cost(frame: &[u8]) -> usize {
+    match frame[0] {
+        OP_JPEG => changed_area(frame) as usize * 4,
+        _ => frame.len(),
+    }
+}
+
+/// Packs frames that follow each other closely into one message.
+struct FramePacker<'a> {
+    channel: &'a StdMutex<Channel<InvokeResponseBody>>,
+    flow: &'a FrameFlow,
+    buf: Vec<u8>,
+    /// `frame_cost` of what `buf` holds
+    cost: usize,
+    sent_at: std::time::Instant,
+}
+
+impl<'a> FramePacker<'a> {
+    /// Copying a larger frame would cost more than a message of its own.
+    const LARGE: usize = 256 * 1024;
+    const FULL: usize = 512 * 1024;
+    /// On a slow link every tile is shown as it arrives.
+    const DELAY: Duration = Duration::from_millis(10);
+
+    fn new(channel: &'a StdMutex<Channel<InvokeResponseBody>>, flow: &'a FrameFlow) -> Self {
+        Self {
+            channel,
+            flow,
+            buf: Vec::new(),
+            cost: 0,
+            sent_at: std::time::Instant::now(),
+        }
+    }
+
+    /// Waits until the window has room for a frame of `cost`; `None` if it is gone.
+    async fn room(&mut self, cost: usize, screen: (u16, u16)) -> Option<Duration> {
+        let limit = FrameFlow::limit(screen);
+        if self.flow.fits(self.cost, cost, limit) {
+            return Some(Duration::ZERO);
+        }
+        // What waits here is never acknowledged.
+        if !self.flush() {
+            return None;
+        }
+        Some(self.flow.room(cost, limit).await)
+    }
+
+    fn push(&mut self, frame: Vec<u8>) -> bool {
+        let cost = frame_cost(&frame);
+        if frame.len() >= Self::LARGE {
+            return self.flush() && self.deliver(frame, cost);
+        }
+        if self.buf.is_empty() {
+            self.buf.push(OP_PACK);
+        }
+        self.buf.extend((frame.len() as u32).to_le_bytes());
+        self.buf.extend(frame);
+        self.cost += cost;
+        let due = self.buf.len() >= Self::FULL || self.sent_at.elapsed() >= Self::DELAY;
+        !due || self.flush()
+    }
+
+    fn flush(&mut self) -> bool {
+        if self.buf.is_empty() {
+            return true;
+        }
+        let (pack, cost) = (
+            std::mem::take(&mut self.buf),
+            std::mem::take(&mut self.cost),
+        );
+        self.deliver(pack, cost)
+    }
+
+    fn deliver(&mut self, message: Vec<u8>, cost: usize) -> bool {
+        self.sent_at = std::time::Instant::now();
+        if !crate::vault::desktop_visible() {
+            return true;
+        }
+        let channel = self.channel.lock().unwrap();
+        self.flow.sent(cost);
+        channel.send(InvokeResponseBody::Raw(message)).is_ok()
     }
 }
 
@@ -1184,71 +1280,121 @@ fn changed_area(frame: &[u8]) -> u64 {
 struct LosslessRefresh {
     /// Last screen change of the current idle period; cleared once the idle check has run.
     changed_at: Option<std::time::Instant>,
-    /// While the lossless update is on its way: the lossy quality to restore, the user's fixed quality at
-    /// the start and when to restore anyway.
-    pending: Option<(VncQuality, Option<VncQuality>, std::time::Instant)>,
+    /// Bounding box (left, top, right, bottom) of the JPEG pixels on the screen.
+    lossy: Option<[u16; 4]>,
+    /// The update being read has JPEG rects.
+    jpeg: bool,
+    pending: Option<PendingRefresh>,
+}
+
+/// The lossless update is on its way.
+struct PendingRefresh {
+    /// Lossy quality to restore
+    quality: VncQuality,
+    /// The user's fixed quality at the start
+    fixed: Option<VncQuality>,
+    /// When to restore anyway
+    deadline: std::time::Instant,
+    /// Requested pixels
+    area: u64,
 }
 
 impl LosslessRefresh {
     const IDLE: Duration = Duration::from_millis(1500);
     /// Changed pixels an update needs to count as activity: a blinking text caret stays below it.
     const ACTIVE_AREA: u64 = 64 * 64;
-    /// Restores the lossy quality even if no full-screen update arrives, so it cannot get stuck.
+    /// Restores the lossy quality even if the requested update does not arrive, so it cannot get stuck.
     const TIMEOUT: Duration = Duration::from_secs(5);
 
     fn due_at(&self) -> Option<std::time::Instant> {
         self.changed_at.map(|at| at + Self::IDLE)
     }
 
-    /// Called when `due_at` passes: whether to start the refresh. At most once per idle period.
+    /// Called for each frame drawn: remembers where JPEG pixels are, also those a CopyRect moves.
+    fn drawn(&mut self, frame: &[u8]) {
+        let at = |i: usize| u16::from_le_bytes([frame[i], frame[i + 1]]);
+        let rect = |x: u16, y: u16| [x, y, x.saturating_add(at(5)), y.saturating_add(at(7))];
+        let grow = match frame[0] {
+            OP_JPEG => {
+                self.jpeg = true;
+                true
+            }
+            OP_COPYRECT => self.lossy.is_some_and(|[left, top, right, bottom]| {
+                let [x0, y0, x1, y1] = rect(at(9), at(11));
+                x0 < right && left < x1 && y0 < bottom && top < y1
+            }),
+            _ => false,
+        };
+        if grow {
+            let [x0, y0, x1, y1] = rect(at(1), at(3));
+            let [left, top, right, bottom] = self.lossy.unwrap_or([x0, y0, x1, y1]);
+            self.lossy = Some([left.min(x0), top.min(y0), right.max(x1), bottom.max(y1)]);
+        }
+    }
+
+    /// Called when `due_at` passes: the rect (x, y, w, h) to ask for again without loss, if JPEG pixels are on the
+    /// screen. At most once per idle period.
     fn idle(
         &mut self,
         now: std::time::Instant,
         quality: VncQuality,
         fixed: Option<VncQuality>,
-    ) -> bool {
+    ) -> Option<[u16; 4]> {
         if self.due_at().is_none_or(|due| now < due) {
-            return false;
+            return None;
         }
         self.changed_at = None;
+        let [left, top, right, bottom] = self.lossy?;
+        let (w, h) = (right - left, bottom - top);
         // On a slow link the lossless screen would hold back the reply to the next key press for seconds.
-        quality != VncQuality::Low && self.start(now, quality, fixed)
+        let start = quality != VncQuality::Low
+            && self.start(now, quality, fixed, u64::from(w) * u64::from(h));
+        start.then_some([left, top, w, h])
     }
 
-    /// Whether one lossless update can start now; its lossy quality comes back when it is in.
+    /// Whether one lossless update of `area` pixels can start now; its lossy quality comes back when it is in.
     fn start(
         &mut self,
         now: std::time::Instant,
         quality: VncQuality,
         fixed: Option<VncQuality>,
+        area: u64,
     ) -> bool {
         if quality == VncQuality::Lossless || self.pending.is_some() {
             return false;
         }
-        self.pending = Some((quality, fixed, now + Self::TIMEOUT));
+        self.pending = Some(PendingRefresh {
+            quality,
+            fixed,
+            deadline: now + Self::TIMEOUT,
+            area,
+        });
         true
     }
 
-    /// Called after each FramebufferUpdate with its changed `area` (`u64::MAX` on resize) and the
-    /// framebuffer's `full` area. Returns the lossy quality to send again once the lossless update is in:
-    /// an update covering the whole screen, since smaller ones may be lossy updates already in flight.
+    /// Called after each FramebufferUpdate with its changed `area` (`u64::MAX` on resize). Returns the lossy quality to
+    /// send again once the lossless update is in: one as large as requested and without JPEG, since others may be lossy
+    /// updates already in flight.
     fn update(
         &mut self,
         area: u64,
-        full: u64,
         now: std::time::Instant,
         quality: VncQuality,
         fixed: Option<VncQuality>,
     ) -> Option<VncQuality> {
         let mut restore = None;
         let mut refreshed = false;
-        if let Some((lossy, fixed_before, deadline)) = self.pending {
-            refreshed = area >= full;
-            if refreshed || now >= deadline {
-                self.pending = None;
+        let jpeg = std::mem::take(&mut self.jpeg);
+        if let Some(p) = &self.pending {
+            refreshed = area >= p.area && !jpeg;
+            if refreshed || now >= p.deadline {
                 // A quality the user fixed meanwhile was already sent to the server; restoring would override it.
-                let user_changed = fixed.is_some() && fixed != fixed_before;
-                restore = (!user_changed && quality == lossy).then_some(lossy);
+                let user_changed = fixed.is_some() && fixed != p.fixed;
+                restore = (!user_changed && quality == p.quality).then_some(p.quality);
+                self.pending = None;
+            }
+            if refreshed {
+                self.lossy = None;
             }
         }
         // The refresh's own update is not new activity, so it does not re-arm the idle timer.
@@ -1260,7 +1406,12 @@ impl LosslessRefresh {
 
     /// The restore `update` returned could not be sent: the next update retries it.
     fn retry(&mut self, lossy: VncQuality, fixed: Option<VncQuality>, now: std::time::Instant) {
-        self.pending = Some((lossy, fixed, now));
+        self.pending = Some(PendingRefresh {
+            quality: lossy,
+            fixed,
+            deadline: now,
+            area: u64::MAX,
+        });
     }
 }
 
@@ -1466,7 +1617,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) -> VncSessionHandle {
     let (initial_width, initial_height) = initial_dims;
     let (reader, mut writer) = tokio::io::split(stream);
-    let mut reader = CountingReader::new(reader);
+    // A Tight rect takes 5-8 small reads: without a buffer each is a system call.
+    let mut reader = CountingReader::new(tokio::io::BufReader::with_capacity(64 * 1024, reader));
     let clip = Arc::new(StdMutex::new(ClipState::default()));
     let reader_clip = clip.clone();
     let quality_lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
@@ -1529,6 +1681,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 let _ = reader_app.emit("vnc-clipboard-too-large", &reader_conn_id);
             }
         };
+        let mut out = FramePacker::new(&reader_on_frame, &reader_frames);
         let read_session = async {
             'messages: loop {
                 reader.in_message = false;
@@ -1571,16 +1724,18 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     let fixed = reader_quality_lock.lock().unwrap();
                     let now = std::time::Instant::now();
                     let current = fixed.unwrap_or(quality);
-                    let start = if forced {
-                        refresh.start(now, current, *fixed)
-                    } else {
-                        refresh.idle(now, current, *fixed)
-                    };
-                    if !start && !forced {
-                        continue;
-                    }
-                    let hidden = reader_flow.lock().unwrap().hidden;
                     let (w, h) = *reader_dims.lock().unwrap();
+                    let (start, [x, y, w, h]) = if forced {
+                        let full = u64::from(w) * u64::from(h);
+                        let start = refresh.start(now, current, *fixed, full);
+                        (start, [0, 0, w, h])
+                    } else {
+                        match refresh.idle(now, current, *fixed) {
+                            Some(rect) => (true, rect),
+                            None => continue,
+                        }
+                    };
+                    let hidden = reader_flow.lock().unwrap().hidden;
                     // While continuous updates are on, the server ignores incremental requests but
                     // must honour non-incremental ones (RFB EnableContinuousUpdates), so CU stays on;
                     // turning it off would also bring an EndOfContinuousUpdates for the toggle below.
@@ -1590,8 +1745,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                 let lossless = encode_set_encodings(VncQuality::Lossless);
                                 permits.next().unwrap().send(lossless);
                             }
-                            let full = encode_fb_update_request(false, 0, 0, w, h);
-                            permits.next().unwrap().send(full);
+                            let request = encode_fb_update_request(false, x, y, w, h);
+                            permits.next().unwrap().send(request);
                         }
                         // A full write queue means the screen is not idle; skip this period.
                         _ if start => refresh.pending = None,
@@ -1662,25 +1817,35 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             break Some(e.to_string());
                         }
                         let num_rects = u16::from_be_bytes([hdr[1], hdr[2]]);
+                        // Asked for before this update is received and decoded: otherwise every frame costs a round trip
+                        // on top. Not while a lossless refresh is due, which would make the next update lossless too.
+                        let early = refresh.pending.is_none() && {
+                            let flow = reader_flow.lock().unwrap();
+                            !flow.hidden && !flow.continuous
+                        };
+                        if early {
+                            let (w, h) = *reader_dims.lock().unwrap();
+                            let next = encode_fb_update_request(true, 0, 0, w, h);
+                            if reader_write_tx.send(next).await.is_err() {
+                                break Some("err.vnc.closed".into());
+                            }
+                        }
+                        let mut blocked = Duration::ZERO;
                         let mut resized = false;
                         let mut batch = Vec::new();
                         let mut count = 0u16;
                         let mut area = 0u64;
-                        let send = |frame: Vec<u8>| {
-                            if !crate::vault::is_unlocked() {
-                                return true;
-                            }
-                            let channel = reader_on_frame.lock().unwrap();
-                            reader_frames.sent(frame.len());
-                            channel.send(InvokeResponseBody::Raw(frame)).is_ok()
-                        };
                         for _ in 0..num_rects {
                             let fb = *reader_dims.lock().unwrap();
                             match read_framebuffer_rect(&mut reader, &mut decoders, fb).await {
                                 Ok(DecodedRect::Last) => break,
                                 Ok(DecodedRect::Frame(frame)) => {
-                                    reader_frames.room(frame.len()).await;
+                                    let Some(wait) = out.room(frame_cost(&frame), fb).await else {
+                                        break 'messages Some("err.vnc.closed".into());
+                                    };
+                                    blocked += wait;
                                     area = area.saturating_add(changed_area(&frame));
+                                    refresh.drawn(&frame);
                                     if frame[0] == OP_RECT && frame.len() < 64 * 1024 {
                                         if count == 0 {
                                             batch.extend_from_slice(&[OP_RECT_BATCH, 0, 0]);
@@ -1688,24 +1853,27 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                         batch.extend_from_slice(&frame[1..]);
                                         count += 1;
                                         if (batch.len() >= 256 * 1024 || count >= 64)
-                                            && !flush_tiles(&mut batch, &mut count, &send)
+                                            && !flush_tiles(&mut batch, &mut count, |f| out.push(f))
                                         {
                                             break 'messages Some("err.vnc.closed".into());
                                         }
-                                    } else if !flush_tiles(&mut batch, &mut count, &send)
-                                        || !send(frame)
+                                    } else if !flush_tiles(&mut batch, &mut count, |f| out.push(f))
+                                        || !out.push(frame)
                                     {
                                         break 'messages Some("err.vnc.closed".into());
                                     }
                                 }
                                 Ok(DecodedRect::Fill(rect, px)) => {
-                                    if !flush_tiles(&mut batch, &mut count, &send) {
+                                    if !flush_tiles(&mut batch, &mut count, |f| out.push(f)) {
                                         break 'messages Some("err.vnc.closed".into());
                                     }
                                     for frame in fill_strips(rect, px) {
-                                        reader_frames.room(frame.len()).await;
+                                        let Some(wait) = out.room(frame.len(), fb).await else {
+                                            break 'messages Some("err.vnc.closed".into());
+                                        };
+                                        blocked += wait;
                                         area = area.saturating_add(changed_area(&frame));
-                                        if !send(frame) {
+                                        if !out.push(frame) {
                                             break 'messages Some("err.vnc.closed".into());
                                         }
                                     }
@@ -1726,14 +1894,18 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                     *reader_dims.lock().unwrap() = (width, height);
                                     resized = true;
                                     area = u64::MAX;
-                                    if !flush_tiles(&mut batch, &mut count, &send) || !send(frame) {
+                                    // The whole screen is asked for again below.
+                                    refresh.lossy = None;
+                                    if !flush_tiles(&mut batch, &mut count, |f| out.push(f))
+                                        || !out.push(frame)
+                                    {
                                         break 'messages Some("err.vnc.closed".into());
                                     }
                                 }
                                 Err(e) => break 'messages Some(e.to_string()),
                             }
                         }
-                        if !flush_tiles(&mut batch, &mut count, &send) {
+                        if !flush_tiles(&mut batch, &mut count, |f| out.push(f)) || !out.flush() {
                             break Some("err.vnc.closed".into());
                         }
 
@@ -1743,7 +1915,12 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             if let Some(q) = *locked {
                                 quality = q;
                             } else if let Some(rate) =
-                                meter.record(reader.bytes - bytes_before, now - started, now)
+                                // A window that takes no frames for a while says nothing about the link.
+                                meter.record(
+                                    reader.bytes - bytes_before,
+                                    now - started - blocked,
+                                    now,
+                                )
                             {
                                 let next = quality.for_rate(rate);
                                 if next != quality
@@ -1752,9 +1929,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                     quality = next;
                                 }
                             }
-                            let (w, h) = *reader_dims.lock().unwrap();
-                            let full = u64::from(w) * u64::from(h);
-                            if let Some(lossy) = refresh.update(area, full, now, quality, *locked) {
+                            if let Some(lossy) = refresh.update(area, now, quality, *locked) {
                                 match reader_write_tx.try_reserve() {
                                     Ok(permit) => permit.send(encode_set_encodings(lossy)),
                                     // Without a free slot the next update retries the restore.
@@ -1780,7 +1955,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         {
                             break Some("err.vnc.closed".into());
                         }
-                        if (!continuous || resized)
+                        if (!continuous && !early || resized)
                             && reader_write_tx
                                 .send(encode_fb_update_request(!resized, 0, 0, w, h))
                                 .await
@@ -1901,6 +2076,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let text = String::from_utf8(buf).unwrap_or_else(|e| {
                             e.into_bytes().into_iter().map(char::from).collect()
                         });
+                        // `last` is compared with local text, which has LF: with CRLF it would go back to the server.
+                        let text = text.replace("\r\n", "\n");
                         reader_clip.lock().unwrap().last = Some(text.as_str().into());
                         let _ = reader_app.emit(
                             "vnc-clipboard",
@@ -2146,6 +2323,7 @@ pub async fn vnc_connect(
                 Err(_) => return Err("err.vnc.timeout".into()),
             };
         let _ = tcp.set_nodelay(true);
+        crate::net::widen_receive_window(&tcp);
         finish_connect(&app, &state, tcp, opts, on_frame).await
     }
 }
@@ -2190,6 +2368,20 @@ pub fn vnc_key(
     down: bool,
 ) -> CmdResult<()> {
     state.send_cmd(&conn_id, encode_key_event(keysym, down), true)
+}
+
+/// Presses and releases the keys one after another ("Type clipboard"); one message, so no other input lands in between.
+#[tauri::command]
+pub fn vnc_type_keys(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    keysyms: Vec<u32>,
+) -> CmdResult<()> {
+    let events = keysyms
+        .iter()
+        .flat_map(|k| [encode_key_event(*k, true), encode_key_event(*k, false)].concat())
+        .collect();
+    state.send_cmd(&conn_id, events, true)
 }
 
 #[tauri::command]
@@ -2249,7 +2441,7 @@ pub fn vnc_set_quality(
     state.set_quality(&conn_id, quality)
 }
 
-/// The frontend received `bytes` of frames.
+/// The frontend drew (or dropped) `bytes` of frames, counted as `frame_cost`.
 #[tauri::command]
 pub fn vnc_ack(state: State<'_, VncManager>, conn_id: String, bytes: usize) {
     if let Some(s) = state.sessions.lock().unwrap().get(&conn_id) {
@@ -2357,8 +2549,8 @@ mod tests {
     fn failed_batch_delivery_is_reported() {
         let mut batch = vec![OP_RECT_BATCH, 0, 0, 1];
         let mut count = 1;
-        assert!(!flush_tiles(&mut batch, &mut count, &|_| false));
-        assert!(flush_tiles(&mut batch, &mut count, &|_| panic!()));
+        assert!(!flush_tiles(&mut batch, &mut count, |_| false));
+        assert!(flush_tiles(&mut batch, &mut count, |_| panic!()));
     }
 
     #[tokio::test]
@@ -2441,6 +2633,50 @@ mod tests {
         assert_eq!(next, h);
     }
 
+    #[tokio::test]
+    async fn small_frames_share_a_message_and_waiting_ones_are_sent_first() {
+        let got: Arc<StdMutex<Vec<Vec<u8>>>> = Arc::default();
+        let sink = got.clone();
+        let channel = StdMutex::new(Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(bytes) = body {
+                sink.lock().unwrap().push(bytes);
+            }
+            Ok(())
+        }));
+        let flow = FrameFlow::default();
+        let mut out = FramePacker::new(&channel, &flow);
+        let resize = encode_resize_frame(2, 1);
+        let copy = encode_copyrect_frame(0, 0, 1, 1, 1, 0);
+        out.sent_at = std::time::Instant::now() + Duration::from_secs(60);
+        assert!(out.push(resize.clone()) && out.push(copy.clone()));
+        assert!(got.lock().unwrap().is_empty());
+        // A large frame keeps the order and goes alone.
+        let large = new_rect_frame(0, 0, 256, 256, 256 * 256 * 4);
+        assert!(out.push(large));
+        let mut pack = vec![OP_PACK];
+        for frame in [&resize, &copy] {
+            pack.extend((frame.len() as u32).to_le_bytes());
+            pack.extend(frame);
+        }
+        {
+            let got = got.lock().unwrap();
+            assert_eq!(got.len(), 2);
+            assert_eq!(got[0], pack);
+            assert_eq!((got[1][0], got[1].len()), (OP_RECT, 256 * 256 * 4 + 9));
+        }
+        // JPEG tiles count as the pixels they become. The one still packed goes out before the reader waits for room.
+        flow.ack(usize::MAX);
+        out.sent_at = std::time::Instant::now() + Duration::from_secs(60);
+        assert_eq!(frame_cost(&jpeg_frame(0, 0, 1920, 1080)), 1920 * 1080 * 4);
+        assert!(out.push(jpeg_frame(0, 0, 1920, 1080)));
+        let waited =
+            tokio::time::timeout(Duration::from_millis(50), out.room(1920 * 1080 * 4, (2, 1)));
+        assert!(waited.await.is_err());
+        assert_eq!(got.lock().unwrap().len(), 3);
+        flow.ack(1920 * 1080 * 4);
+        assert!(out.room(1920 * 1080 * 4, (2, 1)).await.is_some());
+    }
+
     /// A blocked webview acknowledges nothing: the queue stays bounded however long it is blocked.
     #[tokio::test(start_paused = true)]
     async fn frames_wait_until_the_frontend_received_earlier_ones() {
@@ -2450,7 +2686,7 @@ mod tests {
         let (task_flow, task_sent) = (flow.clone(), sent.clone());
         let task = tokio::spawn(async move {
             for _ in 0..64 {
-                task_flow.room(8 * MB).await;
+                task_flow.room(8 * MB, 96 * MB).await;
                 task_flow.sent(8 * MB);
                 task_sent.fetch_add(8, std::sync::atomic::Ordering::Relaxed);
             }
@@ -2468,10 +2704,10 @@ mod tests {
         task.abort();
         // A frame larger than the limit still goes out, alone.
         let flow = FrameFlow::default();
-        flow.room(200 * MB).await;
+        flow.room(200 * MB, 96 * MB).await;
         flow.sent(200 * MB);
         assert!(
-            tokio::time::timeout(Duration::from_secs(5), flow.room(1))
+            tokio::time::timeout(Duration::from_secs(5), flow.room(1, 96 * MB))
                 .await
                 .is_err()
         );
@@ -2592,7 +2828,7 @@ mod tests {
                                 break;
                             }
                             if let DecodedRect::Frame(f) = rect
-                                && (f[0] == OP_RECT || f[0] == crate::vnc_codec::OP_JPEG)
+                                && (f[0] == OP_RECT || f[0] == OP_JPEG)
                             {
                                 // A JPEG tile covers area too; its size is read from the header
                                 let (w, h) = (
@@ -2600,7 +2836,7 @@ mod tests {
                                     usize::from(u16::from_le_bytes([f[7], f[8]])),
                                 );
                                 pixels += w * h * 4;
-                                jpeg |= f[0] == crate::vnc_codec::OP_JPEG;
+                                jpeg |= f[0] == OP_JPEG;
                             }
                         }
                         let want = if only_zrle { ENC_ZRLE } else { ENC_TIGHT };
@@ -2710,6 +2946,51 @@ mod tests {
     const BUSY: u64 = 200 * 100;
     const CARET: u64 = 2 * 20;
 
+    fn jpeg_frame(x: u16, y: u16, w: u16, h: u16) -> Vec<u8> {
+        let mut frame = new_rect_frame(x, y, w, h, 0);
+        frame[0] = OP_JPEG;
+        frame
+    }
+
+    /// An update with JPEG that leaves the whole screen lossy.
+    fn busy(
+        r: &mut LosslessRefresh,
+        now: std::time::Instant,
+        quality: VncQuality,
+        fixed: Option<VncQuality>,
+    ) -> Option<VncQuality> {
+        r.drawn(&jpeg_frame(0, 0, 1920, 1080));
+        r.update(BUSY, now, quality, fixed)
+    }
+
+    #[test]
+    fn lossless_refresh_asks_only_for_the_jpeg_pixels() {
+        use VncQuality::*;
+        let t0 = std::time::Instant::now();
+        let later = t0 + LosslessRefresh::IDLE;
+
+        // Nothing lossy on the screen: nothing to ask for.
+        let mut r = LosslessRefresh::default();
+        r.drawn(&new_rect_frame(0, 0, 800, 600, 0));
+        r.update(FULL, t0, High, None);
+        assert_eq!(r.idle(later, High, None), None);
+        assert_eq!(r.due_at(), None);
+
+        // The box around the JPEG rects, also where a CopyRect moved them; copies from elsewhere do not count.
+        r.drawn(&jpeg_frame(100, 100, 50, 50));
+        r.drawn(&jpeg_frame(200, 120, 100, 80));
+        r.drawn(&encode_copyrect_frame(0, 0, 40, 40, 900, 900));
+        r.drawn(&encode_copyrect_frame(100, 300, 50, 50, 120, 110));
+        r.update(BUSY, t0, High, None);
+        assert_eq!(r.idle(later, High, None), Some([100, 100, 200, 250]));
+        // A lossy update already in flight is no answer, however large; the lossless one is.
+        r.drawn(&jpeg_frame(0, 0, 10, 10));
+        assert_eq!(r.update(FULL, later, High, None), None);
+        assert_eq!(r.update(200 * 250, later, High, None), Some(High));
+        r.update(BUSY, later, High, None);
+        assert_eq!(r.idle(later + LosslessRefresh::IDLE, High, None), None);
+    }
+
     #[test]
     fn lossless_refresh_runs_once_per_idle_period_and_restores_lossy() {
         use VncQuality::*;
@@ -2719,38 +3000,38 @@ mod tests {
 
         // Nothing armed before the first change; cursor-only updates do not arm it.
         assert_eq!(r.due_at(), None);
-        assert_eq!(r.update(0, FULL, t0, High, None), None);
+        assert_eq!(r.update(0, t0, High, None), None);
         assert_eq!(r.due_at(), None);
 
         // Idle threshold: the refresh starts only 1.5 s after the last change.
-        r.update(BUSY, FULL, t0, High, None);
-        r.update(BUSY, FULL, at(500), High, None);
+        busy(&mut r, t0, High, None);
+        busy(&mut r, at(500), High, None);
         // A blinking caret is not activity, so it does not push the refresh back.
-        r.update(CARET, FULL, at(1030), High, None);
-        r.update(CARET, FULL, at(1560), High, None);
+        r.update(CARET, at(1030), High, None);
+        r.update(CARET, at(1560), High, None);
         assert_eq!(r.due_at(), Some(at(2000)));
-        assert!(!r.idle(at(1999), High, None));
-        assert!(r.idle(at(2000), High, None));
+        assert!(r.idle(at(1999), High, None).is_none());
+        assert!(r.idle(at(2000), High, None).is_some());
         // Once per idle period: nothing more until the screen changes again.
         assert_eq!(r.due_at(), None);
-        assert!(!r.idle(at(9000), High, None));
+        assert!(r.idle(at(9000), High, None).is_none());
 
         // A small lossy update already in flight does not close it; the full-screen refresh does,
         // without re-arming.
-        assert_eq!(r.update(BUSY, FULL, at(2050), High, None), None);
-        assert_eq!(r.update(FULL, FULL, at(2100), High, None), Some(High));
-        assert_eq!(r.update(FULL, FULL, at(2150), High, None), None);
+        assert_eq!(busy(&mut r, at(2050), High, None), None);
+        assert_eq!(r.update(FULL, at(2100), High, None), Some(High));
+        assert_eq!(r.update(FULL, at(2150), High, None), None);
         // New activity re-arms it; a refresh split into several rects closes it by their total area.
         r = LosslessRefresh::default();
-        assert_eq!(r.update(BUSY, FULL, at(3000), High, None), None);
-        assert!(r.idle(at(4500), High, None));
-        assert_eq!(r.update(FULL + 1, FULL, at(4600), High, None), Some(High));
+        assert_eq!(busy(&mut r, at(3000), High, None), None);
+        assert!(r.idle(at(4500), High, None).is_some());
+        assert_eq!(r.update(FULL + 1, at(4600), High, None), Some(High));
 
         // No-op in lossless mode, and the timer is disarmed so it cannot spin.
-        r.update(BUSY, FULL, at(5000), Lossless, None);
-        assert!(!r.idle(at(6500), Lossless, None));
+        busy(&mut r, at(5000), Lossless, None);
+        assert!(r.idle(at(6500), Lossless, None).is_none());
         assert_eq!(r.due_at(), None);
-        assert_eq!(r.update(FULL, FULL, at(7000), Lossless, None), None);
+        assert_eq!(r.update(FULL, at(7000), Lossless, None), None);
     }
 
     #[test]
@@ -2761,23 +3042,23 @@ mod tests {
 
         // The refresh's own full-screen update must not re-arm the timer (endless refresh loop).
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(at(1500), High, None));
-        assert_eq!(r.update(FULL, FULL, at(1600), High, None), Some(High));
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(at(1500), High, None).is_some());
+        assert_eq!(r.update(FULL, at(1600), High, None), Some(High));
         assert_eq!(r.due_at(), None);
 
         // No second lossless request while the first is still on its way.
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(at(1500), High, None));
-        r.update(BUSY, FULL, at(1600), High, None);
-        assert!(!r.idle(at(3100), High, None));
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(at(1500), High, None).is_some());
+        busy(&mut r, at(1600), High, None);
+        assert!(r.idle(at(3100), High, None).is_none());
 
         // The user fixing a quality meanwhile is never overridden, even the same as the lossy one.
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(at(1500), High, None));
-        assert_eq!(r.update(FULL, FULL, at(1600), High, Some(High)), None);
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(at(1500), High, None).is_some());
+        assert_eq!(r.update(FULL, at(1600), High, Some(High)), None);
     }
 
     #[test]
@@ -2785,35 +3066,35 @@ mod tests {
         use VncQuality::*;
         let t0 = std::time::Instant::now();
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None));
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None).is_some());
 
         // No full-screen update: after the timeout any update restores the lossy quality.
         let late = t0 + LosslessRefresh::IDLE + LosslessRefresh::TIMEOUT;
         assert_eq!(
-            r.update(CARET, FULL, late - Duration::from_millis(1), High, None),
+            r.update(CARET, late - Duration::from_millis(1), High, None),
             None
         );
-        assert_eq!(r.update(CARET, FULL, late, High, None), Some(High));
+        assert_eq!(r.update(CARET, late, High, None), Some(High));
         // Activity in the update that timed out still re-arms the timer.
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None));
-        assert_eq!(r.update(BUSY, FULL, late, High, None), Some(High));
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None).is_some());
+        assert_eq!(busy(&mut r, late, High, None), Some(High));
         assert_eq!(r.due_at(), Some(late + LosslessRefresh::IDLE));
 
         // The restore could not be sent: the next update, of any size, returns it again.
         let mut r = LosslessRefresh::default();
-        r.update(BUSY, FULL, t0, High, None);
-        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None));
+        busy(&mut r, t0, High, None);
+        assert!(r.idle(t0 + LosslessRefresh::IDLE, High, None).is_some());
         let done = t0 + Duration::from_secs(2);
-        assert_eq!(r.update(FULL, FULL, done, High, None), Some(High));
+        assert_eq!(r.update(FULL, done, High, None), Some(High));
         r.retry(High, None, done);
-        assert_eq!(r.update(0, FULL, done, High, None), Some(High));
-        assert_eq!(r.update(FULL, FULL, done, High, None), None);
+        assert_eq!(r.update(0, done, High, None), Some(High));
+        assert_eq!(r.update(FULL, done, High, None), None);
         // The retry still yields to a quality the user fixes meanwhile.
         r.retry(High, None, done);
-        assert_eq!(r.update(0, FULL, done, Low, Some(Low)), None);
+        assert_eq!(r.update(0, done, Low, Some(Low)), None);
     }
 
     #[test]
@@ -2821,32 +3102,35 @@ mod tests {
         use VncQuality::*;
         let t0 = std::time::Instant::now();
         let after = |r: &mut LosslessRefresh, fixed| {
-            r.update(BUSY, FULL, t0, High, fixed);
-            assert!(r.idle(t0 + LosslessRefresh::IDLE, fixed.unwrap_or(High), fixed));
+            busy(r, t0, High, fixed);
+            assert!(
+                r.idle(t0 + LosslessRefresh::IDLE, fixed.unwrap_or(High), fixed)
+                    .is_some()
+            );
         };
         let done = t0 + Duration::from_secs(2);
 
         // The user fixed a quality meanwhile: it was already sent, so no restore.
         let mut r = LosslessRefresh::default();
         after(&mut r, None);
-        assert_eq!(r.update(FULL, FULL, done, Low, Some(Low)), None);
-        assert_eq!(r.update(FULL, FULL, done, High, Some(High)), None);
+        assert_eq!(r.update(FULL, done, Low, Some(Low)), None);
+        assert_eq!(r.update(FULL, done, High, Some(High)), None);
         let mut r = LosslessRefresh::default();
         after(&mut r, Some(High));
-        assert_eq!(r.update(FULL, FULL, done, Low, Some(Low)), None);
+        assert_eq!(r.update(FULL, done, Low, Some(Low)), None);
         // The link controller switched meanwhile: its encodings stand.
         let mut r = LosslessRefresh::default();
         after(&mut r, None);
-        assert_eq!(r.update(FULL, FULL, done, Low, None), None);
+        assert_eq!(r.update(FULL, done, Low, None), None);
         // Back to auto from a fixed High: nothing was sent, so High is restored.
         let mut r = LosslessRefresh::default();
         after(&mut r, Some(High));
-        assert_eq!(r.update(FULL, FULL, done, High, None), Some(High));
+        assert_eq!(r.update(FULL, done, High, None), Some(High));
         // Cursor-only updates do not complete the refresh.
         let mut r = LosslessRefresh::default();
         after(&mut r, None);
-        assert_eq!(r.update(0, FULL, done, High, None), None);
-        assert_eq!(r.update(FULL, FULL, done, High, None), Some(High));
+        assert_eq!(r.update(0, done, High, None), None);
+        assert_eq!(r.update(FULL, done, High, None), Some(High));
     }
 
     #[test]
@@ -3139,15 +3423,15 @@ mod tests {
         let t0 = std::time::Instant::now();
         let later = t0 + LosslessRefresh::IDLE;
         let mut r = LosslessRefresh::default();
-        r.update(1 << 20, 1 << 20, t0, VncQuality::Low, None);
-        assert!(!r.idle(later, VncQuality::Low, None));
+        r.update(1 << 20, t0, VncQuality::Low, None);
+        assert!(r.idle(later, VncQuality::Low, None).is_none());
         assert!(r.due_at().is_none());
-        assert!(r.start(later, VncQuality::Low, None));
+        assert!(r.start(later, VncQuality::Low, None, 1 << 20));
         assert_eq!(
-            r.update(1 << 20, 1 << 20, later, VncQuality::Low, None),
+            r.update(1 << 20, later, VncQuality::Low, None),
             Some(VncQuality::Low)
         );
-        assert!(!r.start(later, VncQuality::Lossless, None));
+        assert!(!r.start(later, VncQuality::Lossless, None, 1));
     }
 
     #[tokio::test]

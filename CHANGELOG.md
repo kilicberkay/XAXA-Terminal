@@ -7,13 +7,21 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Fixed
 
 - **Tunnels**: a program that stops reading its tunnel (a paused download, a suspended process) no longer freezes the terminals and file transfers on the same connection, and the check after switching back to the window no longer closes that connection.
-- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections.
+- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections. So does a direct VNC connection.
+- **VNC on a busy window** shows a recent picture instead of working through up to 96 MB of old frames.
+- **VNC picture quality** no longer drops because the window was busy.
+- **Text copied on a VNC server that sends Windows line ends** is no longer sent back to it.
+- **Large remote cursors** (over 128 pixels) are shown smaller instead of as the default arrow, in VNC and RDP.
 
 ### Changed
 
 - **Opening an SSH terminal and signing in with a key file** take fewer round trips to the server.
 - **Old SSH servers**: signing in with several RSA keys no longer waits a second for each key.
 - **Server status** reads the list of listening ports only while its panel is open, which takes most of the load off the server.
+- **VNC over distant connections**: servers without continuous updates (x11vnc and others) are asked for the next picture while one still arrives, instead of a round trip later.
+- **VNC sharpening after a pause** asks only for the part of the screen that was compressed with losses, and for nothing when there is none.
+- **VNC decoding**: compressed screens unpack 1.4 to 2.2 times faster (measured on test screens), and one screen reaches the window in a few messages instead of 30 to 130.
+- **Type clipboard in VNC** sends 16 characters at a time instead of one key event per request.
 - **Compression with a jump host** no longer compresses the same data twice.
 
 ## [0.9.36]

@@ -10,7 +10,10 @@ export type RdpCursorEvent = {
   rgbaBase64?: string;
 };
 
-const MAX_CURSOR_DIMENSION = 128;
+/** What the backends pass on (VNC 512, RDP 384) */
+const MAX_CURSOR_DIMENSION = 512;
+/** Browsers ignore cursors over 128 px: larger ones are shown smaller instead of as the default arrow */
+const MAX_SHOWN_DIMENSION = 128;
 const MAX_CURSOR_CACHE_SIZE = 32;
 
 const cursorCache = new Map<string, string>();
@@ -79,6 +82,7 @@ function renderRgbaToCssCursor(
   imageData.data.set(bytes);
   ctx.putImageData(imageData, 0, 0);
 
+  pixelRatio = Math.max(pixelRatio, width / MAX_SHOWN_DIMENSION, height / MAX_SHOWN_DIMENSION);
   let shown = canvas;
   if (pixelRatio !== 1) {
     // CSS draws a cursor bitmap in CSS pixels: a remote screen shown pixel by pixel needs it that much smaller

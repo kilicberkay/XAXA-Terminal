@@ -58,7 +58,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 zeroize = "1.9.2"
 aes = { version = "0.9", features = ["zeroize"] }
 des = "0.9"
-flate2 = "1"
+# zlib-rs inflates VNC screens 1.4-2.2x faster than the default backend; pure Rust too
+flate2 = { version = "1", features = ["zlib-rs"] }
 ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics", "displaycontrol", "dvc", "svc", "cliprdr", "rdpsnd"] }
 ironrdp-tokio = "0.7"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

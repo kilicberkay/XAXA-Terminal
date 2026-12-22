@@ -338,6 +338,7 @@ const cases: Case[] = [
   ["vncDisconnect", ["v1"], "vnc_disconnect", { connId: "v1" }],
   ["vncPointer", ["v1", 100, 200, 1], "vnc_pointer", { connId: "v1", x: 100, y: 200, buttons: 1 }],
   ["vncKey", ["v1", 0xff0d, true], "vnc_key", { connId: "v1", keysym: 0xff0d, down: true }],
+  ["vncTypeKeys", ["v1", [0x61, 0xff0d]], "vnc_type_keys", { connId: "v1", keysyms: [0x61, 0xff0d] }],
   ["vncTrustCert", ["test", 5900, "fp"], "vnc_trust_cert", { host: "test", port: 5900, fingerprint: "fp" }],
   ["vncClipboard", ["v1", "hello"], "vnc_clipboard", { connId: "v1", text: "hello" }],
   ["vncResize", ["v1", 800, 600], "vnc_resize", { connId: "v1", width: 800, height: 600 }],
@@ -707,7 +708,11 @@ describe("terminal output channel", () => {
   it("vncConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {
     io.handlers.vnc_connect = () => ({ status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" });
     const frames: number[][] = [];
-    const res = await api.vncConnect(vncReq, (b) => frames.push([...b]));
+    const waiting: (() => void)[] = [];
+    const res = await api.vncConnect(vncReq, (b, drawn) => {
+      if (b.byteLength < 100) frames.push([...b]);
+      waiting.push(drawn);
+    });
     expect(res).toEqual({ status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" });
     const [call] = io.calls;
     expect(call.cmd).toBe("vnc_connect");
@@ -717,12 +722,23 @@ describe("terminal output channel", () => {
     const id = (onFrame as Channel<ArrayBuffer>).id;
     internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
     expect(frames).toEqual([[3, 0, 5, 208, 2]]);
-    // The backend waits for these reports before it queues more frames.
+    // The backend waits for these reports before it queues more frames: they count what was drawn, not what arrived.
     const chunk = new Uint8Array(3 * 1024 * 1024).buffer;
     internals().runCallback(id, { index: 1, message: chunk });
-    expect(io.calls).toHaveLength(1);
     internals().runCallback(id, { index: 2, message: chunk });
+    waiting[0]();
+    waiting[1]();
+    expect(io.calls).toHaveLength(1);
+    waiting[2]();
     expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 6 * 1024 * 1024 + 5 }]]);
+    // Frames packed into one message arrive one by one; a JPEG tile counts as its 1024x1024 pixels.
+    frames.length = 0;
+    const jpeg = [8, 0, 0, 0, 0, 0, 4, 0, 4, 0xff];
+    const pack = [10, 5, 0, 0, 0, 3, 1, 0, 1, 0, jpeg.length, 0, 0, 0, ...jpeg];
+    internals().runCallback(id, { index: 3, message: new Uint8Array(pack).buffer });
+    expect(frames).toEqual([[3, 1, 0, 1, 0], jpeg]);
+    waiting[4]();
+    expect(io.calls.slice(2).map((c) => c.args)).toEqual([{ connId: "v1", bytes: 4 * 1024 * 1024 }]);
   });
 
   it("vncConnect: reports frames that arrived before the connection id", async () => {
@@ -731,7 +747,7 @@ describe("terminal output channel", () => {
       internals().runCallback(id, { index: 0, message: new Uint8Array(5 * 1024 * 1024).buffer });
       return { status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" };
     };
-    await api.vncConnect(vncReq, () => {});
+    await api.vncConnect(vncReq, (_, drawn) => drawn());
     // No later frame arrives: at its limit the backend waits for this report.
     expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 5 * 1024 * 1024 }]]);
   });

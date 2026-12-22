@@ -175,7 +175,17 @@ impl FrameLog {
         let sink = log.clone();
         let channel = Channel::new(move |body| {
             if let InvokeResponseBody::Raw(bytes) = body {
-                sink.push(bytes);
+                // Frames packed into one message (vnc.rs OP_PACK), each after its length.
+                if bytes[0] == 10 {
+                    let mut rest = &bytes[1..];
+                    while let Some((len, tail)) = rest.split_first_chunk::<4>() {
+                        let (frame, tail) = tail.split_at(u32::from_le_bytes(*len) as usize);
+                        sink.push(frame.to_vec());
+                        rest = tail;
+                    }
+                } else {
+                    sink.push(bytes);
+                }
             }
             Ok(())
         });
@@ -430,6 +440,66 @@ async fn lab_vnc_connect_frames_wrong_password_cut_and_cleanup() {
     );
     app().unlisten(events_listener);
     wait_resources_back("vnc cut", cut_baseline).await;
+}
+
+/// The next frame is asked for as soon as one starts to arrive, so a distant server does not wait a round trip for it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vnc_asks_for_the_next_frame_while_one_arrives() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"RFB 003.008\n").await.unwrap();
+        s.read_exact(&mut [0u8; 12]).await.unwrap();
+        s.write_all(&[1, 1]).await.unwrap();
+        s.read_u8().await.unwrap();
+        s.write_u32(0).await.unwrap();
+        s.read_u8().await.unwrap();
+        let mut init = vec![0u8; 24];
+        init[..4].copy_from_slice(&[0, 64, 0, 48]);
+        s.write_all(&init).await.unwrap();
+        let mut seen = Vec::new();
+        let mut until = async |s: &mut tokio::net::TcpStream, want: [u8; 10]| {
+            while !seen.ends_with(&want) {
+                seen.push(s.read_u8().await.unwrap());
+            }
+        };
+        until(&mut s, [3, 0, 0, 0, 0, 0, 0, 64, 0, 48]).await;
+        // One raw 1x1 rect, of which only the header is sent for now.
+        s.write_all(&[0, 0, 0, 1]).await.unwrap();
+        until(&mut s, [3, 1, 0, 0, 0, 0, 0, 64, 0, 48]).await;
+        s.write_all(&[0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 2, 3, 4])
+            .await
+            .unwrap();
+        // Not a second time once the frame is in.
+        let mut rest = [0u8; 64];
+        let more = tokio::time::timeout(Duration::from_millis(300), s.read(&mut rest)).await;
+        assert!(more.is_err(), "{more:?} {rest:?}");
+        s
+    });
+    let (channel, _log) = FrameLog::channel();
+    let req =
+        serde_json::from_value(json!({ "host": "127.0.0.1", "port": port, "saveSecret": false }));
+    let res = vnc::vnc_connect(
+        app().clone(),
+        app().state::<vnc::VncManager>(),
+        app().state::<crate::ssh::SshState>(),
+        req.unwrap(),
+        channel,
+    )
+    .await;
+    let Ok(vnc::VncConnectResult::Connected { conn_id, .. }) = res else {
+        panic!("VNC connect failed: {res:?}");
+    };
+    let _socket = tokio::time::timeout(WAIT, server)
+        .await
+        .expect("a request before the frame is complete")
+        .unwrap();
+    vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
+        .await
+        .unwrap();
 }
 
 /// A fence is answered in order, and a clipboard over the limit is skipped instead of ending the session.

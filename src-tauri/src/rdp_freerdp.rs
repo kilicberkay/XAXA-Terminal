@@ -735,9 +735,9 @@ unsafe extern "C" fn cb_on_resize(userdata: *mut c_void, width: u16, height: u16
     }));
 }
 
-/// Cursor bitmaps over this edge are rejected: a hostile server would otherwise make the
+/// Cursor bitmaps over this edge (the largest the client offers) are rejected: a hostile server would otherwise make the
 /// base64 event allocation grow without a meaningful bound.
-const CURSOR_BITMAP_MAX_EDGE: u16 = 256;
+const CURSOR_BITMAP_MAX_EDGE: u16 = 384;
 
 /// Validates an RDP cursor bitmap header against its RGBA payload length. Zero or oversized
 /// dimensions and a length that is not exactly `width * height * 4` are rejected; the

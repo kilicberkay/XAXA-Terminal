@@ -3873,19 +3873,20 @@ function ensureRdpCapsListener(): Promise<unknown> {
   return rdpCapsListening;
 }
 
-type VncFrameHandler = (data: Uint8Array) => void;
+/** `drawn` (VNC): call it once the frame is on the canvas or dropped; the server is held back until then */
+type VncFrameHandler = (data: Uint8Array, drawn?: () => void) => void;
 const vncFrameSinks = new Map<string, { token?: symbol; sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
 
 function desktopChannel(tabId: string): VncFrameHandler {
   const token = Symbol();
   vncFrameSinks.set(tabId, { token, sink: vncFrameSinks.get(tabId)?.sink ?? null, queue: [], bytes: 0, refresh: false });
-  return (data) => {
+  return (data, drawn) => {
     // Late packets of the old connection must not reach the new canvas.
     const entry = vncFrameSinks.get(tabId);
     if (entry?.token !== token) return;
-    if (entry.sink) {
-      entry.sink(data);
-    } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
+    if (entry.sink) return entry.sink(data, drawn);
+    drawn?.();
+    if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
       entry.bytes += data.byteLength;
       entry.queue.push(data);
     } else {
