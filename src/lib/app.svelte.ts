@@ -361,6 +361,12 @@ export const app = $state({
   renameId: null as string | null,
 });
 
+/** Terminal modes that change how input is encoded */
+export interface InputModes {
+  bracketedPaste: boolean;
+  appCursor: boolean;
+}
+
 /** Terminal actions of panes (for the command palette); registered by TerminalPane */
 export const paneActions = new Map<
   string,
@@ -373,6 +379,8 @@ export const paneActions = new Map<
     hasCommands(): boolean;
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
+    /** What the pane's program asked for, so broadcast input reaches it in its own encoding */
+    modes?(): InputModes;
     recentText?(): string;
     /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
     paste?(text: string): void;
@@ -397,6 +405,10 @@ export const remember = $state({
   on: readStore(REMEMBER_KEY) === "1",
   /** If the vault was locked in this session, keychain unlock is off: the master password is required (the backend rejects too) */
   lockedInSession: false,
+});
+
+addEventListener("storage", (e) => {
+  if (e.key === REMEMBER_KEY) remember.on = e.newValue === "1";
 });
 
 export function setRememberFlag(on: boolean): void {
@@ -532,14 +544,26 @@ async function persistNow(): Promise<void> {
   await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
 
+/** Saving before a lock may take this long (a stalled network drive never answers); the vault locks anyway */
+const LOCK_SETTLE_MS = 5000;
+let locking = false;
+
 export function lockVault(): void {
-  if (app.vault !== "unlocked") return;
-  void settleBeforeLock(true)
-    .then(() => api.vaultLock())
-    .then(
-      () => vaultLocked(),
-      (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
-    );
+  if (app.vault !== "unlocked" || locking) return;
+  locking = true;
+  const gen = vaultGen;
+  let limit: ReturnType<typeof setTimeout>;
+  void Promise.race([settleBeforeLock(true), new Promise<void>((r) => (limit = setTimeout(r, LOCK_SETTLE_MS)))])
+    .catch((e) => console.error("Saving before the lock failed", e))
+    .then(async () => {
+      clearTimeout(limit);
+      // Locked elsewhere meanwhile: by now the user may have opened it again
+      if (gen !== vaultGen) return;
+      await api.vaultLock();
+      vaultLocked();
+    })
+    .catch((e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"))
+    .finally(() => (locking = false));
 }
 
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
@@ -1464,9 +1488,14 @@ export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
   return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)), hasAgentTabs(tabs));
 }
 
-/** beforeAsk runs only when the dialog is shown */
+let askingClose = false;
+
+/** beforeAsk runs only when the dialog is shown (quitting, which has its own guard) */
 async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?: () => Promise<void>): Promise<boolean> {
   if (!work && !agent && (!settings.confirmCloseTab || !hasLive)) return true;
+  // A second click while the question is on its way: one dialog
+  if (askingClose && !beforeAsk) return false;
+  askingClose = true;
   // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
   await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
   try {
@@ -1477,6 +1506,8 @@ async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?
   } catch (e) {
     console.error("Failed to ask before closing", e);
     return !work && !agent;
+  } finally {
+    askingClose = false;
   }
 }
 
@@ -1837,7 +1868,8 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
   app.tabs.push({
     ...src,
     id: uid(),
-    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)! })),
+    // Like a new pane: with Multi command on here it does not join by itself
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec })),
     focusedPane: fresh(src.focusedPane) ?? "",
     zoomed: fresh(src.zoomed),
     reconnect: null,
@@ -2543,10 +2575,12 @@ export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
   cancelPaneCommand(paneId);
   app.focusSeq++;
-  const conn = paneConn(tab.panes.find((p) => p.id === paneId));
+  const at = tab.panes.findIndex((p) => p.id === paneId);
+  const conn = paneConn(tab.panes[at]);
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (conn) releaseConn(conn);
-  if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
+  // The pane that takes its place, else the one before it
+  if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[Math.min(at, tab.panes.length - 1)].id;
   if (tab.zoomed === paneId) tab.zoomed = null;
   // If there is a hidden pane the next one becomes visible; the layout shrinks only when cells empty
   const next = shrink(tab.layout, tab.panes.length);
@@ -2649,6 +2683,8 @@ export function jumpBack(): boolean {
 
 /** Activates the tab and focuses the pane, bringing it out of a hidden cell or another pane's zoom */
 export function revealPane(tab: Tab, pane: Pane): void {
+  // Closed or moved away since the caller listed it (an open menu)
+  if (!app.tabs.some((x) => x.id === tab.id)) return;
   app.activeId = tab.id;
   showPane(tab, pane);
   if (pane.unread) pane.unread = false;
@@ -3216,13 +3252,23 @@ export async function setSerialView(tab: Tab, patch: Partial<SerialView>): Promi
   }
 }
 
+/** Input encoded for the pane typed into, as another pane's program expects it: paste markers and cursor keys */
+export function inputFor(modes: InputModes, data: string, paste: boolean): string {
+  if (paste) {
+    const text = data.replace(/^\x1b\[200~|\x1b\[201~$/g, "");
+    return modes.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text;
+  }
+  const key = /^\x1b[[O]([A-DFH])$/.exec(data);
+  return key ? `\x1b${modes.appCursor ? "O" : "["}${key[1]}` : data;
+}
+
 /** seen: the data is the user's input, which answers a finished agent in every pane it reaches */
-function writeAll(targets: Pane[], data: string, seen = false): void {
+function writeAll(targets: Pane[], data: string, seen = false, encode?: (pane: Pane) => string): void {
   for (const p of targets) {
     if (!p.termId || p.connecting) continue;
     if (seen) markAgentSeen(p);
     // A write error usually means the terminal just closed; the term-exit event updates the UI
-    api.termWrite(p.termId, data.replaceAll("\r", lineEndOf(p))).catch(() => {});
+    api.termWrite(p.termId, (encode?.(p) ?? data).replaceAll("\r", lineEndOf(p))).catch(() => {});
   }
 }
 
@@ -3250,12 +3296,19 @@ export function sendDraft(ids: string[], command: string, execute: boolean): boo
   return true;
 }
 
-/** seen: typed or pasted by the user (not a terminal reply or mouse report): ends done/error in every pane it reaches */
-export function sendInput(pane: Pane, data: string, broadcast = true, seen = false): void {
+/**
+ * seen: typed or pasted by the user (not a terminal reply or mouse report): ends done/error in every pane it reaches
+ * paste: the data is pasted text, with the paste markers of this pane's mode
+ */
+export function sendInput(pane: Pane, data: string, broadcast = true, seen = false, paste = false): void {
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   // The pane typed into counts even if its shell has ended
   if (seen) markAgentSeen(pane);
-  writeAll(members.includes(pane) ? members : [pane], data, seen);
+  if (!members.includes(pane)) return writeAll([pane], data, seen);
+  writeAll(members, data, seen, (p) => {
+    const modes = p === pane ? undefined : paneActions.get(p.id)?.modes?.();
+    return modes ? inputFor(modes, data, paste) : data;
+  });
 }
 
 /** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast: false) */
@@ -4778,9 +4831,15 @@ export function setPaneLogPath(pane: Pane, termId: string, path: string | null):
 }
 
 /** plain: ANSI color/control sequences are stripped */
+/** Panes whose recording file is being chosen */
+const choosingLog = new Set<string>();
+
 export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
   const termId = pane.termId;
   if (!termId) return toast(tr("session.terminalNotOpen"));
+  if (choosingLog.has(pane.id)) return;
+  const paneId = pane.id;
+  choosingLog.add(paneId);
   const active = () => pane.termId === termId && tab.panes.includes(pane) && app.tabs.includes(tab);
   try {
     const path = await save({
@@ -4794,6 +4853,8 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
+  } finally {
+    choosingLog.delete(paneId);
   }
 }
 

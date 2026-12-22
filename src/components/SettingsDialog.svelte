@@ -1,10 +1,10 @@
 <script lang="ts">
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
-  import { app } from "../lib/app.svelte";
+  import { app, loadShells } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { history } from "../lib/history.svelte";
   import { AVAILABLE, isRtl, locale, t } from "../lib/i18n.svelte";
@@ -46,6 +46,7 @@
     SHORTCUTS,
     TERMINAL_SCHEMES,
     validX11Display,
+    onWindows,
     type CursorStyle,
     type DesktopIdleAction,
     type ShortcutId,
@@ -53,7 +54,7 @@
     type Theme,
   } from "../lib/settings.svelte";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
-  import { checkNow, updates } from "../lib/updates.svelte";
+  import { autoCheck, checkNow, updates } from "../lib/updates.svelte";
   import { clearVersions, versionStats } from "../lib/versions.svelte";
   import { formatSize } from "./fm/util";
   import HighlightSettings from "./HighlightSettings.svelte";
@@ -80,9 +81,6 @@
   /** Resolved default folder of automatic session logs (empty until the backend answers) */
   let defaultLogDir = $state("");
   const logDir = $derived(settings.autoLogDir || defaultLogDir);
-  /** Resolved default folder of remote desktop captures (empty until the backend answers) */
-  let defaultCaptureDir = $state("");
-  const captureDir = $derived(settings.desktopCaptureDir || defaultCaptureDir);
   /** Long paths keep their end (the folder name) visible; the full path is in the tooltip */
   const pathTail = (p: string, max = 56): string => (p.length > max ? `…${p.slice(-(max - 1))}` : p);
 
@@ -94,15 +92,12 @@
       .then((v) => { if (!stale) { autostart = v === true; autostartError = false; } })
       .catch(() => { if (!stale) autostartError = true; })
       .finally(() => { if (!stale) autostartBusy = false; });
-    void api.rdpEmbeddedEngine().then((engine) => (rdpEngine = engine)).catch(() => {});
-    void api
-      .sessionLogDefaultDir()
-      .then((d) => (defaultLogDir = d))
-      .catch(() => {});
-    void api
-      .desktopDefaultCaptureDir?.()
-      ?.then((d) => (defaultCaptureDir = d))
-      .catch(() => {});
+    // These stay the same while the app runs: asked until known
+    untrack(() => {
+      if (!rdpEngine) void api.rdpEmbeddedEngine().then((engine) => (rdpEngine = engine)).catch(() => {});
+      if (!defaultLogDir) void api.sessionLogDefaultDir().then((d) => (defaultLogDir = d)).catch(() => {});
+      if (!platformSession) void api.desktopSession().then((v) => (platformSession = v)).catch(() => {});
+    });
     return () => { stale = true; };
   });
 
@@ -181,7 +176,8 @@
   let filter = $state("");
   let modifiedOnly = $state(false);
   let autostartError = $state(false);
-  let resetKeys = $state<readonly (keyof Settings)[] | undefined>(undefined);
+  // Raw: compared by identity with a category's keys
+  let resetKeys = $state.raw<readonly (keyof Settings)[] | undefined>(undefined);
   const currentCategory = $derived(CATEGORIES.find((c) => c.id === active)!);
   const changed = $derived(changedKeys(currentCategory, fold(filter.trim())));
   function changedKeys(cat: typeof CATEGORIES[number], q = ""): (keyof Settings)[] {
@@ -313,10 +309,34 @@
     return CATEGORIES.filter((c) => modifiedOnly ? changedCategory(c, q) : !q || matches(categoryWords(c), q));
   });
 
+  /** How well a category answers the search: 0 a label is exactly it, 1 a label has it, 2 one setting's texts, 3 words spread over the category */
+  function searchRank(cat: typeof CATEGORIES[number], q: string): number {
+    const labels = [cat.title, ...cat.keys.filter(settingAvailable).map(labelKey), ...(cat.extra ?? [])].map((k) => t(k));
+    if (labels.some((l) => fold(l) === q)) return 0;
+    if (labels.some((l) => matches(l, q))) return 1;
+    return cat.keys.some((k) => settingAvailable(k) && matches(settingWords(k), q)) ? 2 : 3;
+  }
+
+  // The best answer to the search opens; the open category stays when none is better. Not re-run by a click on a category.
   $effect(() => {
-    if (visibleCategories.length && !visibleCategories.some((c) => c.id === active)) {
-      active = visibleCategories[0].id;
-    }
+    const q = fold(filter.trim());
+    const list = visibleCategories;
+    untrack(() => {
+      if (!list.length) return;
+      const open = list.findIndex((c) => c.id === active);
+      if (open >= 0 && !q) return;
+      const ranks = list.map((c) => searchRank(c, q));
+      const best = Math.min(...ranks);
+      if (open < 0 || ranks[open] > best) active = list[ranks.indexOf(best)].id;
+    });
+  });
+
+  // A shell missing from the list (WSL was slow at startup) is looked for once more
+  $effect(() => {
+    if (!app.settingsOpen || active !== "terminal") return;
+    untrack(() => {
+      if (settings.defaultShell && !app.shells.some((s) => s.id === settings.defaultShell)) void loadShells();
+    });
   });
 
   /** Native name of the language in use when the setting is "System" */
@@ -335,7 +355,10 @@
 
   // Saved while typing (nothing lost on Esc); onchange also clamps the field and writes it back
   function commitNum(input: HTMLInputElement, key: NumKey, min: number, max: number, writeBack: boolean): void {
-    settings[key] = clamp(input.valueAsNumber, min, max, settings[key]);
+    const n = input.valueAsNumber;
+    // The "1" of "16" is not a value yet: clamping it would also rewrite the field under the user's fingers
+    if (!writeBack && !(n >= min && n <= max)) return;
+    settings[key] = clamp(n, min, max, settings[key]);
     if (writeBack) input.value = String(settings[key]);
   }
 
@@ -421,9 +444,6 @@
   let x11Result = $state("");
   let platformSession = $state("");
   $effect(() => { x11Draft = settings.x11Display; x11Result = ""; });
-  $effect(() => {
-    if (app.settingsOpen) void api.desktopSession().then((v) => platformSession = v).catch(() => {});
-  });
   const x11Invalid = $derived(!validX11Display(x11Draft));
 
   function commitX11Display(input: HTMLInputElement, writeBack: boolean): void {
@@ -437,8 +457,9 @@
     const value = x11Draft;
     x11Busy = true;
     try {
-      const display = await api.testX11Display(value);
-      if (value === x11Draft) x11Result = t("settings.x11Reachable", { display });
+      const { display, env } = await api.testX11Display(value);
+      if (value === x11Draft)
+        x11Result = [t("settings.x11Reachable", { display }), ...(env && env !== display ? [t("settings.x11Overridden", { display: env })] : [])].join(" ");
     } catch (e) {
       if (value === x11Draft) x11Result = errorText(e);
     } finally { x11Busy = false; }
@@ -517,6 +538,8 @@
   }
 
   let updateResult = $state("");
+  /** Portable or package manager: the app does not look for updates itself */
+  const checksOff = $derived(updates.managed && !updates.packaged);
 
   async function checkUpdatesNow(): Promise<void> {
     updateResult = "";
@@ -546,7 +569,7 @@
 
   async function browseCaptureDir(): Promise<void> {
     try {
-      const picked = await openFile({ directory: true, defaultPath: captureDir || undefined });
+      const picked = await openFile({ directory: true, defaultPath: settings.desktopCaptureDir || undefined });
       if (typeof picked === "string") settings.desktopCaptureDir = picked;
     } catch (e) {
       toast(errorText(e), "error");
@@ -600,7 +623,7 @@
   title={t("settings.title")}
   width="max-w-3xl"
   flush={true}
-  onclose={() => { filter = ""; modifiedOnly = false; x11Draft = settings.x11Display; x11Result = ""; conflict = ""; conflictReplace = null; }}
+  onclose={() => { filter = ""; modifiedOnly = false; x11Draft = settings.x11Display; x11Result = ""; conflict = altWarning = updateResult = ""; conflictReplace = null; }}
 >
   <div class="@container flex h-[min(640px,calc(85vh-3rem-2px))] flex-col" bind:this={layoutEl}>
   <div class="flex min-h-0 flex-1 flex-col @xl:flex-row">
@@ -1126,8 +1149,8 @@
             <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-capture-dir" aria-describedby="st-captures-help">
               <div class="min-w-0">
                 <p id="st-capture-dir" class="text-sm text-fg">{t("settings.captureFolder")}</p>
-                {#if captureDir}
-                  <p class="mt-1 font-mono text-xs text-fg-2" dir="ltr" title={captureDir}>{pathTail(captureDir)}</p>
+                {#if settings.desktopCaptureDir}
+                  <p class="mt-1 font-mono text-xs text-fg-2" dir="ltr" title={settings.desktopCaptureDir}>{pathTail(settings.desktopCaptureDir)}</p>
                 {:else}
                   <p class="help mt-1">{t("settings.captureFolderDefault")}</p>
                 {/if}
@@ -1290,7 +1313,6 @@
                 type="button"
                 class="btn btn-danger-outline btn-sm ms-auto"
                 aria-describedby="st-versions-stats"
-                disabled={versionInfo?.count === 0}
                 onclick={() => (clearVersionsOpen = true)}
               >
                 <Icon name="trash" size={13} />{t("settings.clearVersions")}
@@ -1510,7 +1532,9 @@
                       data-shortcut-recorder
                       aria-labelledby="sc-{id} scb-{id}"
                       aria-pressed={recording === id}
-                      onclick={() => {
+                      onclick={(e) => {
+                        // WebKit on macOS does not focus a clicked button, and the keys arrive at the focused element
+                        e.currentTarget.focus();
                         conflict = altWarning = "";
                         recording = recording === id ? null : id;
                       }}
@@ -1542,10 +1566,12 @@
           <h3 id="st-h-upd" class="text-sm font-semibold text-fg-strong">{t("settings.updates")}</h3>
           {#if updates.packaged}
             <p class="help">{t("update.packageNote")}</p>
+          {:else if updates.managed}
+            <p class="help">{t(onWindows() ? "update.portableNote" : "update.managed")}</p>
           {/if}
           <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg" for="st-checkUpdates">{t("settings.checkUpdates")}</label>
+              <label class="text-sm text-fg {checksOff ? 'opacity-60' : ''}" for="st-checkUpdates">{t("settings.checkUpdates")}</label>
               <p id="st-checkUpdates-help" class="help">{t("settings.checkUpdatesHelp")}</p>
             </div>
             <input
@@ -1554,13 +1580,17 @@
               class="switch mt-0.5"
               role="switch"
               aria-describedby="st-checkUpdates-help"
-              checked={settings.checkUpdates === true}
-              onchange={(e) => (settings.checkUpdates = e.currentTarget.checked)}
+              disabled={checksOff}
+              checked={settings.checkUpdates === true && !checksOff}
+              onchange={(e) => {
+                settings.checkUpdates = e.currentTarget.checked;
+                if (settings.checkUpdates) void autoCheck();
+              }}
             />
           </div>
           <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg {settings.checkUpdates === true ? '' : 'opacity-60'}" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
+              <label class="text-sm text-fg {settings.checkUpdates === true && !updates.managed ? '' : 'opacity-60'}" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
               <p id="st-autoDownloadUpdates-help" class="help">{t("settings.autoDownloadUpdatesHelp")}</p>
             </div>
             <input
@@ -1569,12 +1599,12 @@
               class="switch mt-0.5"
               role="switch"
               aria-describedby="st-autoDownloadUpdates-help"
-              disabled={settings.checkUpdates !== true}
-              bind:checked={settings.autoDownloadUpdates}
+              disabled={settings.checkUpdates !== true || updates.managed}
+              bind:checked={() => settings.autoDownloadUpdates && !updates.managed, (on) => (settings.autoDownloadUpdates = on)}
             />
           </div>
           <div class="flex items-center gap-3">
-            <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking} onclick={checkUpdatesNow}>
+            <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking || checksOff} onclick={checkUpdatesNow}>
               <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
             </button>
             <p class="min-w-0 text-xs text-muted" role="status">

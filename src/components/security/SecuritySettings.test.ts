@@ -265,6 +265,21 @@ describe("SecuritySettings", () => {
       expect(toasts.map((x) => x.kind)).toEqual(["success"]);
     });
 
+    it("an error that arrives after the dialog was closed is shown as a toast", async () => {
+      let fail!: (e: string) => void;
+      mockApi({ vault_change_password: () => new Promise((_, reject) => (fail = reject)) });
+      render(SecuritySettings);
+      await openChange();
+      await type(field("Current master password"), "wrong-password");
+      await type(field("New master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Change master password", "Change");
+      await fireEvent.click(within(openDialog("Change master password")).getByRole("button", { name: "Cancel" }));
+      fail("Wrong password");
+      await flush();
+      expect(lastToast()).toMatchObject({ kind: "error", message: "Wrong password" });
+    });
+
     it("with a wrong current password stays open, shows the error, clears the fields and focuses the first one", async () => {
       mockApi({ vault_change_password: () => Promise.reject("Wrong password") });
       render(SecuritySettings);

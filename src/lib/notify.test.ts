@@ -94,6 +94,24 @@ describe("audible bell", () => {
 });
 
 describe("notification filters", () => {
+  it("a muted pane sends no finished-command and no keyword notification", async () => {
+    n.granted.mockResolvedValue(true);
+    const { settings } = await import("./settings.svelte");
+    const { app, openLocal } = await import("./app.svelte");
+    settings.notifyBell = true;
+    openLocal(null);
+    const tab = app.tabs[0];
+    tab.muted = true;
+    m.notifyCommandDone(tab.id, "a", 0, "done", tab.panes[0].id);
+    m.notifyKeyword(tab.id, "a", "match", tab.panes[0].id);
+    await settle();
+    expect(n.send).not.toHaveBeenCalled();
+    tab.muted = false;
+    m.notifyKeyword(tab.id, "a", "match", tab.panes[0].id);
+    await settle();
+    expect(n.send).toHaveBeenCalledTimes(1);
+  });
+
   it("program notifications (OSC 9/777) are off by default, name their tab and are rate limited per tab", async () => {
     n.granted.mockResolvedValue(true);
     const { settings } = await import("./settings.svelte");

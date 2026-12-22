@@ -58,6 +58,33 @@ describe("window role", () => {
   });
 });
 
+describe("quitting", () => {
+  it("waits until the other windows have saved, and not longer than 2 s for one that does not answer", async () => {
+    await a.io.emit("tab-window-state", { label: "tab-1", terms: [], transfers: 0, agents: 0, waiting: 0 });
+    await settle();
+    let done = false;
+    void a.settleBeforeQuit().then(() => (done = true));
+    await settle();
+    expect(emitsTo("tab-window-settle").map((e) => e.target)).toEqual(["tab-1"]);
+    expect(done).toBe(false);
+    await a.io.emit("tab-window-settled", "tab-1");
+    await settle();
+    expect(done).toBe(true);
+
+    vi.useFakeTimers();
+    try {
+      done = false;
+      void a.settleBeforeQuit().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(1_900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("move rules", () => {
   it("only terminal tabs whose connections are their own and idle can move", () => {
     a.openForwards();
@@ -111,6 +138,30 @@ describe("hand-off", () => {
     });
     return reattached;
   }
+
+  it("a window label announced before is not taken for the new window that got it again", async () => {
+    await a.io.emit("tab-window-ready", "tab-2"); // another window's move
+    a.io.handlers.tab_window_open = () => "tab-2";
+    const tab = localTab("t1");
+    const moving = tw.moveTabToWindow(tab);
+    await settle();
+    expect(emitsTo("tab-move")).toEqual([]);
+    await a.io.emit("tab-window-ready", "tab-2");
+    await settle();
+    expect(emitsTo("tab-move")).toHaveLength(1);
+    await a.io.emit("tab-move-claim", { to: "main", from: "tab-2", id: tab.id });
+    await moving;
+  });
+
+  it("a tab that moves here does not join Multi command by itself", async () => {
+    const moved = a.packTab(localTab("t1"));
+    expect(moved.tab.panes[0].joined).toBe(true);
+    a.app.multiExec = true;
+    a.io.handlers.term_attach = () => 1;
+    const finish = await a.adoptTab(moved);
+    expect(a.app.tabs.at(-1)!.panes[0].joined).toBe(false);
+    finish(null);
+  });
 
   it("moves a tab to a new window: the sessions stay open, the text goes once the receiver took the output", async () => {
     const tab = localTab("t1");

@@ -478,6 +478,19 @@ describe("App", () => {
     expect(appMod.lockVault).not.toHaveBeenCalled();
   });
 
+  it("a sleep that ended while locked does not lock the vault again after the unlock", async () => {
+    vi.useFakeTimers();
+    settings.autoLockMinutes = 60;
+    render(App);
+    await vi.advanceTimersByTimeAsync(10_000);
+    app.vault = "locked";
+    await vi.advanceTimersByTimeAsync(0);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    app.vault = "unlocked";
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(appMod.lockVault).not.toHaveBeenCalled();
+  });
+
   it.each(["sftp", "ftp"] as const)(
     "a disconnected %s tab shows the last error with Reconnect and Edit profile",
     async (kind) => {

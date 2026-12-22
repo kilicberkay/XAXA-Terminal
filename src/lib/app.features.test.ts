@@ -323,6 +323,22 @@ describe("session recording", () => {
     expect(lastToast()?.message).toBe("Terminal isn't open");
   });
 
+  it("a second click while the file is being chosen opens no second dialog", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    let choose = (_: null) => {};
+    a.io.handlers["plugin:dialog|save"] = () => new Promise((r) => (choose = r as typeof choose));
+    const first = a.startSessionLog(tab(), p, true);
+    await a.startSessionLog(tab(), p, true);
+    expect(a.io.of("plugin:dialog|save")).toHaveLength(1);
+    choose(null);
+    await first;
+    a.io.handlers["plugin:dialog|save"] = () => null;
+    await a.startSessionLog(tab(), p, true);
+    expect(a.io.of("plugin:dialog|save")).toHaveLength(2);
+  });
+
   it("recording starts once a file is chosen; the file name is safe and timestamped", async () => {
     a.openLocal({ id: "/bin/sh", name: 'root@h: "x"/y', path: "/bin/sh", args: [] });
     const p = tab().panes[0];

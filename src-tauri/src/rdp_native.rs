@@ -591,6 +591,7 @@ pub async fn rdp_native_launch(
     });
 
     let mut cmd = tokio::process::Command::new(&binary);
+    crate::local::host_env(cmd.as_std_mut());
     cmd.args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

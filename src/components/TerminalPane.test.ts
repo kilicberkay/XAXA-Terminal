@@ -10,6 +10,7 @@ import { dropConnTransfers } from "../lib/transfers.svelte";
 import * as projects from "../lib/projects.svelte";
 import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
+import * as keywords from "../lib/keywordHighlight";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, Terminal, terms, WebglAddon, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -233,7 +234,7 @@ describe("ZMODEM", () => {
 });
 
 describe("TerminalPane — input and output", () => {
-  it("mode 2031 reports a theme change only when asked to", async () => {
+  it("reports a dark terminal whatever the app theme is: its background is dark in both", async () => {
     settings.theme = "dark";
     const { term, ipc } = await mountLocal();
     expect(term.csi("?n", 6)).toBe(false);
@@ -245,7 +246,8 @@ describe("TerminalPane — input and output", () => {
     term.csi("?l", 2031);
     settings.theme = "dark";
     await flush();
-    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;2n");
+    term.csi("?n", 996);
+    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;1n");
   });
 
   it("the terminal stays dark in the light theme too", async () => {
@@ -269,6 +271,10 @@ describe("TerminalPane — input and output", () => {
     settings.terminalScheme = "dracula";
     await flush();
     expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, monospace');
+    // A digit makes the bare name invalid CSS: the whole list would be ignored
+    settings.fontFamily = "0xProto";
+    await flush();
+    expect(term.options.fontFamily).toBe('"0xProto", "Geist Mono Variable", ui-monospace, monospace');
     expect((term.options.theme as { background: string }).background).toBe("#282a36");
 
     settings.terminalScheme = "nord";
@@ -422,6 +428,23 @@ describe("TerminalPane — input and output", () => {
 
     expect(received(ipc, "t1")).toBe(`${mouse}\x1b[A\x1b[A`);
     expect(received(ipc, "t2")).toBe("\x1b[A");
+  });
+
+  it("broadcast input reaches another pane in the encoding its own program asked for", async () => {
+    const { ipc, term } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    paneActions.set(peer.id, { ...paneActions.get(sourceTab.panes[0].id)!, modes: () => ({ bracketedPaste: true, appCursor: true }) });
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+    term.type("\x1b[A");
+    await flush();
+    expect(received(ipc, "t1")).toBe("\x1b[A");
+    expect(received(ipc, "t2")).toBe("\x1bOA");
+    paneActions.delete(peer.id);
   });
 
   it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
@@ -632,14 +655,14 @@ describe("TerminalPane — search", () => {
     expect(screen.getByRole("search", { name: "Search in terminal" })).toBeTruthy();
   });
 
-  it("searches incrementally while typing; Enter finds the next match, Shift+Enter the previous", async () => {
+  it("while typing the newest match is found; Enter finds the next match, Shift+Enter the previous", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
 
     await fireEvent.input(input, { target: { value: "error" } });
-    const base = { caseSensitive: false, wholeWord: false, regex: false, decorations: expect.any(Object) };
-    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: true } });
+    const base = { caseSensitive: false, regex: false, decorations: expect.any(Object) };
+    expect(search.calls.at(-1)).toEqual({ dir: "prev", query: "error", opts: { ...base, incremental: true } });
 
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: false } });
@@ -681,7 +704,8 @@ describe("TerminalPane — search", () => {
 
     const toggles = [
       ["Match case", "caseSensitive"],
-      ["Whole word", "wholeWord"],
+      // Searched as a regular expression with word edges
+      ["Whole word", "regex"],
       ["Regular expression", "regex"],
     ] as const;
     for (const [name, opt] of toggles) {
@@ -694,10 +718,48 @@ describe("TerminalPane — search", () => {
       expect(search.clears).toBe(clears + 1);
       expect(search.calls.at(-1)?.opts[opt]).toBe(true);
     }
-    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: true });
+    expect(search.calls.at(-1)).toMatchObject({ query: expect.stringContaining("(?:word)"), opts: { caseSensitive: true, regex: true, incremental: true } });
 
     await fireEvent.keyDown(input, { key: "Enter" });
-    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: false });
+    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, regex: true, incremental: false });
+  });
+
+  it("a press in the terminal ends the highlighting, so later output does not move the user's selection; matches are not copied", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    settings.copyOnSelect = true;
+    const { term, container } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "word" } });
+    vi.useFakeTimers();
+    try {
+      term.select("word"); // the addon selecting its match
+      await vi.advanceTimersByTimeAsync(200);
+      expect(writeText).not.toHaveBeenCalled();
+      const clears = term.search!.clears;
+      await fireEvent.pointerDown(container.querySelector('[role="presentation"]')!);
+      expect(term.search!.clears).toBe(clears + 1);
+      term.select("mine");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(writeText).toHaveBeenCalledWith("mine");
+    } finally {
+      vi.useRealTimers();
+      settings.copyOnSelect = false;
+    }
+  });
+
+  it("a search left open does not work in a hidden tab and is there again when the tab is shown", async () => {
+    const { tab, term } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "word" } });
+    const search = term.search!;
+    const [clears, calls] = [search.clears, search.calls.length];
+    app.activeId = "other";
+    await flush();
+    expect([search.clears, search.calls.length]).toEqual([clears + 1, calls]);
+    app.activeId = tab.id;
+    await flush();
+    expect(search.calls.length).toBe(calls + 1);
   });
 
   it("an invalid regex shows an error state and clears highlights; fixing it clears the error", async () => {
@@ -1277,6 +1339,24 @@ describe("TerminalPane — clipboard", () => {
       expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: `\x1b]52;p;${btoa("hello")}\x07` }]);
     });
 
+    it("answers through the app's own clipboard read where the web view refuses, and not at all when both fail", async () => {
+      settings.osc52Clipboard = "readwrite";
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      app.vault = "unlocked";
+      clipboard.readText.mockRejectedValue(new Error("NotAllowedError"));
+      let native: () => unknown = () => "hello";
+      const { ipc, term } = await mountLocal({ desktop_clipboard_read: () => native() });
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: `\x1b]52;c;${btoa("hello")}\x07` }]);
+      native = () => {
+        throw "no clipboard";
+      };
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toHaveLength(1);
+    });
+
     it("answers an empty clipboard with an empty payload only for the focused readwrite pane", async () => {
       settings.osc52Clipboard = "readwrite";
       const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -1304,6 +1384,30 @@ describe("TerminalPane — clipboard", () => {
       await flush();
       expect(ipc.argsOf("term_write")).toHaveLength(1);
     });
+  });
+
+  it("a hidden tab is searched for keywords only when a rule notifies", async () => {
+    const rules = settings.highlightRules.map((r) => ({ ...r }));
+    const dispose = vi.fn();
+    const spy = vi.spyOn(keywords, "highlightTerminal").mockReturnValue({ setRules: vi.fn(), scan: vi.fn(), dispose });
+    try {
+      settings.keywordHighlight = true;
+      settings.highlightRules = rules.map((r) => ({ ...r, notify: false }));
+      const { tab } = await mountLocal();
+      expect(spy).toHaveBeenCalledTimes(1);
+      app.activeId = "other";
+      await flush();
+      expect(dispose).toHaveBeenCalledTimes(1);
+      settings.highlightRules = [{ ...rules[0], enabled: true, notify: true }];
+      await flush();
+      expect(spy).toHaveBeenCalledTimes(2);
+      app.activeId = tab.id;
+      await flush();
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      settings.highlightRules = rules;
+      settings.keywordHighlight = false;
+    }
   });
 
   it("Ctrl+Shift+V pastes the clipboard with term_write and focuses the terminal (confirmation off)", async () => {
@@ -1490,6 +1594,13 @@ describe("TerminalPane — clipboard", () => {
     await flush();
     expect(pane.name).toBe("monitor");
     expect(screen.getByText("monitor")).toBeTruthy();
+    // Clicking elsewhere saves without taking the focus from what was clicked
+    await fireEvent.dblClick(screen.getByText("monitor"));
+    await flush();
+    const focused = term.focusCount;
+    await fireEvent.blur(screen.getByRole("textbox", { name: "Rename pane" }));
+    await flush();
+    expect(term.focusCount).toBe(focused);
     // Escape keeps the old name
     await fireEvent.dblClick(screen.getByText("monitor"));
     await flush();
@@ -2583,6 +2694,22 @@ describe("TerminalPane — WebGL contexts", () => {
     expect(owners()).toEqual([1]);
   });
 
+  it("after a failed start, turning WebGL off and on tries again", async () => {
+    vi.mocked(WebglAddon.prototype.activate).mockImplementationOnce(() => {
+      throw new Error("no context");
+    });
+    await mountTabs(1);
+    expect(owners()).toEqual([]);
+    try {
+      settings.terminalWebgl = false;
+      await flush();
+    } finally {
+      settings.terminalWebgl = true;
+    }
+    await flush();
+    expect(owners()).toEqual([0]);
+  });
+
   const show = async (tab: { id: string }) => {
     app.activeId = tab.id;
     await flush();
@@ -2595,6 +2722,23 @@ describe("TerminalPane — WebGL contexts", () => {
     await show(a.tab);
     expect(created).toBe(2);
     expect(owners()).toEqual([0, 1]);
+  });
+
+  it("an app theme switch redraws only the visible terminal; a hidden one follows when it is shown", async () => {
+    settings.theme = "dark";
+    await flush();
+    const [a] = await mountTabs(3);
+    const before = terms.map((x) => x.options.theme);
+    const reads = vi.spyOn(CSSStyleDeclaration.prototype, "getPropertyValue").mockReturnValue("#18181b");
+    settings.theme = "light";
+    await flush();
+    const changed = () => terms.map((x, i) => x.options.theme !== before[i]);
+    expect(changed()).toEqual([false, false, true]);
+    expect(reads.mock.calls.filter(([p]) => p === "--term-bg")).toHaveLength(1);
+    await show(a.tab);
+    expect(changed()).toEqual([true, false, true]);
+    expect(reads.mock.calls.filter(([p]) => p === "--term-bg")).toHaveLength(1);
+    settings.theme = "system";
   });
 
   it("draws a pane again when its tab is shown again", async () => {
@@ -2721,7 +2865,15 @@ describe("TerminalPane — moving between windows", () => {
 
     // Its text for the next move: wrapped lines join, the cursor column comes back (the prompt's space included)
     term.lines = [{ text: "$ echo a" }, { text: "bbbb" }, { text: "cc", wrapped: true }, { text: "$ " }];
-    const text = paneActions.get(tab.panes[0].id)!.text();
+    let done = false;
+    const text = paneActions.get(tab.panes[0].id)!.text().finally(() => (done = true));
+    await flush();
+    term.flushWrites();
+    await flush();
+    // Another window took the terminal over; its last output here may still be on its way
+    expect(done).toBe(false);
+    (attach.onData as { cleanupCallback: () => void }).cleanupCallback();
+    await flush();
     term.flushWrites();
     expect(await text).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
 

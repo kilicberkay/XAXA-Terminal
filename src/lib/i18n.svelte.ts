@@ -47,16 +47,19 @@ const systemLocale = (): Locale =>
   );
 
 const state = $state({ system: systemLocale() });
+let shown: Locale = "en";
 
-/** Active language: the setting's choice, or the OS language if "system" */
+/** Active language: the setting's choice, or the OS language if "system"; until it is loaded, the one shown before */
 export function locale(): Locale {
-  const l = settings.language;
-  if (l !== "system" && dicts[l]) return l;
-  return dicts[state.system] ? state.system : "en";
+  const l = wanted();
+  if (dicts[l]) shown = l;
+  return shown;
 }
 
 /** Requested language (may not be loaded yet) */
-const wanted = (): Locale => (settings.language !== "system" ? settings.language : state.system);
+function wanted(): Locale {
+  return settings.language !== "system" ? settings.language : state.system;
+}
 
 /** Startup: awaited before the first render so text doesn't jump from English to the language (main.ts) */
 export const ready: Promise<void> = loadLocale(wanted());

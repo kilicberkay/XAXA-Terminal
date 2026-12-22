@@ -387,6 +387,28 @@ describe("GitChangesDialog", () => {
     );
   });
 
+  it("an outside change reads the files again, the branches only when HEAD moved to another one", async () => {
+    const { forceRefreshRepo } = await import("../lib/projects.svelte");
+    let branch = "main";
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r2", files: [], truncated: false }),
+      git_branches: () => [{ name: "main", current: branch === "main" }, { name: "next", current: branch === "next" }],
+      git_head: () => ({ root: "/r2", branch, sha: null, ahead: null, behind: null }),
+      git_change_summary: () => null,
+    });
+    render(GitChangesDialog, { root: "/r2", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    await emit("git-changed", { root: "/r2", distro: null });
+    await settle();
+    expect([ipc.argsOf("git_changed_files").length, ipc.argsOf("git_branches").length]).toEqual([2, 1]);
+    branch = "next";
+    forceRefreshRepo("/r2", null); // the Projects view does this on git-changed
+    await settle();
+    await settle();
+    expect(ipc.argsOf("git_branches")).toHaveLength(2);
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" }).value).toBe("next");
+  });
+
   it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {
     let files: GitChange[] = [{ path: "src/a.ts", orig: null, kind: "modified", staged: false, unstaged: true }];
     const ipc = mockApi({

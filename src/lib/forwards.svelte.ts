@@ -7,6 +7,9 @@ const opened = new Map<string, ForwardSpec[]>();
 /** Tunnels that ended while the app runs, kept so they can be started again. byUser: a reconnect leaves them stopped */
 export const stoppedForwards = $state<(ActiveForward & { byUser?: boolean })[]>([]);
 
+/** Goes up whenever a tunnel was started or stopped, from anywhere (a reconnect, the server panel): the list reloads */
+export const forwardChanges = $state({ n: 0 });
+
 /** The backend resolves the listen address the same way ("localhost" and empty are 127.0.0.1) */
 const listenHost = (h: string): string => {
   const host = h.trim().replace(/^\[(.*)\]$/, "$1");
@@ -26,13 +29,13 @@ function remember(connId: string, spec: ForwardSpec): void {
 }
 
 export async function startForward(connId: string, spec: ForwardSpec): Promise<void> {
-  await api.forwardStart(connId, spec);
+  await api.forwardStart(connId, spec).finally(() => forwardChanges.n++);
   remember(connId, spec);
   forgetStopped((f) => f.connId === connId && sameForward(f.spec, spec));
 }
 
 export async function stopForward(f: ActiveForward): Promise<void> {
-  await api.forwardStop(f.id);
+  await api.forwardStop(f.id).finally(() => forwardChanges.n++);
   opened.set(f.connId, (opened.get(f.connId) ?? []).filter((s) => !sameForward(s, f.spec)));
   noteStopped(f, true);
 }

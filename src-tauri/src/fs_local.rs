@@ -386,7 +386,7 @@ fn trash_command(paths: &[&Path]) -> std::process::Command {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn trash_command(paths: &[&Path]) -> std::process::Command {
     let mut cmd = std::process::Command::new("gio");
-    cmd.args(["trash", "--"]).args(paths);
+    crate::local::host_env(cmd.args(["trash", "--"]).args(paths));
     cmd
 }
 
@@ -815,7 +815,7 @@ pub fn fs_reveal(path: String) -> CmdResult<()> {
     std::os::windows::process::CommandExt::raw_arg(&mut cmd, args);
     #[cfg(not(windows))]
     cmd.args(args);
-    let mut child = cmd
+    let mut child = crate::local::host_env(&mut cmd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

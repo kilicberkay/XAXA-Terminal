@@ -288,7 +288,9 @@ fn cpu_counters(line: &str) -> Option<(u64, u64)> {
 #[serde(rename_all = "camelCase")]
 pub struct LocalTermStats {
     pub term_id: String,
+    /// CPU time of its processes, ended ones included
     pub cpu_ticks: u64,
+    /// Memory of its processes without what they share: libraries would count once per process
     pub rss: u64,
     pub processes: u32,
 }
@@ -357,7 +359,10 @@ fn parse_proc_stat(stat: &str) -> Option<ProcInfo> {
 
 #[cfg(target_os = "linux")]
 fn parse_statm_pages(statm: &str) -> Option<u64> {
-    statm.split_ascii_whitespace().nth(1)?.parse().ok()
+    let mut fields = statm.split_ascii_whitespace().skip(1);
+    let resident: u64 = fields.next()?.parse().ok()?;
+    let shared: u64 = fields.next()?.parse().ok()?;
+    Some(resident.saturating_sub(shared))
 }
 
 #[cfg(target_os = "linux")]
@@ -460,7 +465,7 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
     unsafe extern "C" {
         fn mach_absolute_time() -> u64;
     }
-    // proc_taskinfo and mach_absolute_time use the same time unit.
+    // rusage_info times and mach_absolute_time use the same time unit.
     let cores = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
     if cores == 0 {
         return None;
@@ -524,26 +529,24 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
             if let Some(kids) = children.get(&pid) {
                 stack.extend(kids.iter().copied());
             }
-            let mut info = MaybeUninit::<libc::proc_taskinfo>::uninit();
-            let size = size_of::<libc::proc_taskinfo>() as i32;
-            let bytes = unsafe {
-                libc::proc_pidinfo(
-                    pid as i32,
-                    libc::PROC_PIDTASKINFO,
-                    0,
-                    info.as_mut_ptr().cast(),
-                    size,
-                )
+            let mut info = MaybeUninit::<libc::rusage_info_v2>::uninit();
+            let read = unsafe {
+                libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast())
             };
-            if bytes != size {
+            if read != 0 {
                 continue;
             }
             let info = unsafe { info.assume_init() };
-            usage.cpu_ticks = usage
-                .cpu_ticks
-                .saturating_add(info.pti_total_user)
-                .saturating_add(info.pti_total_system);
-            usage.rss = usage.rss.saturating_add(info.pti_resident_size);
+            // A child that ended and was waited for lives on in its parent's child times
+            for time in [
+                info.ri_user_time,
+                info.ri_system_time,
+                info.ri_child_user_time,
+                info.ri_child_system_time,
+            ] {
+                usage.cpu_ticks = usage.cpu_ticks.saturating_add(time);
+            }
+            usage.rss = usage.rss.saturating_add(info.ri_phys_footprint);
             usage.processes = usage.processes.saturating_add(1);
         }
         if usage.processes > 0 {
@@ -580,7 +583,8 @@ for d in /proc/[0-9]*; do
   ct=$(( fields[11] + fields[12] + fields[13] + fields[14] ))
   mem=""
   IFS= read -r mem < "$d/statm" || continue
-  read -r _ pages _ <<< "$mem"
+  read -r _ pages shared _ <<< "$mem"
+  pages=$(( pages > shared ? pages - shared : 0 ))
   ticks["$tid"]=$(( ${ticks["$tid"]:-0} + ct ))
   rss["$tid"]=$(( ${rss["$tid"]:-0} + pages ))
   count["$tid"]=$(( ${count["$tid"]:-0} + 1 ))
@@ -681,14 +685,144 @@ fn run_wsl_probe(exe: &str, distro: &str) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+/// Adds the Linux part of a distro's terminals. None (the probe failed): they are left out of this sample, else the
+/// next one would count all their Linux CPU time as work of a few seconds.
+#[cfg(any(windows, test))]
+fn add_wsl(
+    usages: &mut HashMap<String, LocalUsage>,
+    ids: &[&str],
+    linux: Option<HashMap<String, LocalUsage>>,
+) {
+    let Some(linux) = linux else {
+        for id in ids {
+            usages.remove(*id);
+        }
+        return;
+    };
+    for (term_id, part) in linux {
+        let entry = usages.entry(term_id).or_default();
+        entry.cpu_ticks = entry.cpu_ticks.saturating_add(part.cpu_ticks);
+        entry.rss = entry.rss.saturating_add(part.rss);
+        entry.processes = entry.processes.saturating_add(part.processes);
+    }
+}
+
+/// Calls `add` for `root` and its descendants. `read` gives a process's creation time and its values, None when it
+/// cannot be read (its children still count). Windows gives the id of an ended parent to new processes: what is
+/// older than its parent is another program's child.
+#[cfg(any(windows, test))]
+fn walk_tree<T>(
+    root: u32,
+    children: &HashMap<u32, Vec<u32>>,
+    read: impl Fn(u32) -> Option<(u64, T)>,
+    mut add: impl FnMut(T),
+) {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![(root, 0u64)];
+    while let Some((pid, parent_created)) = stack.pop() {
+        if !seen.insert(pid) {
+            continue;
+        }
+        let mut created = parent_created;
+        if let Some((at, values)) = read(pid) {
+            if at < parent_created {
+                continue;
+            }
+            created = at;
+            add(values);
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().map(|&kid| (kid, created)));
+        }
+    }
+}
+
+/// The job object of a terminal's shell. Its accounting keeps the CPU time of processes that ended, which Windows
+/// gives nowhere else. It limits nothing, and closing it ends nothing.
 #[cfg(windows)]
-fn probe_wsl(exe: &str, distro: &str, ids: &[&str]) -> HashMap<String, LocalUsage> {
-    let Some(out) = run_wsl_probe(exe, distro) else {
-        return HashMap::new();
-    };
-    let Some(probe) = parse_wsl_stats(&out) else {
-        return HashMap::new();
-    };
+#[derive(Debug)]
+pub struct TermJob(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl TermJob {
+    /// Puts the just started process `pid` in a new job; what it starts from here on is in it too.
+    pub fn around(pid: u32) -> Option<Self> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        };
+        // SAFETY: the handles are owned from here on and closed once; the limits outlive the call.
+        unsafe {
+            let job = CreateJobObjectW(None, windows_core::PCWSTR::null()).ok()?;
+            let job = Self(OwnedHandle::from_raw_handle(job.0));
+            // Programs that start a child outside the job still can
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            SetInformationJobObject(
+                job.handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            )
+            .ok()?;
+            let process = windows_core::Owned::new(
+                OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid).ok()?,
+            );
+            AssignProcessToJobObject(job.handle(), *process).ok()?;
+            Some(job)
+        }
+    }
+
+    fn handle(&self) -> windows::Win32::Foundation::HANDLE {
+        use std::os::windows::io::AsRawHandle;
+        windows::Win32::Foundation::HANDLE(self.0.as_raw_handle())
+    }
+
+    /// CPU time (100 ns) of every process that ran in the job.
+    fn cpu_ticks(&self) -> Option<u64> {
+        use windows::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject,
+        };
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: `info` is writable for the size given.
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.handle()),
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                size_of_val(&info) as u32,
+                None,
+            )
+        }
+        .ok()?;
+        u64::try_from(info.TotalUserTime.checked_add(info.TotalKernelTime)?).ok()
+    }
+
+    fn contains(&self, process: windows::Win32::Foundation::HANDLE) -> bool {
+        let mut inside = windows_core::BOOL::default();
+        // SAFETY: both handles are open.
+        unsafe {
+            windows::Win32::System::JobObjects::IsProcessInJob(
+                process,
+                Some(self.handle()),
+                &mut inside,
+            )
+        }
+        .is_ok()
+            && inside.as_bool()
+    }
+}
+
+/// None: the distro did not answer.
+#[cfg(windows)]
+fn probe_wsl(exe: &str, distro: &str, ids: &[&str]) -> Option<HashMap<String, LocalUsage>> {
+    let probe = parse_wsl_stats(&run_wsl_probe(exe, distro)?)?;
     let mut result = HashMap::new();
     for id in ids {
         let Some(raw) = probe.terms.get(*id) else {
@@ -705,7 +839,7 @@ fn probe_wsl(exe: &str, distro: &str, ids: &[&str]) -> HashMap<String, LocalUsag
             },
         );
     }
-    result
+    Some(result)
 }
 
 #[cfg(windows)]
@@ -716,7 +850,9 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+    };
     use windows::Win32::System::Threading::{
         GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -753,51 +889,74 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
             }
         }
     }
-    let usage_of = |pid: u32| -> Option<(u64, u64)> {
-        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+    /// Private memory in RAM; before Windows 10 22H2 at most what the process has of its own.
+    fn private_memory(process: windows::Win32::Foundation::HANDLE) -> Option<u64> {
+        let mut now = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let mut old = PROCESS_MEMORY_COUNTERS_EX::default();
+        // SAFETY: both structures are writable for the sizes given.
+        unsafe {
+            if GetProcessMemoryInfo(
+                process,
+                (&raw mut now).cast(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            )
+            .is_ok()
+            {
+                return Some(now.PrivateWorkingSetSize as u64);
+            }
+            GetProcessMemoryInfo(
+                process,
+                (&raw mut old).cast(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            )
+            .ok()?;
+        }
+        Some(old.WorkingSetSize.min(old.PrivateUsage) as u64)
+    }
+    // Creation time, then CPU time not counted by the job, and memory
+    let read = |pid: u32, job: Option<&TermJob>| -> Option<(u64, (u64, u64))> {
         let mut created = FILETIME::default();
         let mut exited = FILETIME::default();
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
         // Owned closes the process handle exactly once, error paths included.
-        unsafe {
+        let process = unsafe {
             let process = windows_core::Owned::new(
                 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?,
             );
             GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user).ok()?;
-            GetProcessMemoryInfo(
-                *process,
-                &mut memory,
-                size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-            )
-            .ok()?;
-        }
-        Some((
-            ticks(kernel).saturating_add(ticks(user)),
-            memory.WorkingSetSize as u64,
-        ))
+            process
+        };
+        let cpu = if job.is_some_and(|job| job.contains(*process)) {
+            0
+        } else {
+            ticks(kernel).saturating_add(ticks(user))
+        };
+        Some((ticks(created), (cpu, private_memory(*process)?)))
     };
     let mut usages: HashMap<String, LocalUsage> = HashMap::new();
     for target in targets {
         if !present.contains(&target.pid) {
             continue;
         }
-        let mut seen = HashSet::new();
-        let mut stack = vec![target.pid];
-        let mut usage = LocalUsage::default();
-        while let Some(pid) = stack.pop() {
-            if !seen.insert(pid) {
-                continue;
-            }
-            if let Some(kids) = children.get(&pid) {
-                stack.extend(kids.iter().copied());
-            }
-            if let Some((cpu, rss)) = usage_of(pid) {
+        let counted = target
+            .job
+            .as_deref()
+            .and_then(|j| Some((j, j.cpu_ticks()?)));
+        let mut usage = LocalUsage {
+            cpu_ticks: counted.map_or(0, |c| c.1),
+            ..Default::default()
+        };
+        walk_tree(
+            target.pid,
+            &children,
+            |pid| read(pid, counted.map(|c| c.0)),
+            |(cpu, memory)| {
                 usage.cpu_ticks = usage.cpu_ticks.saturating_add(cpu);
-                usage.rss = usage.rss.saturating_add(rss);
+                usage.rss = usage.rss.saturating_add(memory);
                 usage.processes = usage.processes.saturating_add(1);
-            }
-        }
+            },
+        );
         if usage.processes > 0 {
             usages.insert(target.term_id.clone(), usage);
         }
@@ -814,12 +973,7 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
         }
     }
     for ((exe, distro), ids) in groups {
-        for (term_id, linux) in probe_wsl(&exe, &distro, &ids) {
-            let entry = usages.entry(term_id).or_default();
-            entry.cpu_ticks = entry.cpu_ticks.saturating_add(linux.cpu_ticks);
-            entry.rss = entry.rss.saturating_add(linux.rss);
-            entry.processes = entry.processes.saturating_add(linux.processes);
-        }
+        add_wsl(&mut usages, &ids, probe_wsl(&exe, &distro, &ids));
     }
     Some(build_local_stats(total_ticks, targets, usages))
 }
@@ -1250,7 +1404,7 @@ mod tests {
             }
         );
         assert!(parse_proc_stat("truncated").is_none());
-        assert_eq!(parse_statm_pages("100 4096 12 0 0 0 0 0"), Some(4096));
+        assert_eq!(parse_statm_pages("100 4096 12 0 0 0 0 0"), Some(4084));
         assert!(parse_statm_pages("100").is_none());
         let procs = HashMap::from([
             (
@@ -1336,6 +1490,8 @@ mod tests {
             term_id: "t".into(),
             pid,
             wsl: None,
+            #[cfg(windows)]
+            job: None,
         };
         let sample = local_sample(&[target]);
         unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
@@ -1349,6 +1505,117 @@ mod tests {
         assert_eq!(term.term_id, "t");
         assert!(term.processes >= 2, "shell and sleep: {term:?}");
         assert!(term.rss > 0);
+    }
+
+    #[test]
+    fn a_failed_wsl_probe_leaves_its_terminals_out() {
+        let of = |cpu_ticks| LocalUsage {
+            cpu_ticks,
+            rss: 1,
+            processes: 1,
+        };
+        let mut usages = HashMap::from([("a".to_owned(), of(1)), ("b".to_owned(), of(2))]);
+        add_wsl(&mut usages, &["a"], None);
+        assert_eq!(usages.keys().collect::<Vec<_>>(), ["b"]);
+        add_wsl(
+            &mut usages,
+            &["b"],
+            Some(HashMap::from([("b".to_owned(), of(40))])),
+        );
+        assert_eq!((usages["b"].cpu_ticks, usages["b"].processes), (42, 2));
+    }
+
+    #[test]
+    fn a_process_older_than_its_parent_is_not_its_child() {
+        // 3 was started by an ended process whose id the shell (1) got; 5 cannot be read
+        let children = HashMap::from([
+            (1, vec![2, 3, 5]),
+            (2, vec![1]),
+            (3, vec![4]),
+            (5, vec![6, 7]),
+        ]);
+        let created = HashMap::from([
+            (1u32, 100u64),
+            (2, 110),
+            (3, 50),
+            (4, 120),
+            (6, 130),
+            (7, 90),
+        ]);
+        let mut seen = Vec::new();
+        walk_tree(
+            1,
+            &children,
+            |pid| created.get(&pid).map(|&at| (at, pid)),
+            |pid| seen.push(pid),
+        );
+        seen.sort_unstable();
+        assert_eq!(seen, [1, 2, 6]);
+    }
+
+    /// `make`, a build or a test run is many short processes: their CPU time must not vanish with them.
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+    #[test]
+    fn cpu_of_ended_children_stays_counted() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        // The outer shell runs a busy one to its end, then waits
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-Command",
+                "Start-Sleep 1; powershell.exe -NoProfile -Command '$e=(Get-Date).AddSeconds(2); while((Get-Date) -lt $e){}'; 'done'; Start-Sleep 60",
+            ]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "/bin/sh -c 'i=0; while [ $i -lt 1500000 ]; do i=$((i+1)); done'; echo done; sleep 60 & wait",
+            ]);
+            cmd
+        };
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let target = crate::term::LocalTarget {
+            term_id: "t".into(),
+            pid: child.id(),
+            wsl: None,
+            #[cfg(windows)]
+            job: TermJob::around(child.id()).map(std::sync::Arc::new),
+        };
+        let ticks = || {
+            local_sample(std::slice::from_ref(&target))
+                .and_then(|s| Some(s.terminals.first()?.cpu_ticks))
+                .unwrap_or(0)
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let out = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(out).read_line(&mut line);
+            let _ = tx.send(());
+        });
+        let mut most = 0;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while rx.recv_timeout(Duration::from_millis(100)).is_err() && Instant::now() < deadline {
+            most = most.max(ticks());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let after = ticks();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(most > 0, "the busy child was seen");
+        assert!(after >= most, "{after} after it ended, {most} before");
     }
 
     #[cfg(any(windows, test))]
@@ -1425,6 +1692,8 @@ mod tests {
             term_id: "t".into(),
             pid: std::process::id(),
             wsl: None,
+            #[cfg(windows)]
+            job: None,
         };
         let stats = local_sample(&[target]).unwrap();
         assert!(stats.total_ticks > 0);

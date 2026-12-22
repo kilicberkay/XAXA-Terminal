@@ -6,7 +6,7 @@
   import { app, markAgentSeen } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
-  import { forceRefreshRepo, projectKey, repoChanges } from "../lib/projects.svelte";
+  import { folderHead, forceRefreshRepo, projectKey, repoChanges } from "../lib/projects.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import DiffView from "./fm/DiffView.svelte";
   import Icon from "./Icon.svelte";
@@ -142,10 +142,16 @@
 
   /** Changes made outside the dialog (a terminal, an agent): the index or HEAD moved, or the change counts did */
   function refreshFromOutside(): void {
-    if (busyOp) return;
-    void loadFiles(true, true);
-    loadBranches();
+    if (!busyOp) void loadFiles(true, true);
   }
+  // The branches only when HEAD moved to another one: a stage or a commit does not change them
+  let seenBranch: string | null | undefined;
+  $effect(() => {
+    const head = folderHead(root, distro);
+    const now = head && (head.branch ?? head.sha);
+    if (seenBranch && now && now !== seenBranch) untrack(loadBranches);
+    seenBranch = now ?? seenBranch;
+  });
 
   onMount(() => {
     void loadFiles(false);

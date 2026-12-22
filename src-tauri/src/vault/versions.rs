@@ -306,6 +306,28 @@ fn file_key(m: &VersionMeta) -> (bool, &str, &str) {
     }
 }
 
+/// Removes blobs no index lists (sealed with a key of before a password change or of another vault) once they are past
+/// the retention: they cannot be opened, so only the file's age tells.
+fn remove_orphans(dir: &Path, index: &[VersionMeta], now: u64) {
+    let listed: std::collections::HashSet<&str> = index.iter().map(|m| m.id.as_str()).collect();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".xaxa")) else {
+            continue;
+        };
+        if !valid_id(id) || listed.contains(id) {
+            continue;
+        }
+        let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
+        let old = modified
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|t| now.saturating_sub(t.as_millis() as u64) > VERSIONS_MAX_AGE_MS);
+        if old && let Err(e) = super::remove_if_exists(&entry.path()) {
+            eprintln!("Could not remove an old file version: {e}");
+        }
+    }
+}
+
 /// Applies retention and every cap, oldest first; returns what was dropped. Sorts the index oldest first.
 fn prune(index: &mut Vec<VersionMeta>, now: u64) -> Vec<VersionMeta> {
     index.sort_by_key(|m| m.updated_at);
@@ -431,6 +453,9 @@ fn put(dir: &Path, sealer: &Sealer, mut input: VersionInput, now: u64) -> CmdRes
         return Err(e);
     }
     remove_blobs(dir, &gone);
+    if is_new {
+        remove_orphans(dir, &index, now);
+    }
     Ok(version.meta.clone())
 }
 
@@ -564,8 +589,12 @@ impl Vault {
                 let Some(v) = read_blob(&cur, current, &m.id)? else {
                     continue;
                 };
-                write_blob(&staged, next, &v)?;
+                ensure_private_dir(&staged)?;
+                super::replace_file(&blob_path(&staged, &m.id), &next.seal(BLOB_MAGIC, &v)?)?;
                 kept.push(m);
+            }
+            if !kept.is_empty() {
+                super::sync_folder(&staged);
             }
             write_index(&staged, next, &kept)
         })();

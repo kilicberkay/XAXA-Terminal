@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import type { ClipEdit, ClipEntry, ClipSource } from "../lib/api";
   import { activeTab, focusedPane, paneActions } from "../lib/app.svelte";
-  import { CLIP_SOURCES, clips, editClipboard, loadClipboard } from "../lib/clipboard.svelte";
+  import { CLIP_SOURCES, clips, editClipboard, loadClipboard, unloadClipboard } from "../lib/clipboard.svelte";
   import { drawer, openDrawer } from "../lib/drawer.svelte";
   import { fold } from "../lib/fold";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
@@ -34,7 +34,10 @@
   onMount(() => {
     loadClipboard().catch((e) => (loadError = errorText(e)));
     const timer = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      unloadClipboard();
+    };
   });
 
   /** Pinned first, each part newest first */

@@ -3,6 +3,8 @@
   const MAX_WEBGL = 9;
   /** Panes holding a WebGL context, least recently shown first */
   const webglPanes = new Set<{ shown: () => boolean; drop: () => void }>();
+  /** --term-bg, read once per app theme: every read after another terminal was redrawn restyles the whole page */
+  const paneBg = { dark: false, value: "" };
 </script>
 
 <script lang="ts">
@@ -16,11 +18,12 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
+  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
   import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, playBell, watchCommandMark, watchOutput } from "../lib/notify";
+  import { programState, searchPattern } from "../lib/terminalState";
   import StatusDot from "./StatusDot.svelte";
   import { agentName, parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
   import { enqueue, transfers } from "../lib/transfers.svelte";
@@ -118,14 +121,17 @@
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
     if (!custom) return BASE_FONT;
-    const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
+    const fam = /[^a-z-]/i.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
 
   function xtermTheme(): ITheme {
     // The pane is always dark (.dark): the background is read from the pane's own scope
-    const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || undefined;
-    return terminalTheme(settings.terminalScheme, bg);
+    if (root && (!paneBg.value || paneBg.dark !== ui.dark)) {
+      paneBg.value = getComputedStyle(root).getPropertyValue("--term-bg").trim();
+      paneBg.dark = ui.dark;
+    }
+    return terminalTheme(settings.terminalScheme, paneBg.value || undefined);
   }
 
   const schemeBg = $derived(schemeBackground(settings.terminalScheme));
@@ -138,15 +144,10 @@
   let exitShown = false;
   let disposed = false;
   let reportPalette = false;
+  /** Always "dark": the pane is dark in the light app theme too, and so is every color scheme */
   function sendPalette() {
-    sendInput(pane, `\x1b[?997;${ui.dark ? 1 : 2}n`, false);
+    sendInput(pane, "\x1b[?997;1n", false);
   }
-
-  $effect(() => {
-    void ui.dark;
-    void settings.terminalScheme;
-    if (reportPalette) untrack(sendPalette);
-  });
   /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
   /** The open terminal's output handler (attached again if a move to another window fails) */
@@ -297,18 +298,28 @@
           : `${results.index + 1}/${results.count}`,
   );
 
+  /** The user pressed in the terminal since the last search: the selection is theirs, not a match */
+  let pressedSinceFind = false;
+  function pressInTerminal(): void {
+    pressedSinceFind = true;
+    // Otherwise the addon selects a match again after the next output
+    if (searchOpen) search?.clearDecorations();
+  }
+
   function find(dir: 1 | -1, incremental = false): void {
     if (!search) return;
+    pressedSinceFind = false;
     invalid = false;
     if (!query) {
       search.clearDecorations();
       results = null;
       return;
     }
-    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS };
+    const term = searchPattern(query, regex, wholeWord);
+    const opts: ISearchOptions = { caseSensitive, regex: regex || wholeWord, incremental, decorations: DECORATIONS };
     try {
-      if (dir === 1) search.findNext(query, opts);
-      else search.findPrevious(query, opts);
+      if (dir === 1) search.findNext(term, opts);
+      else search.findPrevious(term, opts);
     } catch {
       // Invalid regex
       invalid = true;
@@ -334,6 +345,16 @@
     searchInput?.select();
     if (sel && query) find(1, true);
   }
+
+  // A search left open in a hidden tab would go over the whole scrollback after each burst of output
+  const tabShown = $derived(app.activeId === tab.id);
+  $effect(() => {
+    if (tabShown || !untrack(() => searchOpen && query)) return;
+    search?.clearDecorations();
+    return () => {
+      if (!disposed && searchOpen && !pressedSinceFind) find(1, true);
+    };
+  });
 
   function closeSearch(): void {
     searchOpen = false;
@@ -576,6 +597,7 @@
 
   /** Set while pasting text meant for this pane only (xterm emits the paste synchronously through onData) */
   let pasteHereOnly = false;
+  let pasting = false;
 
   // xterm does not filter pasted text: a pasted "\x1b[201~" would end bracketed paste early and the rest would run
   // as typed commands. Removing a marker can join its neighbours into a new one, so repeat until none is left.
@@ -587,10 +609,11 @@
       text = text.replace(/\x1b\[20[01]~/g, "");
     } while (text !== prev);
     pasteHereOnly = !broadcast;
+    pasting = true;
     try {
       term?.paste(text);
     } finally {
-      pasteHereOnly = false;
+      pasteHereOnly = pasting = false;
     }
   }
 
@@ -638,7 +661,8 @@
     }
     const held = holdMultiline(text);
     if (!held && text) notePaste(text);
-    if (!held && !text.includes("\x1b")) return;
+    // xterm pastes it itself, except where markers must go or other panes get it in their own encoding
+    if (!held && !text.includes("\x1b") && !(app.multiExec && pane.joined)) return;
     e.preventDefault();
     e.stopPropagation();
     if (!held) pasteText(text);
@@ -784,11 +808,12 @@
     await tick();
     nameInput?.focus();
   }
-  function endPaneRename(save: boolean): void {
+  /** byKey false: ended by a click elsewhere, which keeps its focus */
+  function endPaneRename(save: boolean, byKey = true): void {
     if (!editingName) return;
     editingName = false;
     if (save) renamePane(pane, nameDraft);
-    term?.focus();
+    if (byKey) term?.focus();
   }
 
   // ---- Size badge: columns × rows for a moment after a resize ----
@@ -1099,7 +1124,7 @@
           }
         }
         userInput = false;
-        if (!disposed) sendInput(pane, data, broadcast, seen);
+        if (!disposed) sendInput(pane, data, broadcast, seen, pasting);
       });
       t.onBinary((data) => {
         if (!disposed && pane.termId && !pane.connecting) {
@@ -1204,11 +1229,10 @@
             tab.focusedPane === pane.id &&
             openedId === targetId &&
             settings.osc52Clipboard === "readwrite";
-          void navigator.clipboard
-            ?.readText()
-            .then((txt) => {
+          void readClipboardText()
+            .then(({ text: txt, failed }) => {
               // An empty clipboard still gets a reply: the querying program waits for one
-              if (!allowed()) return;
+              if (failed || !allowed()) return;
               const bytes = new TextEncoder().encode(txt);
               if (bytes.length > 100 * 1024) return;
               let bin = "";
@@ -1271,7 +1295,7 @@
                 exitCode !== null && exitCode !== 0
                   ? tr("terminal.commandFailed", { code: exitCode })
                   : tr("terminal.commandDone");
-              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body);
+              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body, pane.id);
             }
           }
           cmdStart = null;
@@ -1279,7 +1303,7 @@
         return true;
       });
       t.onSelectionChange(() => {
-        if (!settings.copyOnSelect) return;
+        if (!settings.copyOnSelect || (searchOpen && !pressedSinceFind)) return;
         clearTimeout(copyTimer);
         if (!t.hasSelection()) return;
         copyTimer = setTimeout(() => {
@@ -1325,7 +1349,11 @@
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
-        text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
+        text: async () => {
+          if (output) await outputDrained(output);
+          return new Promise((resolve) => t.write("", () => resolve(bufferText(t) + programState(t))));
+        },
+        modes: () => ({ bracketedPaste: t.modes.bracketedPasteMode, appCursor: t.modes.applicationCursorKeysMode }),
         reattach: async () => {
           if (!openedId || !output) return;
           const g = await api.termAttach(openedId, output);
@@ -1372,7 +1400,7 @@
 
   /**
    * Plain text of the normal screen buffer up to the cursor, with the cursor column restored, so the shell prompt
-   * continues where it was. A full-screen program (alternate screen) redraws itself on the next resize or key.
+   * continues where it was. A full-screen program's screen is in `programState`.
    */
   function bufferText(t: Terminal, limit?: number): string {
     const b = t.buffer.normal;
@@ -1707,6 +1735,7 @@
       ackGen = () => moved.gen;
       // The sender's text comes first, then the output that arrived here since the attach
       moved.attach((text) => t.write(text), out);
+      output = moved.push;
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
       submitted = true; // a running shell is past its first prompt
@@ -1864,6 +1893,7 @@
     if (!t) return;
     if (app.vault !== "unlocked" || !settings.terminalWebgl) {
       const hadWebgl = !!webgl;
+      webglFailed = false; // turned on again (or unlocked), it gets another try
       dropWebgl();
       if (hadWebgl && !disposed) t.refresh(0, t.rows - 1);
       return;
@@ -1903,11 +1933,9 @@
 
   let fontSeq = 0;
   $effect(() => {
-    const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
+    const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta } = settings;
     const fontSize = termFontSize();
     void fontFamily;
-    void terminalScheme;
-    void ui.dark;
     const cur = term;
     if (!cur) return;
     // If measured before the font loads, columns/rows are computed with the fallback font
@@ -1930,8 +1958,17 @@
     cur.options.cursorBlink = cursorBlink;
     cur.options.screenReaderMode = screenReaderMode;
     cur.options.macOptionIsMeta = macOptionIsMeta && settings.macOptionSide === "both";
-    cur.options.theme = xtermTheme();
     if (untrack(() => app.activeId === tab.id)) refit();
+  });
+
+  // Apart from the options above: assigning a theme redraws the terminal. Only the default scheme follows the app theme.
+  const themeKey = $derived(settings.terminalScheme === "default" ? `default ${ui.dark}` : settings.terminalScheme);
+  // A hidden tab takes it when it is shown, so switching the app theme costs the same with 1 and with 30 terminals.
+  let appliedTheme = "";
+  $effect(() => {
+    if (!term || app.activeId !== tab.id || themeKey === appliedTheme) return;
+    appliedTheme = themeKey;
+    term.options.theme = untrack(xtermTheme);
   });
 
   // A hidden tab's size may have changed while it was in the background
@@ -1940,20 +1977,24 @@
   });
 
   // Keyword highlighting exists only while it is on: no cost when off. Rule and theme changes redraw it.
+  // A hidden tab is searched only for rules that notify.
+  const highlighted = $derived(
+    settings.keywordHighlight && (app.activeId === tab.id || settings.highlightRules.some((r) => r.enabled && r.notify)),
+  );
   $effect(() => {
     const t = term;
-    if (!t || !settings.keywordHighlight) return;
+    if (!t || !highlighted) return;
     const h = highlightTerminal(t, {
       onNotify: (_, text) => {
         if (document.hasFocus() && app.activeId === tab.id) return;
         if (app.activeId !== tab.id) setTabBell(tab, true);
         const clipped = text.length > 60 ? `${text.slice(0, 59)}…` : text;
-        notifyKeyword(tab.id, paneContextName(tab, pane), tr("highlight.notifyBody", { text: clipped }));
+        notifyKeyword(tab.id, paneContextName(tab, pane), tr("highlight.notifyBody", { text: clipped }), pane.id);
       },
       onSlow: markRuleSlow,
     });
     $effect(() => {
-      void ui.dark;
+      void themeKey;
       h.setRules(compileRules(settings.highlightRules), paletteColors(xtermTheme()));
     });
     return () => h.dispose();
@@ -2033,7 +2074,7 @@
           type="text"
           class="field h-5 min-w-0 flex-1 px-1 font-mono text-xs"
           aria-label={t("terminal.renamePane")}
-          onblur={() => endPaneRename(true)}
+          onblur={() => endPaneRename(true, false)}
           onkeydown={(e) => {
             if (e.isComposing) return;
             if (e.key === "Enter" || e.key === "Escape") {
@@ -2116,6 +2157,7 @@
     dir="ltr"
     role="presentation"
     onpastecapture={onNativePaste}
+    onpointerdowncapture={pressInTerminal}
     onmousedown={(e) => e.button === 1 && !isLinux && e.preventDefault()}
     onauxclick={(e) => {
       // Middle click pastes (mouse-tracking programs take the middle click themselves)
@@ -2161,7 +2203,7 @@
         spellcheck="false"
         autocomplete="off"
         oninput={(e) => {
-          if (!("isComposing" in e) || !e.isComposing) find(1, true);
+          if (!("isComposing" in e) || !e.isComposing) find(-1, true); // the newest match first
         }}
         onkeydown={(e) => {
           if (e.isComposing || e.key !== "Enter") return;

@@ -58,6 +58,28 @@ describe("tab window state", () => {
     expect(states().at(-1)).toEqual(["main", 1]);
   });
 
+  it("a waiting agent is reported at once; steps that change only the saved tabs are sent together", async () => {
+    a.openLocal(null);
+    a.splitPane(a.app.tabs[0]);
+    a.flushSync();
+    await vi.advanceTimersByTimeAsync(200);
+    const states = () => sent.filter((c) => c.event === "tab-window-state");
+    const before = states().length;
+    for (let i = 0; i < 5; i++) {
+      a.resizePanes(a.app.tabs[0], "cols", 0, 0.02);
+      a.flushSync();
+      await vi.advanceTimersByTimeAsync(16);
+    }
+    expect(states().length).toBe(before);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(states().length).toBe(before + 1);
+    expect(JSON.stringify(states().at(-1)?.payload.tabs)).toContain("0.6");
+    a.applyStatusReport(a.app.tabs[0].panes[0], { id: "", state: "blocked", app: "claude" });
+    a.flushSync();
+    await settle();
+    expect(states().length).toBe(before + 2);
+  });
+
   it("reports its open projects, one per folder, so the main window can list them", async () => {
     a.io.handlers.git_head = () => null;
     a.openLocal(null);
@@ -68,6 +90,27 @@ describe("tab window state", () => {
     await settle();
     const last = sent.filter((c) => c.event === "tab-window-state").at(-1);
     expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app", path: "/home/user/app" }]);
+  });
+
+  it("saves its pending history before the main window quits and before it closes itself", async () => {
+    a.app.vault = "unlocked";
+    const { record } = await import("./history.svelte");
+    record("conn.open", "web");
+    await a.io.emit("tab-window-settle", { to: "tab-1" });
+    await settle();
+    expect(a.io.of("history_append")).toHaveLength(1);
+    expect(sent.filter((c) => c.event === "tab-window-settled")).toEqual([
+      { target: "main", event: "tab-window-settled", payload: "tab-1" },
+    ]);
+
+    record("conn.close", "web");
+    await a.io.emit("tauri://close-requested");
+    await settle();
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "history_append" || c === "tab_window_close")).toEqual([
+      "history_append",
+      "history_append",
+      "tab_window_close",
+    ]);
   });
 
   it("closing the window while a tab is handed to the main window ends only the sessions that stay here", async () => {

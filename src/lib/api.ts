@@ -641,6 +641,8 @@ export interface GitSnapshot {
   untracked: string[];
   /** Content fingerprints of dirty and untracked files (detects zero-net edits, binary changes, reverts) */
   fingerprints?: Record<string, string>;
+  /** What gitChangeSummary would say for the badge at that moment */
+  summary?: GitChangeSummary;
 }
 
 /** git_change_summary result: uncommitted changes against HEAD */
@@ -1033,6 +1035,8 @@ export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("va
 
 /** A sync tool left a conflict copy of the vault file in its folder (main window only) */
 export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("vault-conflict", () => cb());
+/** The vault file was replaced by one the open key can't read (error key) */
+export const onVaultForeign = (cb: (error: string) => void): Promise<UnlistenFn> => listen<string>("vault-foreign", (e) => cb(e.payload));
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
 /** Another window unlocked the vault (the backend only announces locking) */
@@ -1074,11 +1078,32 @@ export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<Unli
 /** Terminal output arrives as raw bytes (Channel<&[u8]> → ArrayBuffer) */
 export type TermOutput = (bytes: Uint8Array) => void;
 
+const channelEnds = new WeakMap<TermOutput, Promise<void>>();
+
 function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   const ch = new Channel<ArrayBuffer>();
   ch.onmessage = (buf) => onOutput(new Uint8Array(buf));
+  // Called by Tauri once every message of a dropped channel was delivered (not in its public types)
+  const end = ch as unknown as { cleanupCallback?: () => void };
+  const cleanup = end.cleanupCallback;
+  channelEnds.set(
+    onOutput,
+    new Promise((resolve) => {
+      end.cleanupCallback = () => {
+        cleanup?.call(ch);
+        resolve();
+      };
+    }),
+  );
   return ch;
 }
+
+/**
+ * After another channel took the terminal over: resolves when the last output sent to this one has arrived. Large
+ * messages are fetched by the page and can come later than the reply of `termAttach`. At most 500 ms.
+ */
+export const outputDrained = (onOutput: TermOutput): Promise<void> =>
+  Promise.race([channelEnds.get(onOutput), new Promise<void>((resolve) => setTimeout(resolve, 500))]);
 
 /** desktop_ws.rs and vnc.rs count on reports of this size */
 const ACK_BYTES = 4 * 1024 * 1024;
@@ -1302,7 +1327,7 @@ export const api = {
   /** Hides the window content from screenshots/recording (Windows, macOS; no effect on Linux) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
   desktopSession: () => invoke<string>("desktop_session"),
-  testX11Display: (display: string) => invoke<string>("test_x11_display", { display }),
+  testX11Display: (display: string) => invoke<{ display: string; env: string | null }>("test_x11_display", { display }),
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<boolean>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
@@ -1390,10 +1415,14 @@ export const api = {
    * Git repository containing a local folder (absolute path; UNC paths give null).
    * distro: the WSL distro of a Linux path (an undetected one gives null).
    */
-  gitHead: (path: string, distro: string | null) => invoke<GitHead | null>("git_head", { path, distro }),
-  /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
-  gitChangeSummary: (path: string, distro: string | null) =>
-    invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
+  /** counts false: ahead/behind are not counted (no process runs) and come back null */
+  gitHead: (path: string, distro: string | null, counts = true) => invoke<GitHead | null>("git_head", { path, distro, counts }),
+  /**
+   * Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off.
+   * badge: for display, without the untracked files the user's git settings hide
+   */
+  gitChangeSummary: (path: string, distro: string | null, badge = false) =>
+    invoke<GitChangeSummary | null>("git_change_summary", { path, distro, badge }),
   /** base: a full commit hash to compare against instead of HEAD (committed changes included) */
   gitChangedFiles: (path: string, distro: string | null, base: string | null = null) =>
     invoke<GitChangedFiles>("git_changed_files", { path, distro, base }),
@@ -1836,7 +1865,6 @@ export const api = {
   desktopClipboardReadImage: () => invoke<string | null>("desktop_clipboard_read_image"),
   desktopClipboardWrite: (text: string) => invoke<void>("desktop_clipboard_write", { text }),
   desktopClipboardWritePng: (dataBase64: string) => invoke<void>("desktop_clipboard_write_png", { dataBase64 }),
-  desktopDefaultCaptureDir: () => invoke<string>("desktop_default_capture_dir"),
   desktopResolveCapturePath: (kind: "screenshot" | "recording", filename: string, customDir?: string) =>
     invoke<string>("desktop_resolve_capture_path", { kind, filename, ...(customDir ? { customDir } : {}) }),
   desktopSaveBytes: (path: string, dataBase64: string) => invoke<void>("desktop_save_bytes", { path, dataBase64 }),

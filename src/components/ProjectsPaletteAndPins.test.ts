@@ -24,7 +24,7 @@ vi.hoisted(() => {
 
 import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { resetHeads } from "../lib/projects.svelte";
-import { pinProject, pinnedProjects, recentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
+import { pinProject, pinnedProjects, recentProjects, trackRecentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes, saveRecipe } from "../lib/projectRecipes.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import GitDialogs from "./GitDialogs.svelte";
@@ -279,6 +279,8 @@ describe("recent projects recorded by the Projects view", () => {
       const t = makeTab("a", [makePane({ localCwd: "/work/a", termId: `term-${++seq}` })]);
       Object.assign(app, { tabs: [t], order: [t.id], activeId: t.id });
     };
+    app.vault = "unlocked";
+    const stop = trackRecentProjects();
     render(ProjectsView);
     open();
     await waitFor(() => expect(recentProjects()[0]?.path).toBe("/work/a"));
@@ -287,5 +289,6 @@ describe("recent projects recorded by the Projects view", () => {
     await waitFor(() => expect(screen.getByText("No projects open")).toBeTruthy());
     open();
     await waitFor(() => expect(recentProjects().map((r) => r.path)).toEqual(["/work/a", "/work/b"]));
+    stop();
   });
 });

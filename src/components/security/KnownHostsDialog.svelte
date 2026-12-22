@@ -24,13 +24,21 @@
   });
 
   $effect(() => {
-    if (open) load();
+    if (open) void load();
+    else {
+      // Also closed by a lock: no host name may stay on screen or in memory
+      hosts = [];
+      target = null;
+      confirmOpen = false;
+    }
   });
 
   async function load(): Promise<void> {
     loading = true;
     try {
-      hosts = await api.knownHostsList();
+      const list = await api.knownHostsList();
+      if (!open) return;
+      hosts = list;
       loadError = "";
     } catch (e) {
       loadError = errorText(e);

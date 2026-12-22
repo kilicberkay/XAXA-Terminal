@@ -13,6 +13,7 @@ import { countAgents } from "./agentStatus";
 import {
   adoptTab,
   app,
+  beforeQuit,
   closeAllTabs,
   closeCost,
   confirmCloseTabs,
@@ -28,6 +29,7 @@ import {
   releaseMovedTab,
   sessionTabs,
   setOtherWindowFocusHook,
+  settleBeforeQuit,
   tabConns,
   tabScrollback,
   type MovedTab,
@@ -36,7 +38,7 @@ import {
   type Tab,
 } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
-import { folderHead, localHost, paneProject, setLocalHost, shellDistro } from "./projects.svelte";
+import { folderHead, localHost, paneProject, setLocalHost, shellDistro, wslAsleep } from "./projects.svelte";
 import { effectivePaneShell } from "./app.svelte";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
@@ -55,6 +57,9 @@ const MAIN_READY = "main-window-ready";
 const DESTROYED = "tab-window-destroyed";
 /** Main window → tab window: user clicked "+N in other windows" to jump to a waiting agent there */
 const FOCUS_WAITING = "tab-window-focus-waiting";
+/** Main window → tab window before quitting: save what is pending; SETTLED (payload: the label) comes back */
+const SETTLE = "tab-window-settle";
+const SETTLED = "tab-window-settled";
 const TIMEOUT_MS = 30_000;
 /** How long the sender waits for xterm to process queued output before sending the text it has */
 const TEXT_WAIT_MS = 5000;
@@ -125,6 +130,8 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
   try {
     let target = to;
     if (!target) {
+      // Labels are used again: one that announced itself to another window's move is not this new window
+      if (movingTabs.size === 1) readyLabels.clear();
       const opened = await api.tabWindowOpen(settings.contentProtection);
       if (!readyLabels.has(opened))
         await waitFor(`ready:${opened}`).catch((e: unknown) => {
@@ -211,6 +218,27 @@ async function onClaim(c: Claim): Promise<void> {
   offer.done(true);
 }
 
+/** What the main window waits for the other windows, and a closing window for its own saving */
+const SETTLE_MS = 2000;
+
+/** Before the app quits or restarts: the other windows save too (history, clipboard, pending deletes) */
+async function settleTabWindows(): Promise<void> {
+  const open = [...otherWindows.keys()];
+  if (!open.length) return;
+  const waiting = new Set(open);
+  let done!: () => void;
+  const all = new Promise<void>((r) => (done = r));
+  const off = await listen<string>(SETTLED, ({ payload }) => {
+    waiting.delete(payload);
+    if (!waiting.size) done();
+  });
+  const timer = setTimeout(done, SETTLE_MS);
+  await Promise.all(open.map((l) => emitTo(l, SETTLE, { to: l }).catch(() => {})));
+  await all;
+  clearTimeout(timer);
+  off();
+}
+
 /** A connection attempt still running when the window closes may take this long to end */
 const CONNECT_WAIT_MS = 15_000;
 
@@ -235,6 +263,10 @@ async function closeTabWindow(): Promise<void> {
     await getCurrentWindow().hide().catch(() => {});
     for (const end = Date.now() + CONNECT_WAIT_MS; connecting() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
   }
+  // History and clipboard entries, pending deletes; a failure or a stalled drive must not keep the window open
+  await Promise.race([settleBeforeQuit(), new Promise((r) => setTimeout(r, SETTLE_MS))]).catch((e) =>
+    console.error("Saving before the window closed failed", e),
+  );
   await emitTo(MAIN_WINDOW, STATE, { label, closed: true } satisfies WindowState).catch(() => {});
   await api.tabWindowClose();
 }
@@ -247,13 +279,16 @@ function openProjects(): { key: string; name: string; path: string; branch?: str
       const p = paneProject(tab, pane);
       if (p && !seen.has(p.key)) {
         const distro = shellDistro(effectivePaneShell(tab, pane));
-        const head = folderHead(p.cwd, distro);
+        const head = folderHead(p.cwd, distro, wslAsleep(pane, distro));
         const branch = head?.branch ?? head?.sha ?? undefined;
         seen.set(p.key, { key: p.key, name: p.name, path: p.cwd, ...(branch ? { branch } : {}) });
       }
     }
   return [...seen.values()];
 }
+
+/** This window is opening the vault another window unlocked */
+let following = false;
 
 /** Event wiring between windows; called once by App */
 export function linkWindows(): () => void {
@@ -291,10 +326,14 @@ export function linkWindows(): () => void {
     }),
     // Unlocking in one window unlocks all of them (locking already reaches every window: vault-locked)
     onVaultUnlocked(() => {
-      if (app.vault === "locked") void initVault();
+      // Every window that follows announces it again: one load is enough
+      if (app.vault !== "locked" || following) return;
+      following = true;
+      void initVault().finally(() => (following = false));
     }),
   ];
   if (!tabWindow) {
+    beforeQuit.add(settleTabWindows);
     setOtherWindowFocusHook((target) => {
       emitTo(target, FOCUS_WAITING, { to: target }).catch(() => {});
     });
@@ -327,6 +366,12 @@ export function linkWindows(): () => void {
         e.preventDefault();
         if (await confirmCloseTabs(app.tabs)) await closeTabWindow();
       }),
+      listen<{ to: string }>(SETTLE, ({ payload }) => {
+        if (payload.to !== label) return;
+        settleBeforeQuit()
+          .catch((e) => console.error("Saving before the quit failed", e))
+          .finally(() => void emitTo(MAIN_WINDOW, SETTLED, label).catch(() => {}));
+      }),
       listen<{ to?: string }>(FOCUS_WAITING, ({ payload }) => {
         if (!payload?.to || payload.to === label) focusNextAgent("blocked");
       }),
@@ -347,13 +392,25 @@ export function linkWindows(): () => void {
     subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));
     stopRoot = $effect.root(() => {
       let sent = "";
+      let sentRest = "";
+      let timer: ReturnType<typeof setTimeout> | undefined;
       $effect(() => {
         const state = report();
         const key = JSON.stringify(state);
+        clearTimeout(timer);
         if (key === sent) return;
-        sent = key;
-        emitTo(MAIN_WINDOW, STATE, state).catch(() => {});
+        const send = () => {
+          sent = key;
+          emitTo(MAIN_WINDOW, STATE, state).catch(() => {});
+        };
+        // What the quit question depends on goes at once; the saved tabs change with every step of a divider drag
+        const rest = JSON.stringify({ ...state, tabs: undefined });
+        if (rest !== sentRest) {
+          sentRest = rest;
+          send();
+        } else timer = setTimeout(send, 100);
       });
+      $effect(() => () => clearTimeout(timer));
       // The last tab closed or moved away: the window goes too
       $effect(() => {
         if (link.received && app.tabs.length === 0) void closeTabWindow();
@@ -376,7 +433,10 @@ export function linkWindows(): () => void {
   return () => {
     disposed = true;
     if (emptyTimer !== null) clearTimeout(emptyTimer);
-    if (!tabWindow) setOtherWindowFocusHook(null);
+    if (!tabWindow) {
+      setOtherWindowFocusHook(null);
+      beforeQuit.delete(settleTabWindows);
+    }
     stopRoot();
     offs.forEach((u) => u());
   };

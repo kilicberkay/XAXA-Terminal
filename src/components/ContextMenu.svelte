@@ -35,6 +35,7 @@
   let {
     x,
     y,
+    bottom,
     items,
     onclose,
     ondone = onclose,
@@ -42,6 +43,8 @@
   }: {
     x: number;
     y: number;
+    /** The menu ends above this (its button at the bottom of the window stays free) */
+    bottom?: number;
     items: MenuItem[];
     onclose: () => void;
     /** Called when an action runs (a submenu closes its whole menu tree with it); defaults to onclose */
@@ -79,7 +82,7 @@
     }
     pos = {
       left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)),
-      top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)),
+      top: Math.max(4, Math.min(y, (bottom ?? window.innerHeight - 4) - r.height)),
     };
     (menu.querySelector<HTMLElement>(":scope > input") ?? buttons()[0] ?? menu).focus();
   });
@@ -152,7 +155,7 @@
   role="menu"
   tabindex="-1"
   class="menu fixed z-50 max-h-[calc(100vh-8px)] max-w-[calc(100vw-8px)] overflow-y-auto"
-  style="left: {pos.left}px; top: {pos.top}px"
+  style="left: {pos.left}px; top: {pos.top}px{bottom === undefined ? '' : `; max-height: ${bottom - 4}px`}"
   {onkeydown}
 >
   {#if showFilter}

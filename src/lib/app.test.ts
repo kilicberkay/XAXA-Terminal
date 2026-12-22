@@ -144,6 +144,44 @@ describe("vault", () => {
     expect(a.io.of("vault_lock")).toHaveLength(1);
   });
 
+  it("lockVault: a save that never ends delays the lock by 5 s at most; a second request sends nothing more", async () => {
+    vi.useFakeTimers();
+    try {
+      await a.vaultOpened();
+      const { record } = await import("./history.svelte");
+      const stalled = deferred<void>();
+      a.io.handlers.history_append = () => stalled.promise;
+      record("conn.open", "web");
+      a.lockVault();
+      a.lockVault();
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(a.io.of("vault_lock")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(a.io.of("vault_lock")).toHaveLength(1);
+      expect(a.app.vault).toBe("locked");
+      stalled.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the remembered flag follows the other windows", () => {
+    a.setRememberFlag(false);
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.vaultRemembered", newValue: "1" }));
+    expect(a.remember.on).toBe(true);
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.vaultRemembered", newValue: null }));
+    expect(a.remember.on).toBe(false);
+  });
+
+  it("revealPane ignores a tab that was closed meanwhile", () => {
+    a.openLocal(null);
+    a.openLocal(null);
+    const [first, second] = [...a.app.tabs];
+    a.closeTab(first.id, false);
+    a.revealPane(first, first.panes[0]);
+    expect(a.app.activeId).toBe(second.id);
+  });
+
   it("vaultLocked: profile editor, settings and connection prompts close; no prompt opens while locked", async () => {
     await a.vaultOpened();
     a.app.editor = { profile: prof("p1") };

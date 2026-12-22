@@ -602,6 +602,30 @@ fn another_vault_key_sees_an_empty_store_and_deletes_nothing() {
 }
 
 #[test]
+fn versions_of_another_key_go_once_they_are_past_the_retention() {
+    let ta = temp();
+    let a = created(&ta);
+    let old = a.versions_put(input("s1", "/a", "1", "2"), NOW).unwrap();
+    let dir = a.versions_dir();
+    let mut other = vault_in(&ta);
+    other.open = Some(super::super::Unlocked {
+        sealer: Sealer::new("other-password-1", TINY).unwrap(),
+        data: super::super::Payload::empty(),
+    });
+    let now = now_ms(); // the age comes from the file's own time
+    other
+        .versions_put(input("s2", "/b", "1", "2"), now)
+        .unwrap();
+    assert!(blob_path(&dir, &old.id).exists());
+    let later = now + VERSIONS_MAX_AGE_MS + 60_000;
+    let kept = other
+        .versions_put(input("s3", "/c", "1", "2"), later)
+        .unwrap();
+    assert!(!blob_path(&dir, &old.id).exists());
+    assert!(blob_path(&dir, &kept.id).exists());
+}
+
+#[test]
 fn a_read_error_fails_without_overwriting() {
     let t = temp();
     let v = created(&t);

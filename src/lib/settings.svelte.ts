@@ -849,7 +849,8 @@ function applyTheme(): void {
   ui.dark = dark;
   root.classList.toggle("dark", dark);
   void root.offsetWidth; // flushes the new colors while transitions are off
-  root.classList.remove("theme-switching");
+  // After the frame with the new colors: removing it restyles every element once more
+  requestAnimationFrame(() => setTimeout(() => root.classList.remove("theme-switching")));
 }
 
 media.addEventListener("change", applyTheme);

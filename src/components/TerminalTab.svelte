@@ -35,7 +35,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { folderHead, paneProject, shellDistro } from "../lib/projects.svelte";
+  import { paneHead, paneProject, shellDistro } from "../lib/projects.svelte";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -124,7 +124,7 @@
   const target = $derived(paneTarget(tab, focused));
   /** A local shell in a known folder: its project and branch; where it runs (the shell) goes to the tooltip */
   const project = $derived(paneProject(tab, focused));
-  const head = $derived(project && focused?.localCwd ? folderHead(focused.localCwd, shellDistro(paneShell(tab, focused))) : null);
+  const head = $derived(project && focused?.localCwd ? paneHead(focused, shellDistro(paneShell(tab, focused))) : null);
   const branch = $derived(head?.branch ?? head?.sha);
   /** Serial and telnet tabs run a single session: splitting is shown but not available */
   const canSplit = $derived(tab.kind !== "serial" && tab.kind !== "telnet");
@@ -195,11 +195,12 @@
     const total = row ? panesEl.clientWidth : panesEl.clientHeight;
     // In RTL, columns run right to left
     const dir = row && isRtl() ? -1 : 1;
-    let last = row ? e.clientX : e.clientY;
+    // From where the drag began: steps would add up wrong once a pane is at its smallest
+    const start = row ? e.clientX : e.clientY;
+    const size = trackSizes(tab, axis)[index];
     capturePointer(e, (ev) => {
-      const pos = row ? ev.clientX : ev.clientY;
-      if (total > 0) resizePanes(tab, axis, index, (dir * (pos - last)) / total);
-      last = pos;
+      const wanted = size + (dir * ((row ? ev.clientX : ev.clientY) - start)) / total;
+      if (total > 0) resizePanes(tab, axis, index, wanted - trackSizes(tab, axis)[index]);
     });
   }
 

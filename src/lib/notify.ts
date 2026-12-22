@@ -280,9 +280,8 @@ export function notifyDisconnect(title: string, body: string): void {
   sendBurst("disconnect", { title, body }, (count) => tr("session.connectionsLost", { count }));
 }
 
-export function notifyCommandDone(tabId: string, title: string, exitCode: number | null, body: string): void {
-  const enabled = (settings as { notifyCommandDone?: boolean }).notifyCommandDone ?? settings.notifyBell;
-  if (!enabled) return;
+export function notifyCommandDone(tabId: string, title: string, exitCode: number | null, body: string, paneId?: string): void {
+  if (!settings.notifyBell || paneMuted(tabId, paneId)) return;
   const now = Date.now();
   const prev = lastCmdAt.get(tabId) ?? 0;
   if (now - prev < CMD_COOLDOWN_MS) return;
@@ -311,9 +310,9 @@ export function notifyOsc(tabId: string, tabTitle: string, title: string, body: 
 }
 
 /** Keyword rule matched new output: at most once per 30 s per tab and once per 5 s overall, so a flood of matches can't spam */
-export function notifyKeyword(tabId: string, title: string, body: string): void {
+export function notifyKeyword(tabId: string, title: string, body: string, paneId?: string): void {
   // Nothing is sent in the foreground: don't start a cooldown that would swallow the next background match
-  if (inForeground()) return;
+  if (inForeground() || paneMuted(tabId, paneId)) return;
   const now = Date.now();
   if (now - lastKeywordAny < KEYWORD_COOLDOWN_MS || now - (lastKeywordAt.get(tabId) ?? 0) < KEYWORD_TAB_COOLDOWN_MS) return;
   for (const [id, at] of lastKeywordAt) if (now - at >= KEYWORD_TAB_COOLDOWN_MS) lastKeywordAt.delete(id);

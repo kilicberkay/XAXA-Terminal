@@ -95,13 +95,14 @@
     });
   }
 
-  function commitRename(): void {
+  /** byKey false: ended by a click elsewhere, which keeps its focus */
+  function commitRename(byKey: boolean): void {
     if (!editingId) return;
     const id = editingId;
     const next = editTitle;
     editingId = null;
     renameTab(id, next);
-    focusTabButton(id);
+    if (byKey) focusTabButton(id);
   }
 
   function cancelRename(): void {
@@ -404,12 +405,12 @@
               type="text"
               class="field h-6 min-w-0 flex-1 px-1.5 text-xs"
               aria-label={t("tabMenu.rename")}
-              onblur={commitRename}
+              onblur={() => commitRename(false)}
               onkeydown={(e) => {
                 if (e.isComposing) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  commitRename();
+                  commitRename(true);
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   cancelRename();

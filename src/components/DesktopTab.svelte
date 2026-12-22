@@ -567,9 +567,11 @@
     const iv = setInterval(() => {
       if (Date.now() - lastActivityAt >= timeoutMs) {
         if (settings.desktopIdleAction === "lock" && isRdp && !viewOnly) {
-          lastActivityAt = Date.now();
+          // Locked once: the next activity starts the time again
+          lastActivityAt = Infinity;
           void sendRdpChord(RDP_WIN_L).then((sent) => {
             if (sent) toast(t("desktop.lockRequested"), "info");
+            else lastActivityAt = Date.now();
           });
         } else {
           disconnect();

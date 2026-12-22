@@ -23,6 +23,8 @@ const {
   HEAD_POLL_MS,
 } = await import("./projects.svelte");
 const { app, applyStatusReport, paneActions } = await import("./app.svelte");
+// Refreshes the folder of an agent that stops working
+await import("./agentReview.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
@@ -128,7 +130,7 @@ describe("git HEAD cache", () => {
     refreshHead("/home/user/app", null);
     expect(gitHead).not.toHaveBeenCalled();
     folderHead("/home/user/app", "Ubuntu");
-    expect(gitHead).toHaveBeenLastCalledWith("/home/user/app", "Ubuntu");
+    expect(gitHead).toHaveBeenLastCalledWith("/home/user/app", "Ubuntu", true);
     gitHead.mockRejectedValueOnce("err.local.cwd");
     folderHead("/srv/gone", null);
     await flush();
@@ -194,7 +196,7 @@ describe("git HEAD cache", () => {
       expect(gitHead).toHaveBeenCalledTimes(1);
       await emit("git-changed", { root: "/home/user/app", distro: null });
       await flush();
-      expect(gitHead).toHaveBeenLastCalledWith("/home/user/app", null);
+      expect(gitHead).toHaveBeenLastCalledWith("/home/user/app", null, true);
       expect(gitHead).toHaveBeenCalledTimes(2);
     } finally {
       delete (globalThis as { isTauri?: boolean }).isTauri;
@@ -222,7 +224,7 @@ describe("git HEAD cache", () => {
     expect(seen).toEqual([undefined, 0, 2]);
   });
 
-  it("an older answer arriving last is dropped", async () => {
+  it("one lookup of a folder at a time; what changed meanwhile is read once after it", async () => {
     show();
     const answers: ((h: GitHead) => void)[] = [];
     gitHead.mockImplementation(() => new Promise<GitHead | null>((resolve) => answers.push(resolve)));
@@ -237,11 +239,52 @@ describe("git HEAD cache", () => {
     refreshHead("/home/user/app", null);
     await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
     refreshHead("/home/user/app", null);
-    expect(answers).toHaveLength(3);
-    answers[2](head("new"));
+    refreshHead("/home/user/app", null);
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    expect(answers).toHaveLength(2);
     answers[1](head("old"));
     await flush();
+    expect(answers).toHaveLength(3);
+    answers[2](head("new"));
+    await flush();
+    expect(answers).toHaveLength(3);
     expect(folderHead("/home/user/app", null)?.branch).toBe("new");
+  });
+
+  it("a folder that never answers has one lookup, however long it is polled", async () => {
+    gitHead.mockImplementation(() => new Promise<GitHead | null>(() => {}));
+    const t = tab("app", [pane({ localCwd: "/mnt/gone" })]);
+    views.push(
+      $effect.root(() => {
+        $effect(() => void groupProjects([t]));
+      }),
+    );
+    flushSync();
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS * 24);
+    expect(gitHead).toHaveBeenCalledTimes(1);
+  });
+
+  it("an exited WSL terminal is not looked up (it would start the distro), and keeps its project", async () => {
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    const t = tab("app", [pane({ localCwd: "/home/user/app" })], { shell: "wsl:Ubuntu" });
+    app.tabs = [t];
+    let groups: ReturnType<typeof groupProjects>["projects"] = [];
+    views.push(
+      $effect.root(() => {
+        $effect(() => void (groups = groupProjects(app.tabs).projects));
+      }),
+    );
+    flushSync();
+    await flush();
+    flushSync();
+    expect(groups[0].branch).toBe("main");
+    const reads = gitHead.mock.calls.length;
+    app.tabs[0].panes[0].exited = true;
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS * 5);
+    flushSync();
+    expect(gitHead).toHaveBeenCalledTimes(reads);
+    expect(groups.map((g) => [g.name, g.branch])).toEqual([["app", "main"]]);
+    app.tabs = [];
   });
 
   it("remembers at most CACHE_MAX folders, dropping the one written longest ago", async () => {
@@ -280,6 +323,40 @@ describe("uncommitted changes cadence", () => {
     expect(gitHead.mock.calls.length).toBeGreaterThanOrEqual(headReads + 3);
     expect(summary).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(HEAD_POLL_MS);
+    expect(summary).toHaveBeenCalledTimes(2);
+  });
+
+  it("ahead/behind are counted with the changes; between them the poll keeps the last count, and another branch gets its own", async () => {
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, ahead: 2, behind: 1 };
+    // Like the backend: no counts unless asked
+    gitHead.mockImplementation(async (path: string, _d: string | null, counts = true) => {
+      const h = heads[path];
+      return h ? { ...h, ...(counts ? {} : { ahead: null, behind: null }) } : null;
+    });
+    await showApp();
+    const counted = () => gitHead.mock.calls.filter((c: unknown[]) => c[2]).length;
+    const seen = () => folderHead("/home/user/app", null);
+    const first = counted();
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS * 2);
+    flushSync();
+    expect(counted()).toBe(first);
+    expect(seen()).toMatchObject({ ahead: 2, behind: 1 });
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, branch: "next", ahead: 5, behind: 0 };
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS);
+    flushSync();
+    await flush();
+    await flush();
+    flushSync();
+    expect(counted()).toBe(first + 1);
+    expect(seen()).toMatchObject({ branch: "next", ahead: 5, behind: 0 });
+  });
+
+  it("a repository that takes long to read is polled at a tenth of that pace, a failed read too", async () => {
+    summary.mockImplementation(() => new Promise((_, no) => setTimeout(() => no("timeout"), 10_000)));
+    await showApp();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(summary).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(summary).toHaveBeenCalledTimes(2);
   });
 
@@ -338,7 +415,7 @@ describe("groupProjects", () => {
       ["scratch", undefined, undefined, "/tmp/scratch", null, ["mixed"]],
       ["tools", "1a2b3c4", true, "/home/user/tools", "wsl:Ubuntu", ["tools"]],
     ]);
-    expect(gitHead).toHaveBeenCalledWith("/home/user/tools", "Ubuntu");
+    expect(gitHead).toHaveBeenCalledWith("/home/user/tools", "Ubuntu", true);
     expect(other).toEqual([]);
     expect(unknownCwd).toBe(false);
   });

@@ -158,6 +158,28 @@ describe("TerminalTab — panes", () => {
     expect(tab.zoomed).toBeNull();
   });
 
+  it("dragging the divider past the smallest size and back leaves it under the pointer", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    try {
+      const { tab } = await mountLocal();
+      await fireEvent.click(btn("Split side by side"));
+      await flush();
+      const sep = screen.getByRole("separator", { name: "Resize panes" });
+      // The events made here have no real pointer to capture
+      sep.setPointerCapture = () => {};
+      sep.releasePointerCapture = () => {};
+      const at = (type: string, clientX: number) => fireEvent(sep, new MouseEvent(type, { clientX, bubbles: true, cancelable: true }));
+      await at("pointerdown", 500);
+      await at("pointermove", 20);
+      expect(tab.sizes?.cols[0]).toBeCloseTo(0.1);
+      await at("pointermove", 300);
+      expect(tab.sizes?.cols[0]).toBeCloseTo(0.3);
+      await at("pointerup", 300);
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it("a background tab's panes are display:none and fit at once when the tab is shown again", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);

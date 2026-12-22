@@ -1,8 +1,10 @@
 // Contract tests against the real @xterm/xterm (the other terminal tests use fakes): behavior TerminalPane relies on
 // that an xterm upgrade could change without a type error.
+import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS_QUERY_REPLY } from "../lib/agentStatus";
+import { programState, searchPattern } from "../lib/terminalState";
 
 const terms: Terminal[] = [];
 afterEach(() => terms.splice(0).forEach((t) => t.dispose()));
@@ -44,5 +46,36 @@ describe("xterm contract", () => {
     expect(events[1]).toBe("y");
     expect(events.slice(2)).toHaveLength(1);
     expect(events[2]).toMatch(/^\x1b\[\?[\d;]+c$/);
+  });
+
+  it("programState gives another terminal the full-screen program's screen, cursor and modes", async () => {
+    const from = terminal();
+    await written(from, "$ vim\r\n\x1b[?1049h\x1b[?1h\x1b=\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?25l\x1b[2;3Hhello\x1b[5;7H");
+    const to = terminal();
+    await written(to, programState(from));
+    const b = to.buffer.active;
+    expect([b.type, b.cursorX, b.cursorY]).toEqual(["alternate", 6, 4]);
+    expect(b.getLine(1)?.translateToString(true)).toBe("  hello");
+    expect(to.modes).toEqual(from.modes);
+    expect(programState(to)).toBe(programState(from));
+    expect(programState(to)).toContain("\x1b[?1006h");
+    expect(programState(to)).toContain("\x1b[?25l");
+    // Back at the shell nothing is left over
+    expect(programState(terminal())).toBe("");
+  });
+
+  it("a whole-word search finds the word on a line where it is first part of a longer one", async () => {
+    const t = terminal();
+    const search = new SearchAddon();
+    t.loadAddon(search);
+    await written(t, "logger failed to log");
+    // Selecting needs a terminal on the page
+    const select = vi.spyOn(t, "select").mockImplementation(() => {});
+    vi.spyOn(t, "clearSelection").mockImplementation(() => {});
+    expect(search.findNext(searchPattern("log", false, true), { regex: true })).toBe(true);
+    expect(select).toHaveBeenCalledWith(17, 0, 3);
+    expect(search.findNext(searchPattern("fail", false, true), { regex: true })).toBe(false);
+    expect(searchPattern("a.b", false, true)).toContain("a\\.b");
+    expect(searchPattern("a.b", false, false)).toBe("a.b");
   });
 });

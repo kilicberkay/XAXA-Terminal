@@ -684,6 +684,25 @@ describe("TabBar — overflow and rename request", () => {
     expect(app.renameId).toBeNull();
   });
 
+  it("a rename ended by a click elsewhere leaves the focus there; Enter returns it to the tab", async () => {
+    render(TabBar);
+    const field = async () => {
+      app.renameId = "t2";
+      await flush();
+      return screen.getByRole("textbox", { name: "Rename tab" });
+    };
+    const elsewhere = document.body.appendChild(document.createElement("input"));
+    await field();
+    elsewhere.focus();
+    await flush();
+    expect(screen.queryByRole("textbox", { name: "Rename tab" })).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+    await fireEvent.keyDown(await field(), { key: "Enter" });
+    await flush();
+    expect(tabGroup("web-1").contains(document.activeElement)).toBe(true);
+    elsewhere.remove();
+  });
+
   it("local tab in a project displays project name and project color accent, while respecting manual rename", async () => {
     const { setProjectColor, resetProjectColors, resetHeads } = await import("../lib/projects.svelte");
     localStorage.clear();

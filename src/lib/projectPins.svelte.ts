@@ -1,9 +1,10 @@
 // Pinned and recent local projects (persisted in localStorage) + Alt+1..9 jump & folder picker
+import { untrack } from "svelte";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type FolderTarget, type ShellInfo } from "./api";
-import { app, defaultShellId, jumpToPane, onLocalOpen, openLocalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
+import { app, defaultShellId, effectivePaneShell, isLocalPane, jumpToPane, onLocalOpen, openLocalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
 import { t } from "./i18n.svelte";
-import { folderHead, groupProjects, missingFolders, projectKey, projectTab, shellDistro } from "./projects.svelte";
+import { folderHead, groupProjects, missingFolders, paneHead, projectKey, projectTab, shellDistro } from "./projects.svelte";
 import { settings } from "./settings.svelte";
 import { isPlainWsl } from "./shell";
 import { errorText, toast } from "./toast.svelte";
@@ -175,6 +176,38 @@ export function movePinnedProject(path: string, distro: string | null | undefine
   store.pinned.splice(next, 0, item);
   savePinned();
   return true;
+}
+
+/**
+ * Records the open local projects as recent, each once while it stays open, until the returned function is called.
+ * Waits for the git root (no subfolders), skips plain WSL (unknown distro).
+ */
+export function trackRecentProjects(): () => void {
+  const recorded = new Set<string>();
+  const record = (): void => {
+    if (app.vault !== "unlocked") return;
+    const open = new Set<string>();
+    for (const tab of app.tabs)
+      for (const pane of tab.panes) {
+        if (!isLocalPane(tab, pane) || !pane.localCwd || pane.remoteHost) continue;
+        const shell = effectivePaneShell(tab, pane);
+        if (isPlainWsl(shell)) continue;
+        const distro = shellDistro(shell);
+        const head = paneHead(pane, distro);
+        if (head === undefined) continue;
+        const path = head?.root ?? pane.localCwd;
+        const k = projectKey(path, distro);
+        open.add(k);
+        // Only once its shell started there: a deleted folder of a restored session is not a recent project
+        if (!pane.termId || recorded.has(k)) continue;
+        recorded.add(k);
+        untrack(() => recordRecentProject({ path, shell, distro }));
+      }
+    for (const k of recorded) if (!open.has(k)) recorded.delete(k);
+  };
+  return $effect.root(() => {
+    $effect(record);
+  });
 }
 
 export function recordRecentProject(item: { path: string; name?: string; distro?: string | null; shell?: string | null }): void {

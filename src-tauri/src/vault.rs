@@ -482,6 +482,23 @@ thread_local! {
 
 /// Atomic write: 0600 temp file in the same folder, fsync, then rename.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+    replace_file(path, bytes)?;
+    sync_folder(path.parent().ok_or("err.fs.invalidPath")?);
+    Ok(())
+}
+
+/// Makes the renames in a folder survive a power cut (Windows has no such call).
+fn sync_folder(dir: &Path) {
+    #[cfg(unix)]
+    if let Err(e) = fs::File::open(dir).and_then(|d| d.sync_all()) {
+        eprintln!("could not sync folder ({}): {e}", dir.display());
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// `write_atomic` without the folder sync, for many files in a row: the caller calls `sync_folder` once.
+fn replace_file(path: &Path, bytes: &[u8]) -> CmdResult<()> {
     #[cfg(test)]
     if let Some(f) = BEFORE_WRITE.take() {
         f();
@@ -518,10 +535,6 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
             path = path.display(),
             error = e
         ));
-    }
-    #[cfg(unix)]
-    if let Err(e) = fs::File::open(dir).and_then(|d| d.sync_all()) {
-        eprintln!("could not sync folder ({}): {e}", dir.display());
     }
     Ok(())
 }
@@ -887,7 +900,10 @@ fn merge(
     };
     // Collect host names already in the vault's and the user's known_hosts (lowercase + hashed lines): an import must
     // not add a second/different key for a known host and suppress the MITM warning (a vault entry hides ~/.ssh's).
-    let mut existing_fields: Vec<String> = Vec::new();
+    // Fields with a pattern, a negation or a hash are matched one by one; the names of all others are looked up.
+    let mut existing_patterns: Vec<String> = Vec::new();
+    let mut existing_names: HashSet<String> = HashSet::new();
+    let is_pattern = |field: &str| field.contains(['*', '?', '!', '|']);
     let mut existing_plain: HashSet<String> = HashSet::new();
     let mut existing_hashed: Vec<String> = Vec::new();
     let mut existing_wildcard = false;
@@ -902,7 +918,11 @@ fn merge(
         if host_field.is_empty() {
             return;
         }
-        existing_fields.push(host_field.to_string());
+        if is_pattern(host_field) {
+            existing_patterns.push(host_field.to_string());
+        } else {
+            existing_names.extend(host_field.split(',').map(normalize));
+        }
         for h in host_field.split(',').filter(|s| !s.is_empty()) {
             if h.strip_prefix('!').unwrap_or(h).contains(['*', '?']) {
                 existing_wildcard = true;
@@ -978,9 +998,10 @@ fn merge(
                                 .any(|p| crate::ssh::matches_hashed_host(h, p))
                     } else {
                         let hl = normalize(h);
-                        existing_fields
-                            .iter()
-                            .any(|hosts| host_list_matches(hosts, &hl))
+                        existing_names.contains(&hl)
+                            || existing_patterns
+                                .iter()
+                                .any(|hosts| host_list_matches(hosts, &hl))
                             || existing_hashed
                                 .iter()
                                 .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
@@ -993,7 +1014,11 @@ fn merge(
         if lines.insert(line.to_string()) {
             // Names from lines already taken in this file must block a second key for the same host.
             if !host_field.starts_with('#') && !host_field.is_empty() {
-                existing_fields.push(host_field.to_string());
+                if is_pattern(host_field) {
+                    existing_patterns.push(host_field.to_string());
+                } else {
+                    existing_names.extend(host_field.split(',').map(normalize));
+                }
                 for h in host_field.split(',').filter(|s| !s.is_empty()) {
                     if h.starts_with('|') {
                         existing_hashed.push(h.to_string());
@@ -1043,6 +1068,8 @@ pub struct Vault {
     /// (mtime, size) stamp of the last read/written `vault.xaxa` (for merging external Syncthing/Nextcloud changes);
     /// size catches external changes within the mtime resolution.
     last_stamp: Option<(std::time::SystemTime, u64)>,
+    /// Stamp of a changed `vault.xaxa` this key does not open: the watcher reports it once and skips it until it changes
+    foreign_stamp: Option<(std::time::SystemTime, u64)>,
     /// A write merged external changes the windows were not told about yet (see `sync_from_disk`)
     merged_by_write: std::cell::Cell<bool>,
     /// Stamp of the `vault.xaxa` a master password did not open, until a password or a write makes it known again.
@@ -1106,6 +1133,7 @@ impl Vault {
             locked_in_session: false,
             fails: 0,
             last_stamp: None,
+            foreign_stamp: None,
             merged_by_write: false.into(),
             unreadable: None.into(),
         }
@@ -1174,6 +1202,42 @@ impl Vault {
     fn clipboard_path(&self) -> PathBuf {
         self.config_dir.join("clipboard.xaxa")
     }
+
+    /// The history and the clipboard with their names while another vault is open (None: a vault without a usable id).
+    fn parked_lists(&self) -> Option<[(PathBuf, PathBuf); 2]> {
+        let id = &self.data().ok()?.id;
+        // The id comes from a synced file and becomes part of a file name
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        Some([self.history_path(), self.clipboard_path()].map(|p| {
+            let parked = p.with_extension(format!("{id}.xaxa"));
+            (p, parked)
+        }))
+    }
+
+    /// Another vault is about to be opened: its first write would replace this one's lists.
+    fn park_lists(&self) {
+        for (p, parked) in self.parked_lists().into_iter().flatten() {
+            if p.exists()
+                && let Err(e) = fs::rename(&p, &parked)
+            {
+                eprintln!("Could not set the lists of this vault aside: {e}");
+            }
+        }
+    }
+
+    fn unpark_lists(&self) {
+        for (p, parked) in self.parked_lists().into_iter().flatten() {
+            if parked.exists()
+                && !p.exists()
+                && let Err(e) = fs::rename(&parked, &p)
+            {
+                eprintln!("Could not bring the lists of this vault back: {e}");
+            }
+        }
+    }
+
     fn legacy_profiles(&self) -> PathBuf {
         self.config_dir.join("profiles.json")
     }
@@ -1235,6 +1299,7 @@ impl Vault {
 
     fn set_open(&mut self, open: Option<Unlocked>) {
         UNLOCKED.store(open.is_some(), Ordering::SeqCst);
+        self.foreign_stamp = None;
         self.open = open;
     }
 
@@ -1375,16 +1440,30 @@ impl Vault {
         Ok(true)
     }
 
+    /// `sync_from_disk` for the watcher: a file this key does not open is read once, not at every poll.
+    fn poll_disk(&mut self) -> CmdResult<bool> {
+        let stamp = self.disk_stamp();
+        if stamp.is_some() && stamp == self.foreign_stamp {
+            return Ok(false);
+        }
+        let res = self.sync_from_disk();
+        self.foreign_stamp = match &res {
+            Err(e) if e == EXTERNAL_CHANGED => stamp,
+            _ => None,
+        };
+        res
+    }
+
     /// Copies a sync tool put next to the vault when two devices changed it at once, e.g.
     /// `vault.sync-conflict-20260101-120000-ABCDEFG.xaxa`, `vault (conflicted copy).xaxa` or `vault-LAPTOP.xaxa`.
-    fn conflict_copies(&self) -> Vec<PathBuf> {
+    fn conflict_copies(dir: &Path) -> Vec<PathBuf> {
         let is_vault = |path: &Path| {
             use io::Read;
             let mut magic = [0u8; VAULT_MAGIC.len()];
             fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut magic).is_ok())
                 && magic == *VAULT_MAGIC
         };
-        let mut found: Vec<PathBuf> = fs::read_dir(&self.vault_dir)
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
@@ -1407,7 +1486,7 @@ impl Vault {
     /// Returns how many were merged and how many this vault's key does not open.
     fn merge_conflicts(&mut self) -> CmdResult<(usize, usize)> {
         let (mut count, mut unreadable) = (0, 0);
-        for path in self.conflict_copies() {
+        for path in Self::conflict_copies(&self.vault_dir) {
             let bytes =
                 read_vault_file(&path).map_err(|e| crate::err!("err.vault.read", error = e))?;
             let mut merged = self.with_external_changes()?;
@@ -1608,6 +1687,7 @@ impl Vault {
         {
             eprintln!("Could not update the vault after unlock: {e}");
         }
+        self.unpark_lists();
     }
 
     fn key(&self) -> CmdResult<Zeroizing<[u8; 32]>> {
@@ -1728,6 +1808,7 @@ impl Vault {
             self.legacy_profiles(),
             self.legacy_known_hosts(),
             self.history_path(),
+            self.history_bak_path(),
             self.scrollback_path(),
             self.clipboard_path(),
         ] {
@@ -1736,9 +1817,8 @@ impl Vault {
         self.versions_remove_all()
     }
 
-    /// Writes an export file: the vault without its trash, plus the app settings (`settings`, optional).
-    fn export(&self, path: &str, password: &str, settings: Option<Value>) -> CmdResult<()> {
-        let path = absolute(path)?;
+    /// What an export file holds: the vault without its trash, plus the app settings (`settings`, optional).
+    fn export_data(&self, password: &str, settings: Option<Value>) -> CmdResult<(Payload, Kdf)> {
         let mut data = self.data()?.clone();
         check_password(password)?;
         if settings.as_ref().is_some_and(|v| !settings_ok(v)) {
@@ -1748,20 +1828,10 @@ impl Vault {
         data.id.clear();
         data.sync = sync::SyncMeta::default();
         data.settings = settings;
-        let bytes = Sealer::new(password, self.kdf)?.seal(EXPORT_MAGIC, &data)?;
-        write_atomic(path, &bytes)
+        Ok((data, self.kdf))
     }
 
-    fn import(&mut self, path: &str, password: &str) -> CmdResult<ImportResult> {
-        let path = absolute(path)?;
-        self.data()?;
-        let bytes =
-            crate::types::read_bytes_capped(path, MAX_IMPORT_BYTES).map_err(|e| match e {
-                crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-                crate::types::ReadCappedErr::TooBig => "err.fs.tooBig".to_string(),
-                crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-            })?;
-        let (_, mut incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
+    fn import_data(&mut self, mut incoming: Payload) -> CmdResult<ImportResult> {
         let settings = incoming.settings.take().filter(settings_ok);
         let user = user_known_hosts();
         let added = self.update(|d| Ok(merge(d, &incoming, true, user.as_deref())))?;
@@ -1919,6 +1989,19 @@ impl Vault {
     }
 }
 
+fn write_export(path: &Path, password: &str, kdf: Kdf, data: &Payload) -> CmdResult<()> {
+    write_atomic(path, &Sealer::new(password, kdf)?.seal(EXPORT_MAGIC, data)?)
+}
+
+fn read_export(path: &Path, password: &str) -> CmdResult<Payload> {
+    let bytes = crate::types::read_bytes_capped(path, MAX_IMPORT_BYTES).map_err(|e| match e {
+        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        crate::types::ReadCappedErr::TooBig => "err.fs.tooBig".to_string(),
+        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })?;
+    Ok(unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?.1)
+}
+
 // ---------- process-wide state (Tauri commands and other modules) ----------
 
 /// Reads the vault and its backup with a size cap: a corrupt or deliberately inflated file must not exhaust memory (SEC-02).
@@ -2045,6 +2128,9 @@ impl Vault {
                 }
             }
         }
+        if target_exists {
+            self.park_lists();
+        }
         self.vault_dir = target_dir;
         self.last_stamp = self.disk_stamp();
         Ok(target_exists)
@@ -2158,7 +2244,9 @@ fn start_sync_watcher(app: AppHandle) {
                 continue;
             }
             let copies = tokio::task::spawn_blocking(|| {
-                vault().map(|v| v.conflict_copies()).unwrap_or_default()
+                // Listed without the vault lock: a stalled synced folder must not hold up everything else
+                let dir = vault().map(|v| v.vault_dir.clone());
+                dir.map(|d| Vault::conflict_copies(&d)).unwrap_or_default()
             })
             .await
             .unwrap_or_default();
@@ -2168,13 +2256,11 @@ fn start_sync_watcher(app: AppHandle) {
                 }
                 announced = copies;
             }
-            let synced = tokio::task::spawn_blocking(|| {
-                vault().ok().and_then(|mut v| v.sync_from_disk().ok())
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(false);
+            let synced = tokio::task::spawn_blocking(|| vault()?.poll_disk()).await;
+            if matches!(&synced, Ok(Err(e)) if e == EXTERNAL_CHANGED) {
+                let _ = app.emit_to("main", "vault-foreign", EXTERNAL_CHANGED);
+            }
+            let synced = matches!(synced, Ok(Ok(true)));
             let changed = CHANGED.swap(false, Ordering::SeqCst) && app.webview_windows().len() > 1;
             if synced || changed {
                 let _ = app.emit("vault-synced", ());
@@ -2284,6 +2370,7 @@ pub async fn vault_status() -> CmdResult<VaultStatus> {
 
 #[tauri::command]
 pub async fn vault_create(password: String) -> CmdResult<()> {
+    let _gate = global()?.gate.lock().await;
     tokio::task::spawn_blocking(move || {
         let password = Zeroizing::new(password);
         vault()?.create(&password)
@@ -2308,12 +2395,16 @@ pub async fn vault_unlock_backup(password: String) -> CmdResult<bool> {
 
 #[tauri::command]
 pub async fn vault_lock() -> CmdResult<()> {
-    tokio::task::spawn_blocking(|| {
-        vault()?.lock();
-        locked()
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    // First, without the vault lock: a stalled vault folder can hold that for minutes. From here on vault commands are
+    // refused and the windows show the lock screen.
+    UNLOCKED.store(false, Ordering::SeqCst);
+    let told = locked();
+    // An unlock that starts now waits until the key is gone
+    let _gate = global()?.gate.lock().await;
+    tokio::task::spawn_blocking(|| vault().map(|mut v| v.lock()))
+        .await
+        .map_err(|e| e.to_string())??;
+    told
 }
 
 /// Ok(Some(error)): the password was changed, but this device could not remember the new key.
@@ -2377,7 +2468,8 @@ pub(crate) fn reset_and_close_sessions() -> CmdResult<()> {
         v.reset()
     };
     crate::close_all_sessions(app);
-    app.state::<crate::ssh::SshState>().forget_session_keys();
+    // The other windows still show the old owner's profiles and snippets
+    let _ = locked();
     res
 }
 
@@ -2400,6 +2492,7 @@ pub async fn vault_remember(enabled: bool) -> CmdResult<()> {
 /// Unlocks with the remembered key. err.vault.rememberMissing if there is none; if invalid it is deleted and err.vault.rememberStale.
 #[tauri::command]
 pub async fn vault_unlock_remembered() -> CmdResult<()> {
+    let _gate = global()?.gate.lock().await;
     tokio::task::spawn_blocking(|| {
         vault()?.require_startup_unlock()?;
         let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
@@ -2492,7 +2585,10 @@ pub async fn vault_export(
 ) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
         let password = Zeroizing::new(password);
-        vault()?.export(&path, &password, settings)
+        let path = absolute(&path)?;
+        // Own statement: the vault lock is released before the write, which can stall on the chosen drive.
+        let (data, kdf) = vault()?.export_data(&password, settings)?;
+        write_export(path, &password, kdf, &data)
     })
     .await
     .map_err(|e| crate::err!("err.vault.write", error = e))?
@@ -2558,7 +2654,10 @@ pub async fn clipboard_edit(edit: ClipEdit) -> CmdResult<Vec<ClipEntry>> {
 pub async fn vault_import(path: String, password: String) -> CmdResult<ImportResult> {
     tokio::task::spawn_blocking(move || {
         let password = Zeroizing::new(password);
-        vault()?.import(&path, &password)
+        read(|_| Ok(()))?;
+        // Read and opened without the vault lock, which a slow drive would hold.
+        let incoming = read_export(absolute(&path)?, &password)?;
+        vault()?.import_data(incoming)
     })
     .await
     .map_err(|e| crate::err!("err.vault.read", error = e))?

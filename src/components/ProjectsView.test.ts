@@ -50,7 +50,7 @@ import { OSC7_HOOK } from "../lib/shell";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
 import { forgetLocalCwd, missingFolders, resetHeads, resetProjectColors } from "../lib/projects.svelte";
-import { recentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
+import { recentProjects, trackRecentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -609,9 +609,17 @@ describe("Projects as workspaces", () => {
   const plus = (name: string) => screen.getByRole("button", { name: `New terminal in ${name}` });
   const menuItems = () => [...screen.getByRole("menu").querySelectorAll("[role^=menuitem]")].map((m) => m.textContent?.trim());
   /** Plain folders (no repository): app at /w/app, lib at /w/lib */
+  let stopRecent = (): void => {};
+  afterEach(() => {
+    stopRecent();
+    app.vault = "loading";
+  });
   async function show(...tabs: Tab[]) {
     setTabs(...tabs);
     app.activeId = tabs[0].id;
+    // As App.svelte does
+    app.vault = "unlocked";
+    stopRecent = trackRecentProjects();
     const r = render(Sidebar);
     await settle();
     return r;
@@ -720,6 +728,42 @@ describe("Projects as workspaces", () => {
     await show(tab("app", [pane({ localCwd: "/w/app" })]));
     await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
     expect(recentProjects().map((p) => p.path)).toEqual(["/w/app"]);
+  });
+
+  it("two agents in subfolders of one repository show the shared-folder warning at once", async () => {
+    const { api } = await import("../lib/api");
+    const { applyStatusReport } = await import("../lib/app.svelte");
+    const git = vi.spyOn(api, "gitHead").mockImplementation(async (path) =>
+      path.startsWith("/w/shared") ? { root: "/w/shared", branch: "main", sha: null, ahead: null, behind: null } : null,
+    );
+    await show(tab("app", [pane({ localCwd: "/w/shared/api", termId: "t1" }), pane({ localCwd: "/w/shared/web", termId: "t2" })]));
+    const warn = () => document.querySelector("[data-shared-worktree-warn]");
+    for (const p of app.tabs[0].panes) applyStatusReport(p, { id: "", state: "working", app: "claude-code" });
+    await settle();
+    expect(warn()?.textContent).toContain("2");
+    applyStatusReport(app.tabs[0].panes[1], { id: "", state: "done", app: "claude-code" });
+    await settle();
+    expect(warn()).toBeNull();
+    git.mockRestore();
+  });
+
+  it("the running time goes on in a window that is shown without the focus", async () => {
+    const { applyStatusReport } = await import("../lib/app.svelte");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      await show(tab("app", [pane({ localCwd: "/w/app", termId: "t1" })]));
+      applyStatusReport(app.tabs[0].panes[0], { id: "", state: "working", app: "claude-code" });
+      await settle();
+      const text = () => document.querySelector("[data-project-header]")!.parentElement!.textContent;
+      const before = text();
+      vi.advanceTimersByTime(125_000);
+      await settle();
+      expect(text()).not.toBe(before);
+    } finally {
+      focus.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("records a project as recent only once its shell started there", async () => {

@@ -13,7 +13,7 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 [![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square&color=4A4A52)](LICENSE)
 
-**[Download v0.9.37](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.37)** &nbsp;·&nbsp;
+**[Download v0.9.38](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.38)** &nbsp;·&nbsp;
 [Protocols](#supported-protocols) &nbsp;·&nbsp;
 [Showcase](#feature-showcase) &nbsp;·&nbsp;
 [Benchmarks](#verified-performance-v0934) &nbsp;·&nbsp;
@@ -27,16 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.37: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.38: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
 <summary><b>Watch the product walkthrough (20 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="XAXA Terminal v0.9.37 product walkthrough" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.38 product walkthrough" src="docs/demos/overview.gif" width="100%">
 </details>
 
-<sub>Screenshots and demos show the real v0.9.37 app on Linux, connected to local test servers. Host names, files and agent messages in them are sample data.</sub>
+<sub>Screenshots and demos show the real v0.9.38 app on Linux, connected to local test servers. Host names, files and agent messages in them are sample data.</sub>
 
 ---
 
@@ -44,14 +44,14 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 Pre-built installers for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest) alongside `SHA256SUMS.txt` and GitHub SLSA build provenance attestations.
 
-| Platform | Package (v0.9.37) | Size | Install |
+| Platform | Package (v0.9.38) | Size (v0.9.37) | Install |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.37_x64-setup.exe` | 6.77 MiB | Per-user NSIS installer (bundles ConPTY) |
-| **Windows Portable** | `XAXA.Terminal_0.9.37_x64-portable.zip` | 8.88 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
-| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.37_aarch64.dmg` / `XAXA.Terminal_0.9.37_x64.dmg` | 8.87 / 9.51 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu** | `XAXA.Terminal_0.9.37_amd64.deb` | 10.12 MiB | `sudo apt install ./XAXA.Terminal_0.9.37_amd64.deb` |
-| **Fedora / openSUSE** | `XAXA.Terminal-0.9.37-1.x86_64.rpm` | 10.13 MiB | `sudo dnf install ./XAXA.Terminal-0.9.37-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.37_amd64.AppImage` | 84.15 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Windows (x64)** | `XAXA.Terminal_0.9.38_x64-setup.exe` | 6.77 MiB | Per-user NSIS installer (bundles ConPTY) |
+| **Windows Portable** | `XAXA.Terminal_0.9.38_x64-portable.zip` | 8.88 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
+| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.38_aarch64.dmg` / `XAXA.Terminal_0.9.38_x64.dmg` | 8.87 / 9.51 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu** | `XAXA.Terminal_0.9.38_amd64.deb` | 10.12 MiB | `sudo apt install ./XAXA.Terminal_0.9.38_amd64.deb` |
+| **Fedora / openSUSE** | `XAXA.Terminal-0.9.38-1.x86_64.rpm` | 10.13 MiB | `sudo dnf install ./XAXA.Terminal-0.9.38-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.38_amd64.AppImage` | 84.15 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
 > [!IMPORTANT]
@@ -88,7 +88,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (v0.9.37 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.38 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
@@ -283,11 +283,11 @@ All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Li
 
 ## Technical Architecture
 
-XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**48 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**295 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
+XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**48 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**294 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.37 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.38 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---

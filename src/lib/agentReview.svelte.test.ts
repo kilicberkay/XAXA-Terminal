@@ -306,3 +306,32 @@ describe("prompt-aware command sender", () => {
     cancelPaneCommand(p3.id);
   });
 });
+
+describe("the Projects badge after an agent's work", () => {
+  it("takes the changes from the review's snapshot; without a baseline the folder is read", async () => {
+    const { repoChanges, folderHead, resetHeads } = await import("./projects.svelte");
+    resetHeads();
+    const change = (files: number) =>
+      ({ root: "/repo", files, untracked: 0, insertions: files, deletions: 0, worktree: false, conflicts: 0 });
+    let n = 0;
+    const ipc = mockApi({
+      git_snapshot: () => ({ root: "/repo", head: "a".repeat(40), files: [], untracked: [], summary: change(++n) }),
+      git_change_summary: () => change(9),
+      git_head: () => ({ root: "/repo", branch: "main", sha: null, ahead: null, behind: null }),
+    });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    folderHead("/repo", null);
+    await settle();
+    await settle();
+    const reads = ipc.argsOf("git_change_summary").length;
+    handleAgentStateChange(pane, null, "working");
+    await settle();
+    handleAgentStateChange(pane, "working", "done");
+    await settle();
+    await settle();
+    expect(repoChanges("/repo", null)?.files).toBe(2);
+    expect(ipc.argsOf("git_change_summary")).toHaveLength(reads);
+    resetHeads();
+  });
+});

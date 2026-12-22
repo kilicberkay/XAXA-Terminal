@@ -51,6 +51,19 @@ describe("Drawer", () => {
     expectAccessibleNames(aside);
   });
 
+  it("a small window narrows the drawer only while it is small", async () => {
+    localStorage.setItem("xaxa.drawerWidth", "600");
+    renderDrawer();
+    const width = () => document.getElementById("app-drawer")!.style.width;
+    const wide = width();
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
+    await fireEvent(window, new Event("resize"));
+    expect(width()).not.toBe(wide);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    await fireEvent(window, new Event("resize"));
+    expect(width()).toBe(wide);
+  });
+
   it("Esc closes the drawer and returns focus to the element focused before it opened", async () => {
     const trigger = document.createElement("button");
     document.body.append(trigger);

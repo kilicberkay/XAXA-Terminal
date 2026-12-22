@@ -71,6 +71,13 @@ describe("recordVersion", () => {
     expect(puts()).toHaveLength(1);
   });
 
+  it.each(["versions_clear", "history_clear"])("%s runs after the saves already queued, so none comes back", async (cmd) => {
+    void v.recordVersion(save("s1", "a", "b"));
+    void v.recordVersion(save("s2", "a", "b"));
+    await (cmd === "versions_clear" ? v.clearVersions() : (await import("./history.svelte")).clearHistory());
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "versions_put" || c === cmd)).toEqual(["versions_put", "versions_put", cmd]);
+  });
+
   it("a backend error is reported, not thrown, and the save is not kept", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     a.io.handlers.versions_put = () => Promise.reject("err.versions.invalid");

@@ -78,9 +78,16 @@ fn resolve_test_display<'a>(explicit: &'a str, env_display: Option<&'a str>) -> 
         .unwrap_or(DEFAULT_DISPLAY)
 }
 
+/// `env`: the DISPLAY variable, which connections use before the tested address.
+#[derive(Serialize)]
+pub(crate) struct X11Test {
+    display: String,
+    env: Option<String>,
+}
+
 // Only tries to reach the socket. Sends no credentials and no X11 command.
 #[tauri::command]
-pub(crate) async fn test_x11_display(display: String) -> Result<String, String> {
+pub(crate) async fn test_x11_display(display: String) -> Result<X11Test, String> {
     let trimmed = display.trim();
     if display.len() > 1020 || (!trimmed.is_empty() && parse_display(trimmed).is_none()) {
         let shown: String = trimmed.chars().take(64).collect();
@@ -101,7 +108,10 @@ pub(crate) async fn test_x11_display(display: String) -> Result<String, String> 
         ),
     };
     if connected {
-        Ok(x.display)
+        Ok(X11Test {
+            display: x.display,
+            env: env.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
+        })
     } else {
         Err(crate::err!("err.x11.noServer", display = x.display))
     }

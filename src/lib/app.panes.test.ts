@@ -508,6 +508,47 @@ describe("panes", () => {
     expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
   });
 
+  it("a second close while the question is on screen does not ask again", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setPaneTerm(t.panes[0], "t1");
+    a.applyStatusReport(t.panes[0], { id: "", state: "working", app: "codex" });
+    let answer = (_: string) => {};
+    a.io.handlers["plugin:dialog|message"] = () => new Promise((r) => (answer = r as typeof answer));
+    const first = a.confirmCloseTabs([t]);
+    expect(await a.confirmCloseTabs([t])).toBe(false);
+    await settle();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    answer("No");
+    expect(await first).toBe(false);
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    await a.confirmCloseTabs([t]);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+  });
+
+  it("closing the focused pane focuses the one that takes its place, or the one before it", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t);
+    a.splitPane(t);
+    const [one, two, three] = t.panes.map((p) => p.id);
+    t.focusedPane = two;
+    a.closePane(t, two);
+    expect(t.focusedPane).toBe(three);
+    a.closePane(t, three);
+    expect(t.focusedPane).toBe(one);
+  });
+
+  it("inputFor: pasted text and cursor keys in the receiving pane's encoding", () => {
+    const plain = { bracketedPaste: false, appCursor: false };
+    const vim = { bracketedPaste: true, appCursor: true };
+    expect(a.inputFor(plain, "\x1b[200~a\rb\x1b[201~", true)).toBe("a\rb");
+    expect(a.inputFor(vim, "a\rb", true)).toBe("\x1b[200~a\rb\x1b[201~");
+    expect(a.inputFor(vim, "\x1b[A", false)).toBe("\x1bOA");
+    expect(a.inputFor(plain, "\x1bOH", false)).toBe("\x1b[H");
+    for (const data of ["ls\r", "\x1b[1;5C", "\x1b[3~", "\x1b"]) expect(a.inputFor(vim, data, false)).toBe(data);
+  });
+
   it("quit: a second request while asking is ignored; offline external edit drafts of closed tabs count", async () => {
     a.settings.confirmCloseTab = false;
     const reply = deferred<string>();

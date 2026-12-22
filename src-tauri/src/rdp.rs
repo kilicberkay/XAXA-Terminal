@@ -4683,16 +4683,6 @@ pub(crate) fn sanitize_capture_filename(filename: &str) -> Result<String, String
 }
 
 #[tauri::command]
-pub fn desktop_default_capture_dir(app: AppHandle) -> CmdResult<String> {
-    let base = app
-        .path()
-        .video_dir()
-        .or_else(|_| app.path().home_dir())
-        .map_err(|e| e.to_string())?;
-    Ok(base.join("XAXA Terminal").to_string_lossy().into_owned())
-}
-
-#[tauri::command]
 pub async fn desktop_resolve_capture_path(
     app: AppHandle,
     kind: String,
