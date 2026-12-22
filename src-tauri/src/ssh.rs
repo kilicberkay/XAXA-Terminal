@@ -797,6 +797,7 @@ impl client::Handler for Client {
             };
             match conn {
                 Ok(Ok(mut sock)) => {
+                    let _ = sock.set_nodelay(true);
                     traffic.worked();
                     reply.accept().await;
                     let mut ch = channel.into_stream();

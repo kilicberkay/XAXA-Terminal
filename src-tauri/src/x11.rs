@@ -185,6 +185,7 @@ impl X11 {
                 match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(host, *port)).await
                 {
                     Ok(Ok(sock)) => {
+                        let _ = sock.set_nodelay(true);
                         forward(sock, &first, &mut ch).await;
                         true
                     }
