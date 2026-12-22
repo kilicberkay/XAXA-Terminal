@@ -886,10 +886,11 @@ describe("FilePane: create folder / rename / delete", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
     await flush();
     const opId = expect.any(String);
+    // The files go together, a folder after them
     expect(ipc.argsOf("sftp_remove")).toEqual([
-      { connId: "c1", path: "/home/u/docs", recursive: true, opId },
       { connId: "c1", path: "/home/u/a.txt", recursive: false, opId },
       { connId: "c1", path: "/home/u/link", recursive: false, opId },
+      { connId: "c1", path: "/home/u/docs", recursive: true, opId },
     ]);
     expect((dlg as HTMLDialogElement).open).toBe(false);
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
@@ -1970,7 +1971,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     const text = "ş".repeat(256 * 1024 + 1);
     mockApi({
       [protocol + "_home"]: () => "/",
-      [protocol + "_list"]: () => protocol === "webdav" ? { entries, available: null, used: null, etags: {} } : entries,
+      [protocol + "_list"]: () => protocol === "webdav" ? { entries, etags: {} } : entries,
       [protocol + "_read_text"]: () => protocol === "webdav" ? [text, null] : text,
     });
     render(FilePane, { side: "remote", connId: "c1", protocol });
@@ -2069,7 +2070,7 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     let finish!: () => void;
     const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => (finish = r)), op_cancel: () => {} });
     await fireEvent.click(row("a.txt"));
-    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await fireEvent.click(row("docs"), { ctrlKey: true });
     await key("Delete");
     await fireEvent.click(screen.getByRole("button", { name: "Delete 2 items" }));
     await flush();
@@ -2079,6 +2080,31 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     await flush();
     expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
     expect(screen.queryByText(/Deleting…/)).toBeNull();
+  });
+
+  it("files are deleted 8 at a time, over FTP one by one", async () => {
+    for (const [protocol, most] of [["sftp", 8], ["ftp", 1]] as const) {
+      const entries = Array.from({ length: 12 }, (_, i) => ent("/", `f${i}`, "file"));
+      let open = 0, peak = 0;
+      const ipc = mockApi({
+        [`${protocol}_home`]: () => "/",
+        [`${protocol}_list`]: () => entries,
+        [`${protocol}_remove`]: async () => {
+          peak = Math.max(peak, ++open);
+          await Promise.resolve();
+          open--;
+        },
+      });
+      render(FilePane, { side: "remote", connId: "c1", protocol });
+      await flush();
+      await fireEvent.click(row("f0"));
+      await fireEvent.click(row("f9"), { shiftKey: true });
+      await key("Delete");
+      await fireEvent.click(screen.getByRole("button", { name: /^Delete \d+ items$/ }));
+      await vi.waitFor(() => expect(ipc.argsOf(`${protocol}_remove`).length).toBeGreaterThan(8));
+      expect(peak).toBe(most);
+      cleanup();
+    }
   });
 
   it("Stop ends the item being deleted on the server, which is no failure", async () => {

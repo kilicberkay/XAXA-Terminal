@@ -127,7 +127,7 @@ describe("file protocol capabilities", () => {
   it("routes webdav adapter calls to webdav_* IPC commands", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_home = () => "/";
-    io.handlers.webdav_list = () => ({ entries: [], available: null, used: null, etags: {} });
+    io.handlers.webdav_list = () => ({ entries: [], etags: {} });
     io.handlers.webdav_mkdir = () => undefined;
     io.handlers.webdav_delete = () => undefined;
     io.handlers.webdav_rename = () => undefined;

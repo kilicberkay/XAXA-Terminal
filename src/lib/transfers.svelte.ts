@@ -140,7 +140,8 @@ export async function restoreTransfer(item: PendingTransfer, connId: string, dst
   if (id && direction !== "download") await api.transferAdopt(id, dstConnId ?? connId).catch((e) => console.error("transfer_adopt", e));
   if (transfers.some((t) => t.id === id)) return;
   // A restart does not repeat the source deletion. The user reviews the paths and resumes the transfer.
-  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true,
+  // On S3 nothing guards a target that appeared since, as the ETag does on WebDAV
+  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag: protocol === "s3" ? undefined : etag, preserveLinks: preserveLinks === true,
     resume: canPause(protocol) && (!!id || (direction === "download" && protocol === "sftp")) }, undefined, true, id);
 }
 
@@ -601,7 +602,7 @@ async function run(t: Transfer): Promise<void> {
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume, connLimit(t.connId));
       else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, connLimit(t.connId));
     } else if (proto === "s3") {
-      if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
+      if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id, t.etag === "" && !maybeStored.has(t.id));
       else await api.s3Download(t.connId, t.from, t.to, t.id);
     } else if (proto === "webdav") {
       if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag, maybeStored.has(t.id));
@@ -616,7 +617,7 @@ async function run(t: Transfer): Promise<void> {
     t.status = "done";
     maybeStored.delete(t.id);
     // The target is a new file now: waiting jobs for it were queued with the ETag of the old one
-    if (proto === "webdav" && t.direction === "upload")
+    if (t.direction === "upload")
       for (const x of transfers) if (x !== t && x.etag !== undefined && x.status !== "running" && destKey(x) === destKey(t)) x.etag = undefined;
     for (const c of [undefined, ...connsOf(t)]) batchDone.get(c)?.add(t);
     if (t.total) t.done = t.total;

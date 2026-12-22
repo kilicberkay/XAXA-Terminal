@@ -1025,6 +1025,7 @@ pub fn run() {
             webdav::webdav_disconnect,
             webdav::webdav_home,
             webdav::webdav_list,
+            webdav::webdav_quota,
             webdav::webdav_mkdir,
             webdav::webdav_delete,
             webdav::webdav_rename,

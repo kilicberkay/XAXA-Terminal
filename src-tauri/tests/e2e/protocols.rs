@@ -864,6 +864,7 @@ async fn lab_s3_file_operations_wrong_credentials_cut_and_cleanup() {
         src.to_string_lossy().into_owned(),
         remote_bin.clone(),
         format!("s3-up-{}", uuid::Uuid::new_v4()),
+        None,
     )
     .await
     .unwrap();
@@ -1142,7 +1143,7 @@ async fn lab_s3_multipart_upload_and_download() {
     s3::s3_mkdir(app().state(), conn.clone(), root.clone())
         .await
         .unwrap();
-    // s3.rs switches to multipart above PART_SIZE (64 MiB); one byte more makes two parts.
+    // s3.rs switches to multipart above FILE_PART (16 MiB).
     const SIZE: u64 = 64 * 1024 * 1024 + 1;
     let local = tempfile::tempdir().unwrap();
     let src = local.path().join("large.bin");
@@ -1158,6 +1159,7 @@ async fn lab_s3_multipart_upload_and_download() {
         src.to_string_lossy().into_owned(),
         remote.clone(),
         format!("s3-mp-up-{}", uuid::Uuid::new_v4()),
+        None,
     )
     .await
     .unwrap();
@@ -1172,7 +1174,7 @@ async fn lab_s3_multipart_upload_and_download() {
         .unwrap();
     assert!(
         etag.contains('-'),
-        "64 MiB + 1 upload must use S3 multipart (ETag {etag})"
+        "a 64 MiB + 1 upload must use S3 multipart (ETag {etag})"
     );
     let dest = local.path().join("large-down.bin");
     s3::s3_download(

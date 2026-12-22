@@ -310,6 +310,7 @@ const cases: Case[] = [
   ["fsUploadSize", [["/tmp"]], "fs_upload_size", { paths: ["/tmp"] }],
   ["sftpAvailable", ["c1", "/"], "sftp_available", { connId: "c1", path: "/" }],
   ["webdavList", ["w1", "/"], "webdav_list", { connId: "w1", path: "/" }],
+  ["webdavQuota", ["w1", "/"], "webdav_quota", { connId: "w1", path: "/" }],
   ["webdavMkdir", ["w1", "/dir"], "webdav_mkdir", { connId: "w1", path: "/dir" }],
   ["webdavDelete", ["w1", "/dir", true], "webdav_delete", { connId: "w1", path: "/dir", isDir: true }],
   ["webdavRename", ["w1", "/a", "/b", false], "webdav_rename", { connId: "w1", from: "/a", to: "/b", isDir: false }],

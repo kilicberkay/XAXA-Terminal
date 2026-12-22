@@ -42,7 +42,7 @@
     newer?: boolean;
     /** skip: the name cannot be stored or addressed safely on both sides */
     badName?: boolean };
-  type Listing = (path: string, metadata?: (free: number | null, used: number | null, tags: Record<string, string>) => void) => Promise<FileEntry[]>;
+  type Listing = (path: string, onEtags?: (byName: Record<string, string>) => void) => Promise<FileEntry[]>;
 
   /** Last exclude mask of each connection's sync preview, for this app run only */
   const mirrorMasks = new Map<string, string>();
@@ -94,7 +94,7 @@
       let etags: Record<string, string> = {};
       const [sources, targets] = await lane(() => Promise.all([
         hasSource ? source(from) : [],
-        hasTarget ? target(to, (_, __, tags) => { etags = tags; }) : [],
+        hasTarget ? target(to, (tags) => { etags = tags; }) : [],
       ]));
       const { entries: src, bad: badSrc } = index(sources);
       const { entries: dst, bad: badDst } = index(targets);
@@ -122,7 +122,7 @@
           rows.push(inside);
         } else if (a && changed.has(a.name)) {
           const newer = b?.mtime != null && a.mtime !== null && b.mtime - a.mtime > 2;
-          rows.push({ ...row, action: "copy", etag: b ? etags[b.path] : "", ...(newer && { newer }) });
+          rows.push({ ...row, action: "copy", etag: b ? etags[b.name] : "", ...(newer && { newer }) });
         }
         if (!a) rows.push({ ...row, action: "delete" });
       }
@@ -556,12 +556,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
     const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
     let existing: Map<string, FileEntry>;
-    let available: number | null = null;
     let etags: Record<string, string> = {};
+    const space = direction !== "upload" ? null
+      : protocol === "sftp" ? api.sftpAvailable(connId, targetDir).catch(() => null)
+      : protocol === "webdav" ? api.webdavQuota(connId, targetDir).then((q) => q.available).catch(() => null)
+      : null;
     try {
       const list =
         direction === "upload"
-          ? await nothingInTheWay(sources, targetDir) ? [] : await rfs.list(targetDir, (free, _, tags) => { available = free; etags = tags; })
+          ? await nothingInTheWay(sources, targetDir) ? [] : await rfs.list(targetDir, (tags) => { etags = tags; })
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
@@ -577,7 +580,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       }
     }
     if (direction === "upload") {
-      if (protocol === "sftp") available = await api.sftpAvailable(connId, targetDir).catch(() => null);
+      const available = await space;
       if (available != null && !destroyed) {
         const total = sources.some((s) => s.kind === "dir" || s.size == null)
           // An unreadable subfolder: the size is only a warning's, the upload itself reports what it had to skip
@@ -664,7 +667,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           resume: d.resume,
           // The known size counts toward overall progress while the job waits; a folder's stays unknown
           ...(s.kind === "file" && s.size != null && { total: s.size }),
-          ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
+          ...((protocol === "webdav" || protocol === "s3") && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.name] : "" }),
           protocol,
           policy: isFtp ? inner ?? "overwrite" : inner,
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
@@ -1198,7 +1201,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         } else {
           enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
             to: row.to, name: baseName(row.to), ...(row.src?.kind === "file" && { total: row.src.size }),
-            ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
+            ...(mirrorUpload && (protocol === "webdav" || protocol === "s3") && { etag: row.etag }) }, refresh);
         }
       }
       refresh();

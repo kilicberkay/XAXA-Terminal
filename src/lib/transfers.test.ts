@@ -1852,6 +1852,27 @@ describe("queue management", () => {
     }
   });
 
+  it("a new S3 object is marked as new until an answer is lost or another job has stored it", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: { ok: () => void; fail: (e: string) => void }[] = [];
+      io.handlers.s3_upload = () => new Promise<void>((ok, fail) => calls.push({ ok, fail }));
+      const isNew = () => io.of("s3_upload").map((x) => x.isNew);
+      const t = m.enqueue({ ...up("s"), protocol: "s3", etag: "" });
+      await vi.advanceTimersByTimeAsync(10);
+      await progress(t.id, 100, 100);
+      calls[0].fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(3_000);
+      const next = m.enqueue({ ...up("s"), protocol: "s3", etag: "" });
+      calls[1].ok();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(isNew()).toEqual([true, false, false]);
+      expect(next.etag).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("non-resumable S3/WebDAV transfers reset done and resume=false when paused on disconnect or retried", async () => {
     io.handlers.transfer_cancel = () => undefined;
     io.handlers.transfer_rebind_conn = () => undefined;

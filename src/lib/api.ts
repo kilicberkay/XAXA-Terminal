@@ -1651,14 +1651,16 @@ export const api = {
   s3WriteText: (connId: string, path: string, content: string) => invoke<void>("s3_write_text", { connId, path, content }),
   s3Download: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("s3_download", { connId, remotePath, localPath, transferId }),
-  s3Upload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("s3_upload", { connId, localPath, remotePath, transferId }),
+  /** isNew: the folder was just listed without it, so the server is not asked for the metadata to keep */
+  s3Upload: (connId: string, localPath: string, remotePath: string, transferId: string, isNew?: boolean) =>
+    invoke<void>("s3_upload", { connId, localPath, remotePath, transferId, isNew }),
 
   // WebDAV / WebDAVS file manager
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavQuota: (connId: string, path: string) => invoke<{ available: number | null; used: number | null }>("webdav_quota", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
   webdavRename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("webdav_rename", { connId, from, to, isDir }),

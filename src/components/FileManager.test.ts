@@ -1838,7 +1838,7 @@ describe("FileManager: S3/WebDAV", () => {
     const list = lister(remote);
     const { ipc } = await setup({ protocol: "webdav" }, {
       webdav_home: () => "/srv",
-      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_list: (a) => ({ entries: list(a), etags: {} }),
       webdav_download: () => undefined,
       webdav_delete: () => undefined,
     });
@@ -1856,7 +1856,7 @@ describe("FileManager: S3/WebDAV", () => {
     let fail = true;
     const { ipc } = await setup({ protocol: "webdav" }, {
       webdav_home: () => "/srv",
-      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_list: (a) => ({ entries: list(a), etags: {} }),
       webdav_download: () => (fail ? Promise.reject("err.sftp.error") : undefined),
       webdav_delete: () => undefined,
     });

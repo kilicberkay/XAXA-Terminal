@@ -246,7 +246,7 @@ pub(crate) struct Limiter {
 }
 
 impl Limiter {
-    fn set(&self, rate: u64) {
+    pub(crate) fn set(&self, rate: u64) {
         self.rate.store(rate, Ordering::Relaxed);
         // Future slots reserved at the old speed must not delay switching to the new speed.
         *self.next.lock().unwrap() = None;
@@ -258,6 +258,11 @@ impl Limiter {
             0 => CHUNK,
             r => (r / 10).clamp(1024, CHUNK as u64) as usize,
         }
+    }
+
+    /// Whether the limit, not the connection, decides the speed (below 10 MB/s): reading ahead would only exceed it.
+    pub(crate) fn slow(&self) -> bool {
+        (1..10_000_000).contains(&self.rate.load(Ordering::Relaxed))
     }
 
     /// Waits in short slices so cancel/pause is handled promptly even at low speed.
