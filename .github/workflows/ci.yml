@@ -122,17 +122,32 @@ jobs:
           test -s "$RUNNER_TEMP/arch-test/PKGBUILD" && test -s "$RUNNER_TEMP/arch-test/.SRCINFO"
 
   check:
-    name: rust (${{ matrix.os }})
+    name: rust (${{ matrix.os }}${{ matrix.suite == 'e2e' && ', e2e' || '' }})
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, windows-latest, macos-latest]
+        suite: [unit]
+        # The serial e2e tests get their own runner: Windows is the slowest leg.
+        include:
+          - os: windows-latest
+            suite: e2e
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image builds take most of the lab start, so they run while the app compiles; "Start protocol lab"
+      # builds whatever is missing and reports errors.
+      - name: Build protocol lab images (background)
+        if: matrix.os == 'ubuntu-22.04'
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: |
+          lab() { docker compose -f src-tauri/tests/docker/compose.yml "$@"; }
+          { lab build -q; lab pull -q minio webdav; } </dev/null >"$RUNNER_TEMP/lab-images.log" 2>&1 &
 
       # tauri::generate_context! only needs at least one file in dist/; the real UI is not needed for clippy/test.
       - name: Empty dist stub
@@ -145,13 +160,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb socat
           echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
-
-      - name: Exclude Cargo dirs from Windows Defender
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Add-MpPreference -ExclusionPath "$PWD\src-tauri\target" -ErrorAction SilentlyContinue
-          if ($env:CARGO_HOME) { Add-MpPreference -ExclusionPath $env:CARGO_HOME -ErrorAction SilentlyContinue }
 
       - name: FreeRDP 3 and FFmpeg
         if: matrix.os == 'ubuntu-24.04'
@@ -166,7 +174,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' }}
+        # Stamp saved files with the save time: after a partial match rust-cache deletes files older than a week,
+        # and cargo never touches a dependency it reuses, so one Cargo.toml change rebuilt all of them.
+        env:
+          TAR_OPTIONS: --mtime=now
 
       - name: cargo fmt
         if: runner.os == 'Linux'
@@ -174,12 +186,14 @@ jobs:
         run: cargo fmt --check
 
       - name: cargo clippy
+        if: matrix.suite == 'unit'
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
       # Unit tests (PTY, file system and shell detection included) run on every OS.
       # On PRs, ubuntu-24.04 focuses on FreeRDP 3 (rdp tests) since ubuntu-22.04 already runs the full Linux suite.
       - name: cargo test
+        if: matrix.suite == 'unit'
         working-directory: src-tauri
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ matrix.os }}" = "ubuntu-24.04" ]; then
@@ -191,7 +205,7 @@ jobs:
 
       # End-to-end tests with the in-process SSH test server (Windows)
       - name: cargo test (e2e, in-process server)
-        if: runner.os == 'Windows'
+        if: matrix.suite == 'e2e'
         working-directory: src-tauri
         run: cargo test --locked --lib e2e -- --ignored --skip e2e::bench --test-threads=1
 
@@ -235,8 +249,8 @@ jobs:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: src-tauri/tests/docker/lab.sh down
 
-  # Single required check for the rust matrix: a skipped matrix job reports under the
-  # unexpanded name "rust (${{ matrix.os }})", so the per-OS names cannot be required.
+  # Single required check for the rust matrix: a skipped matrix job reports under its
+  # unexpanded name ("rust (${{ matrix.os }}..."), so the per-OS names cannot be required.
   rust:
     name: rust
     needs: check

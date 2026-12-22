@@ -46,6 +46,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The image builds take most of the lab start, so they run while the app compiles; "Start protocol lab"
+      # builds whatever is missing and reports errors.
+      - name: Build protocol lab images (background)
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: |
+          lab() { docker compose -f src-tauri/tests/docker/compose.yml "$@"; }
+          { lab build -q; lab pull -q minio webdav; } </dev/null >"$RUNNER_TEMP/lab-images.log" 2>&1 &
+
       - name: Linux dependencies
         run: |
           sudo apt-get update
@@ -63,8 +72,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          key: ui-e2e-2404
+          # nightly.yml restores this cache by the same key.
+          shared-key: ui-e2e-2404-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
+        # Stamp saved files with the save time: after a partial match rust-cache deletes files older than a week,
+        # and cargo never touches a dependency it reuses, so one Cargo.toml change rebuilt all of them.
+        env:
+          TAR_OPTIONS: --mtime=now
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

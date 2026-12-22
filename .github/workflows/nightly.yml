@@ -47,6 +47,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The image builds take most of the lab start, so they run while the app compiles; "Start protocol lab"
+      # builds whatever is missing and reports errors.
+      - name: Build protocol lab images (background)
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: |
+          lab() { docker compose -f src-tauri/tests/docker/compose.yml "$@"; }
+          { lab build -q; lab pull -q minio webdav; } </dev/null >"$RUNNER_TEMP/lab-images.log" 2>&1 &
+
       - name: Linux dependencies
         run: |
           sudo apt-get update
@@ -66,8 +75,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          key: nightly-soak
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The same debug build as in ui-e2e.yml, which saves the cache on every push to main.
+          shared-key: ui-e2e-2404-linux
+          save-if: false
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -88,12 +98,6 @@ jobs:
         run: |
           sh src-tauri/c/build-bridge.sh src-tauri/target/debug/libxaxa_freerdp.so
           readelf -d src-tauri/target/debug/libxaxa_freerdp.so | grep NEEDED
-
-      # Ignored because it measures /proc/self/status RssAnon: parallel test allocations would distort
-      # the reading, so it runs alone with its own filter.
-      - name: trim_heap returns freed pages
-        working-directory: src-tauri
-        run: cargo test --locked --lib trim_heap_ -- --ignored --test-threads=1
 
       - name: Start protocol lab
         env:
@@ -157,6 +161,39 @@ jobs:
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: src-tauri/tests/docker/lab.sh down
+
+  # A job of its own: it needs another build than the soak, and a release waits for this workflow.
+  trim-heap:
+    name: trim_heap (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # tauri::generate_context! needs at least one file in dist/; the UI is not needed for this test.
+      - name: Empty dist stub
+        run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+          echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      # The test build of the rust matrix in ci.yml, which saves the cache on every push to main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: check
+          save-if: false
+
+      # Ignored because it measures /proc/self/status RssAnon: parallel test allocations would distort
+      # the reading, so it runs alone with its own filter.
+      - name: trim_heap returns freed pages
+        working-directory: src-tauri
+        run: cargo test --locked --lib trim_heap_ -- --ignored --test-threads=1
 
   durability:
     name: heavy durability e2e (optional)
