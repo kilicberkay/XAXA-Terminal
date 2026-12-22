@@ -439,6 +439,14 @@ describe("FileManager: dual panel", () => {
       return ipc;
     }
 
+    it("the window comes to the front when the dropped item has to be asked about", async () => {
+      local["/home/me/Desktop"] = [ent("/home/me/Desktop/b.txt")];
+      const ipc = await dropOn({ status: "dropped", dir: "/home/me/Desktop" });
+      expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "main" }]);
+      expect(ipc.called("sftp_download")).toBe(false);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
     it.each(["sftp", "ftp"] as const)("%s: dropped on a known folder, the items download straight into it", async (protocol) => {
       local["C:\\Users\\me\\Desktop"] = [];
       const ipc = await dropOn({ status: "dropped", dir: "C:\\Users\\me\\Desktop" }, protocol === "ftp" ? { protocol } : {});
