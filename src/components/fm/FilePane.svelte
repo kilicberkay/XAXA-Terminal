@@ -218,7 +218,7 @@
   const savedKey = (["name", "ext", "size", "mtime", "perms", "owner"] as const).find((k) => k === savedSort[0]);
   let sortKey = $state<SortKey>(savedKey ?? "name");
   let sortAsc = $state(!savedKey || savedSort[1] !== "desc");
-  // Aynı yola çözümlenen satırlar ayrı seçilebilir ancak dosya işlemlerine katılmaz.
+  // Rows that resolve to the same path can be selected one by one but take no part in file operations.
   let ambiguous = $state.raw(new Set<string>());
   const rowKey = (e: FileEntry) => ambiguous.has(e.path) ? e : e.path;
   const selected = new SvelteSet<string | FileEntry>();

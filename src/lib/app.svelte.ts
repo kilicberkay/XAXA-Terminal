@@ -2792,7 +2792,7 @@ export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pan
 /** The local shell id a pane runs; null for the default shell or a pane that is not local */
 export const paneShell = (tab: Tab, pane: Pane): string | null =>
   pane.source ? (pane.source.kind === "local" ? pane.source.shell : null) : tab.kind === "local" ? tab.shell : null;
-/** Rust null ile açılan oturumda ilk kabuğu kullanır. Sonraki tercih değişiklikleri çalışan oturumu etkilemez. */
+/** Rust uses the first shell for a session opened with null. Later changes of the preference do not affect a running session. */
 export const effectivePaneShell = (tab: Tab, pane: Pane): string | null =>
   paneShell(tab, pane) ?? (isLocalPane(tab, pane) ? (app.shells[0]?.id ?? null) : null);
 export function toggleFollow(tab: Tab): void {
@@ -4583,7 +4583,7 @@ $effect.root(() => {
   $effect(() => {
     if (settings.autoReconnect) return;
     untrack(() => {
-      // Yeniden açmak, önceki denemelerin geç gelen sonuçlarını geçerli kılmaz.
+      // Turning it on again does not make late results of earlier attempts valid.
       reconnectEpoch++;
       let pending = paneReconnecting.size > 0;
       for (const tab of app.tabs) {

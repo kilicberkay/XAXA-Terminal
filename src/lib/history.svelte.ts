@@ -334,13 +334,13 @@ function commitSettings(imported = false): void {
     (k) => !quiet.includes(k) && JSON.stringify(now[k]) !== JSON.stringify(before[k]),
   );
   if (changed.length) {
-    // Geri alma, olaydan sonra değişen ilgisiz alanları korur.
+    // An undo keeps unrelated fields that changed after the event.
     const previous = Object.fromEntries(changed.map((k) => [k, before[k]]));
     record(type, "", { target: changed.join(", "), count: changed.length, restore: { kind: "settings", before: previous } });
   }
 }
 
-// Diğer pencerenin alanlarını geçmişe ekleme. Yerel değişiklikleri olaydan önce tamamla.
+// The other window's fields are not added to the history. Local changes are recorded before them.
 settingsSource.beforeRemote = (changes) => {
   commitSettingsChange();
   savedSettings = { ...savedSettings, ...structuredClone(changes) };
@@ -354,7 +354,7 @@ export function commitSettingsChange(): void {
   commitSettings();
 }
 
-// Geçmişe yalnız başarıyla yazılan tercihler girer; başarısız yazımlar yeniden denemeyi bekler.
+// Only settings that were written enter the history; a failed write waits for its retry.
 settingsSource.afterSave = (next) => {
   const imported = settingsSource.imported;
   settingsSource.imported = false;
