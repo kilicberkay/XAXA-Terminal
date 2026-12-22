@@ -10,6 +10,7 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Fixed
 
+- **Fast typing on Windows**: keys can no longer reach the shell in the wrong order.
 - **FTP and FTPS downloads on Windows** use the full speed of fast connections. 100 MB with 20 ms of delay: FTP from 11.6 to 84 MiB/s, FTPS from about 10 to 56 MiB/s (FTPS measured with a test client).
 - **Large S3 and WebDAV downloads** use up to 8 connections. 512 MiB with 30 ms of delay on Linux: S3 3.3 s before, 1.5 s now; WebDAV 5.3 s before, 2.5 s now. When a server refuses the extra connections, the download goes on with one.
 - **Nextcloud uploads** send four pieces at once (200 MiB with 30 ms of delay: 9.3 s before, 3.7 s now), and small WebDAV files download with one request less.

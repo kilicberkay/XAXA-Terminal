@@ -3,7 +3,7 @@ import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { SERIAL_VIEW_DEFAULTS, api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
-import { ipc } from "./test-utils";
+import { deferred, ipc, settle } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
 beforeEach(() => {
@@ -429,6 +429,104 @@ describe("api wrappers", () => {
   it("the Rust error text arrives unchanged as the rejected promise", async () => {
     io.handlers.vault_unlock = () => Promise.reject("Wrong master password");
     await expect(api.vaultUnlock("x")).rejects.toBe("Wrong master password");
+  });
+});
+
+describe("terminal writes", () => {
+  let id = "";
+  let n = 0;
+  let answers: ReturnType<typeof deferred<void>>[] = [];
+  const sent = () => io.calls.filter((c) => c.cmd.startsWith("term_write")).map((c) => c.args.data);
+  beforeEach(() => {
+    id = `order-${n++}`;
+    answers = [];
+    io.handlers.term_write = io.handlers.term_write_raw = () => {
+      answers.push(deferred<void>());
+      return answers[answers.length - 1].promise;
+    };
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("keys arrive in order when the requests overtake each other", async () => {
+    // Each request takes less time than the one before it, so requests sent together arrive in reverse
+    vi.useFakeTimers();
+    let shell = "";
+    let delay = 100;
+    io.handlers.term_write = (a) =>
+      new Promise<void>((done) => setTimeout(() => { shell += a.data; done(); }, (delay -= 5)));
+    const text = "printf 'win-ssh'";
+    const all = Promise.all([...text].map((key) => api.termWrite(id, key)));
+    await vi.advanceTimersByTimeAsync(1000);
+    await all;
+    expect(shell).toBe(text);
+  });
+
+  it("the first key goes out at once; the keys behind it are joined, also after an answer", async () => {
+    void api.termWrite(id, "a");
+    expect(sent()).toEqual(["a"]);
+    void api.termWrite(id, "b");
+    void api.termWrite(id, "c");
+    await settle();
+    expect(sent()).toEqual(["a"]);
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "bc"]);
+    answers[1].resolve();
+    await settle();
+    void api.termWrite(id, "d");
+    expect(sent()).toEqual(["a", "bc", "d"]);
+  });
+
+  it("text, raw bytes and Ctrl+C keep their order; Ctrl+C is not joined", async () => {
+    io.handlers.term_write = io.handlers.term_write_raw = () => undefined;
+    await Promise.all([
+      api.termWrite(id, "a"), api.termWrite(id, "b"), api.termWriteRaw(id, [1]), api.termWriteRaw(id, [2]),
+      api.termWrite(id, "c"), api.termWrite(id, "\x03"), api.termWrite(id, "d"),
+    ]);
+    expect(sent()).toEqual(["a", "b", [1, 2], "c", "\x03", "d"]);
+  });
+
+  it("another terminal does not wait", () => {
+    void api.termWrite(id, "a");
+    void api.termWrite(`${id}-other`, "b");
+    expect(sent()).toEqual(["a", "b"]);
+  });
+
+  it("each caller gets the result of its own write, and a failed write does not stop the next", async () => {
+    const results = Promise.allSettled([api.termWrite(id, "a"), api.termWrite(id, "b"), api.termWriteRaw(id, [1])]);
+    answers[0].reject("err.term.busy");
+    await settle();
+    answers[1].reject("err.term.closed");
+    await settle();
+    answers[2].resolve();
+    expect((await results).map((r) => (r.status === "rejected" ? r.reason : "ok"))).toEqual(["err.term.busy", "err.term.closed", "ok"]);
+  });
+
+  it("a write without an answer holds the next one for 2 s; its late answer sends nothing early", async () => {
+    vi.useFakeTimers();
+    void api.termWrite(id, "a");
+    void api.termWrite(id, "b");
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(sent()).toEqual(["a"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toEqual(["a", "b"]);
+    void api.termWrite(id, "c");
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "b"]);
+    answers[1].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "b", "c"]);
+  });
+
+  it("closing the terminal drops what waits", async () => {
+    void api.termWrite(id, "a");
+    const waiting = api.termWrite(id, "rm");
+    void api.termClose(id);
+    await expect(waiting).rejects.toBe("err.term.closed");
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a"]);
   });
 });
 
