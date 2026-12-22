@@ -7,7 +7,8 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
-    AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+    AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, IF_MATCH,
+    RANGE,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -21,8 +22,8 @@ use crate::profiles::Protocol;
 use crate::s3::{
     SMALL_BODY, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, last_modified, net_err, open_upload_file, parse_iso8601_mtime,
-    progress_body, progress_range, push_xml_ref, read_capped_bytes, read_capped_text, read_listing,
-    send_timed, status_err, upload_retries,
+    progress_body, progress_range, push_xml_ref, range_tag, ranged_body, read_capped_bytes,
+    read_capped_text, read_listing, send_timed, status_err, upload_retries,
 };
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::tls::HttpTrust;
@@ -870,7 +871,7 @@ fn response_etag(resp: &reqwest::Response) -> Option<String> {
 }
 
 fn condition(headers: &mut HeaderMap, etag: Option<&str>) -> CmdResult<()> {
-    use reqwest::header::{IF_MATCH, IF_NONE_MATCH};
+    use reqwest::header::IF_NONE_MATCH;
     match etag {
         None => (),
         Some("") => {
@@ -990,8 +991,8 @@ pub async fn webdav_download<R: Runtime>(
         }
         let resp = idle_timeout(
             conn.client
-                .request(Method::GET, url)
-                .headers(headers)
+                .request(Method::GET, url.clone())
+                .headers(headers.clone())
                 .send(),
         )
         .await?
@@ -1004,15 +1005,17 @@ pub async fn webdav_download<R: Runtime>(
         let total = resp.content_length().unwrap_or(0);
         let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
-        download_to_file(
-            resp.bytes_stream(),
-            total,
-            mtime,
-            &local,
-            &transfers.down_limit,
-            |done, total| emit_progress(&app, &transfer_id, done, total, current),
-        )
-        .await
+        let limit = &transfers.down_limit;
+        let progress = |done, total| emit_progress(&app, &transfer_id, done, total, current);
+        let Some(tag) = range_tag(&resp, limit) else {
+            return download_to_file(resp.bytes_stream(), total, mtime, &local, limit, progress)
+                .await;
+        };
+        let body = ranged_body(resp, move |range| {
+            let request = conn.client.get(url.clone()).headers(headers.clone());
+            Ok(request.header(RANGE, range).header(IF_MATCH, tag.as_str()))
+        });
+        download_to_file(Box::pin(body), total, mtime, &local, limit, progress).await
     })
     .await
 }
