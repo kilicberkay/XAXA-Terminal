@@ -483,6 +483,23 @@ describe("terminal output channel", () => {
     const id = (onFrame as Channel<ArrayBuffer>).id;
     internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
     expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+    // The backend waits for these reports before it queues more frames.
+    const chunk = new Uint8Array(3 * 1024 * 1024).buffer;
+    internals().runCallback(id, { index: 1, message: chunk });
+    expect(io.calls).toHaveLength(1);
+    internals().runCallback(id, { index: 2, message: chunk });
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 6 * 1024 * 1024 + 5 }]]);
+  });
+
+  it("vncConnect: reports frames that arrived before the connection id", async () => {
+    io.handlers.vnc_connect = (args) => {
+      const id = (args as { onFrame: Channel<ArrayBuffer> }).onFrame.id;
+      internals().runCallback(id, { index: 0, message: new Uint8Array(5 * 1024 * 1024).buffer });
+      return { status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" };
+    };
+    await api.vncConnect(vncReq, () => {});
+    // No later frame arrives: at its limit the backend waits for this report.
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 5 * 1024 * 1024 }]]);
   });
 
   it("rdpConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {

@@ -19,6 +19,7 @@ mod rdp;
 mod rdp_audio;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod rdp_freerdp;
+mod rdp_guard;
 mod rdp_native;
 mod s3;
 mod scp;
@@ -567,6 +568,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "term_resize",
     "term_close",
     "term_ack",
+    "vnc_ack",
     // Only re-routes the output of an already open terminal (a tab moving between windows).
     "term_attach",
     "ssh_disconnect",
@@ -1042,6 +1044,7 @@ pub fn run() {
             vnc::vnc_set_view_only,
             vnc::vnc_set_quality,
             vnc::vnc_attach,
+            vnc::vnc_ack,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
             rdp::rdp_disconnect,

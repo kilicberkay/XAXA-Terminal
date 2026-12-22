@@ -348,6 +348,8 @@ typedef struct {
     uint32_t queued_clip_fmt;
     char* local_clip_utf8;
     size_t local_clip_len;
+    /* local_clip_utf8 is from before the sync went off: the server cannot fetch it until it is on again. */
+    uint8_t clip_held;
 
     /* Per-tab audio mute state (intercepts rdpsnd device plugin) */
     atomic_int audio_muted;
@@ -1075,12 +1077,13 @@ static UINT xaxa_clip_monitor_ready(
     if (rc != CHANNEL_RC_OK) return rc;
 
     xctx->clip_ready = 1;
-    notify_capabilities(xctx);
 
     EnterCriticalSection(&xctx->clip_lock);
     uint8_t has_text = (xctx->clipboard_enabled && xctx->local_clip_utf8 && xctx->local_clip_len > 0) ? 1 : 0;
     xctx->clip_owner = has_text;
     LeaveCriticalSection(&xctx->clip_lock);
+    /* Only now: after this, a sync that goes off again counts its text as announced. */
+    notify_capabilities(xctx);
     return xaxa_clip_send_format_list(clip, has_text);
 }
 
@@ -1196,7 +1199,7 @@ static UINT xaxa_clip_server_format_data_request(
 
     EnterCriticalSection(&xctx->clip_lock);
     if (request->requestedFormatId == XAXA_CF_UNICODETEXT &&
-        xctx->local_clip_utf8) {
+        xctx->local_clip_utf8 && !xctx->clip_held) {
         wide = ConvertUtf8NToWCharAlloc(xctx->local_clip_utf8, xctx->local_clip_len, &wide_chars);
         if (!xctx->clipboard_enabled) {
             free(xctx->local_clip_utf8);
@@ -2988,6 +2991,7 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 free(xctx->local_clip_utf8);
                 xctx->local_clip_utf8 = cmd->u.clip.utf8;
                 xctx->local_clip_len = cmd->u.clip.len;
+                xctx->clip_held = 0;
                 cmd->u.clip.utf8 = NULL;
                 cmd->u.clip.len = 0;
                 LeaveCriticalSection(&xctx->clip_lock);
@@ -3002,10 +3006,8 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 if (!xctx->clipboard_enabled) {
                     xctx->discard_clip = 1;
                     xctx->queued_clip_fmt = 0;
-                    free(xctx->local_clip_utf8);
-                    xctx->local_clip_utf8 = NULL;
-                    xctx->local_clip_len = 0;
                 }
+                xctx->clip_held = !xctx->clipboard_enabled;
                 LeaveCriticalSection(&xctx->clip_lock);
                 break;
             case CMD_REPAINT_FULL:

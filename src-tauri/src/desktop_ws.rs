@@ -384,14 +384,9 @@ async fn perform_handshake(
 }
 
 async fn write_frame<W: AsyncWriteExt + Unpin>(writer: &mut W, payload: &[u8]) -> bool {
-    matches!(
-        tokio::time::timeout(
-            Duration::from_secs(3),
-            write_ws_binary_frame(writer, payload)
-        )
-        .await,
-        Ok(Ok(()))
-    )
+    // No timeout: a webview whose script is blocked catches up later, and the queue is bounded meanwhile.
+    // Dropping it would send the frames to the IPC channel, which has no bound.
+    write_ws_binary_frame(writer, payload).await.is_ok()
 }
 
 // Reuse the last nine bytes of the last sent row for the next header instead of copying pixels.
@@ -750,6 +745,42 @@ mod tests {
         assert_eq!(op4, 0x82);
         assert_eq!(rx4, payload_reconn);
 
+        server.stop();
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_keeps_its_stream() {
+        let route: StreamRoute = Arc::default();
+        let repaints = Arc::new(tokio::sync::Notify::new());
+        let notify = repaints.clone();
+        let server = DesktopWsServer::start(route.clone(), move || notify.notify_one())
+            .await
+            .unwrap();
+        let endpoint = server.endpoint();
+        let mut client = TcpStream::connect(("127.0.0.1", endpoint.port))
+            .await
+            .unwrap();
+        let req = format!(
+            "GET /?token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            endpoint.token
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+        read_http_response(&mut client).await;
+        repaints.notified().await;
+
+        // More than the queue holds: the rest is dropped and a full repaint asked for once the client reads again.
+        for _ in 0..20 {
+            assert!(server.try_send(vec![1; 16 * 1024 * 1024]));
+        }
+        // The handshake is over, so nothing else watches the clock: it jumps ahead.
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(route.lock().unwrap().is_some(), "stream was dropped");
+        let drain =
+            tokio::spawn(async move { while read_ws_frame(&mut client).await.0 == 0x82 {} });
+        repaints.notified().await;
+        assert!(route.lock().unwrap().is_some());
+        drain.abort();
         server.stop();
     }
 }
