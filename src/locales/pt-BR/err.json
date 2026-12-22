@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "O servidor pede login. Informe um nome de usuário nas configurações da sessão.",
   "err.webdav.pathMismatch": "O servidor lista os arquivos em um caminho diferente do solicitado. Verifique o caminho base da sessão ou as configurações de caminho do proxy reverso.",
   "err.sftp.archiveUnsafe": "Não extraído: “{entry}” no arquivo poderia gravar fora da pasta escolhida.",
-  "err.fs.moveSpecial": "“{path}” não pode ser movido para outro disco: contém um pipe, socket ou dispositivo ({entry}). Nada foi movido."
+  "err.fs.moveSpecial": "“{path}” não pode ser movido para outro disco: contém um pipe, socket ou dispositivo ({entry}). Nada foi movido.",
+  "err.forward.unreachable": "Não foi possível acessar {target}: {error}",
+  "err.stats.containers": "Não foi possível listar os contêineres: {error}"
 }

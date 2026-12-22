@@ -687,10 +687,25 @@ describe("needSecret / authFailed", () => {
     expect(reqs().map((r) => [r.secret, r.saveSecret])).toEqual([[null, false], ["a", true], ["b", false]]);
   });
 
-  it("rejected with a key: the passphrase is asked", async () => {
+  it("a key the server rejects is reported, with a way to the profile; only a wrong passphrase is asked again", async () => {
+    a.app.profiles = [{ ...jump, id: "p1", auth: "key" }];
     script([{ status: "authFailed", message: "Key rejected", hop: "target" }]);
+    expect(await a.connectSsh(base({ auth: "key", keyPath: "/k", profileId: "p1" }), "web-1")).toBeNull();
+    expect(a.prompt.current).toBeNull();
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: Key rejected", action: { label: "Edit session" } });
+
+    script([{ status: "authFailed", message: "err.ssh.badPassphrase", hop: "target" }]);
     const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "web-1");
-    await reply({ type: "secret", kind: "passphrase", error: "Key rejected" }, null);
+    await reply({ type: "secret", kind: "passphrase" }, null);
+    expect(await p).toBeNull();
+  });
+
+  it("in a chain, the one-time code is asked for the jump host that wants it", async () => {
+    const outer = { ...jump, id: "outer", username: "ou", host: "oh", hasTotp: true };
+    a.app.profiles = [{ ...jump, jumpProfileId: "outer" }, outer];
+    script([{ status: "needInteractive", pendingId: "x", hop: "jump", jumpId: "outer", name: "", instructions: "", prompts: [{ text: "Code:", echo: false }] }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    await reply({ type: "interactive", target: "ou@oh", totpProfileId: "outer" }, null);
     expect(await p).toBeNull();
   });
 
@@ -876,9 +891,9 @@ describe("jump host", () => {
 
   it("the jump host rejection type comes from the jump profile's auth method", async () => {
     a.app.profiles = [jump];
-    script([{ status: "authFailed", message: "Key rejected", hop: "jump" }]);
+    script([{ status: "authFailed", message: "err.ssh.badPassphrase", hop: "jump" }]);
     const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
-    await reply({ type: "secret", kind: "passphrase", hop: "jump", error: "Key rejected" }, null);
+    await reply({ type: "secret", kind: "passphrase", hop: "jump" }, null);
     expect(await p).toBeNull();
   });
 

@@ -16,6 +16,7 @@ import {
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
+  type ForwardSpec,
   type FtpConnectRequest,
   type HostKeyInfo,
   type Hop,
@@ -52,6 +53,7 @@ import { t as tr } from "./i18n.svelte";
 import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
 import { flushSettingsSave, settings } from "./settings.svelte";
+import { adoptForwards, dropForwards, rebindForwards, sameForward, startForward, wantedForwards } from "./forwards.svelte";
 import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
@@ -1834,6 +1836,7 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
   if (tab.pinned) app.order.splice(pinnedCount - 1, 0, tab.id);
   else app.order.push(tab.id);
   app.activeId = tab.id;
+  for (const connId of Object.keys(connections)) void adoptForwards(connId);
   await Promise.all(
     tab.panes.map(async (pane) => {
       const out = adopted.get(pane.id);
@@ -3003,7 +3006,9 @@ async function connectProfile(p: Profile): Promise<string | null> {
     try {
       const req = profileReq(p);
       const connId = await connectSsh(req, p.name);
-      return connId && registerSsh(connId, p.name, req) ? connId : null;
+      if (!connId || !registerSsh(connId, p.name, req)) return null;
+      void startTunnels(connId);
+      return connId;
     } finally {
       inflightProfiles.delete(p.id);
     }
@@ -3030,6 +3035,8 @@ function setSource(pane: Pane, source: PaneSource): void {
             resetPane(p);
           }
       rebindConn(old, next);
+      void releaseConn(old, true).then(() => startTunnels(next, true));
+      return;
     }
     releaseConn(old);
   }
@@ -3255,16 +3262,63 @@ export function runStartupCommand(tab: Tab, termId: string): void {
   api.termWrite(termId, cmd.replace(/\r?\n/g, "\r") + "\r").catch(() => {});
 }
 
-/** Starts the profile's saved tunnels on a new connection (the backend stops them all when the connection closes) */
-async function startSavedTunnels(tab: Tab, connId: string): Promise<void> {
-  if (tab.kind !== "ssh") return;
-  const specs = tabProfile(tab)?.tunnels ?? [];
-  const results = await Promise.allSettled(specs.map((spec) => api.forwardStart(connId, spec)));
-  // One toast for all the tunnels that failed on this connect, with the first error
-  const ports = specs.filter((_, i) => results[i].status === "rejected").map((spec) => spec.bindPort);
-  const first = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (!first) return;
-  const error = errorText(first.reason);
+/** One at a time: two connections of a profile opening together must not start the same tunnel twice */
+let tunnelTurn: Promise<void> = Promise.resolve();
+/** After a reconnect the server may hold a -R port for the old session until it notices that one is gone */
+const REMOTE_RETRY_SEC = [5, 15, 30, 60];
+
+/**
+ * Opens the connection's tunnels: the ones saved in its profile, and after a reconnect also those it had before (the
+ * backend stops them all when a connection closes). A tunnel already open on another connection of the profile is left alone.
+ */
+function startTunnels(connId: string, reconnected = false): Promise<void> {
+  tunnelTurn = tunnelTurn.then(() => openTunnels(connId, reconnected)).catch((e) => console.error("Tunnels:", e));
+  return tunnelTurn;
+}
+
+async function openTunnels(connId: string, reconnected: boolean): Promise<void> {
+  const live = () => app.connections[connId]?.status === "connected";
+  if (!live()) return;
+  const profileId = app.connections[connId].profileId;
+  const wanted = wantedForwards(connId, app.profiles.find((p) => p.id === profileId)?.tunnels ?? []);
+  if (!wanted.length) return;
+  const running = (await api.forwardList().catch(() => [])).filter((f) => {
+    const c = app.connections[f.connId];
+    return f.connId === connId || (!!profileId && c?.profileId === profileId && c.status === "connected");
+  });
+  const specs = wanted.filter((spec) => !running.some((f) => sameForward(f.spec, spec)));
+  const failures: { port: number; reason: unknown }[] = [];
+  await Promise.all(
+    specs.map(async (spec) => {
+      try {
+        await startForward(connId, spec);
+      } catch (reason) {
+        if (reconnected && spec.kind === "remote") void retryRemoteTunnel(connId, spec, reason);
+        else failures.push({ port: spec.bindPort, reason });
+      }
+    }),
+  );
+  if (live()) tunnelsFailed(failures);
+}
+
+async function retryRemoteTunnel(connId: string, spec: ForwardSpec, reason: unknown): Promise<void> {
+  for (const sec of REMOTE_RETRY_SEC) {
+    await new Promise((done) => setTimeout(done, sec * 1000));
+    if (app.connections[connId]?.status !== "connected" || !wantedForwards(connId, [spec]).length) return;
+    try {
+      return await startForward(connId, spec);
+    } catch (e) {
+      reason = e;
+    }
+  }
+  tunnelsFailed([{ port: spec.bindPort, reason }]);
+}
+
+/** One toast for all the tunnels that failed on this connect, with the first error */
+function tunnelsFailed(failures: { port: number; reason: unknown }[]): void {
+  if (!failures.length) return;
+  const ports = failures.map((f) => f.port);
+  const error = errorText(failures[0].reason);
   toast(
     ports.length === 1 ? tr("session.tunnelFailed", { port: ports[0], error }) : tr("session.tunnelsFailed", { ports: ports.join(", "), error }),
     "error",
@@ -3360,6 +3414,7 @@ function dropConn(connId: string): Promise<void> {
 /** A reconnect replaced the connection: transfers, kept editor text and pasted images move to the new one */
 function rebindConn(oldConnId: string, newConnId: string): void {
   rebindConnTransfers(oldConnId, newConnId);
+  rebindForwards(oldConnId, newConnId);
   for (const s of strandedEditors) if (s.connId === oldConnId) s.connId = newConnId;
   const images = pastedImages.get(oldConnId);
   pastedImages.delete(oldConnId);
@@ -3400,11 +3455,13 @@ export async function flushConnCloses(): Promise<void> {
 }
 
 /** Closes the connection if no tab or pane uses it anymore; resolves once it is closed (at once if it stays or already was) */
-async function releaseConn(connId: string): Promise<void> {
+/** replaced: a new connection took its place, and the caller opens the tunnels on that one */
+async function releaseConn(connId: string, replaced = false): Promise<void> {
   if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
   const c = app.connections[connId];
   delete app.connections[connId];
   startupDone.delete(connId);
+  dropForwards(connId);
   const dropped = dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
   if (c?.status === "closed") {
@@ -3415,6 +3472,13 @@ async function releaseConn(connId: string): Promise<void> {
     await new Promise<void>((done) => removePastedImages(connId, done));
     await api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
   }
+  if (!replaced) handOverTunnels(c?.profileId);
+}
+
+/** The connection that had the profile's tunnels is gone: another open one of the same profile takes them over */
+function handOverTunnels(profileId: string | null | undefined): void {
+  const other = profileId && liveConn(profileId);
+  if (other) void startTunnels(other, true);
 }
 
 /**
@@ -4107,11 +4171,11 @@ function attachConn(tab: Tab, connId: string, req: ConnectRequest): boolean {
     // Manual reconnect of a live connection: running transfers pause instead of failing when the old one closes
     if (app.connections[old]?.status === "connected") pauseConnTransfers(old);
     rebindConn(old, connId);
-    released = releaseConn(old);
+    released = releaseConn(old, true);
   }
   // A replaced connection that is still closing holds the ports of the same tunnels
   void released.then(() => {
-    if (app.connections[connId]?.status === "connected") void startSavedTunnels(tab, connId);
+    void startTunnels(connId, !!old);
   });
   return true;
 }
@@ -4165,7 +4229,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
       while (stillUsed() && (!navigator.onLine || vaultClosed())) await paneWait(oldConnId, 5000, true);
       if (!stillUsed()) return;
       req = currentReq(req, (p) => p === "ssh");
-      const res = await connectQuiet(req);
+      const res = await connectQuiet(req, stillUsed);
       if (!stillUsed()) {
         if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
         return;
@@ -4179,7 +4243,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
           }
         }
         rebindConn(oldConnId, res.connId);
-        releaseConn(oldConnId);
+        void releaseConn(oldConnId, true).then(() => startTunnels(res.connId, true));
         dropLostToast(lostMsg);
         return;
       }
@@ -4256,6 +4320,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
   const lostMsg = lossMessage(c.label, e.reason && errorText(e.reason));
   if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
   reportLost(c.label, lostMsg);
+  handOverTunnels(c.profileId);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
   if (e.reason === null) return;
   reconnectShared(e.connId, c, lostMsg);
@@ -4426,10 +4491,35 @@ export function cancelReconnect(tab: Tab): void {
   wakers.get(tab.id)?.();
 }
 
-/** Connect without dialogs: "user" if the vault data isn't enough (prompt, host key, auth error), "retry" on network/server errors */
-async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
+const TOTP_STEP_MS = 30_000;
+/** Profile → the last 30 s step whose code a reconnect took */
+const totpSteps = new Map<string, number>();
+
+/**
+ * Waits for a one-time code no other connection of the profile uses: servers accept each code once, so tabs that
+ * reconnect together would reject each other.
+ */
+function nextTotpCode(profileId: string): Promise<void> {
+  const step = Math.max(Math.floor(Date.now() / TOTP_STEP_MS), totpSteps.get(profileId) ?? 0) + 1;
+  totpSteps.set(profileId, step);
+  return new Promise((done) => setTimeout(done, step * TOTP_STEP_MS + 1000 - Date.now()));
+}
+
+/**
+ * Connect without dialogs: "user" if the vault data isn't enough (prompt, host key, auth error), "retry" on network/server
+ * errors. wanted: whether the reconnect was not cancelled meanwhile.
+ */
+async function connectQuiet(req: ConnectRequest, wanted: () => boolean): Promise<{ connId: string } | "user" | "retry"> {
   try {
-    const res = await api.sshConnect({ ...req, automaticReconnect: true, secret: null, saveSecret: false, jumpSecrets: {} });
+    const attempt = () => api.sshConnect({ ...req, automaticReconnect: true, secret: null, saveSecret: false, jumpSecrets: {} });
+    let res = await attempt();
+    for (let i = 0; i < 2 && res.status === "authFailed" && res.message === "err.ssh.kiRejected"; i++) {
+      const id = res.hop === "target" ? req.profileId : res.jumpId;
+      if (!id || !app.profiles.find((p) => p.id === id)?.hasTotp) break;
+      await nextTotpCode(id);
+      if (!wanted() || vaultClosed()) return "retry";
+      res = await attempt();
+    }
     if (res.status === "connected") {
       if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
       if (res.kex) connKex.set(res.connId, res.kex);
@@ -4448,7 +4538,8 @@ type QuietResult = { adopt: () => boolean; drop: () => void } | "user" | "retry"
 async function reconnectSshQuiet(tab: Tab, lostMsg: string): Promise<QuietResult> {
   if (!tab.req) return "user";
   const req = currentReq(tab.req, (p) => p === "ssh");
-  const res = await connectQuiet(req);
+  const r = tab.reconnect;
+  const res = await connectQuiet(req, () => tab.reconnect === r && app.tabs.some((x) => x.id === tab.id));
   if (typeof res !== "object") return res;
   return {
     adopt: () => {
@@ -5333,6 +5424,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
+          if (hop === "jump" && res.jumpId) jumpId = res.jumpId;
           const hopProfileId = hop === "target" ? base.profileId : jumpId;
           const totpProfileId = app.profiles.find((p) => p.id === hopProfileId && p.hasTotp)?.id;
           const answers = await ask<string[]>(
@@ -5374,11 +5466,21 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             base.auth = "password";
             delete kinds[""];
           } else if (res.status === "needSecret") kinds[keyOf(hop)] = res.kind;
-          // Rejected after 2FA: no password to ask again for key/agent
-          else if (auth(hop) === "agent" || (interactive && auth(hop) !== "password")) {
+          // A rejected key or agent, or a rejection after 2FA: typing a secret again cannot help, changing the profile can
+          else if (
+            auth(hop) === "agent" ||
+            (kind(hop) === "passphrase" && res.message !== "err.ssh.badPassphrase") ||
+            (interactive && auth(hop) !== "password")
+          ) {
             const tab = app.tabs.find((t) => t.id === owner);
             if (tab) tab.lastError = errorText(res.message);
-            toast(tr("session.labeledError", { label: label(hop), error: errorText(res.message) }), "error");
+            const profile = app.profiles.find((p) => p.id === (hop === "target" ? base.profileId : jumpId));
+            toast(
+              tr("session.labeledError", { label: label(hop), error: errorText(res.message) }),
+              "error",
+              undefined,
+              profile && { label: tr("profile.editTitle"), run: () => (app.editor = { profile }) },
+            );
             return null;
           }
           interactive = false;

@@ -502,9 +502,10 @@ export type ConnectResult =
   | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
-  | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
+  | { status: "needInteractive"; pendingId: string; hop: Hop; jumpId?: string; name: string; instructions: string; prompts: InteractivePrompt[] };
 
 export interface InteractivePrompt {
+  /** The server's text, or "connect.password" when the app itself asks for the account password */
   text: string;
   /** If false the answer is entered hidden (password/code) */
   echo: boolean;
@@ -732,6 +733,8 @@ export interface ForwardSpec {
 
 export interface ActiveForward {
   traffic?: [number, number];
+  /** Why the last connection through the tunnel failed */
+  error?: string | null;
   id: string;
   connId: string;
   spec: ForwardSpec;

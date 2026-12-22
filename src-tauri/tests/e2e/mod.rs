@@ -940,11 +940,12 @@ async fn keyboard_interactive_2fa() {
         Ok(ConnectResult::NeedInteractive {
             pending_id,
             hop,
+            jump_id,
             name,
             instructions,
             prompts,
         }) => {
-            assert_eq!(hop, HOP_TARGET);
+            assert_eq!((hop, jump_id), (HOP_TARGET, None));
             assert_eq!(name, "XAXA 2FA");
             assert!(!instructions.is_empty());
             assert_eq!(
@@ -1588,6 +1589,32 @@ async fn local_forward_round_trip() {
             echo_round_trip(&mut s, msg).await;
         }
         forward::forward_stop(app().state(), id).await.unwrap();
+
+        // A target that is not listening: the tunnel stays, its row says why connections fail.
+        let (port, closed) = (free_port(), free_port());
+        let id = start_forward(
+            &c,
+            json!({"kind": "local", "bindHost": "127.0.0.1", "bindPort": port,
+                   "destHost": "127.0.0.1", "destPort": closed}),
+        )
+        .await;
+        let row = || {
+            let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+            let rows = list.as_array().unwrap().clone();
+            rows.into_iter().find(|f| f["id"] == id.as_str()).unwrap()
+        };
+        assert_eq!(
+            (row()["error"].clone(), row()["traffic"][0].clone()),
+            (Value::Null, 0.into())
+        );
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        assert_eq!(s.read(&mut [0]).await.unwrap_or(0), 0);
+        let error = row()["error"].as_str().unwrap_or_default().to_string();
+        assert!(
+            error.starts_with("err.forward.unreachable|") && error.contains(&closed.to_string()),
+            "{error}"
+        );
+        forward::forward_stop(app().state(), id).await.unwrap();
         disconnect(&c).await;
     }
 }
@@ -1664,6 +1691,20 @@ async fn proxy_jump() {
                     .await
                     .contains(&"target-marker".to_string())
             );
+        }
+
+        // The dialog names the jump host that asks, also in a chain.
+        if jump.server.is_some() {
+            let Ok(ConnectResult::NeedInteractive {
+                pending_id,
+                jump_id,
+                ..
+            }) = connect(&r).await
+            else {
+                panic!("expected a 2FA prompt from the jump host");
+            };
+            assert_eq!(jump_id.as_deref(), Some(jump_profile.as_str()));
+            ssh_auth_cancel(app().state(), pending_id).unwrap();
         }
 
         // A wrong jump host password fails at the jump hop.

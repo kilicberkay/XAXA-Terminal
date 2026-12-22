@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "Porta de destino",
   "profile.tunnelInvalid": "Cada túnel precisa de uma porta válida; -L e -R também precisam de host e porta de destino",
   "profile.tunnels": "Túneis salvos",
-  "profile.tunnelsHelp": "Iniciados automaticamente quando o terminal SSH se conecta. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5.",
+  "profile.tunnelsHelp": "Iniciados automaticamente ao conectar ao servidor. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5.",
   "profile.signConfirm": "Permitir esta assinatura solicitada por {host} com a chave {key}?",
   "profile.forwardAgent": "Encaminhar agente SSH (-A)",
   "profile.sftpLanes": "Canais de envio SFTP (≥ 64 MiB)",

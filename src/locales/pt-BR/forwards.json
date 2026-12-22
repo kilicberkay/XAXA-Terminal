@@ -55,5 +55,6 @@
   "forwards.restart": "Reiniciar",
   "forwards.restartLabel": "Reiniciar o túnel {addr}",
   "forwards.dismissLabel": "Remover {addr} da lista",
-  "forwards.edit": "Carregar no formulário"
+  "forwards.edit": "Carregar no formulário",
+  "forwards.otherWindow": "Em outra janela"
 }

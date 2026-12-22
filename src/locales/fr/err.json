@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "Le serveur demande une connexion. Saisissez un nom d'utilisateur dans les paramètres de la session.",
   "err.webdav.pathMismatch": "Le serveur liste les fichiers sous un autre chemin que celui demandé. Vérifiez le chemin de base de la session ou les réglages de chemin du proxy inverse.",
   "err.sftp.archiveUnsafe": "Non extrait : « {entry} » dans l’archive pourrait écrire hors du dossier choisi.",
-  "err.fs.moveSpecial": "« {path} » ne peut pas être déplacé vers un autre disque : il contient un tube, un socket ou un périphérique ({entry}). Rien n’a été déplacé."
+  "err.fs.moveSpecial": "« {path} » ne peut pas être déplacé vers un autre disque : il contient un tube, un socket ou un périphérique ({entry}). Rien n’a été déplacé.",
+  "err.forward.unreachable": "Impossible de joindre {target} : {error}",
+  "err.stats.containers": "Impossible de lister les conteneurs : {error}"
 }

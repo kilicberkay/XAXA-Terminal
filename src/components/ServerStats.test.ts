@@ -499,16 +499,20 @@ describe("ServerStats", () => {
 
   it("lists listening TCP ports and starts a local -L tunnel on click (handles errors without marking forwarded)", async () => {
     let fail = false;
+    let open: unknown[] = [];
     const m = mockApi({
+      forward_list: () => open,
       ssh_stats: () =>
         sample({
           ports: [
             { port: 5432, bind: "127.0.0.1", process: "postgres" },
             { port: 6379, bind: "0.0.0.0", process: null },
+            { port: 9100, bind: "10.0.0.5", process: null },
           ],
         }),
-      forward_start: () => {
-        if (fail) throw "err.forward.inUse";
+      forward_start: (args) => {
+        if (fail) throw "err.forward.listen";
+        open = [...open, { ...args, id: "fwd-1" }];
         return "fwd-1";
       },
     });
@@ -531,6 +535,16 @@ describe("ServerStats", () => {
     // Button is now disabled and shows the forwarded address
     expect((within(pop).getByRole("button", { name: /127\.0\.0\.1:5432/ }) as HTMLButtonElement).disabled).toBe(true);
 
+    // A service listening on one address only is reached there, not on loopback
+    await fireEvent.click(btns[2]);
+    await step();
+    expect(m.argsOf("forward_start").at(-1)).toMatchObject({ spec: { destHost: "10.0.0.5", destPort: 9100 } });
+
+    // A tunnel stopped elsewhere is offered again
+    open = [];
+    await step(5000);
+    expect((btns[0] as HTMLButtonElement).disabled).toBe(false);
+
     // Failed forward keeps button enabled for retry
     fail = true;
     await fireEvent.click(btns[1]);
@@ -538,12 +552,16 @@ describe("ServerStats", () => {
     expect((btns[1] as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("falls back to port + 8000 when a privileged port can't be bound locally", async () => {
+  it("falls back to port + 8000 when a privileged port can't be bound locally, then to a free one", async () => {
+    let open: unknown[] = [];
     const m = mockApi({
+      forward_list: () => open,
       ssh_stats: () => sample({ ports: [{ port: 80, bind: "0.0.0.0", process: "nginx" }] }),
       forward_start: (args) => {
         const { bindPort } = (args as { spec: { bindPort: number } }).spec;
         if (bindPort === 80) throw `err.forward.permission|${JSON.stringify({ port: "80" })}`;
+        if (bindPort === 8080) throw `err.forward.inUse|${JSON.stringify({ addr: "127.0.0.1:8080" })}`;
+        open = [{ ...args, id: "fwd-1" }];
         return "fwd-1";
       },
     });
@@ -557,8 +575,9 @@ describe("ServerStats", () => {
     expect(specs).toMatchObject([
       { bindPort: 80, destPort: 80 },
       { bindPort: 8080, destPort: 80 },
+      { bindPort: 10080, destPort: 80 },
     ]);
-    expect(within(pop).getByRole("button", { name: /127\.0\.0\.1:8080/ })).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: /127\.0\.0\.1:10080/ })).toBeTruthy();
   });
 
   it("loads Docker/Podman containers on demand and runs Shell/Logs commands in the terminal", async () => {

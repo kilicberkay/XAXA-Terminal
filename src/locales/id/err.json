@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "Server meminta masuk. Masukkan nama pengguna di pengaturan sesi.",
   "err.webdav.pathMismatch": "Server menampilkan berkas di jalur yang berbeda dari yang diminta. Periksa jalur dasar sesi atau pengaturan jalur reverse proxy.",
   "err.sftp.archiveUnsafe": "Tidak diekstrak: “{entry}” di arsip dapat menulis di luar folder yang dipilih.",
-  "err.fs.moveSpecial": "“{path}” tidak dapat dipindahkan ke disk lain: berisi pipe, socket, atau perangkat ({entry}). Tidak ada yang dipindahkan."
+  "err.fs.moveSpecial": "“{path}” tidak dapat dipindahkan ke disk lain: berisi pipe, socket, atau perangkat ({entry}). Tidak ada yang dipindahkan.",
+  "err.forward.unreachable": "Tidak dapat menjangkau {target}: {error}",
+  "err.stats.containers": "Tidak dapat menampilkan daftar kontainer: {error}"
 }

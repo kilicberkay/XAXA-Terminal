@@ -5,6 +5,7 @@
   import { locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { forgetStopped, noteStopped, sameForward, startForward, stopForward, stoppedForwards } from "../lib/forwards.svelte";
   import { record } from "../lib/history.svelte";
   import { formatSize, isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
@@ -24,8 +25,8 @@
   let loadError = $state<string | null>(null);
   // Show loading instead of the empty state until the first response
   let loaded = $state(false);
-  // Tunnels stopped or closed during this session, kept so they can be restarted (not persisted)
-  let stopped = $state<ActiveForward[]>([]);
+  // One that runs again (restarted after a reconnect) is not stopped
+  const stopped = $derived(stoppedForwards.filter((s) => !forwards.some((f) => f.connId === s.connId && sameForward(f.spec, s.spec))));
   let stopAllOpen = $state(false);
 
   // If the selected connection closed, switch to the first one
@@ -43,7 +44,8 @@
   const exposed = $derived(bindHost.trim() !== "" && !isLoopback(bindHost));
 
   const addr = (host: string, port: number | null) => `${host.includes(":") ? `[${host}]` : host}:${port}`;
-  const labelOf = (id: string) => connections.find((c) => c.connId === id)?.label ?? t("forwards.closedConnection", { id: id.slice(0, 8) });
+  const known = (id: string) => connections.find((c) => c.connId === id)?.label;
+  const labelOf = (id: string) => known(id) ?? t("forwards.closedConnection", { id: id.slice(0, 8) });
 
   let request = 0;
   async function load() {
@@ -78,18 +80,11 @@
     return id ? app.profiles.find((p) => p.id === id) : undefined;
   });
 
-  const sameSpec = (a: ForwardSpec, b: ForwardSpec): boolean =>
-    a.kind === b.kind &&
-    a.bindHost === b.bindHost &&
-    a.bindPort === b.bindPort &&
-    (a.destHost ?? null) === (b.destHost ?? null) &&
-    (a.destPort ?? null) === (b.destPort ?? null);
-
   async function saveToProfile() {
     submitted = true;
     if (!valid || !profile || busy) return;
     const spec = buildSpec();
-    if (profile.tunnels?.some((x) => sameSpec(x, spec))) {
+    if (profile.tunnels?.some((x) => sameForward(x, spec))) {
       toast(t("forwards.savedToProfile", { name: profile.name }), "success");
       submitted = false;
       return;
@@ -116,7 +111,7 @@
     const spec = buildSpec();
     busy = true;
     try {
-      await api.forwardStart(connId, spec);
+      await startForward(connId, spec);
       toast(t("forwards.started", { addr: addr(spec.bindHost, spec.bindPort) }), "success");
       submitted = false;
       bindPort = "";
@@ -130,16 +125,11 @@
 
   const rowBusy = new Set<string>();
 
-  function remember(f: ActiveForward | undefined) {
-    if (f && !stopped.some((s) => s.id === f.id || (s.connId === f.connId && sameSpec(s.spec, f.spec)))) stopped.push(f);
-  }
-
   async function restart(f: ActiveForward) {
     if (rowBusy.has(f.id)) return;
     rowBusy.add(f.id);
     try {
-      await api.forwardStart(f.connId, f.spec);
-      stopped = stopped.filter((s) => s.id !== f.id);
+      await startForward(f.connId, f.spec);
       toast(t("forwards.started", { addr: addr(f.spec.bindHost, f.spec.bindPort) }), "success");
     } catch (e) {
       toast(errorText(e), "error");
@@ -153,8 +143,7 @@
     if (rowBusy.has(f.id)) return;
     rowBusy.add(f.id);
     try {
-      await api.forwardStop(f.id);
-      remember(f);
+      await stopForward(f);
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -166,8 +155,7 @@
   async function stopAll() {
     stopAllOpen = false;
     const list = [...forwards];
-    const results = await Promise.allSettled(list.map((f) => api.forwardStop(f.id)));
-    results.forEach((r, i) => r.status === "fulfilled" && remember(list[i]));
+    const results = await Promise.allSettled(list.map(stopForward));
     const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstErr) toast(errorText(firstErr.reason), "error");
     void load();
@@ -206,7 +194,8 @@
       }
     }, 2000);
     onForwardClosed((ev) => {
-      remember(forwards.find((f) => f.id === ev.forwardId));
+      const ended = forwards.find((f) => f.id === ev.forwardId);
+      if (ended) noteStopped(ended);
       if (ev.error) toast(t("forwards.closed", { error: errorText(ev.error) }), "error");
       void load();
     }).then(
@@ -390,6 +379,8 @@
           <tbody>
             {#each forwards as f (f.id)}
               {@const localAddr = addr(f.spec.bindHost, f.spec.bindPort)}
+              <!-- An active tunnel's connection is open; one this window does not know belongs to another window -->
+              {@const label = known(f.connId) ?? t("forwards.otherWindow")}
               <tr>
                 <td class="ps-4">
                   <span
@@ -426,7 +417,12 @@
                   </div>
                 </td>
                 <td class="text-subtle">
-                  <div class="max-w-48 truncate" title={labelOf(f.connId)}>{labelOf(f.connId)}</div>
+                  <div class="max-w-48 truncate" title={label}>{label}</div>
+                  {#if f.error}
+                    <div class="flex max-w-64 items-start gap-1 text-xs text-danger" role="status">
+                      <Icon name="alert" size={12} class="mt-0.5 shrink-0" /><span class="line-clamp-2" title={errorText(f.error)}>{errorText(f.error)}</span>
+                    </div>
+                  {/if}
                   {#if f.traffic}
                     <div class="text-xs tabular-nums" dir="ltr">
                       ↑ {formatSize(f.traffic[0], locale())} · ↓ {formatSize(f.traffic[1], locale())}
@@ -492,7 +488,7 @@
                 class="btn-icon"
                 aria-label={t("forwards.dismissLabel", { addr: localAddr })}
                 title={t("forwards.dismissLabel", { addr: localAddr })}
-                onclick={() => (stopped = stopped.filter((s) => s.id !== f.id))}
+                onclick={() => forgetStopped((s) => s.id === f.id)}
               >
                 <Icon name="x" size={14} />
               </button>

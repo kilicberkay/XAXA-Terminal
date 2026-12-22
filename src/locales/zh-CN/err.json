@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "服务器要求登录。请在会话设置中填写用户名。",
   "err.webdav.pathMismatch": "服务器返回的文件路径与请求的路径不同。请检查会话的基础路径或反向代理的路径设置。",
   "err.sftp.archiveUnsafe": "未解压：压缩包中的“{entry}”可能会写到所选文件夹之外。",
-  "err.fs.moveSpecial": "无法将“{path}”移动到其他磁盘：其中包含管道、套接字或设备（{entry}）。未移动任何内容。"
+  "err.fs.moveSpecial": "无法将“{path}”移动到其他磁盘：其中包含管道、套接字或设备（{entry}）。未移动任何内容。",
+  "err.forward.unreachable": "无法访问 {target}：{error}",
+  "err.stats.containers": "无法列出容器：{error}"
 }

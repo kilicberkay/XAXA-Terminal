@@ -77,7 +77,7 @@
   "profile.tunnelDestPort": "المنفذ الهدف",
   "profile.tunnelInvalid": "يحتاج كل نفق إلى منفذ صالح؛ كما يحتاج -L و-R إلى مضيف ومنفذ هدف",
   "profile.tunnels": "الأنفاق المحفوظة",
-  "profile.tunnelsHelp": "تبدأ تلقائيًا عند اتصال طرفية SSH. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5.",
+  "profile.tunnelsHelp": "تبدأ تلقائيًا عند الاتصال بالخادم. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5.",
   "profile.signConfirm": "هل تسمح بطلب التوقيع من {host} بالمفتاح {key}؟",
   "profile.forwardAgent": "تمرير وكيل SSH (-A)",
   "profile.sftpLanes": "قنوات رفع SFTP (≥ 64 MiB)",

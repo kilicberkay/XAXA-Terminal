@@ -43,7 +43,7 @@ pub struct Opts {
     pub totp_secret: Option<&'static str>,
     /// A wrong code is asked again (PAM retry) instead of ending keyboard-interactive.
     pub code_retry: bool,
-    /// After the key is accepted, a password is also requested (partial success the client does not support).
+    /// After the key is accepted, a password is also requested (`AuthenticationMethods publickey,password`).
     pub key_then_password: bool,
     pub reject_shell: bool,
     /// The password request is never answered (client's authentication timeout).
@@ -351,7 +351,15 @@ impl server::Handler for Conn {
             std::future::pending::<()>().await;
         }
         let ok = !self.opts.otp && user == self.opts.user && password == self.opts.password;
-        Ok(if ok { Auth::Accept } else { Auth::reject() })
+        // Like OpenSSH, a wrong password after the accepted key may be tried again.
+        Ok(match ok {
+            true => Auth::Accept,
+            false if self.key_ok => Auth::Reject {
+                proceed_with_methods: Some(MethodSet::from(&[MethodKind::Password][..])),
+                partial_success: false,
+            },
+            false => Auth::reject(),
+        })
     }
 
     async fn auth_publickey(

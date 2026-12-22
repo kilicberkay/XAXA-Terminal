@@ -1,7 +1,7 @@
 // app.svelte.ts: launch requests, workspaces, connection lifecycle, tunnels, guards, and audit fixes
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import type { ConnectResult, Profile } from "./api";
+import type { ActiveForward, ConnectResult, ForwardSpec, Profile } from "./api";
 import { OSC7_HOOK } from "./shell";
 import { type Snippet } from "./snippets";
 import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
@@ -545,7 +545,7 @@ describe("connection lifecycle", () => {
 });
 
 describe("saved tunnels", () => {
-  it("the profile's tunnels start when an SSH tab connects; not in an SFTP tab; failures share one toast", async () => {
+  it("the profile's tunnels start when it connects, also in an SFTP tab; failures share one toast", async () => {
     const tunnels = [
       { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 },
       { kind: "remote" as const, bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 },
@@ -569,7 +569,99 @@ describe("saved tunnels", () => {
     a.app.profiles = [p, p2];
     await a.openProfile(p2, "sftp");
     await settle();
-    expect(a.io.of("forward_start")).toHaveLength(3);
+    expect(a.io.of("forward_start").slice(3).map((x) => x.connId)).toEqual(["c2", "c2", "c2"]);
+  });
+
+  /** forward_start and forward_list like the backend: a bound port is refused, a closed connection drops its tunnels */
+  function tunnelBackend() {
+    let open: { id: string; connId: string; spec: ForwardSpec }[] = [];
+    let n = 0;
+    a.io.handlers.forward_list = () => open;
+    a.io.handlers.forward_start = (x) => {
+      const f = x as { connId: string; spec: ForwardSpec };
+      if (open.some((o) => o.spec.bindPort === f.spec.bindPort)) throw "err.forward.inUse";
+      open = [...open, { ...f, id: `f${++n}` }];
+      return `f${n}`;
+    };
+    a.io.handlers.forward_stop = (x) => void (open = open.filter((o) => o.id !== x.forwardId));
+    return { drop: (connId: string) => void (open = open.filter((o) => o.connId !== connId)), on: () => open.map((o) => [o.connId, o.spec.bindPort]) };
+  }
+  const local = (bindPort: number): ForwardSpec => ({ kind: "local", bindHost: "localhost", bindPort, destHost: "db", destPort: 5432 });
+
+  it("a second connection of the profile doesn't open the same tunnel again, and takes it over when the first one closes", async () => {
+    const be = tunnelBackend();
+    const p = prof("p1", { tunnels: [local(8080)] });
+    a.app.profiles = [p];
+    const first = await sshTab(p, "c1");
+    await sshTab(p, "c2");
+    await settle();
+    expect(be.on()).toEqual([["c1", 8080]]);
+    expect(a.toasts.filter((t) => t.kind === "error")).toEqual([]);
+    a.io.handlers.ssh_disconnect = (x) => be.drop(x.connId as string);
+    a.closeTab(first.id);
+    await settle();
+    expect(be.on()).toEqual([["c2", 8080]]);
+  });
+
+  it("a reconnect brings back tunnels opened by hand, but not the ones the user stopped", async () => {
+    const be = tunnelBackend();
+    const { startForward, stopForward } = await import("./forwards.svelte");
+    const p = prof("p1", { tunnels: [local(8080), local(8081)] });
+    a.app.profiles = [p];
+    await sshTab(p, "c1");
+    await settle();
+    await startForward("c1", local(9090));
+    await stopForward((await a.io.handlers.forward_list({}) as ActiveForward[])[1]);
+    expect(be.on()).toEqual([["c1", 8080], ["c1", 9090]]);
+    be.drop("c1");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "err.ssh.lost" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(be.on()).toEqual([["c2", 8080], ["c2", 9090]]);
+  });
+
+  it("a -R port still held by the old session is tried again before an error is shown", async () => {
+    const spec: ForwardSpec = { kind: "remote", bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 };
+    const p = prof("p1", { tunnels: [spec] });
+    a.app.profiles = [p];
+    await sshTab(p, "c1");
+    await settle();
+    let held = true;
+    a.io.handlers.forward_start = () => {
+      if (held) throw "err.forward.listen";
+      return "f2";
+    };
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "err.ssh.lost" });
+    await vi.advanceTimersByTimeAsync(3000);
+    const tried = a.io.of("forward_start").length;
+    const errors = () => a.toasts.filter((t) => t.message.includes("9000"));
+    expect(errors()).toEqual([]);
+    held = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(a.io.of("forward_start")).toHaveLength(tried + 1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(a.io.of("forward_start")).toHaveLength(tried + 1);
+    expect(errors()).toEqual([]);
+  });
+
+  it("connections sharing a TOTP secret reconnect with a code each", async () => {
+    a.app.profiles = [prof("p1", { hasTotp: true })];
+    await sshTab(a.app.profiles[0], "c1");
+    await sshTab(a.app.profiles[0], "c2");
+    // Like a server that accepts every code once
+    const used = new Set<number>();
+    let n = 2;
+    a.io.handlers.ssh_connect = () => {
+      const step = Math.floor(Date.now() / 30_000);
+      if (used.has(step)) return { status: "authFailed", message: "err.ssh.kiRejected", hop: "target" };
+      used.add(step);
+      return { status: "connected", connId: `c${++n}` };
+    };
+    a.handleSshClosed({ connId: "c1", reason: "err.ssh.lost" });
+    a.handleSshClosed({ connId: "c2", reason: "err.ssh.lost" });
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(a.app.tabs.map((t) => a.tabStatus(t))).toEqual(["connected", "connected"]);
   });
 
   it("a forced reconnect starts them once the old connection is gone: it still holds their ports", async () => {

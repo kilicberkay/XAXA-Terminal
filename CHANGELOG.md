@@ -19,6 +19,17 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Fixed
 
+- **Dead connections** (Wi-Fi gone, laptop slept, server powered off) are noticed after about a minute in SSH, VNC, RDP, Telnet and FTP, also in the middle of an upload. Before, the screen could stay frozen for 15 minutes without reconnecting.
+- **Servers that want a key and a password** (`AuthenticationMethods publickey,password`) can be used: the password is asked after the key is accepted.
+- **A key the server rejects** shows the error with **Edit session** instead of asking for a passphrase that could not help.
+- **Default key files**: when the SSH agent is missing or has no accepted key, unencrypted `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` are tried like `ssh` does.
+- **Jump host chains**: the one-time code dialog names the host that asks and fills in that host's code.
+- **ProxyCommand** gets two minutes, enough for a browser login, and what it printed is shown when it times out.
+- **Several tabs with one-time codes** reconnect by themselves: each waits for a code of its own.
+- **Agent forwarding**: parallel signature requests are asked one after another instead of being refused.
+- **Tunnels come back after a reconnect**, also the ones opened by hand; a `-R` port the server still holds for the old session is tried again. Saved tunnels also start for split panes and SFTP tabs, and a second tab of the same session no longer reports "already in use".
+- **Tunnel errors**: the list shows why connections through a tunnel fail, for example a closed target port.
+- **Server details**: the `-L` button reaches services that listen on one address only, picks another local port when the port is taken, and follows tunnels stopped elsewhere. Docker without permission is shown as an error instead of "no containers".
 - **Dragging remote files out on KDE**: files dropped on the desktop or a Dolphin folder now download straight into that folder. Before, releasing the mouse before the download finished left them in the app's cache. Other Linux desktops cannot report the drop folder; there the drag bar now offers **Save to folder…**.
 
 - **Restoring tabs offline**: tabs whose server cannot be reached stay open with **Reconnect** instead of disappearing from the saved session, and a server that does not answer no longer holds up the others.

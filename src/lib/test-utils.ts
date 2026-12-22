@@ -81,6 +81,7 @@ export async function loadApp() {
   const io = ipc();
   io.handlers.profiles_list = () => [];
   io.handlers.snippets_get = () => [];
+  io.handlers.forward_list = () => [];
   const { flushSync } = await import("svelte");
   const mod = await import("./app.svelte");
   const { settings } = await import("./settings.svelte");

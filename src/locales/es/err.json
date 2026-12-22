@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "El servidor pide iniciar sesión. Escribe un nombre de usuario en los ajustes de la sesión.",
   "err.webdav.pathMismatch": "El servidor lista los archivos en una ruta distinta de la solicitada. Revisa la ruta base de la sesión o los ajustes de ruta del proxy inverso.",
   "err.sftp.archiveUnsafe": "No se extrajo: «{entry}» del archivo podría escribir fuera de la carpeta elegida.",
-  "err.fs.moveSpecial": "«{path}» no se puede mover a otro disco: contiene una tubería, un socket o un dispositivo ({entry}). No se movió nada."
+  "err.fs.moveSpecial": "«{path}» no se puede mover a otro disco: contiene una tubería, un socket o un dispositivo ({entry}). No se movió nada.",
+  "err.forward.unreachable": "No se pudo acceder a {target}: {error}",
+  "err.stats.containers": "No se pudieron listar los contenedores: {error}"
 }

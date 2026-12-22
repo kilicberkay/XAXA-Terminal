@@ -56,5 +56,6 @@
   "forwards.restart": "Перезапустить",
   "forwards.restartLabel": "Перезапустить туннель {addr}",
   "forwards.dismissLabel": "Убрать {addr} из списка",
-  "forwards.edit": "Загрузить в форму"
+  "forwards.edit": "Загрузить в форму",
+  "forwards.otherWindow": "В другом окне"
 }

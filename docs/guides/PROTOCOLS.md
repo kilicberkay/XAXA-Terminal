@@ -26,10 +26,10 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 
 ## SSH
 
-- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based or held in `ssh-agent`), `ssh-agent` (including FIDO2 / YubiKey hardware keys), keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
+- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based or held in `ssh-agent`), `ssh-agent` (including FIDO2 / YubiKey hardware keys; without a usable agent key the unencrypted `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` files are tried), `AuthenticationMethods publickey,password`, keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
 - **Cryptography**: `russh 0.66.1` with `ring`; supports post-quantum `mlkem768x25519-sha256` key exchange (displayed in the toolbar), Ed25519, ECDSA, and RSA keys. Legacy CBC, 3DES, and DSA are intentionally omitted.
 - **Routing & Proxies**: Multi-hop `ProxyJump` chains (per-hop auth & host-key check), custom `ProxyCommand` (`%h`, `%p`, `%r` — works with `cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, Happy Eyeballs (RFC 8305) dual-stack fallback.
-- **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters and auto-start per profile. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
+- **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters, the last connection error and auto-start per profile; tunnels come back after a reconnect. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
 - **Key Generation**: Built-in Ed25519, RSA-3072/4096, ECDSA-P256/384/521, and FIDO2 (`ed25519-sk`/`ecdsa-sk` via `ssh-keygen`) keypair generator with `ssh-copy-id` deployment; failed generation removes partial/private files.
 - **Server Telemetry (Linux remote hosts)**: Live CPU %, load average, memory, disk mounts, network RX/TX rates, uptime, logged-in users, listening TCP ports (with one-click `-L` forward), read-only Docker/Podman containers, and read-only `systemd` services.
 

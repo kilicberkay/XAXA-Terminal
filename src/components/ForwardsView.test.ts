@@ -283,7 +283,7 @@ describe("ForwardsView", () => {
     await setup({
       forward_list: () => [
         fwd("f1"),
-        fwd("f2", { kind: "dynamic", bindHost: "0.0.0.0", bindPort: 1080, destHost: null, destPort: null }, "c2"),
+        { ...fwd("f2", { kind: "dynamic", bindHost: "0.0.0.0", bindPort: 1080, destHost: null, destPort: null }, "c2"), error: "Forwarding refused" },
         fwd("f3", { bindHost: "::1", bindPort: 2222, destHost: "2001:db8::1", destPort: 22 }, "deadbeefcafe"),
       ],
     });
@@ -292,8 +292,8 @@ describe("ForwardsView", () => {
     const cells = rows.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent?.replace(/\s+/g, " ").trim()));
     expect(cells).toEqual([
       ["-L Local", "127.0.0.1:8080", "db.example.com:5432", "web-01", "Stop"],
-      ["-D Dynamic", "0.0.0.0:1080 exposed to the network", "SOCKS5", "db-01", "Stop"],
-      ["-L Local", "[::1]:2222", "[2001:db8::1]:22", "deadbeef (closed)", "Stop"],
+      ["-D Dynamic", "0.0.0.0:1080 exposed to the network", "SOCKS5", "db-01 Forwarding refused", "Stop"],
+      ["-L Local", "[::1]:2222", "[2001:db8::1]:22", "In another window", "Stop"],
     ]);
     // The bind → destination arrow is an icon that mirrors in right-to-left languages
     expect(within(rows[0]).getAllByRole("cell")[2].querySelector("svg")?.getAttribute("class")).toContain("rtl:-scale-x-100");

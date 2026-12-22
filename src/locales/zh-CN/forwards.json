@@ -53,5 +53,6 @@
   "forwards.restart": "重新启动",
   "forwards.restartLabel": "重新启动隧道 {addr}",
   "forwards.dismissLabel": "从列表中移除 {addr}",
-  "forwards.edit": "加载到表单"
+  "forwards.edit": "加载到表单",
+  "forwards.otherWindow": "在其他窗口中"
 }

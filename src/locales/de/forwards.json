@@ -54,5 +54,6 @@
   "forwards.restart": "Neu starten",
   "forwards.restartLabel": "Tunnel {addr} neu starten",
   "forwards.dismissLabel": "{addr} aus der Liste entfernen",
-  "forwards.edit": "In Formular laden"
+  "forwards.edit": "In Formular laden",
+  "forwards.otherWindow": "In einem anderen Fenster"
 }

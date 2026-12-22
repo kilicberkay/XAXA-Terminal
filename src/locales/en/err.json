@@ -319,5 +319,7 @@
   "err.webdav.needUsername": "The server asks for a sign-in. Enter a user name in the session's settings.",
   "err.webdav.pathMismatch": "The server lists files under a different path than the one asked for. Check the session's base path or the reverse proxy's path settings.",
   "err.sftp.archiveUnsafe": "Not extracted: “{entry}” in the archive could write outside the chosen folder.",
-  "err.fs.moveSpecial": "“{path}” can't be moved to another disk: it holds a pipe, socket or device ({entry}). Nothing was moved."
+  "err.fs.moveSpecial": "“{path}” can't be moved to another disk: it holds a pipe, socket or device ({entry}). Nothing was moved.",
+  "err.forward.unreachable": "Couldn't reach {target}: {error}",
+  "err.stats.containers": "Couldn't list the containers: {error}"
 }
