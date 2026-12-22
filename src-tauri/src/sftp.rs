@@ -3393,8 +3393,8 @@ pub async fn sftp_download(
     let preserve_links = preserve_links.unwrap_or(false);
     let local = require_absolute(&local_path)?;
     if let Some(name) = local.file_name().and_then(|n| n.to_str()) {
-        // Unix'te ters eğik çizgi içeren özgün adı tek dosya indirirken koru.
-        // Yeniden adlandırılan hedeflerde ve Windows'ta ortak kurallar geçerli.
+        // On Unix, a single file download keeps an original name that contains a backslash.
+        // Renamed targets and Windows follow the common rules.
         let original =
             cfg!(unix) && remote_path.rsplit('/').next() == Some(name) && remote_name_ok(name);
         if !original && !safe_name(name) {

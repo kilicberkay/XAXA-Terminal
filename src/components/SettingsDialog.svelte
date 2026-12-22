@@ -219,7 +219,7 @@
     return (el.dataset.search ?? el.textContent ?? "").trim();
   }
 
-  /** Arama önce etiketleri, ardından yardım metinlerini ve eş anlamlıları kullanır. */
+  /** The search looks at the labels first, then at help texts and synonyms. */
   function searchHit(q: string): HTMLElement | null {
     if (!panel || !q) return null;
     const labels = [...panel.querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search], [role=group][aria-labelledby], button")];

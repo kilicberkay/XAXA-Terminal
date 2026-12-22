@@ -4270,7 +4270,7 @@ fn exec_path(b: &Backend, p: &str) -> String {
     }
 }
 
-// Git Bash, Windows sürücülerini /c, /d gibi dizinlerle gösterir.
+// Git Bash shows Windows drives as directories such as /c and /d.
 fn shell_root(root: &str) -> String {
     let path = root.strip_prefix(r"\\?\").unwrap_or(root);
     if let [drive, b':', b'\\' | b'/', ..] = path.as_bytes()
