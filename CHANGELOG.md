@@ -4,6 +4,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.37]
+
 ### Fixed
 
 - **Tunnels**: a program that stops reading its tunnel (a paused download, a suspended process) no longer freezes the terminals and file transfers on the same connection, and the check after switching back to the window no longer closes that connection.
