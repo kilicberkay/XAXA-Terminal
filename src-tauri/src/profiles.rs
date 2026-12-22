@@ -1104,7 +1104,7 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
 }
 
 /// Puts a deleted profile back with its secrets, and its jump host if that is in the trash too; a jump host that is
-/// gone for good is cleared.
+/// gone for good or can no longer be one (now FTP, chain too long) is cleared.
 fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
     if d.profiles.iter().any(|p| p.id == id) {
         return Err("err.profile.exists".into());
@@ -1124,11 +1124,7 @@ fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
     {
         let _ = restore(d, &j);
     }
-    if profile
-        .jump_profile_id
-        .as_ref()
-        .is_some_and(|j| !d.profiles.iter().any(|p| &p.id == j))
-    {
+    if check_jump(&d.profiles, &profile).is_err() {
         profile.jump_profile_id = None;
     }
     for (map, secret) in [
@@ -2001,6 +1997,19 @@ mod tests {
         d.trash.retain(|t| t.profile.id != jump.id);
         let back = restore(&mut d, &p.id).unwrap();
         assert_eq!(back.profile.jump_profile_id, None);
+
+        // The jump host is an FTP server now: the profile comes back without the link instead of staying in the trash.
+        save(&mut d, jump.clone()).unwrap();
+        let mut linked = back.profile.clone();
+        linked.jump_profile_id = Some(jump.id.clone());
+        save(&mut d, linked).unwrap();
+        delete(&mut d, &p.id).unwrap();
+        let mut ftp = jump.clone();
+        ftp.protocol = Protocol::Ftp;
+        save(&mut d, ftp).unwrap();
+        let back = restore(&mut d, &p.id).unwrap();
+        assert_eq!(back.profile.jump_profile_id, None);
+        assert!(back.has_secret);
 
         // Restoring an id that exists again fails and keeps the trash entry.
         save(&mut d, jump.clone()).unwrap();
