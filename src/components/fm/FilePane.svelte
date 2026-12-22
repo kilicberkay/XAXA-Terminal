@@ -22,7 +22,7 @@
   import { settings } from "../../lib/settings.svelte";
   import { beginOp, endOp, opDone } from "../../lib/ops.svelte";
   import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
-  import { compareChecksum, enqueue, TRANSFER_END, type TransferEnd } from "../../lib/transfers.svelte";
+  import { compareChecksum, enqueue, TRANSFER_END, transfers, type TransferEnd } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DragChip from "../DragChip.svelte";
@@ -504,12 +504,17 @@
   }
 
   /** Refresh after a finished transfer: at once for a lone one, at most every 500 ms while a batch keeps finishing
-   * (the last one always gets a trailing refresh), so N dropped files do not cost N listings */
+   * (the last one always gets a trailing refresh), so N dropped files do not cost N listings. A slow listing (a big
+   * folder, a distant server) waits longer while more files are on their way: it shares the line with them */
   const TRANSFER_REFRESH_MS = 500;
   let lastTransferRefresh = -Infinity;
+  let listingMs = 0;
   let transferRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  const moreComing = () =>
+    transfers.some((x) => (x.status === "running" || x.status === "queued") &&
+      (remote ? x.direction !== "download" && (x.dstConnId ?? x.connId) === connId : x.direction === "download"));
   export function refreshAfterTransfer() {
-    if (transferRefreshTimer) return;
+    clearTimeout(transferRefreshTimer);
     const run = () => {
       transferRefreshTimer = undefined;
       if (destroyed) return;
@@ -518,10 +523,11 @@
         transferRefreshTimer = setTimeout(run, TRANSFER_REFRESH_MS);
         return;
       }
-      lastTransferRefresh = Date.now();
-      refresh();
+      const start = Date.now();
+      lastTransferRefresh = start;
+      if (!opening) void navigate(path).then(() => (listingMs = Date.now() - start));
     };
-    const wait = lastTransferRefresh + TRANSFER_REFRESH_MS - Date.now();
+    const wait = lastTransferRefresh + Math.max(TRANSFER_REFRESH_MS, moreComing() ? 10 * listingMs : 0) - Date.now();
     if (wait <= 0) run();
     else transferRefreshTimer = setTimeout(run, wait);
   }
