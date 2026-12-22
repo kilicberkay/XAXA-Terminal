@@ -1209,6 +1209,34 @@ describe("failures", () => {
     }
   });
 
+  it("a drop after new progress starts the tries over; drops at the same place use them up", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("big"));
+      await settle();
+      const drop = async (done: number) => {
+        progress(t.id, done, 1_000);
+        jobs.get(t.id)!.reject("err.sftp.timeout");
+        await settle();
+      };
+      for (const done of [100, 200, 300, 400, 500]) {
+        await drop(done);
+        expect(t).toMatchObject({ attempt: 0, retryAt: Date.now() + 2_000 });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(t.status).toBe("running");
+      }
+      for (const delay of [8_000, 30_000]) {
+        await drop(500);
+        expect(t.retryAt).toBe(Date.now() + delay);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+      await drop(500);
+      expect(t).toMatchObject({ status: "error", retryAt: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancel, pause, remove and a disconnect each stop a pending automatic retry", async () => {
     vi.useFakeTimers();
     try {

@@ -525,6 +525,7 @@ function pumpSoon(): void {
 async function run(t: Transfer): Promise<void> {
   const { connId, dstConnId } = t;
   const gen = logGen;
+  const before = t.done;
   cancelRequested.delete(t.id);
   pauseRequested.delete(t.id);
   t.status = "running";
@@ -596,9 +597,12 @@ async function run(t: Transfer): Promise<void> {
       t.status = "error";
       t.error = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       failedAt.set(t.id, Date.now());
-      if (!LOST_REPLY.has(classify(t.error).kind)) maybeStored.delete(t.id);
+      const { kind } = classify(t.error);
+      if (!LOST_REPLY.has(kind)) maybeStored.delete(t.id);
       else if (t.done >= t.total) maybeStored.add(t.id);
-      const delay = RETRY_DELAYS[classify(t.error).kind]?.[t.attempt];
+      // Only drops without progress in between use up the tries: a big file may lose its connection many times
+      if (LOST_REPLY.has(kind) && canPauseTransfer(t) && t.done > before) t.attempt = 0;
+      const delay = RETRY_DELAYS[kind]?.[t.attempt];
       if (delay === undefined) reportFailure(t);
       else scheduleRetry(t, delay);
     }
