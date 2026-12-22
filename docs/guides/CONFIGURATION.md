@@ -10,7 +10,7 @@ All preferences are managed inside **Settings** (`Ctrl+,` / `⌘,`), organized i
 6. **Security & Vault** — Master password change, auto-lock timeout (default 15 min), OS keyring ("Remember on this device"), vault directory path / BYO-Sync location, screenshot protection (Windows/macOS), encrypted vault export/import, clipboard history toggle.
 7. **Notifications** — Bell, finished transfer, disconnect, background long-command (≥ 10 s via OSC 133), and AI agent waiting/done/error notifications.
 8. **Shortcuts** — Live key recorder for all 29 rebindable shortcuts with conflict detection and one-click swap.
-9. **Backup & Import** — Import from `~/.ssh/config`, MobaXterm, PuTTY, WinSCP, FileZilla; export/import UI settings JSON with diff preview.
+9. **Backup & Restore** — Export and import UI settings as JSON with a diff preview, or reset them. Sessions from other clients are imported from the sidebar.
 10. **About & Updates** — Version, opt-in signed update checks, release notes, license info.
 
 Use the **Search** box (`Enter` to jump to match) or toggle **Modified settings only** to inspect `current → default` values and reset individual settings or entire categories.

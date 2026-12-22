@@ -1,6 +1,6 @@
 # Keyboard Shortcuts
 
-29 application shortcuts can be rebound in **Settings → Shortcuts** (with live key recording, conflict detection, and one-click replace). Shortcut handling ignores keystrokes during IME composition.
+29 application shortcuts can be rebound in **Settings → Shortcuts** (with live key recording, conflict detection, and one-click replace). Three of them have no default key: **Start / stop recording**, **Toggle multi-exec** and **Show projects**. Shortcut handling ignores keystrokes during IME composition.
 
 ## Navigation, Tabs & Panes
 

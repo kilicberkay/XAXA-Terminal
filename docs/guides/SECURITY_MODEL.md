@@ -18,7 +18,7 @@ Profiles, credentials, identities, snippets, group defaults, `known_hosts`, and 
 - **Key derivation**: Argon2id v0x13 (`m = 65536 KiB` / 64 MiB, `t = 3`, `p = 1`, 16-byte random salt) producing a 32-byte key. On load, parameters are strictly bounded (`m <= 1 GiB`, `m * t <= 2 GiB·passes`; stricter on untrusted imports: `m <= 256 MiB`).
 - **Encryption**: XChaCha20-Poly1305 with a fresh random 24-byte nonce on every write.
 - **Password rules**: Master password requires at least 10 characters (`MIN_PASSWORD_CHARS = 10`) with exponential unlock failure backoff (`250 ms` to `5000 ms`).
-- **Atomic writes & recovery**: Unix directories are created `0700`, temp files `0600`, flushed with `fsync`, atomically renamed, and parent directory `fsync`'d. A `.bak` backup is only updated when the previous file decrypted cleanly.
+- **Atomic writes & recovery**: Unix directories are created `0700`, temp files `0600`, flushed with `fsync`, atomically renamed, and parent directory `fsync`'d. A `.bak` backup is only updated when the previous file decrypted cleanly. After a failed unlock the user can open that backup with the password it was made with; attempts share the backoff above, and the vault file that did not open is kept.
 
 ### Device-local encrypted databases
 
@@ -38,8 +38,8 @@ Using the same vault key and AEAD container format, four additional files stay s
 
 ## 3. IPC Lock Gate & Auto-Lock (`lib.rs`)
 
-- Every one of the **278 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
-- When `!vault::is_unlocked()`, any command outside the 42-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, and session cancel/disconnect teardown) is rejected with `err.vault.locked`.
+- Every one of the **291 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
+- When `!vault::is_unlocked()`, any command outside the 44-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, and session cancel/disconnect teardown) is rejected with `err.vault.locked`.
 - **Auto-lock** defaults to 15 minutes of inactivity, syncs activity timestamps across detached windows, and locks immediately upon detecting an OS sleep/suspend gap (`> 3 min`).
 
 ## 4. Optional OS Keyring ("Remember on this device")
@@ -58,7 +58,7 @@ Using the same vault key and AEAD container format, four additional files stay s
 
 - **Exported Vault Imports (`sanitize_untrusted = true`)**: Strips fields capable of automatic execution or local resource exposure — `startup_command`, `expect_rules`, `rdp_start_program`, `proxy_command`, `tunnels`, `forward_agent`, `forward_x11_trusted`, `rdp_shared_folder`, `rdp_microphone`, `rdp_smartcards`, and `rdp_printers` — and prevents group default inheritance. Imported `known_hosts` marker lines (`@cert-authority`/`@revoked`) and wildcard or negated host patterns are rejected, and imported lines that conflict with `~/.ssh/known_hosts` are refused.
 - **Settings JSON Imports (`guardImport`)**: Cannot modify execution paths, external editors, network/update URLs, or clipboard permissions, and refuses to weaken security locks without explicit user action.
-- **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1` and `fetch.all=false` (so fetch never selects remotes the transport guard was not chosen for), validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push. Local fetch/pull neutralizes `uploadpack.packObjectsHook` so repo-configured commands cannot run, and UNC paths or host-bearing `file://` remotes are refused on every platform (not only Windows) to prevent SMB/NTLM credential leaks.
+- **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1` and `fetch.all=false` (so fetch never selects remotes the transport guard was not chosen for), validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push. Local fetch/pull neutralizes `uploadpack.packObjectsHook` so repo-configured commands cannot run, a pull never runs a merge driver set up by the repository, and UNC paths or host-bearing `file://` remotes are refused on every platform (not only Windows) to prevent SMB/NTLM credential leaks.
 - **WebView & OS Boundaries**: Strict CSP in `tauri.conf.json`, minimal per-window Tauri capabilities (`default.json`, `tab-window.json`, `rdp-monitor.json`), `open_external_url` restricted to `http://`/`https://`, loopback-only token-authenticated WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) for VNC/RDP frame streaming, and Windows UNC path blocking (`\\host\share`) across vault, secrets, git, and RDP to prevent NTLM credential leaks. S3 disables HTTP redirects and rejects `.`/`..` object segments; WebDAV refuses redirects on mutating requests and only follows same-origin redirects for safe `GET`/`HEAD`/`PROPFIND` requests.
 
 ## 7. Signed Updates & Build Provenance

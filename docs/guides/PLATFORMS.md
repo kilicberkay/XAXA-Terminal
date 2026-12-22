@@ -2,17 +2,17 @@
 
 XAXA Terminal builds and ships native packages for **Linux**, **macOS**, and **Windows** using Tauri 2 (Rust backend + OS-native WebView).
 
-## Verification & testing scope (v0.9.34)
+## Verification & testing scope
 
 To stay transparent about what is verified where:
 
-| Platform | Automated CI Build & Unit Tests | Automated UI E2E | Release Smoke Test | Live Screenshots & Benchmarks in This Repo |
+| Platform | Automated CI Build & Unit Tests | Automated UI E2E | Release Smoke Test | Benchmarks in This Repo |
 | --- | :---: | :---: | :---: | :---: |
-| **Linux (x86_64)** | Ubuntu 22.04 & 24.04 (`ci.yml`) + Docker protocol lab | Ubuntu 24.04 (`ui-e2e.yml`) + nightly memory soak (`nightly.yml`) | `.deb` & AppImage smoke (`release.yml`) | **Yes** — CachyOS x86_64 (Kernel 7.3.9) |
-| **Windows (x64)** | `windows-latest` (`ci.yml`) + in-process Rust E2E | Hosted Windows Server 2022 (`windows-e2e.yml`, nightly) | Silent NSIS install + portable zip (`release.yml`) | Not captured natively on this Linux host |
-| **macOS (Apple Silicon & Intel)** | `macos-latest` (`ci.yml`) | Manual / CI build only | `.app` startup/SIGTERM smoke (incl. Rosetta x64) | Not captured natively on this Linux host |
+| **Linux (x86_64)** | Ubuntu 22.04 & 24.04 (`ci.yml`) + Docker protocol lab | Ubuntu 24.04 (`ui-e2e.yml`) + nightly memory soak (`nightly.yml`) | `.deb` & AppImage smoke (`release.yml`) | **Yes** (v0.9.34) — CachyOS x86_64 (Kernel 7.3.9) |
+| **Windows (x64)** | `windows-latest` (`ci.yml`) + in-process Rust E2E | Hosted Windows Server 2022 (`windows-e2e.yml`, nightly) | Silent NSIS install + portable zip (`release.yml`) | Not measured |
+| **macOS (Apple Silicon & Intel)** | `macos-latest` (`ci.yml`) | Manual / CI build only | `.app` startup/SIGTERM smoke (incl. Rosetta x64) | Not measured |
 
-All screenshots, animated demos, and performance benchmarks published in this repository were captured natively on **Linux x86_64** from the live v0.9.34 build — never faked with macOS or Windows window chrome.
+The performance benchmarks published in this repository were measured natively on **Linux x86_64** with the v0.9.34 release build. The screenshots and animated demos show the real v0.9.36 interface in a browser with a simulated backend and sample data; they are not evidence that a protocol or platform was tested.
 
 ## Platform-specific behavior matrix
 

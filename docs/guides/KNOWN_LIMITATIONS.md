@@ -1,10 +1,10 @@
 # Known Limitations
 
-This list documents real architectural boundaries and platform constraints verified directly in the v0.9.35 source code.
+This list documents real architectural boundaries and platform constraints verified directly in the v0.9.36 source code.
 
 ## Protocols & Remote Desktop
 
-- **Embedded RDP (`IronRDP` on Windows and official macOS `.dmg`)**: The runtime `libfreerdp3` C bridge (`rdp_freerdp.rs`) is bundled in the Linux `.deb`, `.rpm`, and Arch packages and can be built from source on Linux/macOS; the official macOS `.dmg` does not package it. On Windows and official macOS builds, embedded RDP tabs use pure-Rust `IronRDP`, which does not yet support GPU H.264/AVC444 video, RD Gateway, shared folders, microphone, printer/smartcard redirection, start programs, legacy TLS 1.0/1.1, or Suppress Output PDU for hidden tabs. Use the built-in external FreeRDP 3 launcher when those features are needed.
+- **Embedded RDP (`IronRDP` on Windows and official macOS `.dmg`)**: The runtime `libfreerdp3` C bridge (`rdp_freerdp.rs`) is bundled in the Linux `.deb`, `.rpm`, and Arch packages and can be built from source on Linux/macOS; the official macOS `.dmg` does not package it. On Windows and official macOS builds, embedded RDP tabs use pure-Rust `IronRDP`, which does not yet support GPU H.264/AVC444 video, RD Gateway, shared folders, microphone, printer/smartcard redirection, start programs, or legacy TLS 1.0/1.1. Use the built-in external FreeRDP 3 launcher when those features are needed.
 - **RDP keyboard layout detection**: RDP scancode layout is inferred from the UI/system locale (`rdpScancodes.ts`) rather than queried directly from the OS keyboard layout API.
 - **RDP and VNC clipboard**: Text only. Images and files copied on this computer are not sent; the first `Ctrl+V` in a session says so.
 - **VNC dead keys on macOS**: Composed characters (`´` + `e`) are not sent; use **Type clipboard**. Windows and Linux compose them.

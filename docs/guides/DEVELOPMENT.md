@@ -53,7 +53,7 @@ npm run tauri build
 
 ```sh
 npm run check   # svelte-check --tsconfig ./tsconfig.json
-npm test        # Vitest (111 test files, includes bundle budget & a11y/RTL audits)
+npm test        # Vitest (115 test files, includes bundle budget & a11y/RTL audits)
 npm run build   # Production Vite build (dist/)
 ```
 
@@ -91,8 +91,8 @@ src-tauri/tests/docker/lab.sh down
 
 ### 4. Reproducing benchmarks & visual captures
 
-- **Benchmarks**: `scripts/benchmarks/run-v0933-suite.sh` runs startup, memory/CPU, multi-protocol soak, terminal flood, SFTP, and FTP/FTPS benchmarks against `src-tauri/target/release/xaxa-terminal`. Chart SVGs regenerate via `scripts/benchmarks/render-charts.py`.
+- **Benchmarks**: `scripts/benchmarks/run-v0934-suite.sh` runs startup, memory/CPU, multi-protocol soak, terminal flood, SFTP, and FTP/FTPS benchmarks against `src-tauri/target/release/xaxa-terminal`. Chart SVGs regenerate via `scripts/benchmarks/render-charts.py`.
 - **Architecture diagrams**: `scripts/diagrams/render-diagrams.py`.
-- **Live screenshots & demos**: `scripts/capture/capture-screenshots.mjs` and `scripts/capture/record-demos.mjs` drive the real app via `tauri-driver` + Docker protocol lab.
+- **Live screenshots & demos**: `scripts/capture/capture-screenshots.mjs` and `scripts/capture/record-demos.mjs` drive the real app via `tauri-driver` + Docker protocol lab. The published v0.9.36 images were made another way: the same frontend in headless Chrome with mocked IPC and sample data.
 
 For CI matrices, the Windows UI runner, and the 6-point release gate, see [docs/PLATFORM_TESTING.md](../PLATFORM_TESTING.md).
