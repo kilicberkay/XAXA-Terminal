@@ -38,6 +38,8 @@ beforeEach(async () => {
   await (await import("./i18n.svelte")).ready;
 });
 afterEach(() => {
+  // Each test loads the module anew: a retry timer left in the old one would start its transfer in a later test
+  void m.cancelTransfers(m.transfers.filter((t) => t.retryAt !== null));
   window.dispatchEvent(new Event("pagehide")); // a log write still waiting must not reach the next test
   clearMocks();
   localStorage.clear();
