@@ -276,7 +276,7 @@ fn set_close_to_tray(
     let available = tray_host_available();
     if !enabled || !available {
         if state.0.swap(false, Ordering::Relaxed) {
-            // Gizli açılmış pencere, tepsi kaldırıldığında erişilemez kalmasın.
+            // A window started hidden must not stay unreachable once the tray icon is gone.
             if app
                 .get_webview_window("main")
                 .is_some_and(|w| matches!(w.is_visible(), Ok(false)))
