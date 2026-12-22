@@ -185,6 +185,26 @@ fn write_parts(file: &Mutex<Option<PathBuf>>, parts: &Mutex<HashMap<String, Part
     }
 }
 
+/// Whether a part of the previous session is still of use; an FTP download's part that is not is deleted.
+fn outlives_restart(part: &Part) -> bool {
+    match part {
+        // An FTP part of a source without a known time: the same size does not prove the file is still the same.
+        Part::Local {
+            path,
+            src_mtime: None,
+            src_size: Some(_),
+            ..
+        } => {
+            let _ = std::fs::remove_file(path);
+            false
+        }
+        Part::Local { path, .. } => path.is_file(),
+        // Waits for its transfer to be restored (`transfer_adopt`) or declined (`transfer_discard`).
+        // shortcut: one whose transfer is neither stays noted; give the entries an age if the file ever gets big.
+        Part::Remote { .. } => true,
+    }
+}
+
 /// Loads unfinished transfer entries from the previous session at startup (drops local parts no longer on disk).
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     let Ok(cache) = app.path().app_cache_dir() else {
@@ -196,12 +216,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(bytes) = std::fs::read(&path)
         && let Ok(mut map) = serde_json::from_slice::<HashMap<String, Part>>(&bytes)
     {
-        // A remote part waits for its transfer to be restored (`transfer_adopt`).
-        // shortcut: one whose transfer is not restored stays noted; give the entries an age if the file ever gets big.
-        map.retain(|_, p| match p {
-            Part::Local { path, .. } => path.is_file(),
-            Part::Remote { .. } => true,
-        });
+        map.retain(|_, p| outlives_restart(p));
         *st.parts.lock().unwrap() = map;
         st.persist_parts();
     }
@@ -4870,6 +4885,26 @@ mod tests {
         let st = SftpState::default();
         assert!(session(&ssh, &st, "missing").await.is_err());
         assert!(st.sessions.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_ftp_part_without_a_source_time_does_not_outlive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = |name: &str, src_mtime, src_size| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"half").unwrap();
+            let part = Part::Local {
+                target: dir.path().join("a"),
+                path: path.clone(),
+                src_mtime,
+                src_size,
+            };
+            (outlives_restart(&part), path.exists())
+        };
+        assert_eq!(kept("ftp", None, Some(8)), (false, false));
+        assert_eq!(kept("ftp-time", Some(1), Some(8)), (true, true));
+        // SFTP compares the bytes of the part with the source instead.
+        assert_eq!(kept("sftp", None, None), (true, true));
     }
 
     #[test]
