@@ -53,6 +53,9 @@ jobs:
 
       - name: Build the app (debug, no bundle)
         shell: powershell
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
         run: npm run tauri build -- --debug --no-bundle
 
       # The suite needs one server: OpenSSH with a POSIX shell. A local one replaces the Docker lab, which needs Linux.
