@@ -1121,6 +1121,79 @@ export interface ClipEdit {
   clearPinned?: boolean;
 }
 
+// Every invoke is its own request, and WebView2 may deliver two of them in the wrong order ("printf '" → "prin tf'").
+// So a terminal has one write under way; what comes meanwhile waits, joined, and goes out next.
+
+/** After this long without an answer the next write goes out anyway */
+const WRITE_ANSWER_MS = 2000;
+const CTRL_C = "\x03";
+interface WaitingWrite {
+  data: string | number[];
+  result: Promise<void>;
+  send: () => Promise<void>;
+  drop: () => void;
+}
+/** Per terminal with a write under way: the writes behind it */
+const waitingWrites = new Map<string, WaitingWrite[]>();
+
+const sendWrite = (termId: string, data: string | number[]): Promise<void> =>
+  invoke<void>(typeof data === "string" ? "term_write" : "term_write_raw", { termId, data });
+
+function writeInOrder(termId: string, data: string | number[]): Promise<void> {
+  const waiting = waitingWrites.get(termId);
+  if (!waiting) {
+    const request = sendWrite(termId, data);
+    const behind: WaitingWrite[] = [];
+    waitingWrites.set(termId, behind);
+    sendNextAfter(request, termId, behind);
+    return request;
+  }
+  const last = waiting.at(-1);
+  // Ctrl+C stays alone: only then does the backend cancel a running file transfer (Terminals::input)
+  if (last && last.data !== CTRL_C && data !== CTRL_C) {
+    if (typeof last.data === "string" && typeof data === "string") {
+      last.data += data;
+      return last.result;
+    }
+    if (typeof last.data !== "string" && typeof data !== "string") {
+      last.data = last.data.concat(data);
+      return last.result;
+    }
+  }
+  const write = { data } as WaitingWrite;
+  write.result = new Promise((resolve, reject) => {
+    write.send = () => {
+      const request = sendWrite(termId, write.data);
+      resolve(request);
+      return request;
+    };
+    write.drop = () => reject("err.term.closed");
+  });
+  waiting.push(write);
+  return write.result;
+}
+
+function sendNextAfter(request: Promise<void>, termId: string, waiting: WaitingWrite[]): void {
+  let done = false;
+  const next = () => {
+    clearTimeout(timer);
+    // Answered after the time ran out, or the terminal was closed meanwhile
+    if (done || waitingWrites.get(termId) !== waiting) return;
+    done = true;
+    const write = waiting.shift();
+    if (write) sendNextAfter(write.send(), termId, waiting);
+    else waitingWrites.delete(termId);
+  };
+  const timer = setTimeout(next, WRITE_ANSWER_MS);
+  request.then(next, next);
+}
+
+function dropWaitingWrites(termId: string): void {
+  const waiting = waitingWrites.get(termId);
+  waitingWrites.delete(termId);
+  waiting?.forEach((write) => write.drop());
+}
+
 export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
@@ -1307,19 +1380,22 @@ export const api = {
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
-  termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termWrite: (termId: string, data: string) => writeInOrder(termId, data),
   termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
   /** onProgress: bytes done and the file's size */
   termZmodem: (termId: string, path: string, upload: boolean, generation: number, onProgress: (p: [number, number]) => void) =>
     invoke<void>("term_zmodem", { termId, path, upload, generation, onProgress: new Channel(onProgress) }),
-  termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
+  termWriteRaw: (termId: string, data: number[]) => writeInOrder(termId, data),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
    * generation: the attachment generation from termAttach (0 for a terminal opened in this window); stale ones are ignored.
    */
   termAck: (termId: string, bytes: number, generation = 0) => invoke<void>("term_ack", { termId, bytes, generation }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
-  termClose: (termId: string) => invoke<void>("term_close", { termId }),
+  termClose: (termId: string) => {
+    dropWaitingWrites(termId);
+    return invoke<void>("term_close", { termId });
+  },
   /** Sends the open terminal's further output to this window (a tab moved here); the session stays open. Returns the ack generation. */
   termAttach: (termId: string, onOutput: TermOutput) => invoke<number>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
