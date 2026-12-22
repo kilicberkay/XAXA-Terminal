@@ -1,9 +1,11 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use futures_util::StreamExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
@@ -1039,6 +1041,9 @@ pub async fn webdav_download<R: Runtime>(
 
 const DAV_CHUNK: u64 = 10 * 1024 * 1024;
 
+/// Chunks of one upload sent at the same time: the server's work on one does not hold up the others.
+const PARALLEL_CHUNKS: usize = 4;
+
 fn upload_collection(destination: &Url) -> Option<Url> {
     let (prefix, rest) = destination.path().split_once("/remote.php/dav/files/")?;
     let (user, file) = rest.split_once('/')?;
@@ -1071,6 +1076,84 @@ impl Drop for DavUpload {
     }
 }
 
+fn chunk_url(collection: &Url, name: &str) -> Url {
+    let mut url = collection.clone();
+    url.path_segments_mut().expect("HTTP").push(name);
+    url
+}
+
+struct ChunkSource<'a, R: Runtime> {
+    conn: &'a WebDavConnection,
+    collection: &'a Url,
+    headers: &'a HeaderMap,
+    local: &'a std::path::Path,
+    source: &'a std::fs::Metadata,
+    app: &'a AppHandle<R>,
+    transfer_id: &'a str,
+    current: &'a str,
+    /// Bytes sent so far by all chunks
+    sent: &'a Arc<AtomicU64>,
+}
+
+impl<R: Runtime> ChunkSource<'_, R> {
+    async fn put(&self, index: u64) -> CmdResult<()> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let total = self.source.len();
+        let offset = index * DAV_CHUNK;
+        let size = (total - offset).min(DAV_CHUNK);
+        // A dropped connection or a server error costs this chunk, not the whole upload.
+        let mut waits = upload_retries().into_iter();
+        let response = loop {
+            // Opened again for every try: the body of an answered request can still be read, and a cloned handle would
+            // share its position.
+            let (mut file, now) = open_upload_file(self.local).await?;
+            if (now.len(), now.modified().ok()) != (total, self.source.modified().ok()) {
+                return Err("err.fs.sourceChanged".into());
+            }
+            file.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(crate::sftp::io_err)?;
+            let dog = Watchdog::new();
+            let part = Arc::new(AtomicU64::new(0));
+            let request = self
+                .conn
+                .write_client
+                .put(chunk_url(self.collection, &format!("{:05}", index + 1)))
+                .headers(self.headers.clone())
+                .header(CONTENT_LENGTH, size)
+                .body(progress_range(
+                    self.app,
+                    self.transfer_id,
+                    self.current,
+                    file.take(size),
+                    total,
+                    [self.sent.clone(), part.clone()],
+                    &dog,
+                ));
+            let result = match dog.watch(request.send()).await {
+                Ok(response) => response.map_err(net_err),
+                Err(stalled) => Err(stalled),
+            };
+            let again = match &result {
+                // 507 is a full disk, not a passing error.
+                Ok(r) => r.status().is_server_error() && r.status().as_u16() != 507,
+                Err(_) => true,
+            };
+            let Some(wait) = again.then(|| waits.next()).flatten() else {
+                break result?;
+            };
+            drop(result);
+            self.sent
+                .fetch_sub(part.load(Ordering::Relaxed), Ordering::Relaxed);
+            tokio::time::sleep(wait).await;
+        };
+        if !response.status().is_success() {
+            return Err(format_status_error("PUT", response.status()));
+        }
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn chunk_upload<R: Runtime>(
     conn: Arc<WebDavConnection>,
@@ -1083,7 +1166,6 @@ async fn chunk_upload<R: Runtime>(
     transfer_id: &str,
     current: &str,
 ) -> CmdResult<()> {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let total = source.len();
     let mut headers = conn.base_headers()?;
     headers.insert(
@@ -1105,69 +1187,35 @@ async fn chunk_upload<R: Runtime>(
         conn: conn.clone(),
         collection: Some(collection.clone()),
     };
-    let part = |name: &str| {
-        let mut url = collection.clone();
-        url.path_segments_mut().expect("HTTP").push(name);
-        url
+    let sent = Arc::new(AtomicU64::new(0));
+    let chunk = ChunkSource {
+        conn: &conn,
+        collection: &collection,
+        headers: &headers,
+        local,
+        source,
+        app,
+        transfer_id,
+        current,
+        sent: &sent,
     };
-    let mut done = 0;
-    for number in 1..=total.div_ceil(DAV_CHUNK) {
-        let size = (total - done).min(DAV_CHUNK);
-        // A dropped connection or a server error costs this chunk, not the whole upload.
-        let mut waits = upload_retries().into_iter();
-        let response = loop {
-            // Opened again for every try: the body of an answered request can still be read, and a cloned handle would
-            // share its position.
-            let (mut file, now) = open_upload_file(local).await?;
-            if (now.len(), now.modified().ok()) != (total, source.modified().ok()) {
-                return Err("err.fs.sourceChanged".into());
-            }
-            file.seek(std::io::SeekFrom::Start(done))
-                .await
-                .map_err(crate::sftp::io_err)?;
-            let dog = Watchdog::new();
-            let sent = Arc::new(std::sync::atomic::AtomicU64::new(done));
-            let request = conn
-                .write_client
-                .put(part(&format!("{number:05}")))
-                .headers(headers.clone())
-                .header(CONTENT_LENGTH, size)
-                .body(progress_range(
-                    app,
-                    transfer_id,
-                    current,
-                    file.take(size),
-                    total,
-                    [sent, Arc::default()],
-                    &dog,
-                ));
-            let result = match dog.watch(request.send()).await {
-                Ok(response) => response.map_err(net_err),
-                Err(stalled) => Err(stalled),
-            };
-            let again = match &result {
-                // 507 is a full disk, not a passing error.
-                Ok(r) => r.status().is_server_error() && r.status().as_u16() != 507,
-                Err(_) => true,
-            };
-            let Some(wait) = again.then(|| waits.next()).flatten() else {
-                break result?;
-            };
-            drop(result);
-            tokio::time::sleep(wait).await;
-        };
-        if !response.status().is_success() {
-            return Err(format_status_error("PUT", response.status()));
-        }
-        done += size;
-    }
+    let chunks: Vec<_> = (0..total.div_ceil(DAV_CHUNK))
+        .map(|index| chunk.put(index))
+        .collect();
+    futures_util::TryStreamExt::try_collect::<()>(
+        futures_util::stream::iter(chunks).buffer_unordered(PARALLEL_CHUNKS),
+    )
+    .await?;
     headers.insert("overwrite", HeaderValue::from_static("F"));
     if let Some(time) = mtime {
         headers.insert("x-oc-mtime", time.clone());
     }
     let response = send_timed(
         conn.write_client
-            .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
+            .request(
+                Method::from_bytes(b"MOVE").unwrap(),
+                chunk_url(&collection, ".file"),
+            )
             .headers(headers),
         true,
     )
@@ -1400,6 +1448,63 @@ mod tests {
         assert!(requests.iter().all(
             |r| r.contains(&format!("destination: {dest}")) && r.contains("oc-total-length: 4")
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn chunks_are_sent_at_the_same_time_each_with_its_own_bytes() {
+        install_rustls_provider();
+        let stored = Arc::new(StdMutex::new(std::collections::BTreeMap::new()));
+        let running = Arc::new(StdMutex::new((0, 0)));
+        let (parts, now) = (stored.clone(), running.clone());
+        let base = crate::net::http_stub(move |request| {
+            let (head, body) = request.split_once("\r\n\r\n").unwrap();
+            if head.starts_with("PUT ") {
+                {
+                    let mut n = now.lock().unwrap();
+                    n.0 += 1;
+                    n.1 = n.0.max(n.1);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                now.lock().unwrap().0 -= 1;
+                let name = head.split(' ').nth(1).unwrap().rsplit('/').next().unwrap();
+                parts
+                    .lock()
+                    .unwrap()
+                    .insert(name.to_owned(), body.to_owned());
+            }
+            (201, String::new())
+        })
+        .await;
+        let conn = Arc::new(test_connection(&base));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big");
+        let data: String = (0..25 * 1024 * 1024 / 8)
+            .map(|i| format!("{i:08}"))
+            .collect();
+        std::fs::write(&path, &data).unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
+        let dest = conn.url_for("/remote.php/dav/files/a/big", false).unwrap();
+        chunk_upload(
+            conn,
+            upload_collection(&dest).unwrap(),
+            &dest,
+            &path,
+            &std::fs::metadata(&path).unwrap(),
+            None,
+            app.handle(),
+            "t",
+            "big",
+        )
+        .await
+        .unwrap();
+        let stored = stored.lock().unwrap();
+        assert_eq!(
+            stored.keys().collect::<Vec<_>>(),
+            ["00001", "00002", "00003"]
+        );
+        assert!(stored.values().cloned().collect::<String>() == data);
+        assert!(running.lock().unwrap().1 >= 2);
     }
 
     /// A proxy may answer before it has read the chunk: the try after that must not share the first one's file position.
