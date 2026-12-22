@@ -65,6 +65,26 @@ it("pauses only the approved transfer of the same vault on the new connection", 
   expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
 });
 
+it("a long queue is not written again after each finished transfer, but completely when the vault locks", async () => {
+  const queue = await import("./transfers.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  await unlock([prof("p")]);
+  a.app.connections.c1 = { label: "p", profileId: "p", status: "connected" };
+  a.io.handlers.sftp_upload = () => undefined;
+  const set = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    for (let i = 0; i < 50; i++) queue.enqueue({ connId: "c1", direction: "upload", from: `/l/${i}`, to: `/r/${i}`, name: `${i}` });
+    for (let i = 0; i < 50 && queue.transfers.some((t) => t.status !== "done"); i++) await settle();
+    expect(queue.transfers.every((t) => t.status === "done")).toBe(true);
+    expect(set.mock.calls.filter(([k]) => k === "xaxa.pending.vault1").length).toBeLessThanOrEqual(1);
+    queue.enqueue({ connId: "c1", direction: "upload", from: "/l/last", to: "/r/last", name: "last" }, undefined, true);
+    a.vaultLocked();
+    expect(JSON.parse(localStorage.getItem("xaxa.pending.vault1")!)).toMatchObject([{ from: "/l/last" }]);
+  } finally {
+    set.mockRestore();
+  }
+});
+
 // 2 items: the lock is seen after the loop; 3 items: at the top of the next loop turn
 it.each([2, 3])("a lock in the middle of restoring the transfer queue neither duplicates nor drops transfers after unlock (%i items)", async (n) => {
   const queue = await import("./transfers.svelte");

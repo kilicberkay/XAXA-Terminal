@@ -374,7 +374,7 @@ describe("helpers", () => {
       const { parseSettings, previewVaultSettings } = await import("./settings.svelte");
       expect(parseSettings({ x11Display: "/tmp/x:0" }).x11Display).toBe("");
       expect(parseSettings({ x11Display: "localhost:0.0" }).x11Display).toBe("localhost:0.0");
-      // Windows, başka platformdaki geçerli soket adresinin yerel olmayan tercihlerle taşınmasını engellemez.
+      // Windows does not stop a valid socket address of another platform from being carried along with the other settings.
       expect(previewVaultSettings({ x11Display: "/tmp/x:0", theme: "dark" })?.changes).toEqual([
         { key: "theme", before: "system", after: "dark", sensitive: false },
       ]);

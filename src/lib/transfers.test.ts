@@ -10,6 +10,8 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
   sendNotification: notification.send,
 }));
 
+import type { Transfer } from "./transfers.svelte";
+
 type Mod = typeof import("./transfers.svelte");
 let m: Mod;
 let toasts: typeof import("./toast.svelte").toasts;
@@ -36,14 +38,19 @@ beforeEach(async () => {
   await (await import("./i18n.svelte")).ready;
 });
 afterEach(() => {
+  // Each test loads the module anew: a retry timer left in the old one would start its transfer in a later test
+  void m.cancelTransfers(m.transfers.filter((t) => t.retryAt !== null));
+  window.dispatchEvent(new Event("pagehide")); // a log write still waiting must not reach the next test
   clearMocks();
   localStorage.clear();
 });
 
 const up = (name: string, connId = "c1") => ({ connId, direction: "upload" as const, from: `/local/${name}`, to: `/remote/${name}`, name });
 const byName = (name: string) => m.transfers.find((t) => t.name === name)!;
-const progress = (transferId: string, done: number, total: number, current = "") =>
+const progress = (transferId: string, done: number, total: number, current = "") => {
   io.emit("transfer-progress", { transferId, done, total, current });
+  m.showProgress(); // events close together are drawn together, up to 100 ms later
+};
 
 describe("queue", () => {
   it("a batch queued at once is scheduled once, in order", async () => {
@@ -57,6 +64,117 @@ describe("queue", () => {
     // Each pass over the queue looks up the connection's limit once
     expect(lookups).toBeLessThan(5);
     expect(io.of("sftp_upload").map((x) => x.remotePath)).toEqual(["/remote/f0"]);
+  });
+
+  it("a progress event does not walk the whole queue again", async () => {
+    const t = m.enqueue(up("a"));
+    await settle();
+    let reads = 0;
+    // A class instance: $state would copy a plain object's getter
+    m.transfers.push(new (class { id = "x"; connId = "c1"; total = 100; done = 0; retryAt = null; get status() { reads++; return "queued" as const; } })() as Transfer);
+    progress(t.id, 0, 100);
+    expect(m.transferSummary()).toMatchObject({ active: 1, queued: 1, pct: 0 });
+    const first = reads;
+    progress(t.id, 50, 100);
+    expect(m.transferSummary().pct).toBe(25);
+    expect(reads).toBe(first);
+  });
+
+  it("progress events of parallel transfers are drawn together ten times a second, the last one at the latest when it ends", async () => {
+    vi.useFakeTimers();
+    try {
+      settings.transferParallel = 2;
+      m.enqueue(up("a"));
+      m.enqueue(up("b"));
+      await vi.advanceTimersByTimeAsync(0);
+      const send = (name: string, done: number) => io.emit("transfer-progress", { transferId: byName(name).id, done, total: 100, current: "" });
+      const done = () => [byName("a").done, byName("b").done];
+      send("a", 10);
+      send("b", 20);
+      expect(done()).toEqual([10, 0]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done()).toEqual([10, 20]);
+      send("a", 30);
+      send("a", 40);
+      jobs.get(byName("a").id)!.reject("err.fs.denied");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(byName("a")).toMatchObject({ status: "error", done: 40 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resuming a paused queue walks it once, not once for each transfer", async () => {
+    settings.transferParallel = 2;
+    let lookups = 0;
+    const { app } = await import("./app.svelte");
+    app.profiles = [new (class { get id() { return `p${++lookups}`; } })() as Profile];
+    for (let i = 0; i < 100; i++) m.enqueue(up(`f${i}`), undefined, true);
+    await settle();
+    lookups = 0;
+    m.resumeAll("c1");
+    expect(lookups).toBeLessThan(5);
+    expect(m.transfers.map((t) => t.status).slice(0, 4)).toEqual(["running", "running", "queued", "queued"]);
+    m.cancelTransfers([...m.transfers]);
+    expect(m.transferLog.map((e) => e.name).slice(0, 2)).toEqual(["f99", "f98"]);
+    expect(m.transferLog).toHaveLength(98);
+  });
+
+  it("a waiting transfer starts whatever happened to the queue in between", async () => {
+    settings.transferParallel = 1;
+    for (const n of ["a", "b", "c", "d"]) m.enqueue(up(n));
+    m.enqueue(up("x", "c2"));
+    await settle();
+    m.moveTransfer(byName("d").id, -1);
+    m.moveTransfer(byName("d").id, -1);
+    await m.pauseTransfer(byName("b").id);
+    const started = () => io.of("sftp_upload").map((x) => (x.remotePath as string).at(-1));
+    jobs.get(byName("a").id)!.resolve();
+    await settle();
+    expect(started()).toEqual(["a", "x", "d"]);
+    m.removeTransfers([byName("a").id]);
+    jobs.get(byName("d").id)!.resolve();
+    await settle();
+    expect(started()).toEqual(["a", "x", "d", "c"]);
+    m.resumeTransfer(byName("b").id);
+    jobs.get(byName("c").id)!.resolve();
+    await settle();
+    expect(started()).toEqual(["a", "x", "d", "c", "b"]);
+  });
+
+  it("saving the log keeps what another window logged meanwhile", async () => {
+    const finish = async (name: string) => {
+      const t = m.enqueue(up(name));
+      await settle();
+      jobs.get(t.id)!.resolve();
+      await settle();
+    };
+    await finish("mine1");
+    window.dispatchEvent(new Event("pagehide"));
+    await finish("mine2");
+    const stored = JSON.parse(localStorage.getItem("xaxa.transferLog")!);
+    localStorage.setItem("xaxa.transferLog", JSON.stringify([{ ...stored[0], name: "theirs" }, ...stored]));
+    window.dispatchEvent(new StorageEvent("storage", { key: "xaxa.transferLog" }));
+    expect(m.transferLog.map((e) => e.name)).toEqual(["mine2", "theirs", "mine1"]);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(localStorage.getItem("xaxa.transferLog")!).map((e: { name: string }) => e.name)).toEqual(["mine2", "theirs", "mine1"]);
+  });
+
+  it("the log of many small transfers is written once, and at the latest when the page closes", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      for (let i = 0; i < 20; i++) m.enqueue(up(`f${i}`));
+      for (let i = 0; i < 20; i++) {
+        await settle();
+        jobs.get(byName(`f${i}`).id)!.resolve();
+      }
+      await settle();
+      window.dispatchEvent(new Event("pagehide"));
+      expect(set.mock.calls.filter(([k]) => k === "xaxa.transferLog").length).toBeLessThanOrEqual(2);
+      expect(JSON.parse(localStorage.getItem("xaxa.transferLog")!)).toHaveLength(20);
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it("a remote copy that is paused or will be retried on the target connection blocks the mirror delete", () => {
@@ -718,7 +836,7 @@ describe("resilience and connection close", () => {
     jobs.get(byName("run").id)!.reject("err.transfer.paused");
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["paused", "paused", "paused"]);
-    expect(["run", "queued", "mine"].map((n) => m.isAutoPaused(byName(n).id))).toEqual([true, true, false]);
+    expect(["run", "queued", "mine"].map((n) => m.isAutoPaused(byName(n)))).toEqual([true, true, false]);
 
     io.handlers.sftp_upload = (a: Args) => {
       // .part state must already be on the new connection when a resumed upload starts
@@ -735,7 +853,7 @@ describe("resilience and connection close", () => {
       ["mine", "c2", "paused"],
     ]);
     expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", transferId: byName("run").id, resume: true });
-    expect(m.transfers.some((t) => m.isAutoPaused(t.id))).toBe(false);
+    expect(m.transfers.some((t) => m.isAutoPaused(t))).toBe(false);
   });
 
   it("a disconnect stops a running S3/WebDAV transfer (they ignore a pause) and restarts it after the reconnect", async () => {
@@ -751,7 +869,7 @@ describe("resilience and connection close", () => {
     fail("err.sftp.cancelled");
     await settle();
     expect(byName("a").status).toBe("paused");
-    expect(m.isAutoPaused(byName("a").id)).toBe(true);
+    expect(m.isAutoPaused(byName("a"))).toBe(true);
     m.rebindConnTransfers("c1", "c2");
     await settle();
     expect(io.of("webdav_upload").at(-1)).toMatchObject({ connId: "c2" });
@@ -1106,6 +1224,34 @@ describe("failures", () => {
       expect(m.transfers.map((t) => [t.status, t.attempt, t.retryAt])).toEqual([["error", 1, null], ["error", 2, null], ["error", 0, null]]);
       const calls = (id: string) => io.of("sftp_upload").filter((a) => a.transferId === id).length;
       expect(["space", "locked", "denied"].map((n) => calls(byName(n).id))).toEqual([2, 3, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a drop after new progress starts the tries over; drops at the same place use them up", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = m.enqueue(up("big"));
+      await settle();
+      const drop = async (done: number) => {
+        progress(t.id, done, 1_000);
+        jobs.get(t.id)!.reject("err.sftp.timeout");
+        await settle();
+      };
+      for (const done of [100, 200, 300, 400, 500]) {
+        await drop(done);
+        expect(t).toMatchObject({ attempt: 0, retryAt: Date.now() + 2_000 });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(t.status).toBe("running");
+      }
+      for (const delay of [8_000, 30_000]) {
+        await drop(500);
+        expect(t.retryAt).toBe(Date.now() + delay);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+      await drop(500);
+      expect(t).toMatchObject({ status: "error", retryAt: null });
     } finally {
       vi.useRealTimers();
     }

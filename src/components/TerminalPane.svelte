@@ -1016,7 +1016,7 @@
         }));
       }
       const mac = isMac();
-      // xterm tek bir Meta anahtarı sunuyor. Tuşu işlemeden önce basılan Option tarafını uygula.
+      // xterm has a single Meta switch: set it for the Option side that is held before the key is handled.
       let optionSide: "left" | "right" | null = null;
       t.attachCustomKeyEventHandler((e) => {
         if (mac && (e.type === "keydown" || e.type === "keyup")) {
@@ -1359,7 +1359,7 @@
       clearTimeout(bellTimer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
-      // xterm hazır olmadan kapatılan panelin devraldığı oturumu da temizle.
+      // Also clean up the session taken over by a pane that closed before xterm was ready.
       if (takeAdopted(pane.id)) openedId = pane.termId;
       closeOpened();
       paneActions.delete(pane.id);
@@ -1475,7 +1475,7 @@
     if (cmd.output.line === cmd.end.line) {
       return b.getLine(cmd.output.line)?.translateToString(true, cmd.startX, cmd.endX) ?? null;
     }
-    // C satır başındaysa D sütununa kadarki kısım da çıktıya aittir.
+    // When C is at the start of a line, the part up to D's column belongs to the output too.
     const includeTail = cmd.startX === 0 && !!cmd.endX;
     let text = "";
     for (let i = cmd.output.line; i < cmd.end.line + Number(includeTail); i++) {
@@ -1620,7 +1620,7 @@
     const expectDecoder = expectRunner ? new TextDecoder() : null;
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
-    // Başlık iki okuma arasına bölünebilir. Büyük terminal çıktısını metne çevirmeden tara.
+    // The header may be split between two reads. Large output is scanned without decoding it to text.
     let prefix = "";
     const detect = (b: Uint8Array) => {
       if (!id || !live() || choosing || offer || Date.now() < ignoredUntil ||

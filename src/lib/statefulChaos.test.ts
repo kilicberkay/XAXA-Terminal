@@ -242,7 +242,7 @@ describe("Transfer Queue Stateful Chaos (transfers.svelte.ts)", () => {
         if (t.status !== "error") {
           invariantEqual(t.retryAt, null, `non-error transfer has retryAt ${fmtCtx(seed, step, trace)}`);
         }
-        if (m.isAutoPaused(t.id)) {
+        if (m.isAutoPaused(t)) {
           invariantEqual(t.status, "paused", `isAutoPaused true for non-paused transfer ${fmtCtx(seed, step, trace)}`);
         }
         if (t.status === "running") {

@@ -325,7 +325,7 @@
   });
 
   $effect(() => {
-    // Her pencere kendi Tauri korumasını günceller, RDP yan ekranları da buna dahildir.
+    // Every window updates its own Tauri protection, the RDP side monitors too.
     if (!onWindows() && !isMac()) return;
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
@@ -343,7 +343,7 @@
 
   $effect(() => {
     if (rdpMonitorParams || tabWindow) return; // tray and startup settings belong to the main window
-    // Linux paneli uygulamadan sonra açılabilir. Ayarlar açılırken desteği yeniden denetle.
+    // The Linux panel may start after the app: check for tray support again when the settings open.
     void trayRecheck;
     const enabled = settings.closeToTray;
     const minimized = enabled && settings.startMinimized;
@@ -391,7 +391,7 @@
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
-    // Sayfa yenilemeyi engelle, ancak atanmış Ctrl+F5 gibi kısayolları işlemeye devam et.
+    // Prevents a page reload; assigned shortcuts such as Ctrl+F5 are still handled below.
     if (!inTerminal && (e.code === "F5" || e.key === "F5")) e.preventDefault();
 
     // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
