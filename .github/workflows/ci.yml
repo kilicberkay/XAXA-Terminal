@@ -92,6 +92,16 @@ jobs:
               console.error(`::error::Entry bundle ${indexJs} exceeds budget: ${size} B > ${maxBytes} B`);
               process.exit(1);
             }
+            // The start page also preloads the shared chunks; the entry file is only about a third of what it runs.
+            const page = fs.readFileSync(path.join("dist", "index.html"), "utf8");
+            const scripts = [...page.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+            const startBytes = scripts.reduce((sum, f) => sum + fs.statSync(path.join("dist", f)).size, 0);
+            const maxStartBytes = 1800 * 1024;
+            console.log(`Start page: ${scripts.length} scripts, ${(startBytes / 1024).toFixed(1)} KiB (budget: ${maxStartBytes / 1024} KiB)`);
+            if (!scripts.includes(`assets/${indexJs}`) || startBytes > maxStartBytes) {
+              console.error(`::error::Start page scripts exceed the budget or miss the entry bundle: ${startBytes} B > ${maxStartBytes} B`);
+              process.exit(1);
+            }
             const required = [
               ["FileManager", /^FileManager-[^.]+\.js$/],
               ["DesktopTab", /^DesktopTab-[^.]+\.js$/],
@@ -267,6 +277,7 @@ jobs:
   audit:
     name: audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
