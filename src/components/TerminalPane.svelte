@@ -118,7 +118,7 @@
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
     if (!custom) return BASE_FONT;
-    const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
+    const fam = /[^a-z-]/i.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
 
@@ -138,15 +138,10 @@
   let exitShown = false;
   let disposed = false;
   let reportPalette = false;
+  /** Always "dark": the pane is dark in the light app theme too, and so is every color scheme */
   function sendPalette() {
-    sendInput(pane, `\x1b[?997;${ui.dark ? 1 : 2}n`, false);
+    sendInput(pane, "\x1b[?997;1n", false);
   }
-
-  $effect(() => {
-    void ui.dark;
-    void settings.terminalScheme;
-    if (reportPalette) untrack(sendPalette);
-  });
   /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
   /** The open terminal's output handler (attached again if a move to another window fails) */
@@ -1204,11 +1199,10 @@
             tab.focusedPane === pane.id &&
             openedId === targetId &&
             settings.osc52Clipboard === "readwrite";
-          void navigator.clipboard
-            ?.readText()
-            .then((txt) => {
+          void readClipboardText()
+            .then(({ text: txt, failed }) => {
               // An empty clipboard still gets a reply: the querying program waits for one
-              if (!allowed()) return;
+              if (failed || !allowed()) return;
               const bytes = new TextEncoder().encode(txt);
               if (bytes.length > 100 * 1024) return;
               let bin = "";
@@ -1271,7 +1265,7 @@
                 exitCode !== null && exitCode !== 0
                   ? tr("terminal.commandFailed", { code: exitCode })
                   : tr("terminal.commandDone");
-              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body);
+              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body, pane.id);
             }
           }
           cmdStart = null;
@@ -1864,6 +1858,7 @@
     if (!t) return;
     if (app.vault !== "unlocked" || !settings.terminalWebgl) {
       const hadWebgl = !!webgl;
+      webglFailed = false; // turned on again (or unlocked), it gets another try
       dropWebgl();
       if (hadWebgl && !disposed) t.refresh(0, t.rows - 1);
       return;
@@ -1903,11 +1898,9 @@
 
   let fontSeq = 0;
   $effect(() => {
-    const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
+    const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta } = settings;
     const fontSize = termFontSize();
     void fontFamily;
-    void terminalScheme;
-    void ui.dark;
     const cur = term;
     if (!cur) return;
     // If measured before the font loads, columns/rows are computed with the fallback font
@@ -1930,8 +1923,14 @@
     cur.options.cursorBlink = cursorBlink;
     cur.options.screenReaderMode = screenReaderMode;
     cur.options.macOptionIsMeta = macOptionIsMeta && settings.macOptionSide === "both";
-    cur.options.theme = xtermTheme();
     if (untrack(() => app.activeId === tab.id)) refit();
+  });
+
+  // Apart from the options above: assigning a theme redraws the terminal. Only the default scheme follows the app theme.
+  const themeKey = $derived(settings.terminalScheme === "default" ? `default ${ui.dark}` : settings.terminalScheme);
+  $effect(() => {
+    void themeKey;
+    if (term) term.options.theme = untrack(xtermTheme);
   });
 
   // A hidden tab's size may have changed while it was in the background
@@ -1940,15 +1939,19 @@
   });
 
   // Keyword highlighting exists only while it is on: no cost when off. Rule and theme changes redraw it.
+  // A hidden tab is searched only for rules that notify.
+  const highlighted = $derived(
+    settings.keywordHighlight && (app.activeId === tab.id || settings.highlightRules.some((r) => r.enabled && r.notify)),
+  );
   $effect(() => {
     const t = term;
-    if (!t || !settings.keywordHighlight) return;
+    if (!t || !highlighted) return;
     const h = highlightTerminal(t, {
       onNotify: (_, text) => {
         if (document.hasFocus() && app.activeId === tab.id) return;
         if (app.activeId !== tab.id) setTabBell(tab, true);
         const clipped = text.length > 60 ? `${text.slice(0, 59)}…` : text;
-        notifyKeyword(tab.id, paneContextName(tab, pane), tr("highlight.notifyBody", { text: clipped }));
+        notifyKeyword(tab.id, paneContextName(tab, pane), tr("highlight.notifyBody", { text: clipped }), pane.id);
       },
       onSlow: markRuleSlow,
     });

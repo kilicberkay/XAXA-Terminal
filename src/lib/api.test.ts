@@ -384,7 +384,6 @@ const cases: Case[] = [
   ["desktopClipboardReadImage", [], "desktop_clipboard_read_image", {}],
   ["desktopClipboardWrite", ["copied"], "desktop_clipboard_write", { text: "copied" }],
   ["desktopClipboardWritePng", ["iVBORw0="], "desktop_clipboard_write_png", { dataBase64: "iVBORw0=" }],
-  ["desktopDefaultCaptureDir", [], "desktop_default_capture_dir", {}],
   ["desktopResolveCapturePath", ["screenshot", "shot.png"], "desktop_resolve_capture_path", { kind: "screenshot", filename: "shot.png" }],
   ["desktopResolveCapturePath", ["recording", "rec.mp4", "/custom"], "desktop_resolve_capture_path", { kind: "recording", filename: "rec.mp4", customDir: "/custom" }],
   ["desktopSaveBytes", ["/tmp/a.png", "iVBORw0="], "desktop_save_bytes", { path: "/tmp/a.png", dataBase64: "iVBORw0=" }],

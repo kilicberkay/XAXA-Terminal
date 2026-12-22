@@ -27,5 +27,6 @@
   "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a bas.",
   "update.apply": "Kur",
   "update.packageNote": "Sistem paketiyle kuruldu: yeni .deb veya .rpm dosyasını sürüm sayfasından indirip kur.",
+  "update.portableNote": "Taşınabilir sürüm: yeni .zip dosyasını sürüm sayfasından indirip uygulama dosyalarının yerine koy.",
   "update.openRelease": "Sürüm sayfasını aç"
 }

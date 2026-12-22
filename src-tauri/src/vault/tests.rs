@@ -1,6 +1,20 @@
 use super::*;
 use crate::profiles::AuthMethod;
 
+/// The steps of the export and import commands, which hold the vault lock only for the middle one
+impl Vault {
+    fn export(&self, path: &str, password: &str, settings: Option<Value>) -> CmdResult<()> {
+        let path = absolute(path)?;
+        let (data, kdf) = self.export_data(password, settings)?;
+        write_export(path, password, kdf, &data)
+    }
+
+    fn import(&mut self, path: &str, password: &str) -> CmdResult<ImportResult> {
+        self.data()?;
+        self.import_data(read_export(absolute(path)?, password)?)
+    }
+}
+
 const PW: &str = "test-password-123";
 const TINY: Kdf = Kdf { m: 8, t: 1, p: 1 };
 
@@ -854,7 +868,75 @@ fn history_follows_password_change_and_reset() {
     assert_eq!(fs::read(v.history_bak_path()).unwrap(), old);
 
     v.reset().unwrap();
-    assert!(!v.history_path().exists());
+    assert!(!v.history_path().exists() && !v.history_bak_path().exists());
+}
+
+#[test]
+fn merged_host_keys_respect_negated_and_listed_names() {
+    let mut d = Payload::empty();
+    d.known_hosts = "a.test,B.test ssh-ed25519 K1\n*.lab,!free.lab ssh-ed25519 K2\n".into();
+    let mut inc = Payload::empty();
+    // Names of existing lines (any case, `[..]:22`) are taken; a negated wildcard line does not hold free.lab
+    inc.known_hosts =
+        "[b.test]:22 ssh-ed25519 X\nx.lab ssh-ed25519 X\nfree.lab ssh-ed25519 K3\nfree.lab ssh-ed25519 K4\n"
+            .into();
+    let before = d.known_hosts.clone();
+    merge(&mut d, &inc, true, Some(""));
+    assert_eq!(d.known_hosts, before + "free.lab ssh-ed25519 K3\n");
+}
+
+#[test]
+fn switching_vaults_and_back_keeps_each_ones_history_and_clipboard() {
+    let t = temp();
+    let synced = t.0.join("synced");
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let other = "other-password-123";
+    Vault::new(synced.clone(), synced.clone(), TINY)
+        .create(other)
+        .unwrap();
+    v.history_append(vec![ev("mine", now_ms())]).unwrap();
+    v.clipboard_add(vec![clip("c1", "mine", now_ms())]).unwrap();
+
+    v.set_location(Some(synced.display().to_string()), true)
+        .unwrap();
+    v.lock();
+    v.unlock(other).unwrap();
+    assert!(v.history_get().unwrap().is_empty() && v.clipboard_get().unwrap().is_empty());
+    v.history_append(vec![ev("theirs", now_ms())]).unwrap();
+    v.clipboard_add(vec![clip("c2", "theirs", now_ms())])
+        .unwrap();
+
+    v.set_location(None, true).unwrap();
+    v.lock();
+    v.unlock(PW).unwrap();
+    assert_eq!(history_ids(&v), ["mine"]);
+    assert_eq!(v.clipboard_get().unwrap()[0].text, "mine");
+    assert!(
+        !v.history_bak_path().exists(),
+        "nothing was unreadable on the way"
+    );
+}
+
+#[test]
+fn a_foreign_vault_file_is_reported_once_until_it_changes() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let foreign = temp();
+    let mut other = vault_in(&foreign);
+    other.create("other-password-123").unwrap();
+    fs::copy(other.path(), v.path()).unwrap();
+    assert_eq!(v.poll_disk().unwrap_err(), EXTERNAL_CHANGED);
+    assert_eq!(v.poll_disk(), Ok(false));
+    assert_eq!(
+        v.sync_from_disk().unwrap_err(),
+        EXTERNAL_CHANGED,
+        "a move must still fail"
+    );
+    add_snippet(&mut other, "s");
+    fs::copy(other.path(), v.path()).unwrap();
+    assert_eq!(v.poll_disk().unwrap_err(), EXTERNAL_CHANGED);
 }
 
 #[test]
@@ -1829,7 +1911,7 @@ fn conflict_copies_are_found_merged_and_kept() {
     let mut b = vault_in(&t);
     b.unlock(PW).unwrap();
     add(&mut b, "ours");
-    assert_eq!(b.conflict_copies(), vec![copy.clone()]);
+    assert_eq!(Vault::conflict_copies(&b.vault_dir), vec![copy.clone()]);
     // A copy sealed with another key stays where it is and does not stop the others
     let foreign = a.path().with_file_name("vault (conflict).xaxa");
     fs::write(&foreign, [&VAULT_MAGIC[..], &[0u8; 200]].concat()).unwrap();
@@ -1843,7 +1925,7 @@ fn conflict_copies_are_found_merged_and_kept() {
         .collect();
     ids.sort();
     assert_eq!(ids, ["ours", "theirs"]);
-    assert_eq!(b.conflict_copies(), vec![foreign]);
+    assert_eq!(Vault::conflict_copies(&b.vault_dir), vec![foreign]);
     assert!(!copy.exists() && copy.with_extension("xaxa.merged").exists());
 }
 

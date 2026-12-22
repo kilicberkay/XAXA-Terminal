@@ -58,6 +58,33 @@ describe("window role", () => {
   });
 });
 
+describe("quitting", () => {
+  it("waits until the other windows have saved, and not longer than 2 s for one that does not answer", async () => {
+    await a.io.emit("tab-window-state", { label: "tab-1", terms: [], transfers: 0, agents: 0, waiting: 0 });
+    await settle();
+    let done = false;
+    void a.settleBeforeQuit().then(() => (done = true));
+    await settle();
+    expect(emitsTo("tab-window-settle").map((e) => e.target)).toEqual(["tab-1"]);
+    expect(done).toBe(false);
+    await a.io.emit("tab-window-settled", "tab-1");
+    await settle();
+    expect(done).toBe(true);
+
+    vi.useFakeTimers();
+    try {
+      done = false;
+      void a.settleBeforeQuit().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(1_900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("move rules", () => {
   it("only terminal tabs whose connections are their own and idle can move", () => {
     a.openForwards();

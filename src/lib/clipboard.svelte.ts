@@ -33,10 +33,11 @@ const JWT = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-
 const OTP = /^\s*\d{6,8}\s*$/;
 /**
  * A credential inside a command or config: PASSWORD=…, "api_key": "…", scheme://user:pass@host, Authorization: Bearer ….
- * The scheme is capped at 32 characters: unbounded, a long single word (a base64 line) backtracked quadratically.
+ * The scheme is capped at 32 characters and the name at 8 more parts: unbounded, a long single word (a base64 line,
+ * token_token_…) backtracked quadratically.
  */
 const CREDENTIAL =
-  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/i;
+  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+){0,8}["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/i;
 const AUTH_HEADER = /\b(?:Bearer|Basic) (?=\S*\d)[A-Za-z0-9._~+/=-]{12,}/;
 /** URLs, paths and SSH host key fingerprints are left alone however random their parts look */
 const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|[A-Za-z]:\\|\\\\|SHA256:|MD5:)/i;
@@ -149,6 +150,12 @@ export async function loadClipboard(): Promise<void> {
   if (gen !== sessionGen || app.vault !== "unlocked") return;
   clips.entries = withQueued(all);
   clips.loaded = true;
+}
+
+/** The panel closed: the list is read again when it opens, nothing of it stays in memory */
+export function unloadClipboard(): void {
+  clips.loaded = false;
+  clips.entries = [];
 }
 
 /** Delete, pin or clear; errors are thrown to the caller. Queued entries are written first so a clear includes them. */

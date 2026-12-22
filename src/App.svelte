@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultForeign, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -278,6 +278,7 @@
         });
         conflictToast = toasts.at(-1)?.id;
       }),
+      onVaultForeign((error) => toast(errorText(error), "error", 0)),
       onVaultSynced(() => {
         if (!locked) void reloadVaultData();
       }),
@@ -296,8 +297,6 @@
   // Ctrl+wheel must not zoom the page (TerminalPane changes the font size in the terminal)
     const noZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
     addEventListener("wheel", noZoom, { passive: false });
-    // Timers do not run while the OS sleeps: a tick that comes much later than planned means the machine slept
-    let lastTick = Date.now();
     const idleTimer = setInterval(() => {
       const now = Date.now();
       const slept = now - lastTick > SLEEP_GAP_MS;
@@ -364,6 +363,12 @@
     return () => { stale = true; };
   });
 
+  // Timers do not run while the OS sleeps: a tick that comes much later than planned means the machine slept
+  let lastTick = Date.now();
+  // Slept while locked, then unlocked before the first tick: that sleep must not lock the vault again
+  $effect(() => {
+    if (!locked) lastTick = Date.now();
+  });
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
   const SLEEP_GAP_MS = 3 * 60_000;
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)

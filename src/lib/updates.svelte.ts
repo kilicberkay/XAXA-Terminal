@@ -6,7 +6,10 @@ import { t } from "./i18n.svelte";
 import { isMac, onWindows, settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** Next try after a failed automatic check (e.g. started before the network was up) */
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Same repo as the updater endpoint in tauri.conf.json */
 export const REPO_URL = "https://github.com/kilicberkay/xaxa-terminal";
@@ -181,10 +184,12 @@ export async function autoCheck(): Promise<void> {
     }
   } catch (e) {
     console.debug("update check failed:", errorText(e));
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(autoCheck, HOUR);
   }
 }
 
-/** Silently downloads in the background and verifies the minisign signature; install happens on user approval or on exit. */
+/** Downloads in the background and verifies the minisign signature; kept in memory until the user installs it. */
 export async function downloadInBackground(): Promise<void> {
   const u = updates.available;
   if (!u || updates.managed || updates.phase !== "idle" || typeof u.download !== "function") return;

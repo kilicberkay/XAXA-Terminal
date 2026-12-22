@@ -1755,7 +1755,7 @@ fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
 }
 
 fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
-    let mut child = cmd
+    let mut child = crate::local::host_env(cmd)
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

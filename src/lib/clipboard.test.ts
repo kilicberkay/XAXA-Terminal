@@ -38,6 +38,12 @@ afterEach(async () => {
 });
 
 describe("looksSecret", () => {
+  it("a long word before a key-like name takes no time (no backtracking)", () => {
+    const start = performance.now();
+    c.looksSecret("a_".repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it.each([
     ["private key", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"],
     ["RSA private key", "-----BEGIN RSA PRIVATE KEY-----"],

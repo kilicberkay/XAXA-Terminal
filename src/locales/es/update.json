@@ -29,5 +29,6 @@
   "update.ready": "Actualización descargada y verificada. Haz clic en Instalar.",
   "update.apply": "Instalar",
   "update.packageNote": "Instalado mediante un paquete del sistema: descarga el nuevo .deb o .rpm desde la página de la versión e instálalo.",
+  "update.portableNote": "Versión portátil: descarga el nuevo .zip desde la página de la versión y reemplaza los archivos de la aplicación.",
   "update.openRelease": "Abrir página de la versión"
 }

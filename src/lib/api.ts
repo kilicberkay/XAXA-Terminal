@@ -1033,6 +1033,8 @@ export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("va
 
 /** A sync tool left a conflict copy of the vault file in its folder (main window only) */
 export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("vault-conflict", () => cb());
+/** The vault file was replaced by one the open key can't read (error key) */
+export const onVaultForeign = (cb: (error: string) => void): Promise<UnlistenFn> => listen<string>("vault-foreign", (e) => cb(e.payload));
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
 /** Another window unlocked the vault (the backend only announces locking) */
@@ -1302,7 +1304,7 @@ export const api = {
   /** Hides the window content from screenshots/recording (Windows, macOS; no effect on Linux) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
   desktopSession: () => invoke<string>("desktop_session"),
-  testX11Display: (display: string) => invoke<string>("test_x11_display", { display }),
+  testX11Display: (display: string) => invoke<{ display: string; env: string | null }>("test_x11_display", { display }),
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<boolean>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
@@ -1836,7 +1838,6 @@ export const api = {
   desktopClipboardReadImage: () => invoke<string | null>("desktop_clipboard_read_image"),
   desktopClipboardWrite: (text: string) => invoke<void>("desktop_clipboard_write", { text }),
   desktopClipboardWritePng: (dataBase64: string) => invoke<void>("desktop_clipboard_write_png", { dataBase64 }),
-  desktopDefaultCaptureDir: () => invoke<string>("desktop_default_capture_dir"),
   desktopResolveCapturePath: (kind: "screenshot" | "recording", filename: string, customDir?: string) =>
     invoke<string>("desktop_resolve_capture_path", { kind, filename, ...(customDir ? { customDir } : {}) }),
   desktopSaveBytes: (path: string, dataBase64: string) => invoke<void>("desktop_save_bytes", { path, dataBase64 }),

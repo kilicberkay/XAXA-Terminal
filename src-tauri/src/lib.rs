@@ -528,7 +528,7 @@ fn validate_external_url(url: &str) -> types::CmdResult<&str> {
 fn open_external_url(url: String) -> types::CmdResult<()> {
     let url = validate_external_url(&url)?;
     #[cfg(target_os = "linux")]
-    let res = std::process::Command::new("xdg-open").arg(url).spawn();
+    let res = local::host_env(std::process::Command::new("xdg-open").arg(url)).spawn();
     #[cfg(target_os = "macos")]
     let res = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
@@ -1133,7 +1133,6 @@ pub fn run() {
             rdp::clipboard_concealed,
             rdp::desktop_clipboard_write,
             rdp::desktop_clipboard_write_png,
-            rdp::desktop_default_capture_dir,
             rdp::desktop_resolve_capture_path,
             rdp::desktop_save_bytes,
             rdp::rdp_sync_os_clipboard,

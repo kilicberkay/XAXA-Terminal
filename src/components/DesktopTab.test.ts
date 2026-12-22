@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import { emit } from "@tauri-apps/api/event";
+import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { DesktopAudioPlayer } from "../lib/desktopAudio";
 import { api } from "../lib/api";
@@ -1386,6 +1387,27 @@ describe("DesktopTab", () => {
       await fireEvent.mouseDown(container.querySelector("canvas")!, { buttons: 1 });
       unmount();
       await waitFor(() => expect(m.argsOf("vnc_pointer").map((p) => p.buttons)).toEqual([1, 0]));
+    });
+
+    it("the idle lock is sent once, and again only after new activity", async () => {
+      const m = mockApi();
+      vi.useFakeTimers();
+      settings.desktopIdleTimeoutMin = 5;
+      settings.desktopIdleAction = "lock";
+      try {
+        const { container } = render(DesktopTab, { tab: makeRdpTab() });
+        const locks = () => m.argsOf("rdp_key").length;
+        await vi.advanceTimersByTimeAsync(5 * 60_000 + 15_000);
+        const once = locks();
+        expect(once).toBeGreaterThan(0);
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(locks()).toBe(once);
+        await fireEvent.mouseMove(container.querySelector("canvas")!, { clientX: 5, clientY: 5 });
+        await vi.advanceTimersByTimeAsync(5 * 60_000 + 15_000);
+        expect(locks()).toBe(once * 2);
+      } finally {
+        settings.desktopIdleTimeoutMin = 0;
+      }
     });
 
     it("clears the attach retry timer when the view closes", async () => {

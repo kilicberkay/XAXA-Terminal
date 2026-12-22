@@ -19,7 +19,8 @@
   const maxWidth = () => Math.max(MIN, Math.round(window.innerWidth * 0.5));
   const clamp = (w: number) => Math.round(Math.max(MIN, Math.min(maxWidth(), w)));
 
-  let width = $state(clamp(Number(readStore(WIDTH_KEY)) || 360));
+  const storedWidth = () => clamp(Number(readStore(WIDTH_KEY)) || 360);
+  let width = $state(storedWidth());
   let body: HTMLElement | undefined = $state();
   let aside: HTMLElement | undefined = $state();
   // Docked, the drawer must not squeeze the main content (terminal + file panel) below this: it floats over it instead
@@ -92,7 +93,8 @@
 
 <svelte:window
   onresize={() => {
-    width = clamp(width);
+    // From the stored width: a window that was small for a moment gives it back
+    width = storedWidth();
     measure();
   }}
 />

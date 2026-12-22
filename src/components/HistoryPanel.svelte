@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { canRestore, clearHistory, history, loadHistory, restore, type HistoryEvent } from "../lib/history.svelte";
+  import { canRestore, clearHistory, history, loadHistory, restore, unloadHistory, type HistoryEvent } from "../lib/history.svelte";
   import { fold } from "../lib/fold";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -61,7 +61,10 @@
   onMount(() => {
     loadHistory().catch((e) => (loadError = errorText(e)));
     const tick = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(tick);
+    return () => {
+      clearInterval(tick);
+      unloadHistory();
+    };
   });
 
   const startOfDay = (ms: number): number => new Date(ms).setHours(0, 0, 0, 0);
@@ -243,11 +246,13 @@
                 {#if e.restore && restoredIds.has(e.id)}
                   <span class="shrink-0 text-[11px] text-muted">{t("history.restored")}</span>
                 {:else if e.restore}
+                  <!-- Not restored yet (restoredIds): canRestore needs no list, scanning it per row froze long histories -->
+                  {@const restorable = canRestore(e, [])}
                   <button
                     type="button"
                     class="btn btn-xs shrink-0"
-                    disabled={busy || !canRestore(e, history.events)}
-                    title={canRestore(e, history.events)
+                    disabled={busy || !restorable}
+                    title={restorable
                       ? undefined
                       : t(e.restore.kind === "fileVersion" ? "history.versionGone" : "history.restoreUnavailable")}
                     aria-label={t("history.restoreFor", { name: text(e) })}

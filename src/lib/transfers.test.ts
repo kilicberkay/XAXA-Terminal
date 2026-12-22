@@ -752,6 +752,28 @@ describe("resilience and connection close", () => {
     expect(io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
   });
 
+  it("a limit taken back before the first call answers is sent too", async () => {
+    const first = deferred<void>();
+    io.handlers.transfer_set_limits = () => first.promise;
+    settings.limitDownKBps = 5;
+    await settle();
+    settings.limitDownKBps = 0;
+    await settle();
+    expect(io.of("transfer_set_limits").map((x) => x.downloadBps)).toEqual([5120, 0]);
+    first.resolve();
+  });
+
+  it("the paused limits are shared with the other windows and not kept over a restart", async () => {
+    settings.limitDownKBps = 100;
+    m.speedLimit.paused = true;
+    await settle();
+    expect(localStorage.getItem("xaxa.speedLimitPaused")).toBe("1");
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.speedLimitPaused", newValue: null }));
+    await settle();
+    expect(m.speedLimit.paused).toBe(false);
+    expect(io.of("transfer_set_limits").at(-1)).toMatchObject({ downloadBps: 102400 });
+  });
+
   it("a failed transfer_set_limits does not poison the cache", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let fail = true;

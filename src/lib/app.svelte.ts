@@ -399,6 +399,10 @@ export const remember = $state({
   lockedInSession: false,
 });
 
+addEventListener("storage", (e) => {
+  if (e.key === REMEMBER_KEY) remember.on = e.newValue === "1";
+});
+
 export function setRememberFlag(on: boolean): void {
   remember.on = on;
   writeStore(REMEMBER_KEY, on ? "1" : null);
@@ -532,14 +536,26 @@ async function persistNow(): Promise<void> {
   await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
 
+/** Saving before a lock may take this long (a stalled network drive never answers); the vault locks anyway */
+const LOCK_SETTLE_MS = 5000;
+let locking = false;
+
 export function lockVault(): void {
-  if (app.vault !== "unlocked") return;
-  void settleBeforeLock(true)
-    .then(() => api.vaultLock())
-    .then(
-      () => vaultLocked(),
-      (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
-    );
+  if (app.vault !== "unlocked" || locking) return;
+  locking = true;
+  const gen = vaultGen;
+  let limit: ReturnType<typeof setTimeout>;
+  void Promise.race([settleBeforeLock(true), new Promise<void>((r) => (limit = setTimeout(r, LOCK_SETTLE_MS)))])
+    .catch((e) => console.error("Saving before the lock failed", e))
+    .then(async () => {
+      clearTimeout(limit);
+      // Locked elsewhere meanwhile: by now the user may have opened it again
+      if (gen !== vaultGen) return;
+      await api.vaultLock();
+      vaultLocked();
+    })
+    .catch((e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"))
+    .finally(() => (locking = false));
 }
 
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
@@ -2649,6 +2665,8 @@ export function jumpBack(): boolean {
 
 /** Activates the tab and focuses the pane, bringing it out of a hidden cell or another pane's zoom */
 export function revealPane(tab: Tab, pane: Pane): void {
+  // Closed or moved away since the caller listed it (an open menu)
+  if (!app.tabs.some((x) => x.id === tab.id)) return;
   app.activeId = tab.id;
   showPane(tab, pane);
   if (pane.unread) pane.unread = false;

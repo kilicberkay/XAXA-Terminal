@@ -15,7 +15,8 @@
   };
 
   export function formatSettingValue(key: string, value: unknown): string {
-    if (typeof value === "boolean") return t(value ? "history.on" : "history.off");
+    // null: not asked yet (checkUpdates), which the switch shows as off
+    if (typeof value === "boolean" || value === null) return t(value ? "history.on" : "history.off");
     if (key === "shortcuts") {
       return Object.entries(value as Record<ShortcutId, string>)
         .map(([id, combo]) => t(SHORTCUT_LABELS[id as ShortcutId]) + " · " + (combo ? keyLabel(combo) : t("settings.shortcutOff")))

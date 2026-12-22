@@ -1015,6 +1015,17 @@ pub(crate) fn appimage_env_fixes() -> Vec<(OsString, Option<OsString>)> {
     without_appdir(std::env::vars_os(), &appdir)
 }
 
+/// Undoes an AppImage's environment for a program of the user's (browser, file manager, editor).
+pub(crate) fn host_env(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    for (k, v) in appimage_env_fixes() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    cmd
+}
+
 fn without_appdir(
     vars: impl Iterator<Item = (OsString, OsString)>,
     appdir: &Path,

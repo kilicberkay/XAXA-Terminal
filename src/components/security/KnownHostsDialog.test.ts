@@ -36,6 +36,19 @@ async function search(q: string): Promise<void> {
 }
 
 describe("KnownHostsDialog", () => {
+  it("closing it (a vault lock does) also closes the removal question and drops the list", async () => {
+    mockApi({ known_hosts_list: () => HOSTS });
+    const { rerender } = render(KnownHostsDialog, { open: true });
+    await flush();
+    await fireEvent.click(within(rows()[0]).getAllByRole("button").at(-1)!);
+    await tick();
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(2);
+    await rerender({ open: false });
+    await flush();
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("web.example.com");
+  });
+
   it("does not request the list while closed", async () => {
     const ipc = mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: false });

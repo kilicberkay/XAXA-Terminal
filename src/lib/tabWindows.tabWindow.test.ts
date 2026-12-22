@@ -70,6 +70,27 @@ describe("tab window state", () => {
     expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app", path: "/home/user/app" }]);
   });
 
+  it("saves its pending history before the main window quits and before it closes itself", async () => {
+    a.app.vault = "unlocked";
+    const { record } = await import("./history.svelte");
+    record("conn.open", "web");
+    await a.io.emit("tab-window-settle", { to: "tab-1" });
+    await settle();
+    expect(a.io.of("history_append")).toHaveLength(1);
+    expect(sent.filter((c) => c.event === "tab-window-settled")).toEqual([
+      { target: "main", event: "tab-window-settled", payload: "tab-1" },
+    ]);
+
+    record("conn.close", "web");
+    await a.io.emit("tauri://close-requested");
+    await settle();
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "history_append" || c === "tab_window_close")).toEqual([
+      "history_append",
+      "history_append",
+      "tab_window_close",
+    ]);
+  });
+
   it("closing the window while a tab is handed to the main window ends only the sessions that stay here", async () => {
     const tw = await import("./tabWindows.svelte");
     a.settings.confirmCloseTab = false;

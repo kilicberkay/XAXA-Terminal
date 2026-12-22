@@ -281,6 +281,10 @@ impl Limiter {
         let until = tokio::time::Instant::now() + wait;
         loop {
             check_state(state)?;
+            // A slot of another speed: waiting it out could take minutes after "5" on the way to "5000"
+            if self.rate.load(Ordering::Relaxed) != rate {
+                return Ok(());
+            }
             let now = tokio::time::Instant::now();
             if now >= until {
                 return Ok(());
@@ -5277,6 +5281,22 @@ mod tests {
         });
         let start = tokio::time::Instant::now();
         assert_eq!(lim.take(1024, &state).await, Err(CANCELLED.to_string()));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn limiter_wait_ends_when_the_limit_changes() {
+        let lim = Arc::new(Limiter::default());
+        lim.set(5 * 1024); // the "5" of "5000"
+        let state = AtomicU8::new(RUN);
+        lim.take(CHUNK, &state).await.unwrap();
+        let faster = lim.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            faster.set(5000 * 1024);
+        });
+        let start = tokio::time::Instant::now();
+        lim.take(CHUNK, &state).await.unwrap();
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 

@@ -32,7 +32,7 @@ function keep(save: FileVersionInput, vault: string): void {
 
 /** versions_put calls (saves and kept saves) run one after another: an older save of a session never lands last */
 let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(task: () => Promise<T>): Promise<T> {
+export function serial<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task);
   queue = run.catch(() => {});
   return run;
@@ -123,5 +123,6 @@ export async function versionStats(): Promise<{ count: number; bytes: number }> 
 /** Deletes every kept version; errors are thrown to the caller */
 export async function clearVersions(): Promise<void> {
   kept = null;
-  await api.versionsClear();
+  // After the saves already queued: they would come back otherwise
+  await serial(() => api.versionsClear());
 }

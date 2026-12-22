@@ -300,6 +300,18 @@ describe("automatic check", () => {
     expect(toasts.length).toBe(before);
   });
 
+  it("a failed automatic check is tried again after an hour, not a day", async () => {
+    vi.useFakeTimers();
+    settings.checkUpdates = true;
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+    h.check.mockRejectedValueOnce("offline");
+    await m.autoCheck();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(h.check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(h.check).toHaveBeenCalledTimes(2);
+  });
+
   it("does not start a new check while one is running", async () => {
     settings.checkUpdates = true;
     const d = deferred<null>();

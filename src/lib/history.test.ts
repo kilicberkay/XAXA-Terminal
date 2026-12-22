@@ -51,11 +51,10 @@ afterEach(async () => {
 });
 
 describe("queue", () => {
-  it("flushes 2 s after the last event, in one batch", async () => {
+  it("flushes 2 s after the first event, in one batch: steady events must not put it off", async () => {
     h.record("conn.open", "web");
     await vi.advanceTimersByTimeAsync(h.FLUSH_MS - 1);
     h.record("conn.close", "web");
-    await vi.advanceTimersByTimeAsync(h.FLUSH_MS - 1);
     expect(a.io.of("history_append")).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(a.io.of("history_append")).toHaveLength(1);
@@ -212,10 +211,24 @@ describe("queue", () => {
   });
 
   it("loadHistory keeps valid events from the file and the ones not written yet", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    a.io.handlers.history_append = () => Promise.reject("disk full");
     a.io.handlers.history_get = () => [{ id: "e1", type: "conn.open", at: 1, label: "a" }, { bad: true }, null];
     h.record("conn.close", "b");
     await h.loadHistory();
     expect(h.history.events.map((e) => e.type)).toEqual(["conn.open", "conn.close"]);
+  });
+
+  it("loadHistory writes the waiting events before it reads, and unloadHistory keeps nothing in memory", async () => {
+    const order: string[] = [];
+    a.io.handlers.history_append = () => void order.push("append");
+    a.io.handlers.history_get = () => (order.push("get"), [{ id: "e1", type: "conn.open", at: 1, label: "a" }]);
+    h.record("conn.open", "a");
+    await h.loadHistory();
+    expect(order).toEqual(["append", "get"]);
+    expect(h.history.events).toHaveLength(1);
+    h.unloadHistory();
+    expect([h.history.loaded, h.history.events.length, h.history.trash.length]).toEqual([false, 0, 0]);
   });
 
   it("clearHistory deletes the file and empties the trash", async () => {

@@ -63,6 +63,11 @@ describe("t", () => {
     await m.loadLocale("de");
     expect(m.locale()).toBe("de");
     expect(m.t("settings.language")).toBe("Sprache");
+    // The next one is still loading: the language on screen stays, no jump over English
+    settings.language = "fr";
+    expect(m.locale()).toBe("de");
+    await m.loadLocale("fr");
+    expect(m.locale()).toBe("fr");
   });
 
   it("html lang and dir follow the setting", async () => {

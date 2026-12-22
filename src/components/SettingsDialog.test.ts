@@ -8,7 +8,7 @@ import type { FileVersionMeta } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { canRestore, history } from "../lib/history.svelte";
 import { loadLocale } from "../lib/i18n.svelte";
-import { settings, settingsSave, platformState, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
+import { FONT_MIN, settings, settingsSave, platformState, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
@@ -249,6 +249,58 @@ describe("SettingsDialog", () => {
     expect(settings.fontSize).toBe(18);
   });
 
+  it("a half-typed number below the minimum changes nothing until the field is left", async () => {
+    settings.fontSize = 13;
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const el = num("Font size");
+    await fireEvent.input(el, { target: { value: "1" } });
+    expect([settings.fontSize, el.value]).toEqual([13, "1"]);
+    await fireEvent.input(el, { target: { value: "16" } });
+    expect(settings.fontSize).toBe(16);
+    await fireEvent.input(el, { target: { value: "1" } });
+    await fireEvent.change(el);
+    expect([settings.fontSize, el.value]).toEqual([FONT_MIN, String(FONT_MIN)]);
+  });
+
+  it("the search opens the category with the best answer, and leaves a clicked one alone", async () => {
+    render(SettingsDialog);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    const selected = () => screen.getByRole("tab", { selected: true }).textContent?.trim();
+    await fireEvent.input(search, { target: { value: "Font size" } });
+    await tick();
+    expect(selected()).toBe("Terminal");
+    await fireEvent.input(search, { target: { value: "terminal" } });
+    await tick();
+    await openCat("Desktop notifications");
+    expect(selected()).toBe("Desktop notifications");
+  });
+
+  it("looks for the default shell again when it is not in the list", async () => {
+    settings.defaultShell = "wsl:Ubuntu";
+    const io = mockApi({ local_shells: () => [{ id: "wsl:Ubuntu", name: "Ubuntu", path: "wsl", args: [] }] });
+    render(SettingsDialog);
+    await openCat("Terminal");
+    await flush();
+    expect(io.argsOf("local_shells")).toHaveLength(1);
+    expect((screen.getByLabelText("Default shell") as HTMLSelectElement).selectedOptions[0].textContent).toBe("Ubuntu");
+    app.shells = [];
+  });
+
+  it("the X11 test says when the DISPLAY variable is what connections use", async () => {
+    let env: string | null = ":0";
+    mockApi({ test_x11_display: () => ({ display: "localhost:10.0", env }) });
+    render(SettingsDialog);
+    await openCat("Connections");
+    await fireEvent.click(btn("Test X11 display"));
+    await flush();
+    expect(screen.getByText(/localhost:10\.0 is reachable.*DISPLAY is set to :0/)).toBeTruthy();
+    env = null;
+    await fireEvent.click(btn("Test X11 display"));
+    await flush();
+    expect(screen.queryByText(/DISPLAY is set to/)).toBeNull();
+  });
+
   it("scrollback is not lowered while typing (each keystroke would trim open terminals' history)", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
@@ -443,7 +495,7 @@ describe("SettingsDialog", () => {
       ["Start minimized to tray", "startMinimized"],
       ["Disconnection", "notifyDisconnect"],
       ["File transfer finished", "notifyTransfer"],
-      ["Terminal bell", "notifyBell"],
+      ["Terminal bell and long commands", "notifyBell"],
     ] as const;
     for (const [name, key] of keys) {
       if (key === "startMinimized") { settings.closeToTray = true; await tick(); }
@@ -571,6 +623,8 @@ describe("SettingsDialog", () => {
     const rec = screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" });
     await fireEvent.click(rec);
     expect(rec.textContent?.trim()).toBe("Press keys…");
+    // WebKit on macOS does not focus a clicked button by itself
+    expect(document.activeElement).toBe(rec);
     // Keys that belong to an IME composition are not recorded
     await fireEvent.keyDown(rec, { key: "Enter", code: "Enter", isComposing: true });
     await fireEvent.keyDown(rec, { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true, isComposing: true });
@@ -990,7 +1044,8 @@ describe("SettingsDialog", () => {
     expect(io.argsOf("versions_clear")).toHaveLength(1);
     expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "File versions cleared" });
     expect(document.getElementById("st-versions-stats")?.textContent).toBe("No versions kept");
-    expect(btn("Clear versions…").disabled).toBe(true);
+    // Files sealed with an earlier password are not counted, but clearing removes them too
+    expect(btn("Clear versions…").disabled).toBe(false);
   });
 
   it("Files: clearing versions also takes Restore off the history entries that pointed to them", async () => {
@@ -1096,6 +1151,7 @@ describe("SettingsDialog", () => {
             { key: "desktopIdleTimeoutMin", before: 0, after: 10, sensitive: false },
             { key: "desktopScrollSpeed", before: 1, after: 1.5, sensitive: false },
             { key: "language", before: "system", after: "tr", sensitive: false },
+            { key: "checkUpdates", before: null, after: true, sensitive: false },
           ],
           apply: () => true,
         },
@@ -1113,6 +1169,7 @@ describe("SettingsDialog", () => {
     expect(text).toContain("1.5×");
     expect(text).toContain("System (English)");
     expect(text).toContain("Türkçe");
+    expect(text).not.toContain("null");
   });
 });
 
@@ -1170,6 +1227,31 @@ describe("SettingsDialog — updates", () => {
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Could not check for updates: no network"]]);
     expect(status().textContent).toBe(`Current version: v${version}`);
     expect(btn("Check now").disabled).toBe(false);
+  });
+
+  it("portable or package manager: the switches are off and disabled, the saved choice is kept", async () => {
+    settings.checkUpdates = true;
+    updates.managed = true;
+    try {
+      render(SettingsDialog);
+      await openCat("About & Updates");
+      const auto = sw("Check for updates automatically");
+      expect([auto.checked, auto.disabled, btn("Check now").disabled]).toEqual([false, true, true]);
+      expect(screen.getByText(/updated by the package manager/)).toBeTruthy();
+      expect(settings.checkUpdates).toBe(true);
+    } finally {
+      updates.managed = false;
+    }
+  });
+
+  it("switching the automatic check on checks right away", async () => {
+    settings.checkUpdates = false;
+    vi.mocked(check).mockResolvedValue(null);
+    render(SettingsDialog);
+    await openCat("About & Updates");
+    await fireEvent.click(sw("Check for updates automatically"));
+    await flush();
+    expect(check).toHaveBeenCalledTimes(1);
   });
 
   it("the button is disabled while checking", async () => {

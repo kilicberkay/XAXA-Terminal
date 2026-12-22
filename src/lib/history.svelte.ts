@@ -6,7 +6,7 @@ import { creds, identityOf, resolveProfile } from "./credentials.svelte";
 import { t } from "./i18n.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
-import { dropKeptVersions } from "./versions.svelte";
+import { dropKeptVersions, serial } from "./versions.svelte";
 
 export type HistoryType =
   | "conn.open"
@@ -106,8 +106,8 @@ export function record(type: HistoryType, label: string, extra: Extra = {}): voi
   if (history.loaded) history.events.push(e);
   // Just moved to the trash (the panel's list was read before)
   if (e.restore?.kind === "profile" && !history.trash.includes(e.restore.id)) history.trash.push(e.restore.id);
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void flushHistory(), FLUSH_MS);
+  // A running timer is kept: a steady stream of events cannot keep postponing the write
+  timer ??= setTimeout(() => void flushHistory(), FLUSH_MS);
 }
 
 /** Writes the queued events now (before a lock or quit); never throws. A failed batch stays queued for the next flush. */
@@ -172,6 +172,9 @@ const isEvent = (v: unknown): v is HistoryEvent => {
 /** Reads the history file (when the panel opens); events not written yet are kept */
 export async function loadHistory(): Promise<void> {
   const gen = sessionGen;
+  // Written first: an event written while the calls below run would be in neither the file read nor the queue
+  await flushHistory();
+  if (gen !== sessionGen) return;
   // The trash keeps fewer and shorter than the history: a profile event is restorable only while its entry is there
   const [got, trash, versions] = await Promise.all([
     api.historyGet(),
@@ -191,6 +194,14 @@ export async function loadHistory(): Promise<void> {
   history.loaded = true;
 }
 
+/** The panel closed: the list is read again when it opens, nothing of it stays in memory */
+export function unloadHistory(): void {
+  history.loaded = false;
+  history.events = [];
+  history.trash = [];
+  history.versions = {};
+}
+
 /** Deletes the history file, the file versions and the deleted-profiles trash */
 export async function clearHistory(): Promise<void> {
   const gen = ++sessionGen;
@@ -201,7 +212,8 @@ export async function clearHistory(): Promise<void> {
   timer = null;
   await flushing;
   if (gen !== sessionGen) return;
-  await api.historyClear();
+  // The file versions go with it: after the saves already queued, or they would come back
+  await serial(() => api.historyClear());
   if (gen !== sessionGen) return;
   await api.trashEmpty();
   if (gen !== sessionGen) return;

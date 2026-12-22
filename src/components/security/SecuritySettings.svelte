@@ -181,6 +181,8 @@
       dlgOpen = false;
     } catch (err) {
       error = errorText(err);
+      // Closed while it ran: the dialog can't show it any more
+      if (!dlgOpen) toast(error, "error");
       await tick();
       document.getElementById(`${uid}-form`)?.querySelector("input")?.focus();
     } finally {

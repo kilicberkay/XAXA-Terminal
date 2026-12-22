@@ -10,6 +10,7 @@ import { dropConnTransfers } from "../lib/transfers.svelte";
 import * as projects from "../lib/projects.svelte";
 import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
+import * as keywords from "../lib/keywordHighlight";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, Terminal, terms, WebglAddon, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -233,7 +234,7 @@ describe("ZMODEM", () => {
 });
 
 describe("TerminalPane — input and output", () => {
-  it("mode 2031 reports a theme change only when asked to", async () => {
+  it("reports a dark terminal whatever the app theme is: its background is dark in both", async () => {
     settings.theme = "dark";
     const { term, ipc } = await mountLocal();
     expect(term.csi("?n", 6)).toBe(false);
@@ -245,7 +246,8 @@ describe("TerminalPane — input and output", () => {
     term.csi("?l", 2031);
     settings.theme = "dark";
     await flush();
-    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;2n");
+    term.csi("?n", 996);
+    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;1n");
   });
 
   it("the terminal stays dark in the light theme too", async () => {
@@ -269,6 +271,10 @@ describe("TerminalPane — input and output", () => {
     settings.terminalScheme = "dracula";
     await flush();
     expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, monospace');
+    // A digit makes the bare name invalid CSS: the whole list would be ignored
+    settings.fontFamily = "0xProto";
+    await flush();
+    expect(term.options.fontFamily).toBe('"0xProto", "Geist Mono Variable", ui-monospace, monospace');
     expect((term.options.theme as { background: string }).background).toBe("#282a36");
 
     settings.terminalScheme = "nord";
@@ -1277,6 +1283,24 @@ describe("TerminalPane — clipboard", () => {
       expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: `\x1b]52;p;${btoa("hello")}\x07` }]);
     });
 
+    it("answers through the app's own clipboard read where the web view refuses, and not at all when both fail", async () => {
+      settings.osc52Clipboard = "readwrite";
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      app.vault = "unlocked";
+      clipboard.readText.mockRejectedValue(new Error("NotAllowedError"));
+      let native: () => unknown = () => "hello";
+      const { ipc, term } = await mountLocal({ desktop_clipboard_read: () => native() });
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: `\x1b]52;c;${btoa("hello")}\x07` }]);
+      native = () => {
+        throw "no clipboard";
+      };
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toHaveLength(1);
+    });
+
     it("answers an empty clipboard with an empty payload only for the focused readwrite pane", async () => {
       settings.osc52Clipboard = "readwrite";
       const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -1304,6 +1328,30 @@ describe("TerminalPane — clipboard", () => {
       await flush();
       expect(ipc.argsOf("term_write")).toHaveLength(1);
     });
+  });
+
+  it("a hidden tab is searched for keywords only when a rule notifies", async () => {
+    const rules = settings.highlightRules.map((r) => ({ ...r }));
+    const dispose = vi.fn();
+    const spy = vi.spyOn(keywords, "highlightTerminal").mockReturnValue({ setRules: vi.fn(), scan: vi.fn(), dispose });
+    try {
+      settings.keywordHighlight = true;
+      settings.highlightRules = rules.map((r) => ({ ...r, notify: false }));
+      const { tab } = await mountLocal();
+      expect(spy).toHaveBeenCalledTimes(1);
+      app.activeId = "other";
+      await flush();
+      expect(dispose).toHaveBeenCalledTimes(1);
+      settings.highlightRules = [{ ...rules[0], enabled: true, notify: true }];
+      await flush();
+      expect(spy).toHaveBeenCalledTimes(2);
+      app.activeId = tab.id;
+      await flush();
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      settings.highlightRules = rules;
+      settings.keywordHighlight = false;
+    }
   });
 
   it("Ctrl+Shift+V pastes the clipboard with term_write and focuses the terminal (confirmation off)", async () => {
@@ -2581,6 +2629,22 @@ describe("TerminalPane — WebGL contexts", () => {
     }
     await flush();
     expect(owners()).toEqual([1]);
+  });
+
+  it("after a failed start, turning WebGL off and on tries again", async () => {
+    vi.mocked(WebglAddon.prototype.activate).mockImplementationOnce(() => {
+      throw new Error("no context");
+    });
+    await mountTabs(1);
+    expect(owners()).toEqual([]);
+    try {
+      settings.terminalWebgl = false;
+      await flush();
+    } finally {
+      settings.terminalWebgl = true;
+    }
+    await flush();
+    expect(owners()).toEqual([0]);
   });
 
   const show = async (tab: { id: string }) => {

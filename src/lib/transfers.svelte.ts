@@ -6,13 +6,14 @@ import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, FOLDER_POLICIES, onTransferProgress, onTransferScan, type FtpConflict, type TransferProgressEvent } from "./api";
-import { app, writeStore } from "./app.svelte";
+import { app, readStore, writeStore } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { connLabel, record as recordHistory } from "./history.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, dismiss, toast, toasts } from "./toast.svelte";
 import { classify, failedItems, kindTitle, RETRY_DELAYS, type ErrorKind, type FailedItem } from "./transferErrors";
+import { tabWindow } from "./windowRole";
 
 export async function compareChecksum(protocol: "ftp" | "sftp", connId: string, remotePath: string, localPath?: string): Promise<void> {
   try {
@@ -317,9 +318,16 @@ const historyBatch = {
   fail: { count: 0, name: "", targets: new Set<string>() },
 };
 
-/** Status bar quick toggle: paused sends "unlimited" to the backend while the saved limits stay in the settings */
-// shortcut: not persisted, a restart applies the saved limits again; move into Settings if users want it kept
-export const speedLimit = $state({ paused: false });
+/**
+ * Status bar quick toggle: paused sends "unlimited" to the backend while the saved limits stay in the settings.
+ * The backend has one limit for all windows, so they share the flag; the main window starts with it off (a restart
+ * applies the saved limits again).
+ */
+const PAUSED_KEY = "xaxa.speedLimitPaused";
+export const speedLimit = $state({ paused: tabWindow && readStore(PAUSED_KEY) === "1" });
+addEventListener("storage", (e) => {
+  if (e.key === PAUSED_KEY) speedLimit.paused = e.newValue === "1";
+});
 const wantedLimits = () => (speedLimit.paused ? "0/0" : `${settings.limitDownKBps * 1024}/${settings.limitUpKBps * 1024}`);
 
 let parallel = settings.transferParallel;
@@ -363,12 +371,15 @@ $effect.root(() => {
     const next = wantedLimits();
     if (next === limits) return;
     const [down, up] = next.split("/").map(Number);
-    api.transferSetLimits(down, up).then(
-      () => {
-        if (wantedLimits() === next) limits = next;
-      },
-      (e) => console.error("failed to apply speed limit:", e),
-    );
+    const before = limits;
+    limits = next;
+    api.transferSetLimits(down, up).catch((e) => {
+      if (limits === next) limits = before;
+      console.error("failed to apply speed limit:", e);
+    });
+  });
+  $effect(() => {
+    writeStore(PAUSED_KEY, speedLimit.paused ? "1" : null);
   });
 });
 
