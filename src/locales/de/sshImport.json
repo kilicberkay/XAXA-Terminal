@@ -50,11 +50,6 @@
   "sshImport.mobaNoPasswords": "Es konnten keine Passwörter entschlüsselt werden (falsches Masterpasswort oder keine gespeicherten Passwörter). Sitzungen können ohne Passwörter importiert werden.",
   "sshImport.jumpNotImported": "ProxyJump ({jump}) nicht importiert: keine passende Sitzung",
   "sshImport.jumpFirstHop": "Mehrstufiges ProxyJump wird nicht unterstützt: nur der erste Hop ({jump}) wird verwendet",
-  "sshImport.secretFailed": "Sitzung gespeichert, aber das Passwort konnte nicht gespeichert werden: {error}",
-  "sshImport.secretsFailed": {
-    "one": "Passwort für {count} Sitzung konnte nicht gespeichert werden. Bitte im Sitzungseditor eingeben.",
-    "other": "Passwörter für {count} Sitzungen konnten nicht gespeichert werden. Bitte im Sitzungseditor eingeben."
-  },
   "sshImport.importStartupCommands": "Startbefehle importieren (sie werden nach jeder Verbindung automatisch ausgeführt)",
   "sshImport.startupCommandRow": "Startbefehl:",
   "sshImport.skippedSummary": {

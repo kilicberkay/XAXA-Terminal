@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Kata sandi wajib diisi",
   "security.changed": "Kata sandi utama diubah",
+  "security.changedNotRemembered": "Perangkat ini tidak lagi mengingat brankas: kunci baru tidak dapat disimpan. Buka dengan kata sandi utama yang baru; untuk mengingatnya lagi, aktifkan “{setting}”. {error}",
   "security.exported": "Ekspor terenkripsi disimpan",
   "security.imported": {
     "other": "{count} profil ditambahkan"

@@ -16,5 +16,9 @@
   "lock.create": "Kasayı oluştur",
   "lock.unlock": "Kilidi aç",
   "lock.forgot": "Ana parolamı unuttum",
-  "lock.unlockRemembered": "Sistem anahtarlığıyla aç"
+  "lock.unlockRemembered": "Sistem anahtarlığıyla aç",
+  "lock.openBackup": "Yedekten aç",
+  "lock.openBackupHelp": "Parolanın doğru olduğundan eminsen {date} tarihli yedeği açabilirsin.",
+  "lock.backupInfo": "Kasanın {date} tarihli yedeği açılır. Yedek daha eski olabilir: sonrasında yapılan değişiklikler içinde yoktur. O tarihten sonra ana parolanı değiştirdiysen önceki parolan gerekebilir. Şu anki kasa dosyan saklanır.",
+  "lock.backupOpened": "{date} tarihli yedek açıldı. Sonrasında yapılan değişiklikler içinde yok."
 }

@@ -16,5 +16,9 @@
   "lock.create": "创建保管库",
   "lock.unlock": "解锁",
   "lock.forgot": "我忘记了主密码",
-  "lock.unlockRemembered": "使用系统钥匙串解锁"
+  "lock.unlockRemembered": "使用系统钥匙串解锁",
+  "lock.openBackup": "从备份打开",
+  "lock.openBackupHelp": "如果确定密码正确，可以打开 {date} 的备份。",
+  "lock.backupInfo": "将打开保险库 {date} 的备份。备份可能较旧：不包含之后所做的更改。如果此后更改过主密码，可能需要使用之前的密码。当前的保险库文件会保留。",
+  "lock.backupOpened": "已打开 {date} 的备份。其中不包含之后所做的更改。"
 }

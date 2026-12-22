@@ -548,6 +548,8 @@ export interface VaultStatus {
   legacyProfiles: boolean;
   /** Identifies the open vault (stable over lock/unlock); missing while locked */
   id?: string | null;
+  /** After a wrong master password: when the backup that can be opened instead was written (ms) */
+  backupAt?: number;
 }
 
 export interface VaultLocation {
@@ -911,6 +913,13 @@ export interface SshConfigHost {
 }
 export type SshConfigSkip = "proxyCommand" | "forwardUnsupported" | "forwardInvalid";
 
+export interface ProfileImportItem {
+  profile: ProfileInput;
+  secret?: string | null;
+  /** Index of the earlier item that is its jump host */
+  jumpItem?: number;
+}
+
 /** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {
   name: string;
@@ -1122,12 +1131,15 @@ export const api = {
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  /** Only after a wrong password. True: the backup was opened; false: the password opened the vault itself */
+  vaultUnlockBackup: (password: string) => invoke<boolean>("vault_unlock_backup", { password }),
   /** Unlocks with the vault key remembered in the OS keychain */
   vaultUnlockRemembered: () => invoke<void>("vault_unlock_remembered"),
   /** Writes (true) or deletes (false) the unlocked vault's key in the OS keychain */
   vaultRemember: (enabled: boolean) => invoke<void>("vault_remember", { enabled }),
   vaultLock: () => invoke<void>("vault_lock"),
-  vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
+  /** Resolves once the password is changed; a string: the remembered key could not be updated (why) */
+  vaultChangePassword: (current: string, next: string) => invoke<string | null>("vault_change_password", { current, next }),
   /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
   /** Writes profiles, passwords, snippets, known_hosts and the app settings to a file encrypted with a separate password */
@@ -1173,6 +1185,8 @@ export const api = {
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput, embeddedKey?: string | null) =>
     invoke<Profile>("profile_save", embeddedKey ? { profile, embeddedKey } : { profile }),
+  /** One vault write for all; per item the new profile's id or why it was not saved */
+  profilesImport: (items: ProfileImportItem[]) => invoke<({ Ok: string } | { Err: string })[]>("profiles_import", { items }),
   /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */

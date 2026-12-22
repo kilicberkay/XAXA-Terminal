@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Senha obrigatória",
   "security.changed": "Senha mestra alterada",
+  "security.changedNotRemembered": "Este dispositivo não lembra mais o cofre: não foi possível salvar a nova chave. Desbloqueie com a nova senha mestra; para lembrar novamente, ative “{setting}”. {error}",
   "security.exported": "Exportação criptografada salva",
   "security.imported": {
     "one": "{count} perfil adicionado",

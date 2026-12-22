@@ -148,6 +148,7 @@ fn create_unlock_roundtrip_and_backup() {
     assert_eq!(
         v.status(),
         VaultStatus {
+            backup_at: None,
             exists: false,
             unlocked: false,
             legacy_profiles: false,
@@ -162,6 +163,7 @@ fn create_unlock_roundtrip_and_backup() {
     assert_eq!(
         v.status(),
         VaultStatus {
+            backup_at: None,
             exists: true,
             unlocked: true,
             legacy_profiles: false,
@@ -1022,6 +1024,7 @@ fn legacy_migration_and_reset() {
     assert_eq!(
         v.status(),
         VaultStatus {
+            backup_at: None,
             exists: false,
             unlocked: false,
             legacy_profiles: false,
@@ -1091,6 +1094,7 @@ fn payload_json_shape() {
         serde_json::json!({"id": "i", "name": "Name", "command": "ls", "execute": false})
     );
     let st = serde_json::to_value(VaultStatus {
+        backup_at: None,
         exists: true,
         unlocked: false,
         legacy_profiles: true,
@@ -1102,6 +1106,7 @@ fn payload_json_shape() {
         serde_json::json!({"exists": true, "unlocked": false, "legacyProfiles": true})
     );
     let st = serde_json::to_value(VaultStatus {
+        backup_at: None,
         exists: true,
         unlocked: true,
         legacy_profiles: false,
@@ -1412,6 +1417,385 @@ fn external_changes_merged_or_never_overwritten() {
         .unwrap_err();
     assert_eq!(e, EXTERNAL_CHANGED);
     assert_eq!(fs::read(b.path()).unwrap(), on_disk);
+}
+
+#[test]
+fn a_file_synced_in_during_unlock_is_merged_not_overwritten() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let key = a.key().unwrap();
+    let a = std::cell::RefCell::new(a);
+    let mut b = vault_in(&t);
+    // Another device's file arrives while the key is derived, after the old one was read
+    b.open_with(
+        |_, _| {
+            std::thread::sleep(Duration::from_millis(20));
+            add_snippet(&mut a.borrow_mut(), "theirs");
+            Ok(key.clone())
+        },
+        WRONG_PASSWORD,
+    )
+    .unwrap();
+    add_snippet(&mut b, "ours");
+    let mut ids = snippet_ids(&b);
+    ids.sort();
+    assert_eq!(ids, ["ours", "theirs"]);
+}
+
+#[test]
+fn a_file_synced_in_during_a_password_change_is_merged_not_overwritten() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    // A stored file version is sealed again before the vault is written
+    let version = serde_json::from_value(serde_json::json!({
+        "sessionId": "s1", "protocol": "ssh", "host": "root@example.com:22", "path": "/etc/motd",
+        "before": "a", "after": "b", "eol": "lf"
+    }))
+    .unwrap();
+    b.versions_put(version, now_ms()).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    BEFORE_WRITE.set(Some(Box::new(move || add_snippet(&mut a, "theirs"))));
+    b.change_password(PW, "new-password-456").unwrap();
+    assert_eq!(snippet_ids(&b), ["theirs"]);
+    b.lock();
+    b.unlock("new-password-456").unwrap();
+    assert_eq!(snippet_ids(&b), ["theirs"]);
+}
+
+#[test]
+fn a_remembered_key_that_cannot_be_replaced_is_deleted_and_reported() {
+    let run = |stored: CmdResult<Option<u8>>, store_fails: bool| {
+        let entry = std::cell::Cell::new(stored.clone().ok().flatten());
+        let error = replace_remembered(
+            || stored.map(|k| k.map(|b| Zeroizing::new([b; 32]))),
+            || {
+                if store_fails {
+                    return Err("denied".into());
+                }
+                entry.set(Some(2));
+                Ok(())
+            },
+            || {
+                entry.set(None);
+                Ok(())
+            },
+        );
+        (error, entry.get())
+    };
+    assert_eq!(run(Ok(Some(1)), false), (None, Some(2)));
+    assert_eq!(run(Ok(Some(1)), true), (Some("denied".into()), None));
+    // Not remembered: nothing is stored
+    assert_eq!(run(Ok(None), false), (None, None));
+    assert_eq!(
+        run(Err("locked".into()), false),
+        (Some("locked".into()), None)
+    );
+}
+
+#[test]
+fn moving_the_folder_keeps_changes_not_merged_yet() {
+    let t = temp();
+    let target = t.0.join("synced");
+    fs::create_dir_all(&target).unwrap();
+    let dir = Some(target.display().to_string());
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    add_snippet(&mut a, "theirs");
+    b.set_location(dir, false).unwrap();
+    add_snippet(&mut b, "ours");
+    let mut ids = snippet_ids(&b);
+    ids.sort();
+    assert_eq!(ids, ["ours", "theirs"]);
+
+    // Password changed on another device: that vault is neither moved nor overwritten
+    std::thread::sleep(Duration::from_millis(20));
+    let mut c = vault_in(&t);
+    c.unlock(PW).unwrap();
+    c.change_password(PW, "new-password-456").unwrap();
+    let on_disk = fs::read(b.path()).unwrap();
+    assert_eq!(b.set_location(None, false).unwrap_err(), EXTERNAL_CHANGED);
+    assert_eq!(fs::read(b.path()).unwrap(), on_disk);
+}
+
+#[test]
+fn changes_merged_by_a_write_are_announced_once() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    add_snippet(&mut a, "theirs");
+    // Between two polls a change here takes the other device's in: the windows have not seen that one
+    add_snippet(&mut b, "ours");
+    assert!(b.sync_from_disk().unwrap());
+    assert!(!b.sync_from_disk().unwrap());
+    // A change of its own is nothing new to them
+    add_snippet(&mut b, "more");
+    assert!(!b.sync_from_disk().unwrap());
+}
+
+/// A vault with "kept" in its `.bak` and "kept" + "last" in the main file, whose ciphertext is then damaged. Locked.
+fn damaged_vault(t: &TempDir) -> (Vault, Vec<u8>) {
+    let mut v = vault_in(t);
+    v.create(PW).unwrap();
+    add_snippet(&mut v, "kept");
+    add_snippet(&mut v, "last");
+    v.lock();
+    let mut bytes = fs::read(v.path()).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(v.path(), &bytes).unwrap();
+    (v, bytes)
+}
+
+/// Contents of the `vault.xaxa.unreadable-*` files
+fn kept_files(v: &Vault) -> Vec<Vec<u8>> {
+    file_names(&v.vault_dir)
+        .iter()
+        .filter(|n| n.starts_with("vault.xaxa.unreadable-"))
+        .map(|n| fs::read(v.vault_dir.join(n)).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_damaged_vault_opens_from_its_backup_only_when_asked_and_is_kept() {
+    let t = temp();
+    let (mut v, damaged) = damaged_vault(&t);
+    let bak = fs::read(v.backup_path()).unwrap();
+    // Not offered, and not opened, before a password failed on this file
+    assert_eq!(v.status().backup_at, None);
+    assert_eq!(v.unlock(PW).unwrap_err(), WRONG_PASSWORD);
+    assert!(v.open.is_none());
+    assert!(v.status().backup_at.is_some());
+    assert!(v.unlock_backup(PW).unwrap());
+    assert_eq!(snippet_ids(&v), ["kept"]);
+    // Opening writes nothing
+    assert_eq!(fs::read(v.path()).unwrap(), damaged);
+    assert!(kept_files(&v).is_empty());
+
+    add_snippet(&mut v, "new");
+    assert_eq!(kept_files(&v), std::slice::from_ref(&damaged));
+    assert_eq!(fs::read(v.backup_path()).unwrap(), bak);
+    // A normal vault again: the next write adds no copy, and the lock ends the offer
+    add_snippet(&mut v, "newer");
+    assert_eq!(kept_files(&v).len(), 1);
+    v.lock();
+    assert_eq!(v.status().backup_at, None);
+    v.unlock(PW).unwrap();
+    assert_eq!(snippet_ids(&v), ["kept", "new", "newer"]);
+
+    // Damaged again: the earlier copy stays
+    v.lock();
+    fs::write(v.path(), &damaged).unwrap();
+    v.unlock(PW).unwrap_err();
+    assert!(v.unlock_backup(PW).unwrap());
+    add_snippet(&mut v, "again");
+    assert_eq!(kept_files(&v), [damaged.clone(), damaged]);
+}
+
+#[test]
+fn a_mistyped_password_never_opens_the_backup_of_a_healthy_vault() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    add_snippet(&mut v, "kept");
+    add_snippet(&mut v, "last");
+    v.lock();
+    v.unlock("mistyped-password").unwrap_err();
+    // The right password in the backup dialog opens the vault itself
+    assert!(!v.unlock_backup(PW).unwrap());
+    assert_eq!(snippet_ids(&v), ["kept", "last"]);
+    // Nor does it replace an open vault
+    v.unlock("mistyped-password").unwrap_err();
+    assert_eq!(
+        v.unlock_backup("mistyped-password").unwrap_err(),
+        WRONG_PASSWORD
+    );
+    assert_eq!(snippet_ids(&v), ["kept", "last"]);
+    add_snippet(&mut v, "more");
+    assert!(kept_files(&v).is_empty());
+}
+
+#[test]
+fn opening_the_backup_counts_wrong_passwords_like_an_unlock() {
+    let t = temp();
+    let (mut v, _) = damaged_vault(&t);
+    let ms = Duration::from_millis;
+    // Without a failed unlock it is one
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup(PW));
+    assert_eq!((r.unwrap_err().as_str(), d), (WRONG_PASSWORD, ms(250)));
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup("wrong-password-1"));
+    assert_eq!((r.unwrap_err().as_str(), d), (WRONG_PASSWORD, ms(500)));
+    // A password that opens only the backup does not reset the count
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup(PW));
+    assert_eq!((r, d), (Ok(true), Duration::ZERO));
+    v.lock();
+    let (_, d) = attempt(&mut v, |v| v.unlock("wrong-password-2"));
+    assert_eq!(d, ms(1000));
+
+    // Damaged .bak, first its ciphertext, then its header: tried on the vault as well, so counted too
+    let mut bak = fs::read(v.backup_path()).unwrap();
+    *bak.last_mut().unwrap() ^= 1;
+    fs::write(v.backup_path(), &bak).unwrap();
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup(PW));
+    assert_eq!((r.unwrap_err().as_str(), d), (WRONG_PASSWORD, ms(2000)));
+    fs::write(v.backup_path(), b"x").unwrap();
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup(PW));
+    assert_eq!((r.unwrap_err().as_str(), d), (UNKNOWN_FORMAT, ms(4000)));
+
+    // No .bak: not offered, and nothing is tried
+    fs::remove_file(v.backup_path()).unwrap();
+    assert_eq!(v.status().backup_at, None);
+    let (r, d) = attempt(&mut v, |v| v.unlock_backup(PW));
+    assert!(r.unwrap_err().starts_with("err.vault.read"));
+    assert_eq!(d, Duration::ZERO);
+    assert!(v.open.is_none());
+}
+
+#[test]
+fn a_backup_from_before_a_password_change_needs_the_old_password() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    add_snippet(&mut v, "kept");
+    let old = fs::read(v.path()).unwrap();
+    v.change_password(PW, "new-password-456").unwrap();
+    let key = v.key().unwrap();
+    v.lock();
+    // As a sync tool may leave them: the backup of before the change next to a damaged vault
+    fs::write(v.backup_path(), &old).unwrap();
+    let mut bytes = fs::read(v.path()).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(v.path(), &bytes).unwrap();
+    // A remembered key neither opens the backup nor offers it
+    let mut started = vault_in(&t);
+    assert_eq!(started.unlock_remembered(&key).unwrap_err(), REMEMBER_STALE);
+    assert_eq!(started.status().backup_at, None);
+    assert!(started.open.is_none());
+
+    v.unlock("new-password-456").unwrap_err();
+    assert_eq!(
+        v.unlock_backup("new-password-456").unwrap_err(),
+        WRONG_PASSWORD
+    );
+    assert!(v.unlock_backup(PW).unwrap());
+    // A password change is a write too: the damaged file is kept first
+    v.change_password(PW, "third-password-789").unwrap();
+    assert_eq!(kept_files(&v), [bytes]);
+    v.lock();
+    v.unlock("third-password-789").unwrap();
+    assert_eq!(snippet_ids(&v), ["kept"]);
+}
+
+#[test]
+fn nothing_is_written_when_the_unreadable_vault_cannot_be_kept() {
+    let t = temp();
+    let (mut v, damaged) = damaged_vault(&t);
+    let bak = fs::read(v.backup_path()).unwrap();
+    v.unlock(PW).unwrap_err();
+    v.unlock_backup(PW).unwrap();
+    // Only the copy fails, a write after it would succeed
+    let fail_next_write = || {
+        BEFORE_WRITE.set(Some(Box::new(|| {
+            WRITES_LEFT.set(Some(0));
+            BEFORE_WRITE.set(Some(Box::new(|| WRITES_LEFT.set(None))));
+        })));
+    };
+    fail_next_write();
+    let saved = v.update(|_| Ok(()));
+    fail_next_write();
+    let changed = v.change_password(PW, "new-password-456");
+    BEFORE_WRITE.set(None);
+    WRITES_LEFT.set(None);
+    assert!(saved.is_err() && changed.is_err());
+    assert_eq!(fs::read(v.path()).unwrap(), damaged);
+    assert_eq!(fs::read(v.backup_path()).unwrap(), bak);
+    // Tried again at the next write
+    add_snippet(&mut v, "new");
+    assert_eq!(kept_files(&v), [damaged]);
+}
+
+#[test]
+fn a_vault_synced_in_after_the_failed_unlock_is_opened_merged_or_reported() {
+    let t = temp();
+    let (mut v, damaged) = damaged_vault(&t);
+    let sync_in = |v: &Vault, password: &str, id: &str| {
+        // Another device's vault, made from the same backup
+        let other = temp();
+        let mut o = vault_in(&other);
+        fs::create_dir_all(&o.vault_dir).unwrap();
+        fs::copy(v.backup_path(), o.path()).unwrap();
+        o.unlock(PW).unwrap();
+        add_snippet(&mut o, id);
+        if password != PW {
+            o.change_password(PW, password).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(v.path(), fs::read(o.path()).unwrap()).unwrap();
+    };
+    // Before the backup is opened: the vault itself opens
+    v.unlock(PW).unwrap_err();
+    sync_in(&v, PW, "theirs");
+    assert!(!v.unlock_backup(PW).unwrap());
+    assert_eq!(snippet_ids(&v), ["kept", "theirs"]);
+
+    // After: merged by the next write
+    v.lock();
+    fs::write(v.path(), &damaged).unwrap();
+    v.unlock(PW).unwrap_err();
+    assert!(v.unlock_backup(PW).unwrap());
+    sync_in(&v, PW, "later");
+    add_snippet(&mut v, "ours");
+    let mut ids = snippet_ids(&v);
+    ids.sort();
+    assert_eq!(ids, ["kept", "later", "ours"]);
+
+    // With another password, before or after: reported, never overwritten
+    for before in [true, false] {
+        v.lock();
+        fs::write(v.path(), &damaged).unwrap();
+        v.unlock(PW).unwrap_err();
+        if before {
+            sync_in(&v, "other-password-1", "x");
+        }
+        assert!(v.unlock_backup(PW).unwrap());
+        if !before {
+            sync_in(&v, "other-password-1", "x");
+        }
+        let on_disk = fs::read(v.path()).unwrap();
+        assert_eq!(v.update(|_| Ok(())).unwrap_err(), EXTERNAL_CHANGED);
+        assert_eq!(fs::read(v.path()).unwrap(), on_disk);
+    }
+    assert!(kept_files(&v).is_empty());
+}
+
+#[test]
+fn moving_a_vault_opened_from_its_backup_moves_the_readable_one() {
+    let t = temp();
+    let (mut v, damaged) = damaged_vault(&t);
+    let old_dir = v.vault_dir.clone();
+    let target = t.0.join("synced");
+    fs::create_dir_all(&target).unwrap();
+    v.unlock(PW).unwrap_err();
+    v.unlock_backup(PW).unwrap();
+    v.set_location(Some(target.display().to_string()), false)
+        .unwrap();
+    v.lock();
+    v.unlock(PW).unwrap();
+    assert_eq!(snippet_ids(&v), ["kept"]);
+    let kept = file_names(&old_dir)
+        .into_iter()
+        .find(|n| n.starts_with("vault.xaxa.unreadable-"))
+        .unwrap();
+    assert_eq!(fs::read(old_dir.join(kept)).unwrap(), damaged);
 }
 
 #[test]
@@ -1948,6 +2332,7 @@ fn lock_unlock_cycles_keep_data() {
         assert_eq!(
             v.status(),
             VaultStatus {
+                backup_at: None,
                 exists: true,
                 unlocked: false,
                 legacy_profiles: false,

@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
-  import { app, loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
+  import { app, loadProfiles, loadSnippets, lockVault, remember, setRemember, setRememberFlag, settleBeforeLock } from "../../lib/app.svelte";
   import { t } from "../../lib/i18n.svelte";
   import Rich from "../Rich.svelte";
   import { newPasswordErrors } from "../../lib/password";
@@ -157,8 +157,13 @@
     busy = true;
     try {
       if (a === "change") {
-        await api.vaultChangePassword(cur, nw);
+        const keychainError = await api.vaultChangePassword(cur, nw);
         toast(t("security.changed"), "success");
+        // The keychain also fails where it was never used: only a device that remembered the vault loses something
+        if (keychainError && remember.on) {
+          setRememberFlag(false);
+          toast(t("security.changedNotRemembered", { setting: t("security.remember"), error: errorText(keychainError) }), "error");
+        }
       } else if (a === "export") {
         await api.vaultExport(path, nw, portableSettings());
         toast(t("security.exported"), "success");
@@ -217,9 +222,10 @@
     />
   </div>
 
-  <div class="flex items-start justify-between gap-4 transition-opacity {captureProtection ? '' : 'opacity-60'}">
+  <!-- Only the label dims: the help text of a disabled setting stays readable -->
+  <div class="flex items-start justify-between gap-4">
     <div>
-      <label class="text-sm text-fg" for="{uid}-cp">{t("security.contentProtection")}</label>
+      <label class="text-sm text-fg {captureProtection ? '' : 'opacity-60'}" for="{uid}-cp">{t("security.contentProtection")}</label>
       <p id="{uid}-cp-help" class="help">{t("security.contentProtectionHelp")}</p>
     </div>
     <input

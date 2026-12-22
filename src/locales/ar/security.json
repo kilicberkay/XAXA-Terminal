@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "كلمة المرور مطلوبة",
   "security.changed": "تم تغيير كلمة المرور الرئيسية",
+  "security.changedNotRemembered": "لم يعد هذا الجهاز يتذكر الخزنة: تعذّر حفظ المفتاح الجديد. افتحها بكلمة المرور الرئيسية الجديدة، ولتذكرها مجددًا فعّل «{setting}». {error}",
   "security.exported": "تم حفظ التصدير المشفّر",
   "security.imported": {
     "zero": "{count} ملف تعريف مضاف",

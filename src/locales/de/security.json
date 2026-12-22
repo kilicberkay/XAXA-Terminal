@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Passwort erforderlich",
   "security.changed": "Master-Passwort geändert",
+  "security.changedNotRemembered": "Dieses Gerät merkt sich den Tresor nicht mehr: Der neue Schlüssel konnte nicht gespeichert werden. Entsperren Sie mit dem neuen Master-Passwort; schalten Sie „{setting}“ ein, um ihn wieder zu merken. {error}",
   "security.exported": "Verschlüsselter Export gespeichert",
   "security.imported": {
     "one": "{count} Profil hinzugefügt",

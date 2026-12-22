@@ -16,5 +16,9 @@
   "lock.create": "Crear bóveda",
   "lock.unlock": "Desbloquear",
   "lock.forgot": "He olvidado mi contraseña maestra",
-  "lock.unlockRemembered": "Desbloquear con el llavero del sistema"
+  "lock.unlockRemembered": "Desbloquear con el llavero del sistema",
+  "lock.openBackup": "Abrir desde la copia",
+  "lock.openBackupHelp": "Si estás seguro de que la contraseña es correcta, puedes abrir la copia de seguridad del {date}.",
+  "lock.backupInfo": "Abre la copia de seguridad de tu bóveda del {date}. Puede ser más antigua: faltan los cambios posteriores. Si has cambiado la contraseña maestra desde entonces, quizá necesites la anterior. El archivo actual de la bóveda se conserva.",
+  "lock.backupOpened": "Se abrió la copia de seguridad del {date}. Faltan los cambios posteriores."
 }

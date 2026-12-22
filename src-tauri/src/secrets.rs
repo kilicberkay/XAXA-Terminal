@@ -25,7 +25,7 @@ pub fn set(profile_id: &str, secret: &str) -> CmdResult<()> {
 
 /// Only for an existing profile; overwrites the previous value.
 /// A profile that uses an identity saves the identity's password (all its profiles get it).
-fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
+pub(crate) fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
     let p = d
         .profiles
         .iter()
