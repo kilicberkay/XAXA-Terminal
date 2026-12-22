@@ -629,6 +629,9 @@ struct Pool {
     size: AtomicUsize,
     /// Serializes shrinking: concurrent refusals must not forget the last remaining permit too.
     shrink: StdMutex<()>,
+    /// Held while the keep-alive has the idle session out for its NOOP: a caller waits for it instead of logging in
+    /// once more.
+    checking: AsyncMutex<()>,
     /// Callers waiting for a place: extra sessions of a folder download give theirs back (see download_more).
     waiting: AtomicUsize,
 }
@@ -657,6 +660,7 @@ impl Pool {
             slots: Semaphore::new(size),
             size: AtomicUsize::new(size),
             shrink: StdMutex::default(),
+            checking: AsyncMutex::default(),
             waiting: AtomicUsize::new(0),
         }
     }
@@ -682,7 +686,7 @@ impl Pool {
         true
     }
 
-    /// A session and its place in the pool: an idle one (checked with NOOP if it was idle a while), else a new login
+    /// A session and its place in the pool: an idle one (checked with NOOP), else a new login
     /// (`open`) while fewer than `size` are in use. Waits for a free place if `wait`, otherwise returns None.
     ///
     /// A server that refuses another login (421, or 530 "too many") while other sessions are open has reached its
@@ -709,6 +713,7 @@ impl Pool {
                 };
                 permit
             };
+            drop(until_closed(stop, async { Ok(self.checking.lock().await) }).await?);
             // The server or a NAT may have dropped an idle session: check it before reuse.
             let idle = self.idle.lock().unwrap().pop();
             if let Some((mut session, _)) = idle
@@ -846,6 +851,7 @@ async fn keep_transfers_alive(pool: &Pool, closed: &watch::Sender<bool>) {
     let Ok(permit) = pool.slots.try_acquire() else {
         return;
     };
+    let _checking = pool.checking.lock().await;
     let Some((session, _)) = pool.idle.lock().unwrap().pop() else {
         return;
     };
@@ -7518,6 +7524,37 @@ mod tests {
             ends.push(last(server.await.unwrap()));
         }
         assert_eq!(ends, ["QUIT", "QUIT", "NOOP"]);
+    }
+
+    /// A transfer that starts while the keep-alive checks the idle session uses that session: another login could go
+    /// over the server's limit.
+    #[tokio::test]
+    async fn transfer_waits_for_the_keep_alive_check() {
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let checking = Arc::new(tokio::sync::Notify::new());
+        let started = checking.clone();
+        let (addr, _server) = fake_server(move |cmd| {
+            if cmd == "NOOP" {
+                started.notify_one();
+                std::thread::sleep(Duration::from_millis(200));
+                return ("200 ok", vec![]);
+            }
+            logged_in(|_| ("500 no", vec![]))(cmd)
+        })
+        .await;
+        let session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let pool = Pool::new(MAX_TRANSFER_SESSIONS);
+        pool.idle.lock().unwrap().push((session, Instant::now()));
+        let transfer = async {
+            checking.notified().await;
+            pool.take(&stop, true, &mode, async || Err("second login".into()))
+                .await
+                .map(|lease| lease.is_some())
+        };
+        let (_, taken) = tokio::join!(keep_transfers_alive(&pool, &stop), transfer);
+        assert_eq!(taken, Ok(true));
     }
 
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {
