@@ -27,7 +27,7 @@ pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 /// In folder transfers, files below this size are transferred in parallel over the same SFTP session.
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
-/// Small files cost ~4-8 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
+/// Small files cost ~2-7 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
 /// benchmarks/findings/13-transfer-tuning-sftp.md).
 const FOLDER_WORKERS: usize = 12;
 /// Files up to this size run on `MID_WORKERS` parallel tasks: the round trips around each file would otherwise take
@@ -747,12 +747,14 @@ fn skipped_result(skipped: &[(String, String)], roots: &[&str]) -> CmdResult<()>
 
 /// Creates the remote folders of a plan, level by level. A subfolder that cannot be created (no access, a file or
 /// link in its place) is skipped together with its contents; the root (`plan.dirs[0]`) and other errors abort.
+/// Returns the folders that did not exist before.
 async fn create_remote_dirs<S>(
     s: &Arc<SftpSession>,
     plan: &mut Plan<S, String>,
     state: &Arc<AtomicU8>,
-) -> CmdResult<()> {
+) -> CmdResult<HashSet<String>> {
     let root = plan.dirs.first().cloned();
+    let mut created = HashSet::new();
     let mut failed: Vec<String> = Vec::new();
     let mut levels = std::collections::BTreeMap::<usize, Vec<String>>::new();
     for d in &plan.dirs {
@@ -769,10 +771,10 @@ async fn create_remote_dirs<S>(
             jobs.push(async move {
                 check_state(&state)?;
                 let r = match s.create_dir(d.as_str()).await {
-                    Ok(()) => Ok(()),
+                    Ok(()) => Ok(true),
                     Err(e) => match s.symlink_metadata(d.as_str()).await {
                         // An already existing folder is fine.
-                        Ok(m) if m.is_dir() => Ok(()),
+                        Ok(m) if m.is_dir() => Ok(false),
                         Ok(_) => Err(crate::err!("err.ftp.targetNotDir", path = d)),
                         Err(_) => Err(sftp_err(e)),
                     },
@@ -781,7 +783,15 @@ async fn create_remote_dirs<S>(
             });
         }
         for (d, r) in run_bounded(jobs).await? {
-            let Err(e) = r else { continue };
+            let e = match r {
+                Ok(new) => {
+                    if new {
+                        created.insert(d);
+                    }
+                    continue;
+                }
+                Err(e) => e,
+            };
             if Some(&d) == root.as_ref() || !skippable(&e) {
                 return Err(e);
             }
@@ -793,7 +803,7 @@ async fn create_remote_dirs<S>(
         .retain(|(_, dst)| !failed.iter().any(|f| dst.starts_with(f)));
     plan.files
         .retain(|(_, dst, _)| !failed.iter().any(|f| dst.starts_with(f)));
-    Ok(())
+    Ok(created)
 }
 
 #[tauri::command]
@@ -2307,7 +2317,7 @@ async fn write_target(
         )),
         Err(SftpError::Status(st)) if st.status_code == StatusCode::NoSuchFile => {
             // Do not write a plain file in place of a broken symlink.
-            if s.symlink_metadata(path).await.is_ok_and(|m| m.is_symlink()) {
+            if !folder && s.symlink_metadata(path).await.is_ok_and(|m| m.is_symlink()) {
                 return Err("err.fs.notFound".into());
             }
             Ok((path.to_string(), TargetMeta::default()))
@@ -3213,8 +3223,9 @@ async fn download_file(
     // Whether the part is this transfer's, and whether what it holds can be continued
     let (mut owned, mut valid) = (saved_mtime.is_some(), true);
     let r: CmdResult<()> = async {
-        let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
-        let meta = src.metadata().await.ok();
+        // Asked together to save a round trip per file
+        let (src, meta) = tokio::join!(s.open(rp.as_str()), s.metadata(rp.as_str()));
+        let (mut src, meta) = (src.map_err(sftp_err)?, meta.ok());
         let mtime = meta.as_ref().and_then(|m| m.mtime);
         let mut offset = 0;
         let mut dst = if let Some(saved_mtime) = saved_mtime {
@@ -3263,6 +3274,14 @@ async fn download_file(
         src.seek(SeekFrom::Start(offset)).await.map_err(io_err)?;
         let copy = async {
             prog.add(offset, &rp)?;
+            // A small file ends at its size: reading on for the EOF costs another round trip and a full pipeline of reads.
+            // A size of 0 is also what /proc reports for files with content.
+            let rest = meta
+                .as_ref()
+                .and_then(|m| m.size)
+                .filter(|n| (1..=FOLDER_SMALL_MAX).contains(n))
+                .map_or(u64::MAX, |n| n.saturating_sub(offset));
+            let mut src = (&mut src).take(rest);
             pump(&mut src, &mut dst, &prog, &rp, read_size(size)).await
         }
         .await;
@@ -3646,7 +3665,7 @@ pub async fn sftp_upload(
                 .push((local.clone(), remote_path.clone(), meta.len()));
         }
         let folder = meta.is_dir();
-        create_remote_dirs(&s, &mut plan, &prog.state).await?;
+        let created = create_remote_dirs(&s, &mut plan, &prog.state).await?;
         prog.total = plan.total();
         if folder {
             emit_planned(
@@ -3663,7 +3682,10 @@ pub async fn sftp_upload(
             .map(|(lp, rp, size)| (Source::Local(lp), rp, size))
             .collect();
         let skipped = &mut plan.skipped;
-        put_files(&ssh, conn, &s, &prog, files, resume, folder, skipped).await?;
+        put_files(
+            &ssh, conn, &s, &prog, files, &created, resume, folder, skipped,
+        )
+        .await?;
         remote_links(&s, &plan.links, &prog, skipped).await?;
         prog.emit(&last);
         skipped_result(&plan.skipped, &[&local.display().to_string(), &remote_path])
@@ -3730,6 +3752,7 @@ async fn put_files(
     main: &Arc<SftpSession>,
     prog: &Progress,
     files: Files<Source, String>,
+    created: &HashSet<String>,
     resume: bool,
     folder: bool,
     skipped: &mut Vec<(String, String)>,
@@ -3760,6 +3783,9 @@ async fn put_files(
                     conn: conn.to_string(),
                     resume,
                     folder,
+                    fresh: rp
+                        .rsplit_once('/')
+                        .is_some_and(|(dir, _)| created.contains(dir)),
                     save,
                 };
                 jobs.push((src.name(), file.run(src, rp, size)));
@@ -4023,7 +4049,7 @@ pub async fn sftp_remote_copy(
         )
         .await?;
         let folder = !plan.dirs.is_empty();
-        create_remote_dirs(&dst_s, &mut plan, &prog.state).await?;
+        let created = create_remote_dirs(&dst_s, &mut plan, &prog.state).await?;
         prog.total = plan.total();
         if folder {
             emit_planned(
@@ -4046,6 +4072,7 @@ pub async fn sftp_remote_copy(
             &dst_s,
             &prog,
             files,
+            &created,
             resume,
             folder,
             skipped,
@@ -4156,6 +4183,8 @@ struct Upload {
     conn: String,
     resume: bool,
     folder: bool,
+    /// The folder was created by this transfer: nothing is at the targets yet
+    fresh: bool,
     /// Whether the part is noted on disk at once (a small file is not worth a write each)
     save: bool,
 }
@@ -4166,7 +4195,11 @@ impl Upload {
         let Self { prog, s, .. } = &self;
         let (resume, st) = (self.resume, prog.sftp());
         let current = src.name();
-        let (target, mut meta) = write_target(s, &rp, self.folder).await?;
+        let (target, mut meta) = if self.fresh {
+            (rp, TargetMeta::default())
+        } else {
+            write_target(s, &rp, self.folder).await?
+        };
         let mut input = src.open().await?;
         let (mtime, perms) = src.meta().await;
         meta.perms = meta.perms.or(perms);
@@ -4203,6 +4236,7 @@ impl Upload {
         }
         if kept.is_none()
             && resume
+            && !self.fresh
             && let Ok(m) = s.symlink_metadata(&target).await
             && m.is_regular()
         {
@@ -4233,10 +4267,10 @@ impl Upload {
                     &target,
                     m.len()..size,
                     &current,
+                    (&meta, mtime),
                     &mut false,
                 )
                 .await?;
-                set_part_attrs(s, &target, &meta, mtime).await;
                 return Ok(());
             }
         }
@@ -4283,10 +4317,16 @@ impl Upload {
         // Set when the server could not store what was written
         let mut lost = false;
         let r = async {
-            self.fill(&mut input, out, &part, offset..size, &current, &mut lost)
-                .await?;
-            prog.check()?;
-            set_part_attrs(s, &part, &meta, mtime).await;
+            self.fill(
+                &mut input,
+                out,
+                &part,
+                offset..size,
+                &current,
+                (&meta, mtime),
+                &mut lost,
+            )
+            .await?;
             // In a task of its own: a cancel that gives up on a slow server must not stop it between its two renames
             let (conn, from, to) = (s.clone(), part.clone(), target.clone());
             tokio::spawn(async move { replace(&conn, &from, &to).await })
@@ -4309,7 +4349,9 @@ impl Upload {
         r
     }
 
-    /// Writes `range` of the source to `path` (open as `out`) and what the source grew by meanwhile, flushed and closed.
+    /// Writes `range` of the source to `path` (open as `out`) and what the source grew by meanwhile, flushed, closed and
+    /// with the attributes `attrs`.
+    #[allow(clippy::too_many_arguments)]
     async fn fill(
         &self,
         input: &mut Box<dyn ReadSeek>,
@@ -4317,6 +4359,7 @@ impl Upload {
         path: &str,
         range: std::ops::Range<u64>,
         current: &str,
+        (meta, mtime): (&TargetMeta, Option<u32>),
         lost: &mut bool,
     ) -> CmdResult<()> {
         let prog = &self.prog;
@@ -4351,8 +4394,15 @@ impl Upload {
             Err(_) => Ok(()),
         };
         *lost = flushed.is_err();
-        let closed = out.shutdown().await.map_err(io_err);
-        copy.and(flushed).and(closed)
+        // Not after a pause or cancel: a part with the final (maybe read-only) mode could not be continued.
+        let done = copy.and(flushed).and_then(|()| prog.check());
+        if done.is_err() {
+            let closed = out.shutdown().await.map_err(io_err);
+            return done.and(closed);
+        }
+        // The two requests go out together, in this order, to save a round trip per file.
+        let (closed, ()) = tokio::join!(out.shutdown(), set_part_attrs(&self.s, path, meta, mtime));
+        closed.map_err(io_err)
     }
 }
 
