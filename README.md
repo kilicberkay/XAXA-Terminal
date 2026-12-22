@@ -13,7 +13,7 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 [![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square&color=4A4A52)](LICENSE)
 
-**[Download v0.9.35](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.35)** &nbsp;·&nbsp;
+**[Download v0.9.36](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.36)** &nbsp;·&nbsp;
 [Protocols](#supported-protocols) &nbsp;·&nbsp;
 [Showcase](#feature-showcase) &nbsp;·&nbsp;
 [Benchmarks](#verified-performance-v0934) &nbsp;·&nbsp;
@@ -44,14 +44,14 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 Pre-built installers for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest) alongside `SHA256SUMS.txt` and GitHub SLSA build provenance attestations.
 
-| Platform | Package (v0.9.35) | Size | Install |
+| Platform | Package (v0.9.36) | Size (v0.9.35) | Install |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.35_x64-setup.exe` | 6.49 MiB | Per-user NSIS installer (bundles ConPTY) |
-| **Windows Portable** | `XAXA.Terminal_0.9.35_x64-portable.zip` | 8.51 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
-| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.35_aarch64.dmg` / `XAXA.Terminal_0.9.35_x64.dmg` | 8.50 / 9.09 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu** | `XAXA.Terminal_0.9.35_amd64.deb` | 9.69 MiB | `sudo apt install ./XAXA.Terminal_0.9.35_amd64.deb` |
-| **Fedora / openSUSE** | `XAXA.Terminal-0.9.35-1.x86_64.rpm` | 9.69 MiB | `sudo dnf install ./XAXA.Terminal-0.9.35-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.35_amd64.AppImage` | 83.77 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Windows (x64)** | `XAXA.Terminal_0.9.36_x64-setup.exe` | 6.49 MiB | Per-user NSIS installer (bundles ConPTY) |
+| **Windows Portable** | `XAXA.Terminal_0.9.36_x64-portable.zip` | 8.51 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
+| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.36_aarch64.dmg` / `XAXA.Terminal_0.9.36_x64.dmg` | 8.50 / 9.09 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu** | `XAXA.Terminal_0.9.36_amd64.deb` | 9.69 MiB | `sudo apt install ./XAXA.Terminal_0.9.36_amd64.deb` |
+| **Fedora / openSUSE** | `XAXA.Terminal-0.9.36-1.x86_64.rpm` | 9.69 MiB | `sudo dnf install ./XAXA.Terminal-0.9.36-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.36_amd64.AppImage` | 83.77 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
 > [!IMPORTANT]
