@@ -2,6 +2,62 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.36]
+
+### Added
+
+- **Opening the vault from its backup**: after a wrong master password, the unlock screen offers the backup with its date. It needs the password the backup was made with, and the vault file that did not open is kept.
+
+### Fixed
+
+- **FTP and FTPS downloads on Windows** use the full speed of fast connections. 100 MB with 20 ms of delay: FTP from 11.6 to 84 MiB/s, FTPS from about 10 to 56 MiB/s (FTPS measured with a test client).
+- **Large S3 and WebDAV downloads** use up to 8 connections. 512 MiB with 30 ms of delay on Linux: S3 3.3 s before, 1.5 s now; WebDAV 5.3 s before, 2.5 s now. When a server refuses the extra connections, the download goes on with one.
+- **Nextcloud uploads** send four pieces at once (200 MiB with 30 ms of delay: 9.3 s before, 3.7 s now), and small WebDAV files download with one request less.
+- **SFTP folders with many small files** transfer faster (1000 small files down on a local test server: 660 ms before, 296 ms now).
+- **Large SFTP downloads from OpenSSH servers** over long links are faster: from 23 to 68 MiB/s with 20 ms of delay on a 1 Gbit link. Where more than 1 Gbit is available they are slower than before (100 MiB: 0.9 s instead of 0.4 s). On Windows, large downloads also let more data travel at once.
+- **Dragging files out on Windows**: files dropped on the desktop or an Explorer folder now download straight into it. Before, Explorer copied every file a second time after the download and showed its own copy dialog. Other targets (another app, a zip folder) work as before.
+- **FTP transfers after quitting**: with a saved session, downloads and most uploads that replace a file go on where they stopped when the transfers are restored. Uploads of new files, those the server only lets write in place, and downloads from servers that give no file time start from the beginning. Answering no deletes the partial files, on the server at the next connection to that profile.
+- **FTP keep-alive**: a transfer that starts during the keep-alive check no longer opens an extra login, which could go over the server's limit.
+- **S3 uploads that replace an object** stop when its type and caching cannot be read. Before, these were lost without a word.
+- **S3 endpoints with an IPv6 address** work.
+- **S3 and WebDAV downloads on Windows** refuse names that Windows cannot store. Before, such a file could replace another one (`a.txt.` replaced `a.txt`).
+- **SFTP folder transfers** skip files that another program has locked, and files whose place is taken by a folder, and name them at the end. Before, they ended the whole transfer.
+- **SCP uploads** keep the old file until the new one is complete, except on servers that allow only `scp`. They no longer time out on slow links.
+- **Editing in an external editor**: a save made just before **Stop** is uploaded instead of lost.
+- **Long transfer queues** no longer freeze the window: thousands of transfers can be started, paused, resumed or cancelled together, and the list stays responsive while hundreds of small files finish.
+- **Big files on unstable connections** go on after a drop as long as they move forward in between. Before, a transfer gave up after a few drops in all.
+- **Files dropped outside the window** on KDE: when a file already exists, the app comes to the front with its question instead of asking behind the other window.
+- **Uploading many files into a big or distant folder** no longer lists that folder over and over during the transfer.
+- **The transfer log** keeps the entries of other windows.
+- **Closing a terminal tab** no longer sends Enter to the shell, which could run a half-typed command or answer a waiting question.
+- **Programs that outlive a closed tab** no longer keep its reader running in the background.
+- **SSH config import** understands single quotes, escaped spaces and `%n`, and keeps the quotes of a `ProxyCommand`.
+- **Local tunnels (`-L`)**: small answers no longer wait about 40 ms.
+- **RDP with the built-in engine**: a malformed message from the server ends that session with an error instead of closing the whole app.
+- **RDP clipboard**: what was copied on the server is no longer replaced by older text from this computer after a tab switch.
+- **RDP picture** continues on its normal path after the window was busy for a while.
+- **Hidden RDP tabs** on the built-in engine ask the server to pause the picture, like VNC tabs.
+- **VNC clipboard from Windows**: pasted text no longer gets doubled line ends, and text copied on the server is not sent back to it.
+- **VNC keys** held while a session closes (Ctrl, Shift) are released on the server.
+- **VNC memory**: pictures no longer pile up while the window is busy.
+- **Vault sync**: changes that arrive from another device while you unlock, change the master password or move the vault folder are merged. Before, the next save could overwrite them.
+- **Changing the master password** no longer reports an error when only the system keychain fails. The password was already changed; the app now says that this device stopped remembering the vault.
+- **Importing many sessions** saves them all at once and takes a moment instead of a long wait.
+- **WinSCP and PuTTY sessions** with non-ASCII names are imported correctly.
+- **Restoring a deleted session** works when its jump host can no longer be used.
+- **Git Pull** never runs a merge driver set up by the repository.
+- **Commit form in the Git changes dialog** stays visible in small windows.
+- **Deleting a session with the keyboard** moves the focus to the next row instead of losing it.
+- **Command palette**: long names and commands show in full on hover, and screen readers are told when nothing was found.
+- **Disabled settings**: the help text that says how to turn them on is readable.
+- **Focus rings** are no longer cut off in the settings, status bar, diff view and path bar.
+- **Help texts** match what the app does: default SSH keys, automatic FTP reconnect, external editing on every protocol, what is stored to restore tabs, and which transfers go on after a restart.
+- **Turkish texts** are more natural and use one wording and tone. Wrong labels in other languages are corrected (German plurals, "Incomplete" in the transfer log).
+
+### Changed
+
+- **VNC decoding** of ZRLE and Tight pictures with few colors does less work.
+
 ## [0.9.35]
 
 ### Added
