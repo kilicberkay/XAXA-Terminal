@@ -189,13 +189,17 @@ gdk = "0.19"
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.101"
 windows = { version = "0.101", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_WNet",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com_Marshal",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_ProcessStatus",
