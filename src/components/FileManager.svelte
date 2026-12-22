@@ -130,6 +130,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   import Modal from "./Modal.svelte";
   import { movedFiles, snapshot, type Snapshot } from "./fm/moveSource";
   import { dropPoint } from "../lib/dropPosition";
+  import { windowLabel } from "../lib/windowRole";
 
   let {
     connId,
@@ -588,6 +589,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         let policy = s.askOverwrite && !answeredAll ? null : all;
         if (policy === null) {
           const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
+          // Dropped outside: the target's window is in front and would hide the question
+          if (draggingOut) await api.tabWindowFocus(windowLabel()).catch(() => {});
           const r = await askOverwrite(s, dst, remaining);
           policy = r.policy;
           if (r.all) {

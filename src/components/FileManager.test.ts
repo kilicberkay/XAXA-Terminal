@@ -321,6 +321,18 @@ describe("FileManager: dual panel", () => {
       expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
     });
 
+    it("KDE: the window comes to the front only when the dropped item has to be asked about", async () => {
+      local["/home/me/Desktop"] = [];
+      expect((await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }))).called("tab_window_focus")).toBe(false);
+      cleanup();
+      transfers.splice(0);
+      local["/home/me/Desktop"] = [ent("/home/me/Desktop/b.txt")];
+      const ipc = await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }));
+      expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "main" }]);
+      expect(ipc.called("sftp_download")).toBe(false);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
     it("KDE: a cancelled drag downloads nothing", async () => {
       const ipc = await dragOut(() => ({ status: "cancelled" }));
       expect(ipc.called("sftp_drag_prepare") || ipc.called("sftp_download")).toBe(false);
