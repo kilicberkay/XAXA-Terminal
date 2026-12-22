@@ -201,6 +201,8 @@ describe("GitChangesDialog", () => {
     expect(ipc.argsOf("git_stage")).toEqual([{ path: "/r", distro: null, files: ["src/a.ts"] }]);
 
     const msg = within(dialog).getByRole<HTMLInputElement>("textbox", { name: /Commit message/ });
+    // The diff can be taller than the window: the commit form stays in view
+    expect(msg.form!.classList).toContain("sticky");
     await fireEvent.input(msg, { target: { value: "fix: sample" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: /Commit \(1 staged\)/ }));
     await settle();
