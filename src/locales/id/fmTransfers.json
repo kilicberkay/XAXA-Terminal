@@ -80,7 +80,7 @@
   "fmTransfers.announce.partial": "{name} selesai dengan galat: {count} gagal",
   "fmTransfers.logFilter": "Filter log",
   "fmTransfers.log.errors": "Galat",
-  "fmTransfers.log.skipped": "Dilewati",
+  "fmTransfers.log.skipped": "Tidak lengkap",
   "fmTransfers.searchLog": "Cari di log",
   "fmTransfers.copyLog": "Salin log",
   "fmTransfers.noMatch": "Tidak ada entri yang cocok.",

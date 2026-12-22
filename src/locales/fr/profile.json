@@ -29,7 +29,7 @@
   "profile.jumpNone": "Aucun",
   "profile.jumpHelp": "La connexion passe d’abord par le serveur sélectionné. Les sessions qui utilisent un hôte de rebond ne sont pas listées.",
   "profile.auth": "Authentification",
-  "profile.agentHelp": "Les clés de l’agent SSH en cours d’exécution sont utilisées.",
+  "profile.agentHelp": "Les clés de l’agent SSH en cours d’exécution sont utilisées, puis les clés par défaut non chiffrées de ~/.ssh.",
   "profile.keyFile": "Fichier de clé privée",
   "profile.browse": "Parcourir",
   "profile.savePassphrase": "Enregistrer la phrase secrète dans le coffre",

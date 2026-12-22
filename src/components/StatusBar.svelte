@@ -277,7 +277,7 @@
 <svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
 
 <!-- Narrow windows (tab windows go down to 480 px): text truncates and secondary buttons hide, nothing spills out -->
-<footer class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle">
+<footer class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle [&_:focus-visible]:-outline-offset-2">
   <button
     type="button"
     class="flex shrink-0 items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"

@@ -74,6 +74,8 @@ describe("CommandPalette", () => {
     expect(input.getAttribute("aria-activedescendant")).toBeNull();
     expect(input.getAttribute("aria-expanded")).toBe("false");
     expect(getByRole("status").textContent?.trim()).toBe("No matching commands");
+    // A listbox may only hold options
+    expect(getByRole("status").closest("[role=listbox]")).toBeNull();
   });
 
   it("moves between options with arrow keys (ArrowDown/ArrowUp/Home/End)", async () => {

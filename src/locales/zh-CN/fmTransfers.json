@@ -80,7 +80,7 @@
   "fmTransfers.announce.partial": "{name} 已结束但有失败项：{count} 个失败",
   "fmTransfers.logFilter": "筛选日志",
   "fmTransfers.log.errors": "错误",
-  "fmTransfers.log.skipped": "已跳过",
+  "fmTransfers.log.skipped": "不完整",
   "fmTransfers.searchLog": "搜索日志",
   "fmTransfers.copyLog": "复制日志",
   "fmTransfers.noMatch": "没有匹配的记录。",

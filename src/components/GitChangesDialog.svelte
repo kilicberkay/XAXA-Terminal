@@ -429,7 +429,7 @@
             </div>
           </div>
         {/if}
-        <ul class="max-h-[60vh] space-y-0.5 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
+        <ul class="max-h-[clamp(8rem,calc(90vh-19rem),60vh)] space-y-0.5 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
           {#each filteredFiles as f (f.path)}
             {@const parts = splitPath(f.path)}
             <li class="group flex items-center gap-0.5">
@@ -505,7 +505,8 @@
         {/if}
         {#if list.truncated}<p class="text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
         {#if !review && typeof api.gitCommit === "function"}
-          <form class="mt-auto flex flex-col gap-1.5 border-t border-line pt-2" onsubmit={doCommit}>
+          <!-- Sticky: the diff can be taller than a small window, the commit button stays in view -->
+          <form class="sticky bottom-0 mt-auto flex flex-col gap-1.5 border-t border-line bg-surface pt-2" onsubmit={doCommit}>
             <input
               type="text"
               class="field field-sm text-xs"

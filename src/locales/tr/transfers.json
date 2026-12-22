@@ -44,5 +44,5 @@
   "transfers.kind.specialEntry.title": "Bağlantılar ve özel dosyalar atlandı",
   "transfers.kind.specialEntry.hint": "Sembolik bağlantılar, soketler ve aygıt dosyaları doğrudan aktarılamaz.",
   "transfers.kind.exists.title": "Hedefte zaten var",
-  "transfers.kind.exists.hint": "Aktarım sıraya alındıktan sonra bu adda bir dosya oluştu ya da değişti. Üzerine yazın ya da birinin adını değiştirin."
+  "transfers.kind.exists.hint": "Aktarım sıraya alındıktan sonra bu adda bir dosya oluştu ya da değişti. Üzerine yaz ya da birinin adını değiştir."
 }

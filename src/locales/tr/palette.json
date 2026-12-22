@@ -43,7 +43,7 @@
   "palette.projectStartClaude": "{name}: Claude Code başlat",
   "palette.projectStartCodex": "{name}: Codex başlat",
   "palette.projectGitChanges": "{name}: Git değişikliklerini görüntüle",
-  "palette.projectNewWorktree": "{name}: Yeni worktree",
+  "palette.projectNewWorktree": "{name}: Yeni çalışma ağacı",
   "palette.projectRestoreRecipe": "{name}: Tarifi geri yükle",
   "palette.openFolder": "Klasörü proje olarak aç…"
 }

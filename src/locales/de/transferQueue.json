@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Unfertige Übertragungen ({n}). Gespeicherte Profile verbinden und Übertragungen pausiert wiederherstellen? Vor dem Fortsetzen Pfade prüfen. Uploads beginnen von vorn.",
+  "transferQueue.restore": "Unfertige Übertragungen ({n}). Gespeicherte Profile verbinden und Übertragungen pausiert wiederherstellen? Vor dem Fortsetzen Pfade prüfen. SFTP-Übertragungen werden an der Abbruchstelle fortgesetzt. S3- und WebDAV-Übertragungen beginnen von vorn, FTP-Übertragungen möglicherweise auch.",
   "transferQueue.status.paused": "Pausiert",
   "transferQueue.pause": "Pausieren",
   "transferQueue.pauseLabel": "Übertragung von {name} pausieren",

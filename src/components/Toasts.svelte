@@ -65,7 +65,7 @@
 >
   {#if toasts.length >= 3}
     <div class="pointer-events-auto flex justify-end">
-      <button type="button" class="btn btn-xs bg-raised shadow-sm" onclick={() => [...toasts].forEach((x) => dismiss(x.id, true))}>
+      <button type="button" class="btn btn-xs bg-raised shadow-sm focus-visible:-outline-offset-2" onclick={() => [...toasts].forEach((x) => dismiss(x.id, true))}>
         {t("common.dismissAll")}
       </button>
     </div>

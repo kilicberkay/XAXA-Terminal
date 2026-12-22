@@ -27,7 +27,7 @@
   "status.broadcastHidden": {
     "other": "{count} gizli (hariç)"
   },
-  "status.broadcastHiddenTitle": "Büyütme veya düzen yüzünden gizlenen dahil bölmeler, yeniden görünene kadar çoklu komut almaz",
+  "status.broadcastHiddenTitle": "Çoklu komuta dahil olan ama büyütme veya düzen yüzünden gizlenen bölmeler, yeniden görünene kadar girdi almaz",
   "status.zoomReset": "Terminal yakınlaştırmasını sıfırla ({pct})",
   "status.zoomResetShortcut": "Terminal yakınlaştırması: kayıtlı yazı boyutuna dönmek için tıkla ({keys})",
   "status.github": "GitHub",
@@ -63,8 +63,8 @@
     "other": "{count} bitti"
   },
   "status.nextDone": "Sıradaki bitene git",
-  "status.agentList": "Tüm agent'lar",
-  "status.notices": "Son agent bildirimleri",
+  "status.agentList": "Tüm ajanlar",
+  "status.notices": "Son ajan bildirimleri",
   "status.noticesClear": "Bildirimleri temizle",
   "status.localTerminals": {
     "other": "{count} terminal"

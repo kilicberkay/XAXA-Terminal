@@ -84,7 +84,7 @@
   "fmTransfers.announce.partial": "{name} terminou com falhas: {count} com falha",
   "fmTransfers.logFilter": "Filtrar registro",
   "fmTransfers.log.errors": "Erros",
-  "fmTransfers.log.skipped": "Ignorados",
+  "fmTransfers.log.skipped": "Incompletos",
   "fmTransfers.searchLog": "Pesquisar no registro",
   "fmTransfers.copyLog": "Copiar registro",
   "fmTransfers.noMatch": "Nenhuma entrada correspondente.",

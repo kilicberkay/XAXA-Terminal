@@ -163,10 +163,10 @@ describe("ProfileDialog — new session", () => {
     expect(screen.queryByLabelText("Private key file")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /to vault/ })).toBeNull();
     expect(screen.queryByLabelText(/password|passphrase/i)).toBeNull();
-    expect(screen.getByText("Keys from the running SSH agent are used.")).toBeTruthy();
+    expect(screen.getByText("Keys from the running SSH agent are used, then unencrypted default keys in ~/.ssh.")).toBeTruthy();
 
     await fireEvent.click(btn("Password"));
-    expect(screen.queryByText("Keys from the running SSH agent are used.")).toBeNull();
+    expect(screen.queryByText("Keys from the running SSH agent are used, then unencrypted default keys in ~/.ssh.")).toBeNull();
     expect(field("Password").type).toBe("password");
   });
 

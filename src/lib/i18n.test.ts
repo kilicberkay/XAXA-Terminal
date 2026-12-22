@@ -160,6 +160,13 @@ describe("dictionary integrity", () => {
     expect(keys.filter((k) => !same.has(k) && JSON.stringify(dicts[l][k]) === JSON.stringify(en[k]))).toEqual([]);
   });
 
+  it("Discard never reads as Cancel, and Cancel has one wording", () => {
+    for (const [lang, d] of Object.entries(dicts)) {
+      expect(d["common.dismiss"], lang).toBe(d["common.cancel"]);
+      expect(d["profile.discard"], lang).not.toBe(d["common.cancel"]);
+    }
+  });
+
   it("tr: 'kullanıcı' keeps its dotless ı", () => {
     expect(Object.keys(dicts.tr).filter((k) => /kullanici/i.test(JSON.stringify(dicts.tr[k])))).toEqual([]);
   });

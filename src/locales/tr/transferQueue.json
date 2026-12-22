@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Yarım kalan aktarım sayısı {n}. Kayıtlı profillere bağlanıp aktarımları duraklatılmış olarak geri yükleyelim mi? Sürdürmeden önce yolları kontrol edin. Yüklemeler baştan başlar.",
+  "transferQueue.restore": "Yarım kalan aktarım sayısı {n}. Kayıtlı profillere bağlanıp aktarımları duraklatılmış olarak geri yükleyelim mi? Sürdürmeden önce yolları kontrol et. SFTP aktarımları kaldığı yerden sürer. S3 ve WebDAV aktarımları baştan başlar; FTP aktarımları da baştan başlayabilir.",
   "transferQueue.status.paused": "Duraklatıldı",
   "transferQueue.pause": "Duraklat",
   "transferQueue.pauseLabel": "{name} aktarımını duraklat",

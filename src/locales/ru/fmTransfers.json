@@ -86,7 +86,7 @@
   "fmTransfers.announce.partial": "{name}: завершено с ошибками, не удалось: {count}",
   "fmTransfers.logFilter": "Фильтр журнала",
   "fmTransfers.log.errors": "Ошибки",
-  "fmTransfers.log.skipped": "Пропущенные",
+  "fmTransfers.log.skipped": "Неполные",
   "fmTransfers.searchLog": "Поиск в журнале",
   "fmTransfers.copyLog": "Копировать журнал",
   "fmTransfers.noMatch": "Нет подходящих записей.",

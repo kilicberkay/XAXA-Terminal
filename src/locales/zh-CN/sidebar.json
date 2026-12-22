@@ -11,7 +11,7 @@
   "sidebar.searchSessions": "搜索会话",
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "快速连接（[user@]host[:port] 或配置名称）",
-  "sidebar.quickHelp": "快速连接：先尝试 SSH agent，失败后询问密码。也支持 ssh -p、-i 和 -l",
+  "sidebar.quickHelp": "快速连接：依次尝试 SSH agent 和 ~/.ssh 中的默认密钥，失败后询问密码。也支持 ssh -p、-i 和 -l",
   "sidebar.quickFormat": "格式：[user@]host[:port] 或 ssh [-p 端口] [-i 密钥] [-l 用户] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "会话列表",
   "sidebar.ungrouped": "未分组",

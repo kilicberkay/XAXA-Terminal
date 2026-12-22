@@ -565,9 +565,10 @@
 
 {#snippet switchRow(key: (typeof SWITCHES | typeof SESSION_SWITCHES | typeof NOTIFY_SWITCHES | typeof DESKTOP_SWITCHES)[number] | "animateStatus" | "autoReconnect" | "terminalWebgl")}
   {@const disabled = (key === "restoreScrollback" && !settings.restoreTabs) || (key === "desktopGpuVideo" && rdpEngine === "IronRDP")}
-  <div class="flex items-start justify-between gap-4 transition-opacity {disabled ? 'opacity-60' : ''}">
+  <!-- Only the label dims: the help text of a disabled setting says how to enable it and stays readable -->
+  <div class="flex items-start justify-between gap-4">
     <div>
-      <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+      <label class="text-sm text-fg {disabled ? 'opacity-60' : ''}" for="st-{key}">{t(`settings.${key}`)}</label>
       <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
       {#if key === "desktopGpuVideo" && rdpEngine === "IronRDP"}<p id="st-gpu-unavailable" class="help">{t("settings.desktopGpuVideoUnavailable")}</p>{/if}
     </div>
@@ -634,7 +635,7 @@
             aria-controls="st-panel"
             tabindex={active === cat.id ? 0 : -1}
             onkeydown={(e) => tabKey(e, i)}
-            class="flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium whitespace-nowrap transition-colors @xl:whitespace-normal {active === cat.id
+            class="flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium whitespace-nowrap transition-colors focus-visible:-outline-offset-2 @xl:whitespace-normal {active === cat.id
               ? 'bg-accent-soft text-link'
               : 'text-fg-2 hover:bg-wash hover:text-fg-strong'}"
             title={categoryLabel(cat)}
@@ -755,9 +756,9 @@
                 }}
               />
             </div>
-            <div class="flex items-start justify-between gap-4 transition-opacity {autostart && settings.closeToTray && platformState.trayAvailable !== false ? '' : 'opacity-60'}">
+            <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-start-minimized">{t("settings.startMinimized")}</label>
+                <label class="text-sm text-fg {autostart && settings.closeToTray && platformState.trayAvailable !== false ? '' : 'opacity-60'}" for="st-start-minimized">{t("settings.startMinimized")}</label>
                 <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
                 {#if platformState.startMinimizedError}<p id="st-start-minimized-err" class="field-error" role="alert">{t("settings.startMinimizedError")}</p>{/if}
               </div>
@@ -1022,8 +1023,8 @@
                   bind:checked={settings.macOptionIsMeta}
                 />
               </div>
-                <div class="transition-opacity {settings.macOptionIsMeta ? '' : 'opacity-60'}">
-                  <label class="label" for="st-mac-option-side">{t("settings.macOptionSide")}</label>
+                <div>
+                  <label class="label {settings.macOptionIsMeta ? '' : 'opacity-60'}" for="st-mac-option-side">{t("settings.macOptionSide")}</label>
                   <select id="st-mac-option-side" class="field w-64 max-w-full" disabled={!settings.macOptionIsMeta} aria-describedby="st-mac-option-side-help" bind:value={settings.macOptionSide}>
                     {#each ["both", "left", "right"] as const as side}
                       <option value={side}>{t(`settings.macOptionSide.${side}`)}</option>
@@ -1071,8 +1072,8 @@
             </div>
             <div class="flex items-start justify-between gap-4">
               <!-- Raw logs have no timestamps: shown off and dimmed, the stored choice is kept for plain text -->
-              <div class={settings.autoLogPlain ? "" : "opacity-60"}>
-                <label class="text-sm text-fg" for="st-log-timestamps">{t("settings.logTimestamps")}</label>
+              <div>
+                <label class="text-sm text-fg {settings.autoLogPlain ? '' : 'opacity-60'}" for="st-log-timestamps">{t("settings.logTimestamps")}</label>
                 <p id="st-log-timestamps-help" class="help">{t("settings.logTimestampsHelp")}</p>
               </div>
               <input
@@ -1159,8 +1160,8 @@
               </select>
               <p id="st-desktop-idle-help" class="help">{t("settings.desktopIdleTimeoutHelp")}</p>
             </div>
-              <div class="transition-opacity {settings.desktopIdleTimeoutMin > 0 ? '' : 'opacity-60'}">
-                <label class="label" for="st-desktop-idle-action">{t("settings.desktopIdleAction")}</label>
+              <div>
+                <label class="label {settings.desktopIdleTimeoutMin > 0 ? '' : 'opacity-60'}" for="st-desktop-idle-action">{t("settings.desktopIdleAction")}</label>
                 <select
                   id="st-desktop-idle-action"
                   class="field w-72 max-w-full"
@@ -1557,9 +1558,9 @@
               onchange={(e) => (settings.checkUpdates = e.currentTarget.checked)}
             />
           </div>
-          <div class="flex items-start justify-between gap-4 transition-opacity {settings.checkUpdates === true ? '' : 'opacity-60'}">
+          <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
+              <label class="text-sm text-fg {settings.checkUpdates === true ? '' : 'opacity-60'}" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
               <p id="st-autoDownloadUpdates-help" class="help">{t("settings.autoDownloadUpdatesHelp")}</p>
             </div>
             <input

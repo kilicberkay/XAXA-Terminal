@@ -309,7 +309,7 @@ describe("SettingsDialog", () => {
       ["external", "External editor"],
       ["ask", "Ask every time"],
     ]);
-    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toContain("SFTP");
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toBe("Used for double-click and Enter.");
     await fireEvent.change(sel, { target: { value: "ask" } });
     expect(settings.remoteOpenWith).toBe("ask");
     await fireEvent.change(sel, { target: { value: "external" } });
@@ -505,7 +505,25 @@ describe("SettingsDialog", () => {
       "st-confirmCloseTab-help",
     ]);
     expect(within(group).getByRole("switch", { name: "Restore tabs" })).toBeTruthy();
-    expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
+    expect(within(group).getByText(/Passwords are not\./)).toBeTruthy();
+  });
+
+  it("never dims the help text of a disabled setting: it says how to enable it", async () => {
+    settings.restoreTabs = false;
+    settings.closeToTray = false;
+    settings.desktopIdleTimeoutMin = 0;
+    settings.checkUpdates = false;
+    render(SettingsDialog);
+    let disabled = 0;
+    for (const cat of ["General", "Terminal", "Remote Desktop", "About & Updates"]) {
+      await openCat(cat);
+      for (const el of document.querySelectorAll<HTMLElement>("#st-panel :disabled[aria-describedby]")) {
+        disabled++;
+        const help = document.getElementById(el.getAttribute("aria-describedby")!.split(" ")[0])!;
+        expect(help.closest("[class*=opacity-]"), help.id).toBeNull();
+      }
+    }
+    expect(disabled).toBeGreaterThanOrEqual(4);
   });
 
   it("lists shortcuts in groups", async () => {
