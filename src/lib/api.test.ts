@@ -530,6 +530,140 @@ describe("terminal writes", () => {
   });
 });
 
+describe("remote desktop input", () => {
+  let id = "";
+  let n = 0;
+  /** The commands sent and, unless a test answers itself, their open answers */
+  let answers: ReturnType<typeof deferred<void>>[] = [];
+  const sent = () => io.calls.map(({ cmd, args: { connId: _, ...args } }) => [cmd, ...Object.values(args)]);
+  const answerAll = async () => {
+    for (let i = 0; i < answers.length; i++) {
+      answers[i].resolve();
+      await settle();
+    }
+  };
+  const COMMANDS = [
+    "vnc_key", "vnc_pointer", "vnc_disconnect", "vnc_set_view_only", "rdp_key", "rdp_unicode_key", "rdp_pointer",
+    "rdp_release_all", "rdp_disconnect", "rdp_lock_and_disconnect", "rdp_set_view_only", "rdp_type_text",
+  ];
+  beforeEach(() => {
+    id = `desk-${n++}`;
+    answers = [];
+    for (const cmd of COMMANDS) {
+      io.handlers[cmd] = () => {
+        answers.push(deferred<void>());
+        return answers[answers.length - 1].promise;
+      };
+    }
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("no key stays held and Ctrl+click stays whole when the requests overtake each other", async () => {
+    vi.useFakeTimers();
+    const server: string[] = [];
+    let delay = 100;
+    for (const cmd of ["vnc_key", "vnc_pointer"]) {
+      io.handlers[cmd] = (a) =>
+        new Promise<void>((done) => setTimeout(() => {
+          server.push(cmd === "vnc_key" ? `${a.keysym}${a.down ? "+" : "-"}` : `b${a.buttons}`);
+          done();
+        }, (delay -= 10)));
+    }
+    const all = Promise.all([
+      api.vncKey(id, 1, true), api.vncPointer(id, 5, 5, 1), api.vncPointer(id, 5, 5, 0), api.vncKey(id, 1, false),
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await all;
+    expect(server).toEqual(["1+", "b1", "b0", "1-"]);
+  });
+
+  it("the first event goes out at once; of the waiting moves only the latest, a press stays where it was made", async () => {
+    void api.vncPointer(id, 1, 1, 0);
+    expect(sent()).toEqual([["vnc_pointer", 1, 1, 0]]);
+    void api.vncPointer(id, 2, 2, 0);
+    void api.vncPointer(id, 3, 3, 0);
+    void api.vncPointer(id, 4, 4, 1); // press
+    void api.vncPointer(id, 5, 5, 1);
+    void api.vncPointer(id, 6, 6, 1);
+    void api.vncPointer(id, 7, 7, 0); // release
+    void api.vncPointer(id, 8, 8, 0);
+    await answerAll();
+    expect(sent().map(([, x, , buttons]) => [x, buttons])).toEqual([[1, 0], [3, 0], [4, 1], [6, 1], [7, 0], [8, 0]]);
+  });
+
+  it("wheel steps are all sent, and a key between two moves keeps both", async () => {
+    void api.rdpPointer(id, 1, 1, 0, 0);
+    void api.rdpPointer(id, 2, 2, 0, 120);
+    void api.rdpPointer(id, 2, 2, 0, 120);
+    void api.rdpPointer(id, 2, 2, 0, 0, 120);
+    void api.rdpPointer(id, 3, 3, 0, 0);
+    void api.rdpKey(id, 29, false, true);
+    void api.rdpPointer(id, 4, 4, 0, 0);
+    await answerAll();
+    expect(sent()).toEqual([
+      ["rdp_pointer", 1, 1, 0, 0], ["rdp_pointer", 2, 2, 0, 120], ["rdp_pointer", 2, 2, 0, 120], ["rdp_pointer", 2, 2, 0, 0, 120],
+      ["rdp_pointer", 3, 3, 0, 0], ["rdp_key", 29, false, true], ["rdp_pointer", 4, 4, 0, 0],
+    ]);
+  });
+
+  it("after a button state it does not know, the first move is kept as a possible press", async () => {
+    void api.vncKey(id, 1, true);
+    void api.vncPointer(id, 1, 1, 1);
+    void api.vncPointer(id, 2, 2, 1);
+    void api.vncPointer(id, 3, 3, 1);
+    await answerAll();
+    expect(sent().slice(1).map(([, x]) => x)).toEqual([1, 3]);
+  });
+
+  it("a missing answer holds the input for 2 s only", async () => {
+    vi.useFakeTimers();
+    void api.rdpKey(id, 30, false, true);
+    void api.rdpKey(id, 30, false, false);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(sent()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("view-only and lock wait for the releases before them: the backend would drop those", async () => {
+    void api.vncKey(id, 1, true);
+    void api.vncKey(id, 1, false);
+    void api.vncSetViewOnly(id, true);
+    await answerAll();
+    expect(sent().map(([cmd]) => cmd)).toEqual(["vnc_key", "vnc_key", "vnc_set_view_only"]);
+    io.calls.length = 0;
+    void api.rdpKey(`${id}-rdp`, 1, false, true);
+    void api.rdpKey(`${id}-rdp`, 1, false, false);
+    void api.rdpLockAndDisconnect(`${id}-rdp`);
+    await answerAll();
+    expect(sent().map(([cmd]) => cmd)).toEqual(["rdp_key", "rdp_key", "rdp_lock_and_disconnect"]);
+  });
+
+  it("disconnect drops what waits but sends the releases first", async () => {
+    void api.rdpKey(id, 1, false, true);
+    const typed = api.rdpTypeText(id, "secret");
+    const down = api.rdpKey(id, 2, false, true);
+    const wheel = api.rdpPointer(id, 1, 1, 0, 120);
+    const dropped = Promise.allSettled([typed, down, wheel]);
+    void api.rdpPointer(id, 1, 1, 0, 0);
+    void api.rdpKey(id, 1, false, false);
+    void api.rdpUnicodeKey(id, "x", false);
+    void api.rdpReleaseAll(id);
+    void api.rdpDisconnect(id);
+    expect((await dropped).map((r) => r.status === "rejected" && r.reason)).toEqual(Array(3).fill("err.rdp.closed"));
+    await answerAll();
+    expect(sent()).toEqual([
+      ["rdp_key", 1, false, true], ["rdp_pointer", 1, 1, 0, 0], ["rdp_key", 1, false, false],
+      ["rdp_unicode_key", "x", false], ["rdp_release_all"], ["rdp_disconnect"],
+    ]);
+  });
+
+  it("an idle connection disconnects at once", () => {
+    void api.vncDisconnect(id);
+    expect(sent()).toEqual([["vnc_disconnect"]]);
+  });
+});
+
 describe("terminal output channel", () => {
   type Internals = { runCallback: (id: number, data: unknown) => void };
   const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
