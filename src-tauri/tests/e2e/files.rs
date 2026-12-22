@@ -1838,7 +1838,14 @@ async fn sftp_large_file_progress() {
         s.upload(&local, &remote, &up).await.unwrap();
         assert_progress(&events, &up, LEN as u64).await;
         let back = dir.join(format!("back-{}.bin", b.port));
-        s.download(&remote, &back, &down).await.unwrap();
+        // Through a copy on the server, which OpenSSH makes by itself (`copy-data`).
+        let copy = format!("{base}/copy.bin");
+        let id = format!("e2e-large-copy-{}", b.port);
+        remote_copy(&c, &remote, &c, &copy, &id, false)
+            .await
+            .unwrap();
+        assert_progress(&events, &id, LEN as u64).await;
+        s.download(&copy, &back, &down).await.unwrap();
         assert_progress(&events, &down, LEN as u64).await;
         assert!(
             std::fs::read(&back).unwrap() == data,
@@ -3751,6 +3758,142 @@ async fn sftp_striped_upload_pause_keeps_the_part() {
     disconnect(&c).await;
 }
 
+/// A lost connection leaves a gap where one channel was behind the others: the resumed upload fills it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_striped_upload_fills_the_gap_of_a_lost_connection() {
+    let data = pattern(64 * 1024 * 1024 + 123, 130);
+    let gate = Gate::new(GateAt::LostWrite(16 * 1024 * 1024, false.into()));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    let proxy = Proxy::start((b.host.clone(), b.port)).await;
+    let mut request = req(&b);
+    request["sftpLanes"] = 4.into();
+    let direct = request.clone();
+    request["port"] = proxy.port.into();
+    let c = connect_ok(&request).await;
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-striped-gap").await })
+    };
+    stalled(&gate).await;
+    // The other channels go on until they wait for the held one.
+    let part = partial_file(&root);
+    let mut len = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let now = std::fs::metadata(&part).unwrap().len();
+        if now == len {
+            break;
+        }
+        len = now;
+    }
+    drop(proxy);
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert!(r.is_err(), "{r:?}");
+    let left = std::fs::read(&part).unwrap();
+    let same = left.iter().zip(&data).take_while(|(a, b)| a == b).count();
+    assert!(same < left.len(), "the test needs a gap");
+    eprintln!("gap {} KiB before the end", (left.len() - same) / 1024);
+    disconnect(&c).await;
+
+    let c2 = connect_ok(&direct).await;
+    sftp::transfer_rebind_conn(app().clone(), app().state(), app().state(), c, c2.clone()).unwrap();
+    Sftp(c2.clone())
+        .upload_opt(&src, "/target.bin", "e2e-striped-gap", true)
+        .await
+        .unwrap();
+    let target = std::fs::read(root.join("target.bin")).unwrap();
+    assert_same_content(&target, &data, "striped upload");
+    disconnect(&c2).await;
+}
+
+/// A copy inside one server is done by the server where it can; a refused write is an error although it is only reported
+/// when the file is closed; mid-size files of a folder go out over several channels.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_server_side_copy_refused_write_and_spread_folder() {
+    let data = pattern(5 * 1024 * 1024 + 7, 77);
+    for copy_data in [true, false] {
+        let b = in_process(server::Opts {
+            copy_data,
+            ..Default::default()
+        })
+        .await;
+        let root = b.server.as_ref().unwrap().root.clone();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/large"), &data).unwrap();
+        std::fs::write(root.join("dir/small"), "hello").unwrap();
+        let c = connect_ok(&req(&b)).await;
+        let (copies, fsyncs) = (
+            server::COPIES.load(Ordering::SeqCst),
+            server::FSYNCS.load(Ordering::SeqCst),
+        );
+        remote_copy(&c, "/dir", &c, "/copy", "e2e-copy-data", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            local_tree(&root.join("copy")),
+            local_tree(&root.join("dir"))
+        );
+        assert_eq!(
+            server::COPIES.load(Ordering::SeqCst) - copies,
+            u64::from(copy_data)
+        );
+        assert_eq!(server::FSYNCS.load(Ordering::SeqCst) - fsyncs, 2);
+        disconnect(&c).await;
+    }
+
+    let local = local_temp().join("tree");
+    std::fs::create_dir(&local).unwrap();
+    for i in 0..5 {
+        std::fs::write(local.join(format!("f{i}")), &data).unwrap();
+    }
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let c = connect_ok(&req(&b)).await;
+    let task = {
+        let (s, local) = (Sftp(c.clone()), local.clone());
+        tokio::spawn(async move { s.upload(&local, "/tree", "e2e-spread").await })
+    };
+    wait_until("a channel per file in flight", || {
+        sftp::upload_sessions(&app().state(), &c) == 4
+    })
+    .await;
+    gate.open.close();
+    task.await.unwrap().unwrap();
+    assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
+    let root = b.server.as_ref().unwrap().root.clone();
+    assert_eq!(local_tree(&root.join("tree")), local_tree(&local));
+    disconnect(&c).await;
+
+    let b = in_process(server::Opts {
+        gate: Some(Gate::new(GateAt::RefusedWrite(4 * 1024 * 1024))),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("target"), "old").unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let r = Sftp(c.clone())
+        .upload(&local.join("f0"), "/target", "e2e-refused")
+        .await;
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(root.join("target")).unwrap(), b"old");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "part left");
+    disconnect(&c).await;
+}
+
 /// A local folder in the place of one remote file: that file is skipped, the rest arrives and no part is left.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
@@ -4108,6 +4251,24 @@ async fn sftp_folder_speed_limit_keeps_parallel_workers() {
     );
     assert_eq!(
         local_tree(&root.join("many-up")),
+        local_tree(&root.join("many"))
+    );
+    disconnect(&c).await;
+
+    // Compatibility mode: one file at a time.
+    r["conservativeSftp"] = true.into();
+    let c = connect_ok(&r).await;
+    let s = Sftp(c.clone());
+    server::OPEN_PEAK.store(0, Ordering::SeqCst);
+    s.download("/many", &dir.join("one"), "e2e-one-down")
+        .await
+        .unwrap();
+    s.upload(&dir.join("one"), "/one-up", "e2e-one-up")
+        .await
+        .unwrap();
+    assert_eq!(server::OPEN_PEAK.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        local_tree(&root.join("one-up")),
         local_tree(&root.join("many"))
     );
     disconnect(&c).await;

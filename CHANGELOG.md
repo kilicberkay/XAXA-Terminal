@@ -13,8 +13,16 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Text copied on a VNC server that sends Windows line ends** is no longer sent back to it.
 - **Large remote cursors** (over 128 pixels) are shown smaller instead of as the default arrow, in VNC and RDP.
 
+- **Resumed SFTP uploads over 2 or 4 channels** no longer keep a gap of zeros: when the connection broke while one channel was behind the others, the resumed upload could end as done with a damaged file. Files of 64 MiB and more, only with parallel upload channels turned on.
+- **SFTP compatibility mode** also transfers, lists and deletes folders one request at a time.
+- **SCP downloads** are written to the disk before they replace the target, so a power loss cannot leave an empty file.
+
 ### Changed
 
+- **SFTP uploads to distant servers** are faster (OpenSSH with 20 ms of delay): 40 files of 4 MiB 2.7 s before, 1.7 s now; 1000 small files 9.5 s before, 7.6 s now; one file of 100 MiB 1.58 s before, 1.35 s now.
+- **Copying files on one SFTP server** is done by the server itself where it can (OpenSSH 9.0 and later), so the data no longer goes through this computer.
+- **Deleting, changing permissions of and moving SFTP folders** with many entries, and opening folders full of links, take fewer round trips.
+- **Saving a file edited over SFTP** sends it in larger pieces (50 MiB with 20 ms of delay in a test client: 2.4 s before, 0.7 s now).
 - **Opening an SSH terminal and signing in with a key file** take fewer round trips to the server.
 - **Old SSH servers**: signing in with several RSA keys no longer waits a second for each key.
 - **Server status** reads the list of listening ports only while its panel is open, which takes most of the load off the server.
