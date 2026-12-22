@@ -20,7 +20,7 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Fixed
 
 - **ZMODEM** (`rz`, `sz`) is many times faster on connections with delay, shows its progress, repeats damaged data instead of stopping, and works on serial ports.
-- **ZMODEM downloads** suggest the file's name and replace an existing file when the save dialog was told to. Cancelling ends `rz` or `sz` too, so the terminal is free at once, and the result is shown in any tab.
+- **ZMODEM downloads** suggest the file's name and replace an existing file when the save dialog was told to. Cancelling ends `rz` or `sz` too, so the terminal is free at once, and the result is shown in any tab. A complete file is no longer thrown away when `sz` exits without its last two bytes.
 - **zsh history on macOS** is saved to your own history file again, not to a temporary folder.
 - **Serial ports** open in one tab only on Linux and macOS as well; a second one said nothing and took part of the output. A port in use, a missing permission (`dialout`, `uucp`) and a device that was pulled out are named.
 - **Serial settings** (line end, hex view, local echo, reopen on disconnect) are kept in the session. The line end also applies to pasted text, snippets and broadcast input.
