@@ -26,7 +26,7 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 /// In folder transfers, files below this size are transferred in parallel over the same SFTP session.
-const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
+pub(crate) const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 /// Small files cost ~2-7 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
 /// benchmarks/findings/13-transfer-tuning-sftp.md).
 const FOLDER_WORKERS: usize = 12;
@@ -3495,8 +3495,10 @@ pub async fn sftp_download(
             skipped,
         )
         .await?;
+        let large = !(mid.is_empty() && big.is_empty());
+        let _wide = large.then(|| ssh.wide_window(conn));
         // Large downloads take their own channel if another download already fills the main one.
-        let slot = if prog.total > FOLDER_SMALL_MAX && !(mid.is_empty() && big.is_empty()) {
+        let slot = if prog.total > FOLDER_SMALL_MAX && large {
             Some(download_session(&ssh, st, conn, &s).await)
         } else {
             None
@@ -4061,6 +4063,8 @@ pub async fn sftp_remote_copy(
             );
         }
         let last = plan.files.last().map_or(String::new(), |f| f.1.clone());
+        let large = plan.files.iter().any(|f| f.2 > FOLDER_SMALL_MAX);
+        let _wide = large.then(|| ssh.wide_window(&src_conn_id));
         let files = plan
             .files
             .into_iter()

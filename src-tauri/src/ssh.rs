@@ -2,8 +2,10 @@
 //! (password / key / agent / keyboard-interactive, 2FA), multi-level ProxyJump and shell channels.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -20,7 +22,7 @@ use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKin
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::{Zeroize, Zeroizing};
@@ -239,6 +241,82 @@ struct Conn {
     jumps: Vec<Arc<SshHandle>>,
     forward_agent: bool,
     x11: Option<Arc<x11::X11>>,
+    /// Large downloads running now (`WideWindow`), read by the connection's `Socket`
+    downloads: Arc<AtomicUsize>,
+}
+
+/// About what Windows uses on its own (256 KiB); a set size does not grow again.
+#[cfg(windows)]
+const NARROW_WINDOW: usize = 256 * 1024;
+
+/// Widens the receive window of the connection while a large download holds it.
+pub(crate) struct WideWindow(Arc<AtomicUsize>);
+
+impl WideWindow {
+    fn new(downloads: &Arc<AtomicUsize>) -> Self {
+        downloads.fetch_add(1, Ordering::Relaxed);
+        Self(downloads.clone())
+    }
+}
+
+impl Drop for WideWindow {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The TCP stream of a connection. On Windows its receive window is wide only while large downloads run: terminal output
+/// that fills a wide window is still shown after Ctrl+C. The size changes on the next read, so russh stays the only
+/// owner of the socket and closes it as before.
+struct Socket {
+    stream: TcpStream,
+    downloads: Arc<AtomicUsize>,
+    wide: bool,
+}
+
+impl Socket {
+    fn fit_window(&mut self) {
+        let wide = self.downloads.load(Ordering::Relaxed) > 0;
+        if wide == self.wide {
+            return;
+        }
+        self.wide = wide;
+        if wide {
+            crate::net::widen_receive_window(&self.stream);
+        } else {
+            #[cfg(windows)]
+            let _ = socket2::SockRef::from(&self.stream).set_recv_buffer_size(NARROW_WINDOW);
+        }
+    }
+}
+
+impl AsyncRead for Socket {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        self.fit_window();
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Socket {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
 }
 
 impl Conn {
@@ -288,6 +366,12 @@ impl SshState {
             .unwrap()
             .get(id)
             .is_some_and(|c| c.conservative_sftp)
+    }
+
+    /// Hold the result for as long as a large download runs on the connection.
+    pub(crate) fn wide_window(&self, id: &str) -> Option<WideWindow> {
+        let conns = self.conns.lock().unwrap();
+        Some(WideWindow::new(&conns.get(id)?.downloads))
     }
 
     pub(crate) fn handle(&self, conn_id: &str) -> CmdResult<Arc<SshHandle>> {
@@ -1968,6 +2052,7 @@ impl Hop {
         keepalive_secs: Option<u16>,
         compression: bool,
         conservative_sftp: bool,
+        downloads: &Arc<AtomicUsize>,
         asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
@@ -2095,7 +2180,12 @@ impl Hop {
                             proxy_password.as_deref().map(String::as_str),
                         )
                         .await?;
-                        client::connect_stream(config, stream, handler)
+                        let socket = Socket {
+                            stream,
+                            downloads: downloads.clone(),
+                            wide: false,
+                        };
+                        client::connect_stream(config, socket, handler)
                             .await
                             .map_err(fail)
                     }
@@ -2437,6 +2527,7 @@ async fn connect(
     } else {
         None
     };
+    let downloads = Arc::new(AtomicUsize::new(0));
     let mut jump_handles: Vec<Arc<SshHandle>> = Vec::with_capacity(jumps.len());
     for (j, c) in jumps.iter().zip(jump_creds) {
         let via = jump_handles.last().map(Arc::as_ref);
@@ -2452,6 +2543,7 @@ async fn connect(
                 keepalive_secs,
                 compression,
                 false,
+                &downloads,
                 asker,
             )
             .await
@@ -2479,6 +2571,7 @@ async fn connect(
             keepalive_secs,
             compression,
             req.conservative_sftp,
+            &downloads,
             asker,
         )
         .await
@@ -2521,6 +2614,7 @@ async fn connect(
             jumps: jump_handles,
             forward_agent,
             x11,
+            downloads,
         },
     );
     // If it dropped before or during registration, the disconnected callback may not have found the entry.
@@ -3938,6 +4032,45 @@ mod tests {
         assert_eq!(p.host, "127.0.0.1");
         assert_eq!(p.port, 1080);
         assert_eq!(p.username.as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn receive_window_is_wide_only_during_large_downloads() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let downloads = Arc::new(AtomicUsize::new(0));
+        let mut socket = Socket {
+            stream,
+            downloads: downloads.clone(),
+            wide: false,
+        };
+        let size = |s: &Socket| {
+            socket2::SockRef::from(&s.stream)
+                .recv_buffer_size()
+                .unwrap()
+        };
+        let own = size(&socket);
+        let (wide, narrow) = if cfg!(windows) {
+            (4 * 1024 * 1024, 256 * 1024)
+        } else {
+            (own, own)
+        };
+        let mut running = vec![WideWindow::new(&downloads), WideWindow::new(&downloads)];
+        for expected in [wide, wide, narrow] {
+            server.write_all(b"x").await.unwrap();
+            assert_eq!(socket.read_u8().await.unwrap(), b'x');
+            assert_eq!(size(&socket), expected);
+            running.pop();
+        }
+
+        // Nothing else holds the socket open: the server sees the close at once, also during a download.
+        let _running = WideWindow::new(&downloads);
+        drop(socket);
+        let end = tokio::time::timeout(Duration::from_secs(1), server.read(&mut [0; 1])).await;
+        assert!(matches!(end, Ok(Ok(0))), "{end:?}");
     }
 
     #[tokio::test]

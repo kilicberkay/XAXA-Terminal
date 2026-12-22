@@ -392,7 +392,11 @@ pub async fn download(
     let quoted = shell_quote_path(remote_path)?;
     let tmp_path = part_path(local_path)?;
     let ch = open_exec(ssh, conn_id, format!("scp -f -- {quoted}")).await?;
+    let mut _wide = None;
     let meter = |size| {
+        if size > crate::sftp::FOLDER_SMALL_MAX {
+            _wide = ssh.wide_window(conn_id);
+        }
         let mut prog = prog.clone();
         prog.total = size;
         Transfer(prog, remote_path)
