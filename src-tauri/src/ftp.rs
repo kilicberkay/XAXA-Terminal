@@ -8199,6 +8199,7 @@ mod tests {
         assert!(!quiet(&session).await);
     }
 
+    #[cfg(target_os = "linux")]
     async fn connected(addr: &str) -> (String, Arc<FtpConnection>) {
         let port = addr.rsplit_once(':').unwrap().1.parse::<u16>().unwrap();
         let request = serde_json::json!({
