@@ -1688,7 +1688,8 @@ export const api = {
 
   // Server status (/proc read over an exec channel)
   localStats: (termIds: string[]) => invoke<LocalStats | null>("local_stats", { termIds }),
-  sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
+  /** ports: also the listening ports, which cost the server more than the rest */
+  sshStats: (connId: string, ports: boolean) => invoke<ServerStats>("ssh_stats", { connId, ports }),
   sshListContainers: (connId: string) => invoke<ContainerInfo[]>("ssh_list_containers", { connId }),
   sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),
 

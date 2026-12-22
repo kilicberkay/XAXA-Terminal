@@ -34,8 +34,15 @@ echo @@mem; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/m
 echo @@cores; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo; echo @@stat; head -n 1 /proc/stat; \
 echo @@net; cat /proc/net/dev; echo @@who; who 2>/dev/null; \
 echo @@mounts; grep -E \"^/dev/| zfs |^overlay / \" /proc/mounts; \
-echo @@df; df -kPl -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -kP / 2>/dev/null; \
-echo @@ports; (ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null) | head -n 40'";
+echo @@df; df -kPl -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -kP / 2>/dev/null";
+
+/// Added for the open panel only: `ss -p` looks through every process and took most of the command's time.
+const PORTS_CMD: &str =
+    "; echo @@ports; (ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null) | head -n 40";
+
+fn stats_cmd(ports: bool) -> String {
+    [STATS_CMD, if ports { PORTS_CMD } else { "" }, "'"].concat()
+}
 
 /// Fixed read-only command: checks docker then podman, prints runtime marker + tab-delimited container rows.
 const CONTAINERS_CMD: &str = "env LC_ALL=C sh -c '\
@@ -166,8 +173,9 @@ pub async fn ssh_stats(
     ssh: State<'_, SshState>,
     st: State<'_, StatsState>,
     conn_id: String,
+    ports: bool,
 ) -> CmdResult<ServerStats> {
-    let out = run_ssh_cmd(&ssh, &conn_id, STATS_CMD, TIMEOUT, OUTPUT_LIMIT).await?;
+    let out = run_ssh_cmd(&ssh, &conn_id, &stats_cmd(ports), TIMEOUT, OUTPUT_LIMIT).await?;
 
     let (mut stats, sample) = decode_stats(&out)?;
     let mut prev = st.prev.lock().unwrap();
@@ -1575,7 +1583,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
     #[test]
     fn real_command_output() {
         let out = std::process::Command::new("sh")
-            .args(["-c", STATS_CMD])
+            .args(["-c", &stats_cmd(true)])
             .output()
             .unwrap();
         let (s, sample) = parse_stats(&String::from_utf8_lossy(&out.stdout)).unwrap();
@@ -1586,6 +1594,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
             s.disks
         );
         assert!(sample.rx > 0 || sample.tx > 0);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("\n@@ports\n"));
     }
 
     #[test]

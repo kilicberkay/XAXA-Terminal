@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::ssh::{self, SshHandle, SshState};
+use crate::ssh::{self, SshHandle, SshState, WideWindow};
 use crate::types::CmdResult;
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,13 +44,47 @@ pub struct ActiveForward {
     traffic: Traffic,
 }
 
-/// Bytes up and down, and why the last connection through the tunnel failed (cleared by one that works).
 #[derive(Default, Clone)]
-pub(crate) struct Traffic(Arc<([AtomicU64; 2], Mutex<Option<String>>)>);
+pub(crate) struct Traffic(Arc<Counters>);
+
+#[derive(Default)]
+struct Counters {
+    /// Up and down
+    bytes: [AtomicU64; 2],
+    /// Why the last connection through the tunnel failed (cleared by one that works)
+    error: Mutex<Option<String>>,
+    /// Clients that have not taken what the server sent
+    waiting: AtomicUsize,
+    /// The connection's `WideWindow` counter
+    downloads: Option<Arc<AtomicUsize>>,
+}
+
+/// Counts a client in `Counters::waiting` until dropped, also when the tunnel is stopped meanwhile.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 impl Traffic {
+    fn new(ssh: &SshState, conn_id: &str) -> Self {
+        Self(Arc::new(Counters {
+            downloads: ssh.downloads(conn_id),
+            ..Default::default()
+        }))
+    }
+
     pub(crate) fn failed(&self, host: &str, port: u16, error: impl std::fmt::Display) {
-        *self.0.1.lock().unwrap() = Some(crate::err!(
+        *self.0.error.lock().unwrap() = Some(crate::err!(
             "err.forward.unreachable",
             target = format!("{host}:{port}"),
             error = error
@@ -58,17 +92,17 @@ impl Traffic {
     }
 
     pub(crate) fn worked(&self) {
-        *self.0.1.lock().unwrap() = None;
+        *self.0.error.lock().unwrap() = None;
     }
 }
 
 impl Serialize for Traffic {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let bytes = self.0.0.each_ref().map(|n| n.load(Ordering::Relaxed));
+        let bytes = self.0.bytes.each_ref().map(|n| n.load(Ordering::Relaxed));
         let mut fields = serializer.serialize_struct("Traffic", 2)?;
         fields.serialize_field("traffic", &bytes)?;
-        fields.serialize_field("error", &*self.0.1.lock().unwrap())?;
+        fields.serialize_field("error", &*self.0.error.lock().unwrap())?;
         fields.end()
     }
 }
@@ -90,6 +124,42 @@ async fn pump(
     }
 }
 
+/// A download through a tunnel counts as large past this size, until it pauses for `BULK_PAUSE`.
+const BULK: usize = 1024 * 1024;
+const BULK_PAUSE: Duration = Duration::from_secs(1);
+
+/// `pump` for what the server sends: notes a client that does not take it and widens the window for large downloads.
+async fn pump_down(
+    mut reader: impl AsyncRead + Unpin,
+    mut writer: impl AsyncWrite + Unpin,
+    counters: &Counters,
+) -> io::Result<()> {
+    let mut buffer = vec![0u8; 16384];
+    let mut burst = 0;
+    let mut wide = None;
+    loop {
+        let count = match tokio::time::timeout(BULK_PAUSE, reader.read(&mut buffer)).await {
+            Ok(read) => read?,
+            Err(_) => {
+                (burst, wide) = (0, None);
+                reader.read(&mut buffer).await?
+            }
+        };
+        if count == 0 {
+            return writer.shutdown().await;
+        }
+        burst += count;
+        if burst > BULK && wide.is_none() {
+            wide = counters.downloads.as_ref().map(WideWindow::new);
+        }
+        let waiting = Waiting::new(&counters.waiting);
+        writer.write_all(&buffer[..count]).await?;
+        drop(waiting);
+        counters.bytes[1].fetch_add(count as u64, Ordering::Relaxed);
+        writer.flush().await?;
+    }
+}
+
 pub(crate) async fn relay(
     local: &mut (impl AsyncRead + AsyncWrite + Unpin),
     remote: &mut (impl AsyncRead + AsyncWrite + Unpin),
@@ -97,7 +167,10 @@ pub(crate) async fn relay(
 ) -> io::Result<()> {
     let (lr, lw) = tokio::io::split(local);
     let (rr, rw) = tokio::io::split(remote);
-    tokio::try_join!(pump(lr, rw, &traffic.0.0[0]), pump(rr, lw, &traffic.0.0[1]))?;
+    tokio::try_join!(
+        pump(lr, rw, &traffic.0.bytes[0]),
+        pump_down(rr, lw, &traffic.0)
+    )?;
     Ok(())
 }
 
@@ -174,6 +247,20 @@ impl Drop for PendingRemoteGuard<'_> {
 }
 
 impl ForwardState {
+    /// Bytes the connection's tunnels received, and whether a client leaves some untaken: russh then stops reading the
+    /// whole connection, so a late answer does not mean that the link is dead.
+    pub(crate) fn received(&self, conn_id: &str) -> (u64, bool) {
+        let map = self.inner.lock().unwrap();
+        let own = map.values().filter(|e| e.info.conn_id == conn_id);
+        own.fold((0, false), |(bytes, waiting), e| {
+            let c = &e.info.traffic.0;
+            (
+                bytes + c.bytes[1].load(Ordering::Relaxed),
+                waiting || c.waiting.load(Ordering::Relaxed) > 0,
+            )
+        })
+    }
+
     /// Called by ssh.rs `server_channel_open_forwarded_tcpip`: finds the local target for a remote connection.
     pub(crate) fn lookup_remote(
         &self,
@@ -333,7 +420,7 @@ async fn start_remote_forward(
     (dest_host, dest_port): (String, u16),
     requested_port: u32,
 ) -> CmdResult<String> {
-    let traffic = Traffic::default();
+    let traffic = Traffic::new(ssh_state, &conn_id);
     let (cancel_tx, _) = tokio::sync::watch::channel(false);
     if requested_port > 0 {
         let mut targets = fwd_state.remote_targets.lock().unwrap();
@@ -528,7 +615,7 @@ pub async fn forward_start(
         })?;
 
     let id = uuid::Uuid::new_v4().to_string();
-    let traffic = Traffic::default();
+    let traffic = Traffic::new(&ssh_state, &conn_id);
     let handle_check = handle.clone();
     {
         let mut map = fwd_state.inner.lock().unwrap();

@@ -332,7 +332,7 @@ const cases: Case[] = [
   ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],
   ["sshRemoteExtract", ["c1", "/srv/out.tar.gz", "/srv"], "ssh_remote_extract", { connId: "c1", archivePath: "/srv/out.tar.gz", destDir: "/srv" }],
   ["localStats", [["t1"]], "local_stats", { termIds: ["t1"] }],
-  ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
+  ["sshStats", ["c1", true], "ssh_stats", { connId: "c1", ports: true }],
   ["sshListContainers", ["c1"], "ssh_list_containers", { connId: "c1" }],
   ["sshListServices", ["c1"], "ssh_list_services", { connId: "c1" }],
   ["vncDisconnect", ["v1"], "vnc_disconnect", { connId: "v1" }],

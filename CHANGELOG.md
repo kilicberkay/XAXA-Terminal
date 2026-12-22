@@ -2,6 +2,20 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Tunnels**: a program that stops reading its tunnel (a paused download, a suspended process) no longer freezes the terminals and file transfers on the same connection, and the check after switching back to the window no longer closes that connection.
+- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections.
+
+### Changed
+
+- **Opening an SSH terminal and signing in with a key file** take fewer round trips to the server.
+- **Old SSH servers**: signing in with several RSA keys no longer waits a second for each key.
+- **Server status** reads the list of listening ports only while its panel is open, which takes most of the load off the server.
+- **Compression with a jump host** no longer compresses the same data twice.
+
 ## [0.9.36]
 
 ### Added

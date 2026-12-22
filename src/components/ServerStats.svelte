@@ -33,7 +33,7 @@
   let tunnels = $state<ActiveForward[]>([]);
   let forwarding = $state<number | null>(null);
   let rootEl: HTMLDivElement | undefined = $state();
-  let inflight: { started: number; response: Promise<ServerStats> } | null = null;
+  let inflight: { started: number; ports: boolean; response: Promise<ServerStats> } | null = null;
 
   type PopoverTab = "overview" | "containers" | "services";
   const STATS_TABS: readonly { id: PopoverTab; label: string }[] = [
@@ -69,6 +69,11 @@
     });
   });
 
+  // The ports are measured only while the panel shows them
+  $effect(() => {
+    if (expanded) untrack(() => refreshSeq++);
+  });
+
   $effect(() => {
     void refreshSeq;
     if (!active || !visible || unsupported) return;
@@ -79,7 +84,9 @@
 
     async function tick() {
       // When the tab becomes visible again, share the same connection's measurement still in flight.
-      inflight ??= { started: performance.now(), response: api.sshStats(id) };
+      const ports = untrack(() => expanded);
+      if (!inflight || (ports && !inflight.ports))
+        inflight = { started: performance.now(), ports, response: api.sshStats(id, ports) };
       const req = inflight;
       let next: number;
       try {
@@ -88,7 +95,7 @@
         responseMs = Math.round(performance.now() - req.started);
         next = Math.min(Math.max(INTERVAL, SLOW_FACTOR * responseMs), MAX_INTERVAL);
         retryIn = INTERVAL;
-        stats = s;
+        stats = req.ports ? s : { ...s, ports: untrack(() => stats?.ports) ?? [] };
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
       } catch (e) {
         if (stopped) return;

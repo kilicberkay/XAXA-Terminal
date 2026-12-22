@@ -867,7 +867,7 @@ async fn interactive_auth_expires() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn server_stats() {
-    let get = |c: &str| stats::ssh_stats(app().state(), app().state(), c.to_string());
+    let get = |c: &str| stats::ssh_stats(app().state(), app().state(), c.to_string(), true);
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
         let first = get(&c).await.unwrap();

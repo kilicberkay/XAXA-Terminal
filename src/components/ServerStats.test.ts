@@ -72,7 +72,7 @@ describe("ServerStats", () => {
     const m = mockApi({ ssh_stats: () => sample() });
     render(ServerStats, { connId: "c1", active: true });
     await step();
-    expect(m.argsOf("ssh_stats")).toEqual([{ connId: "c1" }]);
+    expect(m.argsOf("ssh_stats")).toEqual([{ connId: "c1", ports: false }]);
 
     expect(screen.getByText("web-01")).toBeTruthy();
     expect(screen.getByText("web-01").parentElement?.getAttribute("title")).toBe("web-01 · 4 cores");
@@ -336,13 +336,13 @@ describe("ServerStats", () => {
     await rerender({ connId: "c2" });
     await step();
     expect(group()).toBeNull();
-    expect(m.argsOf("ssh_stats").at(-1)).toEqual({ connId: "c2" });
+    expect(m.argsOf("ssh_stats").at(-1)).toEqual({ connId: "c2", ports: false });
 
     resolve2(sample({ hostname: "db-01" }));
     await step();
     expect(screen.getByText("db-01")).toBeTruthy();
     await step(5000);
-    expect(m.argsOf("ssh_stats").slice(-1)).toEqual([{ connId: "c2" }]);
+    expect(m.argsOf("ssh_stats").slice(-1)).toEqual([{ connId: "c2", ports: false }]);
     expect(m.argsOf("ssh_stats").filter((a) => a.connId === "c1")).toHaveLength(1);
   });
 
@@ -358,7 +358,10 @@ describe("ServerStats", () => {
     expect(group()).toBeNull();
     await rerender({ connId: "c2" });
     await step();
-    expect(m.argsOf("ssh_stats")).toEqual([{ connId: "c1" }, { connId: "c2" }]);
+    expect(m.argsOf("ssh_stats")).toEqual([
+      { connId: "c1", ports: false },
+      { connId: "c2", ports: false },
+    ]);
     expect(group()).not.toBeNull();
   });
 
@@ -394,7 +397,8 @@ describe("ServerStats", () => {
 
     await fireEvent.click(within(pop).getByRole("button", { name: "Refresh" }));
     await step();
-    expect(m.argsOf("ssh_stats")).toHaveLength(2);
+    // The ports are asked for only while the panel shows them
+    expect(m.argsOf("ssh_stats").map((a) => a.ports)).toEqual([false, true, true]);
 
     // With focus in the popover, Esc returns focus to the toggle button
     within(pop).getByRole("button", { name: "Refresh" }).focus();
