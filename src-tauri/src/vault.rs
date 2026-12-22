@@ -2240,8 +2240,9 @@ pub async fn vault_lock() -> CmdResult<()> {
     .map_err(|e| e.to_string())?
 }
 
+/// Ok(Some(error)): the password was changed, but this device could not remember the new key.
 #[tauri::command]
-pub async fn vault_change_password(current: String, next: String) -> CmdResult<()> {
+pub async fn vault_change_password(current: String, next: String) -> CmdResult<Option<String>> {
     let (current, next) = (Zeroizing::new(current), Zeroizing::new(next));
     // The new key is taken under the same vault lock: a lock right after the change must not leave the old key
     // remembered (or fail a change that already succeeded).
@@ -2250,15 +2251,28 @@ pub async fn vault_change_password(current: String, next: String) -> CmdResult<(
         v.key()
     })
     .await?;
-    // The old remembered key no longer unlocks: replace it with the new one if present
-    tokio::task::spawn_blocking(move || {
-        if keychain::load().is_ok_and(|k| k.is_some()) {
-            keychain::store(&key)?;
-        }
-        Ok(())
+    // From here on the change is done: nothing below may report it as failed
+    Ok(tokio::task::spawn_blocking(move || {
+        replace_remembered(keychain::load, || keychain::store(&key), keychain::delete)
     })
     .await
-    .map_err(|e| crate::err!("err.vault.keychain", error = e))?
+    .unwrap_or_else(|e| Some(crate::err!("err.vault.keychain", error = e))))
+}
+
+/// The old remembered key no longer unlocks: replaced with the new one if present. If that fails it is deleted, and the
+/// error is returned.
+fn replace_remembered(
+    load: impl FnOnce() -> CmdResult<Option<Zeroizing<[u8; 32]>>>,
+    store: impl FnOnce() -> CmdResult<()>,
+    delete: impl FnOnce() -> CmdResult<()>,
+) -> Option<String> {
+    let error = match load() {
+        Ok(None) => return None,
+        Ok(Some(_)) => store().err()?,
+        Err(e) => e,
+    };
+    let _ = delete();
+    Some(error)
 }
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { app, remember } from "../../lib/app.svelte";
+import { app, remember, setRememberFlag } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
@@ -238,6 +238,31 @@ describe("SecuritySettings", () => {
       expect(ipc.argsOf("vault_change_password")).toEqual([{ current: "old-test-password", next: GOOD_PW }]);
       expect(lastToast()).toMatchObject({ kind: "success", message: "Master password changed" });
       expect(modal("Change master password").open).toBe(false);
+    });
+
+    it("a keychain failure does not fail the change: remembering is off and the user is told", async () => {
+      mockApi({ vault_change_password: () => 'err.vault.keychain|{"error":"denied"}' });
+      const change = async () => {
+        await openChange();
+        await type(field("Current master password"), "old-test-password");
+        await type(field("New master password"), GOOD_PW);
+        await type(field("Repeat password"), GOOD_PW);
+        await submit("Change master password", "Change");
+      };
+      setRememberFlag(true);
+      render(SecuritySettings);
+      await change();
+      expect(modal("Change master password").open).toBe(false);
+      expect(toasts.map((x) => [x.kind, x.message])).toEqual([
+        ["success", "Master password changed"],
+        ["error", expect.stringMatching(/Unlock with the new master password; .*“Remember on this device”.*System keychain error: denied/)],
+      ]);
+      expect(remember.on).toBe(false);
+      expect(localStorage.getItem("xaxa.vaultRemembered")).toBeNull();
+      // Never remembered here (e.g. no keychain service at all): nothing to tell
+      toasts.length = 0;
+      await change();
+      expect(toasts.map((x) => x.kind)).toEqual(["success"]);
     });
 
     it("with a wrong current password stays open, shows the error, clears the fields and focuses the first one", async () => {

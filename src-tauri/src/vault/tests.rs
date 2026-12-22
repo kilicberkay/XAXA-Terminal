@@ -1462,6 +1462,36 @@ fn a_file_synced_in_during_a_password_change_is_merged_not_overwritten() {
 }
 
 #[test]
+fn a_remembered_key_that_cannot_be_replaced_is_deleted_and_reported() {
+    let run = |stored: CmdResult<Option<u8>>, store_fails: bool| {
+        let entry = std::cell::Cell::new(stored.clone().ok().flatten());
+        let error = replace_remembered(
+            || stored.map(|k| k.map(|b| Zeroizing::new([b; 32]))),
+            || {
+                if store_fails {
+                    return Err("denied".into());
+                }
+                entry.set(Some(2));
+                Ok(())
+            },
+            || {
+                entry.set(None);
+                Ok(())
+            },
+        );
+        (error, entry.get())
+    };
+    assert_eq!(run(Ok(Some(1)), false), (None, Some(2)));
+    assert_eq!(run(Ok(Some(1)), true), (Some("denied".into()), None));
+    // Not remembered: nothing is stored
+    assert_eq!(run(Ok(None), false), (None, None));
+    assert_eq!(
+        run(Err("locked".into()), false),
+        (Some("locked".into()), None)
+    );
+}
+
+#[test]
 fn moving_the_folder_keeps_changes_not_merged_yet() {
     let t = temp();
     let target = t.0.join("synced");

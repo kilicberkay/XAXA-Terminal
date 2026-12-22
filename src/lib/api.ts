@@ -1103,7 +1103,8 @@ export const api = {
   /** Writes (true) or deletes (false) the unlocked vault's key in the OS keychain */
   vaultRemember: (enabled: boolean) => invoke<void>("vault_remember", { enabled }),
   vaultLock: () => invoke<void>("vault_lock"),
-  vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
+  /** Resolves once the password is changed; a string: the remembered key could not be updated (why) */
+  vaultChangePassword: (current: string, next: string) => invoke<string | null>("vault_change_password", { current, next }),
   /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
   /** Writes profiles, passwords, snippets, known_hosts and the app settings to a file encrypted with a separate password */

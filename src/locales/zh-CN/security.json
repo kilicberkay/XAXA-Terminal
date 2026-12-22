@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "必须输入密码",
   "security.changed": "主密码已更改",
+  "security.changedNotRemembered": "此设备不再记住保险库：无法保存新密钥。请用新主密码解锁；如需重新记住，请开启“{setting}”。{error}",
   "security.exported": "加密导出文件已保存",
   "security.imported": {
     "other": "已添加 {count} 个配置"

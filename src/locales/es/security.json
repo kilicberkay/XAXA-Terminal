@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Se requiere contraseña",
   "security.changed": "Contraseña maestra cambiada",
+  "security.changedNotRemembered": "Este dispositivo ya no recuerda la bóveda: no se pudo guardar la nueva clave. Desbloquéala con la nueva contraseña maestra; para volver a recordarla, activa «{setting}». {error}",
   "security.exported": "Exportación cifrada guardada",
   "security.imported": {
     "one": "{count} perfil añadido",

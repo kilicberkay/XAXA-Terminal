@@ -396,7 +396,7 @@ export const remember = $state({
   lockedInSession: false,
 });
 
-function setRememberFlag(on: boolean): void {
+export function setRememberFlag(on: boolean): void {
   remember.on = on;
   writeStore(REMEMBER_KEY, on ? "1" : null);
 }

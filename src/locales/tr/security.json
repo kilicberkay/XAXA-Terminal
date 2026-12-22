@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-yedek.xaxa-export",
   "security.passwordRequired": "Parola gerekli",
   "security.changed": "Ana parola değiştirildi",
+  "security.changedNotRemembered": "Bu cihaz artık kasayı hatırlamıyor: yeni anahtar kaydedilemedi. Kilidi yeni ana parolayla açın; yeniden hatırlaması için “{setting}” seçeneğini açın. {error}",
   "security.exported": "Şifreli dışa aktarma kaydedildi",
   "security.imported": {
     "other": "{count} profil eklendi"
