@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
-  import { app, loadProfiles } from "../lib/app.svelte";
+  import { activeTab, app, loadProfiles } from "../lib/app.svelte";
   import { locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
-  import { forgetStopped, noteStopped, sameForward, startForward, stopForward, stoppedForwards } from "../lib/forwards.svelte";
+  import { forgetStopped, forwardChanges, noteStopped, sameForward, startForward, stopForward, stoppedForwards } from "../lib/forwards.svelte";
   import { record } from "../lib/history.svelte";
   import { formatSize, isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
@@ -119,7 +119,6 @@
       toast(errorText(err), "error");
     } finally {
       busy = false;
-      void load();
     }
   }
 
@@ -136,7 +135,6 @@
     } finally {
       rowBusy.delete(f.id);
     }
-    void load();
   }
 
   async function stop(f: ActiveForward) {
@@ -149,7 +147,6 @@
     } finally {
       rowBusy.delete(f.id);
     }
-    void load();
   }
 
   async function stopAll() {
@@ -158,7 +155,6 @@
     const results = await Promise.allSettled(list.map(stopForward));
     const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstErr) toast(errorText(firstErr.reason), "error");
-    void load();
   }
 
   function loadIntoForm(f: ActiveForward) {
@@ -171,12 +167,15 @@
     submitted = false;
   }
 
-  // Keep the list current when a new connection auto-starts its saved tunnels
-  let prevConnKey: string | null = null;
+  /** The tab stays mounted in the background and while the app is locked */
+  const shown = $derived(app.vault === "unlocked" && activeTab()?.kind === "forwards");
+  // Keep the list current: a connection came or went, a tunnel was started or stopped (a new connection opens its saved
+  // ones after it is listed), or the tab is looked at again
+  let prevKey: string | null = null;
   $effect(() => {
-    const key = connections.map((c) => c.connId).join(",");
-    if (prevConnKey !== null && prevConnKey !== key) void load();
-    prevConnKey = key;
+    const key = `${connections.map((c) => c.connId).join(",")} ${forwardChanges.n} ${shown}`;
+    if (prevKey !== null && prevKey !== key) void load();
+    prevKey = key;
   });
 
   onMount(() => {
@@ -185,7 +184,7 @@
     let destroyed = false;
     let refreshing = false;
     const timer = setInterval(async () => {
-      if (refreshing || !forwards.length || document.hidden) return;
+      if (refreshing || !forwards.length || document.hidden || !shown) return;
       refreshing = true;
       try {
         await load();

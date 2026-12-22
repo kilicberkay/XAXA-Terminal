@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/sve
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActiveForward } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { startForward } from "../lib/forwards.svelte";
 import { toasts } from "../lib/toast.svelte";
 import ForwardsView from "./ForwardsView.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -39,6 +40,40 @@ describe("ForwardsView", () => {
     // Unmount the component first: unlisten uses the mocked event bus
     cleanup();
     clearMocks();
+  });
+
+  it("a tunnel started elsewhere (a reconnect, the server panel) is listed at once", async () => {
+    let list: ActiveForward[] = [];
+    const { m } = await setup({ forward_list: () => list, forward_start: () => ((list = [fwd("f1")]), "f1") });
+    expect(screen.queryByRole("button", { name: "Stop tunnel 127.0.0.1:8080" })).toBeNull();
+    await startForward("c1", fwd("f1").spec);
+    await flush();
+    expect(screen.getByRole("button", { name: "Stop tunnel 127.0.0.1:8080" })).toBeTruthy();
+    expect(m.argsOf("forward_list")).toHaveLength(2);
+  });
+
+  it("polls only while its tab is shown and the app unlocked, and loads once when shown again", async () => {
+    vi.useFakeTimers();
+    try {
+      app.tabs = [{ id: "fw", kind: "forwards", panes: [] }, { id: "other", kind: "local", panes: [] }] as unknown as typeof app.tabs;
+      Object.assign(app, { vault: "unlocked", activeId: "fw" });
+      const m = mockApi({ forward_list: () => [fwd("f1")] });
+      render(ForwardsView, { connections: conns });
+      await vi.advanceTimersByTimeAsync(4100);
+      const calls = () => m.argsOf("forward_list").length;
+      expect(calls()).toBe(3);
+      app.activeId = "other";
+      await vi.advanceTimersByTimeAsync(0);
+      const hidden = calls();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls()).toBe(hidden);
+      app.activeId = "fw";
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls()).toBe(hidden + 1);
+    } finally {
+      vi.useRealTimers();
+      Object.assign(app, { vault: "loading", activeId: null, tabs: [] });
+    }
   });
 
   it("without an open connection shows info instead of the form; active tunnels are still listed", async () => {

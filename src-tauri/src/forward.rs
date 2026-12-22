@@ -1022,18 +1022,50 @@ async fn forward_stop_inner(fwd_state: &ForwardState, forward_id: String) -> Cmd
 
 #[tauri::command]
 pub fn forward_list(fwd_state: State<'_, ForwardState>) -> CmdResult<Vec<ActiveForward>> {
-    Ok(fwd_state
+    let mut list: Vec<ActiveForward> = fwd_state
         .inner
         .lock()
         .unwrap()
         .values()
         .map(|e| e.info.clone())
-        .collect())
+        .collect();
+    sort_forwards(&mut list);
+    Ok(list)
+}
+
+/// A fixed order: rows must not change places next to their Stop buttons.
+fn sort_forwards(list: &mut [ActiveForward]) {
+    list.sort_by(|a, b| {
+        (&a.conn_id, a.spec.bind_port, &a.id).cmp(&(&b.conn_id, b.spec.bind_port, &b.id))
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwards_have_a_fixed_order() {
+        let fwd = |conn: &str, port: u16, id: &str| {
+            ActiveForward {
+            id: id.into(),
+            conn_id: conn.into(),
+            spec: serde_json::from_value(serde_json::json!({
+                "kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": port, "destHost": null, "destPort": null,
+            }))
+            .unwrap(),
+            traffic: Traffic::default(),
+        }
+        };
+        let mut list = [
+            fwd("b", 1, "x"),
+            fwd("a", 9000, "z"),
+            fwd("a", 80, "y"),
+            fwd("a", 80, "k"),
+        ];
+        sort_forwards(&mut list);
+        assert_eq!(list.each_ref().map(|f| f.id.as_str()), ["k", "y", "z", "x"]);
+    }
 
     async fn run(input: &[u8]) -> (io::Result<Result<(String, u16), u8>>, Vec<u8>) {
         let (mut client, mut server) = tokio::io::duplex(1024);

@@ -38,14 +38,22 @@ pub trait TermHandle: Send + Sync {
     fn wsl(&self) -> Option<(String, String)> {
         None
     }
+    /// The job object a local shell runs in, for the CPU time of its ended child processes.
+    #[cfg(windows)]
+    fn job(&self) -> Option<Arc<crate::stats::TermJob>> {
+        None
+    }
 }
 
 /// A live local shell process targeted by resource sampling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct LocalTarget {
     pub term_id: String,
     pub pid: u32,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub wsl: Option<(String, String)>,
+    #[cfg(windows)]
+    pub job: Option<Arc<crate::stats::TermJob>>,
 }
 
 #[derive(Default)]
@@ -272,6 +280,8 @@ impl Terminals {
                     term_id,
                     pid: handle.pid()?,
                     wsl: handle.wsl(),
+                    #[cfg(windows)]
+                    job: handle.job(),
                 })
             })
             .collect()

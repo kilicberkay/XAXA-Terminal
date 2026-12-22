@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { version } from "../../package.json";
   import {
     activeTab,
@@ -62,64 +63,104 @@
     return out;
   });
   let localUsage = $state<{ cpu: number | null; rss: number; processes: number; rows: LocalRow[] } | null>(null);
-  let localPrevious = new Map<string, number>();
-  let localPreviousTotal: number | null = null;
+  /** Below this footer width (the @2xl container query) the usage button is hidden */
+  const USAGE_MIN_REM = 42;
+  const SAMPLE_MS = 5000;
+  /** Tabs often come and go together (session restore): one sample for them */
+  const SETTLE_MS = 300;
+  /** CPU over a shorter time is noise: the last value stays */
+  const CPU_BASE_MS = 1000;
+  let bar = $state<HTMLElement>();
+  let usageFits = $state(true);
   $effect(() => {
-    const ids = localPanes.map((entry) => entry.termId);
-    if (!ids.length || !visible || app.vault !== "unlocked") {
+    const el = bar;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      usageFits = el.clientWidth >= USAGE_MIN_REM * rem;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+  // A string, so a tab change that leaves the local terminals alone changes nothing here
+  const localIds = $derived(localPanes.map((entry) => entry.termId).join("\n"));
+  const sampling = $derived(!!localIds && visible && app.vault === "unlocked" && usageFits);
+  /** Per terminal: the counters its CPU is measured from, when they were read, the last CPU value */
+  let baseline = new Map<string, { ticks: number; total: number; at: number; cpu: number | null }>();
+  let sampleSoon = (): void => {};
+  let inFlight: Promise<unknown> = Promise.resolve();
+  $effect(() => {
+    if (!sampling) {
       localUsage = null;
-      localPrevious.clear();
-      localPreviousTotal = null;
+      baseline.clear();
       return;
     }
     let stopped = false;
+    let running = false;
+    let sampled = "";
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (ms: number): void => {
+      clearTimeout(timer);
+      timer = setTimeout(sample, ms);
+    };
     async function sample() {
+      running = true;
+      // A call from before the bar was hidden may still run
+      await inFlight;
+      if (stopped) return;
+      sampled = localIds;
       try {
-        const current = await api.localStats(ids);
+        const call = api.localStats(sampled.split("\n"));
+        inFlight = call.catch(() => {});
+        const current = await call;
         if (stopped) return;
         if (!current) {
           localUsage = null;
         } else {
-          const totalDelta = localPreviousTotal === null ? 0 : current.totalTicks - localPreviousTotal;
-          let currentTicks = 0;
-          let previousTicks = 0;
-          let compared = false;
+          const now = Date.now();
+          const next: typeof baseline = new Map();
           const rows: LocalRow[] = current.terminals.map((term) => {
-            const before = localPrevious.get(term.termId);
-            const cpu = before !== undefined && totalDelta > 0 && term.cpuTicks >= before ? (term.cpuTicks - before) / totalDelta : null;
-            if (before !== undefined) {
-              currentTicks += term.cpuTicks;
-              previousTicks += before;
-              compared = true;
+            const base = baseline.get(term.termId);
+            const total = base ? current.totalTicks - base.total : 0;
+            if (base && now - base.at < CPU_BASE_MS) next.set(term.termId, base);
+            else {
+              const cpu = base && total > 0 && term.cpuTicks >= base.ticks ? (term.cpuTicks - base.ticks) / total : null;
+              next.set(term.termId, { ticks: term.cpuTicks, total: current.totalTicks, at: now, cpu });
             }
-            return { termId: term.termId, cpu, rss: term.rss, processes: term.processes };
+            return { termId: term.termId, cpu: next.get(term.termId)!.cpu, rss: term.rss, processes: term.processes };
           });
-          const cpu = compared && totalDelta > 0 && currentTicks >= previousTicks ? (currentTicks - previousTicks) / totalDelta : null;
+          baseline = next;
+          const known = rows.flatMap((row) => (row.cpu === null ? [] : [row.cpu]));
           localUsage = {
-            cpu,
-            rss: current.terminals.reduce((sum, term) => sum + term.rss, 0),
-            processes: current.terminals.reduce((sum, term) => sum + term.processes, 0),
+            cpu: known.length ? known.reduce((sum, cpu) => sum + cpu, 0) : null,
+            rss: rows.reduce((sum, row) => sum + row.rss, 0),
+            processes: rows.reduce((sum, row) => sum + row.processes, 0),
             rows,
           };
-          localPrevious = new Map(current.terminals.map((term) => [term.termId, term.cpuTicks]));
-          localPreviousTotal = current.totalTicks;
         }
       } catch (e) {
         if (stopped) return;
         localUsage = null;
-        localPrevious.clear();
-        localPreviousTotal = null;
+        baseline.clear();
         console.warn("Could not get local shell statistics", e);
       }
+      running = false;
       // 5 s also keeps the short-lived wsl.exe probe used for WSL terminals from becoming a steady CPU cost.
-      if (!stopped) timer = setTimeout(sample, 5000);
+      schedule(sampled === localIds ? SAMPLE_MS : SETTLE_MS);
     }
-    void sample();
+    sampleSoon = () => {
+      if (!running && sampled !== localIds) schedule(SETTLE_MS);
+    };
+    void untrack(sample);
     return () => {
       stopped = true;
+      sampleSoon = () => {};
       clearTimeout(timer);
     };
+  });
+  $effect(() => {
+    void localIds;
+    untrack(() => sampleSoon());
   });
   const pctText = (cpu: number | null) => (cpu === null ? "—" : fmtNumber(cpu, { style: "percent", maximumFractionDigits: 1 }));
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
@@ -150,12 +191,19 @@
   });
   /** The open popup menu and the button that opened it (focus returns there) */
   let menu = $state<{ kind: "agents" | "notices" | "local"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  /** The menu's button when the pointer went down on the bar: the press closes the menu, its click must not reopen it */
+  let pressedOpener: HTMLElement | null = null;
   function openMenu(kind: "agents" | "notices" | "local", el: HTMLElement, items: MenuItem[]): void {
+    const closing = pressedOpener === el;
+    pressedOpener = null;
+    if (closing) return;
     const r = el.getBoundingClientRect();
     menu = { kind, x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
   }
-  /** All local terminals in this window, largest CPU/RAM first; a row jumps to its pane */
-  function localResourceItems(): MenuItem[] {
+  /** Terminals of the open usage menu, in the order it opened with: rows must not move under the pointer */
+  let localOrder: string[] = [];
+  /** All local terminals in this window, largest CPU/RAM first (or in `order`, new ones last); a row jumps to its pane */
+  function localResourceItems(order?: string[]): MenuItem[] {
     const usage = localUsage;
     if (!usage) return [];
     const byTerm = new Map(usage.rows.map((row) => [row.termId, row]));
@@ -164,6 +212,10 @@
       return row ? [{ ...entry, row }] : [];
     });
     rows.sort((a, b) => (b.row.cpu ?? -1) - (a.row.cpu ?? -1) || b.row.rss - a.row.rss);
+    if (order) {
+      const at = (termId: string): number => (order.includes(termId) ? order.indexOf(termId) : order.length);
+      rows.sort((a, b) => at(a.termId) - at(b.termId));
+    } else localOrder = rows.map((row) => row.termId);
     const items: MenuItem[] = [
       {
         label: `${t("status.localTerminals", { count: fmtNumber(rows.length) })} · ${t("status.localProcesses", { count: fmtNumber(usage.processes) })}`,
@@ -182,6 +234,11 @@
     }
     return items;
   }
+  /** The usage menu goes on showing the current numbers */
+  const menuItems = $derived(menu?.kind === "local" ? localResourceItems(localOrder) : (menu?.items ?? []));
+  $effect(() => {
+    if (!localUsage && untrack(() => menu?.kind === "local")) menu = null;
+  });
   const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border", idle: "bg-muted" };
   /** Every agent here, most urgent state first (as the counters), each state after a separator; then the Projects view */
   function agentItems(): MenuItem[] {
@@ -277,7 +334,11 @@
 <svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
 
 <!-- Narrow windows (tab windows go down to 480 px): text truncates and secondary buttons hide, nothing spills out -->
-<footer class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle [&_:focus-visible]:-outline-offset-2">
+<footer
+  bind:this={bar}
+  onpointerdowncapture={() => (pressedOpener = menu?.opener ?? null)}
+  class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle [&_:focus-visible]:-outline-offset-2"
+>
   <button
     type="button"
     class="flex shrink-0 items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"
@@ -555,7 +616,8 @@
   <ContextMenu
     x={menu.x}
     y={menu.y}
-    items={menu.items}
+    bottom={menu.y}
+    items={menuItems}
     onclose={() => {
       const el = menu?.opener;
       menu = null;

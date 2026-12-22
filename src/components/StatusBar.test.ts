@@ -184,6 +184,102 @@ describe("StatusBar", () => {
     }
   });
 
+  describe("local usage sampling", () => {
+    const stats = (totalTicks: number, terms: Record<string, number>) => ({
+      totalTicks,
+      terminals: Object.entries(terms).map(([termId, cpuTicks]) => ({ termId, cpuTicks, rss: 1024 ** 2, processes: 1 })),
+    });
+    const text = () => screen.getByTitle(/Local terminals in this window/).textContent;
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("tabs that come together make one more sample; other tabs none; never two calls at once", async () => {
+      let running = 0;
+      let most = 0;
+      const m = mockApi({
+        local_stats: async (a) => {
+          most = Math.max(most, ++running);
+          await new Promise((r) => setTimeout(r, 1000));
+          running--;
+          return stats(100, Object.fromEntries((a.termIds as string[]).map((id) => [id, 1])));
+        },
+      });
+      app.tabs = [tab("t1", [pane({ termId: "a" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(1100);
+      for (let i = 0; i < 5; i++) {
+        app.tabs = [...app.tabs, tab(`n${i}`, [pane({ termId: `b${i}` })])];
+        await vi.advanceTimersByTimeAsync(40);
+      }
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(m.argsOf("local_stats").map((x) => (x.termIds as string[]).length)).toEqual([1, 6]);
+      app.tabs = [...app.tabs, { ...tab("s", [pane({ termId: "remote" })]), kind: "ssh" } as Tab];
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(m.argsOf("local_stats")).toHaveLength(2);
+      expect(most).toBe(1);
+    });
+
+    it("a sample soon after the last keeps the CPU value instead of measuring noise", async () => {
+      const answers = [stats(0, { a: 0 }), stats(1000, { a: 100 }), stats(1010, { a: 109, b: 5 }), stats(2010, { a: 209, b: 55 })];
+      mockApi({ local_stats: () => answers.shift() });
+      app.tabs = [tab("t1", [pane({ termId: "a" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(text()).toContain("CPU 10%");
+      app.tabs = [...app.tabs, tab("t2", [pane({ termId: "b" })])];
+      await vi.advanceTimersByTimeAsync(400);
+      expect(text()).toContain("2 ·");
+      expect(text()).toContain("CPU 10%");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(text()).toMatch(/CPU 15([.,]\d)?%/);
+    });
+
+    it("the open menu shows current numbers in the order it opened with, and closes with a second click on its button", async () => {
+      const answers = [stats(0, { a: 0, b: 0 }), stats(100, { a: 50, b: 10 }), stats(200, { a: 60, b: 90 })];
+      mockApi({ local_stats: () => answers.shift() ?? answers.at(-1) });
+      app.tabs = [tab("t1", [pane({ termId: "a", name: "one" }), pane({ termId: "b", name: "two" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(5000);
+      const button = screen.getByTitle(/Local terminals in this window/);
+      await fireEvent.click(button);
+      const rows = () => screen.getAllByRole("menuitem").map((r) => r.textContent?.replace(/\s+/g, " ").trim());
+      expect(rows()).toEqual([expect.stringMatching(/one.*CPU 50%/), expect.stringMatching(/two.*CPU 10%/)]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(rows()).toEqual([expect.stringMatching(/one.*CPU 10%/), expect.stringMatching(/two.*CPU 80%/)]);
+      await fireEvent.pointerDown(button);
+      await fireEvent.click(button);
+      expect(screen.queryByRole("menu")).toBeNull();
+      await fireEvent.pointerDown(button);
+      await fireEvent.click(button);
+      expect(screen.getByRole("menu")).toBeTruthy();
+    });
+
+    it("nothing is measured while the bar is too narrow for the button", async () => {
+      let width = 500;
+      let cb = (): void => {};
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(c: () => void) { cb = c; }
+        observe(el: Element) { Object.defineProperty(el, "clientWidth", { configurable: true, get: () => width }); cb(); }
+        disconnect() {}
+      });
+      try {
+        const m = mockApi({ local_stats: () => stats(100, { a: 1 }) });
+        app.tabs = [tab("t1", [pane({ termId: "a" })])];
+        render(StatusBar);
+        await vi.advanceTimersByTimeAsync(0);
+        const before = m.argsOf("local_stats").length;
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(m.argsOf("local_stats")).toHaveLength(before);
+        width = 900;
+        cb();
+        await vi.advanceTimersByTimeAsync(5500);
+        expect(m.argsOf("local_stats").length).toBeGreaterThan(before);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
   it("keeps polling after a temporarily unavailable sample", async () => {
     vi.useFakeTimers();
     try {
@@ -581,8 +677,8 @@ describe("StatusBar", () => {
 
     // Counts use the number format of the language
     for (let i = 0; i < 1234; i++) transfers.push(job({ status: "queued" }));
-    await tick();
-    expect(summary()?.querySelector("[aria-hidden=true]")?.textContent).toMatch(/^⇅ 1,234 · /);
+    // A long queue is counted a few times a second, not with every change
+    await waitFor(() => expect(summary()?.querySelector("[aria-hidden=true]")?.textContent).toMatch(/^⇅ 1,234 · /));
 
     transfers.splice(0);
     await tick();

@@ -1806,6 +1806,22 @@ describe("queue management", () => {
     }
   });
 
+  it("a long queue is counted at most every 250 ms, and its last change always is", async () => {
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 600; i++) m.enqueue(up(`f${i}`), undefined, true);
+      vi.advanceTimersByTime(1_000);
+      expect(m.transferSummary().paused).toBe(600);
+      m.transfers[0].status = "done";
+      expect(m.transferSummary().paused).toBe(600);
+      m.transfers[1].status = "done";
+      vi.advanceTimersByTime(250);
+      expect(m.transferSummary()).toMatchObject({ paused: 598, done: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("transferSummary returns eta=null when total is unknown and clamps oversized transfers", async () => {
     vi.useFakeTimers();
     try {

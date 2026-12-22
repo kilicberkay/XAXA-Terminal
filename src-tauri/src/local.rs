@@ -532,6 +532,8 @@ struct LocalTerm {
     pid: Option<u32>,
     /// Windows WSL shells: (wsl.exe path, distro name; empty = default distro); used for resource accounting.
     wsl: Option<(String, String)>,
+    #[cfg(windows)]
+    job: Option<Arc<crate::stats::TermJob>>,
     /// Dropping it ends the reader, which holds the PTY open too (on Windows closing ConPTY ends it).
     #[cfg(unix)]
     reading: Mutex<Option<std::io::PipeWriter>>,
@@ -609,6 +611,11 @@ impl TermHandle for LocalTerm {
         // Only return the PID while the child has not been reaped (prevents inspecting a reused PID).
         let alive = self.killer.lock().ok().is_some_and(|k| k.is_some());
         if alive { self.pid } else { None }
+    }
+
+    #[cfg(windows)]
+    fn job(&self) -> Option<Arc<crate::stats::TermJob>> {
+        self.job.clone()
     }
 
     fn wsl(&self) -> Option<(String, String)> {
@@ -1141,6 +1148,8 @@ fn local_open_sync<R: Runtime>(
 
     let killer = child.clone_killer();
     let pid = child.process_id();
+    #[cfg(windows)]
+    let job = pid.and_then(crate::stats::TermJob::around).map(Arc::new);
     #[cfg(unix)]
     let setup = std::io::pipe()
         .and_then(|(stop, reading)| Ok((pty_ends(pair.master.as_ref(), stop)?, reading)));
@@ -1175,6 +1184,8 @@ fn local_open_sync<R: Runtime>(
         killer: Arc::new(Mutex::new(Some(killer))),
         pid,
         wsl,
+        #[cfg(windows)]
+        job,
         #[cfg(unix)]
         reading: Mutex::new(Some(reading)),
     });

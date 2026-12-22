@@ -1107,7 +1107,26 @@ export function transferCounts(connId?: string) {
   }
   return s;
 }
-const allTransfers = $derived(transferCounts());
+
+/** Walking a longer queue takes milliseconds, and each file changes state a few times */
+const LONG_QUEUE = 500;
+const COUNTS_MS = 250;
+const recount = $state({ n: 0 });
+let recountTimer: ReturnType<typeof setTimeout> | undefined;
+let counted = { at: -Infinity, counts: undefined as ReturnType<typeof transferCounts> | undefined };
+/** The whole queue's counts, for a long queue at most every COUNTS_MS; the last change always gets counted */
+const allTransfers = $derived.by(() => {
+  void recount.n;
+  const rest = counted.at + COUNTS_MS - Date.now();
+  if (transfers.length < LONG_QUEUE || !counted.counts || rest <= 0 || rest > COUNTS_MS)
+    counted = { at: Date.now(), counts: transferCounts() };
+  else
+    recountTimer ??= setTimeout(() => {
+      recountTimer = undefined;
+      recount.n++;
+    }, rest);
+  return counted.counts!;
+});
 
 /** On a temporary disconnect, stops non-running transfers without removing them; they can resume after reconnecting. */
 export function pauseConnTransfers(connId: string): void {
