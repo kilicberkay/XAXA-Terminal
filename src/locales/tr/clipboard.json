@@ -1,6 +1,6 @@
 {
   "clipboard.search": "Pano geçmişinde ara",
-  "clipboard.source": "Kaynağa göre süz",
+  "clipboard.source": "Kaynağa göre filtrele",
   "clipboard.sourceAll": "Tüm kaynaklar",
   "clipboard.sourceApp": "Uygulama",
   "clipboard.sourceTerminal": "Terminal",
@@ -16,8 +16,8 @@
   "clipboard.cleared": "Pano geçmişi temizlendi",
   "clipboard.loadFailed": "Pano geçmişi yüklenemedi: {error}",
   "clipboard.empty": "Henüz bir şey kopyalanmadı",
-  "clipboard.emptyHelp": "xaxa'da kopyaladığınız veya yapıştırdığınız metinler burada görünür. Parolalar, anahtarlar, belirteçler ve tek kullanımlık kodlar kaydedilmez.",
-  "clipboard.off": "Pano geçmişi kapalı: yeni kopyalar kaydedilmiyor. Ayarlar > Güvenlik ve Kasa bölümünden açabilirsiniz.",
+  "clipboard.emptyHelp": "xaxa'da kopyaladığın veya yapıştırdığın metinler burada görünür. Parolalar, anahtarlar, belirteçler ve tek kullanımlık kodlar kaydedilmez.",
+  "clipboard.off": "Pano geçmişi kapalı: yeni kopyalar kaydedilmiyor. Ayarlar > Güvenlik ve Kasa bölümünden açabilirsin.",
   "clipboard.noMatch": "Eşleşen girdi yok",
   "clipboard.copy": "Yeniden kopyala",
   "clipboard.copyFor": "Kopyala: {text}",

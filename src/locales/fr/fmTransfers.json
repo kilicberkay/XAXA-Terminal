@@ -86,7 +86,7 @@
   "fmTransfers.announce.partial": "{name} terminé avec des erreurs : {count} en échec",
   "fmTransfers.logFilter": "Filtrer le journal",
   "fmTransfers.log.errors": "Erreurs",
-  "fmTransfers.log.skipped": "Ignorés",
+  "fmTransfers.log.skipped": "Incomplets",
   "fmTransfers.searchLog": "Rechercher dans le journal",
   "fmTransfers.copyLog": "Copier le journal",
   "fmTransfers.noMatch": "Aucune entrée correspondante.",

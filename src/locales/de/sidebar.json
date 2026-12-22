@@ -148,7 +148,8 @@
   "sidebar.connections": "Verbindungen",
   "sidebar.projects": "Projekte",
   "sidebar.projectsWaiting": {
-    "other": "Projekte, {count} wartet"
+    "one": "Projekte, {count} wartet",
+    "other": "Projekte, {count} warten"
   },
   "sidebar.filter": "Filtern",
   "sidebar.filterProjects": "Nach Projekt, Tab, Agent oder Status filtern",

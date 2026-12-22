@@ -102,8 +102,8 @@
   "terminal.imagePasteOffline": "Bağlı değil: görsel sunucuya yüklenemiyor",
   "terminal.restarted": "yeniden başlatıldı",
   "terminal.reconnected": "yeniden bağlandı",
-  "terminal.restartHint": "Yeniden başlatmak için Enter veya R",
-  "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R",
+  "terminal.restartHint": "Yeniden başlatmak için Enter veya R tuşuna bas",
+  "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R tuşuna bas",
   "terminal.recordingTo": "Kaydediliyor: {path}",
   "terminal.splitColTitle": "Alt alta böl ({keys})",
   "terminal.splitUnavailable": "Seri port ve telnet sekmelerinde bölme yapılamaz",
@@ -124,18 +124,18 @@
   "terminal.watchMany": {
     "other": "{count} sekme ilgi bekliyor"
   },
-  "terminal.agentUnknown": "Bir agent",
+  "terminal.agentUnknown": "Bir ajan",
   "terminal.agentWaiting": "{app} seni bekliyor · {tab}",
   "terminal.agentWaitingMany": {
-    "other": "Seni bekleyen agent sayısı: {count}"
+    "other": "Seni bekleyen ajan sayısı: {count}"
   },
   "terminal.agentDone": "{app} bitirdi · {tab}",
   "terminal.agentDoneMany": {
-    "other": "Biten agent sayısı: {count}"
+    "other": "Biten ajan sayısı: {count}"
   },
   "terminal.agentError": "{app} hatayla durdu · {tab}",
   "terminal.agentErrorMany": {
-    "other": "Hatalı agent sayısı: {count}"
+    "other": "Hatalı ajan sayısı: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

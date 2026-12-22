@@ -133,7 +133,7 @@
   "terminal.agentUnknown": "Агент",
   "terminal.agentWaiting": "{app} ждёт вас · {tab}",
   "terminal.agentWaitingMany": {
-    "other": "Агентов ждут вас: {count}"
+    "other": "Ждущих вас агентов: {count}"
   },
   "terminal.agentDone": "{app} завершил работу · {tab}",
   "terminal.agentDoneMany": {

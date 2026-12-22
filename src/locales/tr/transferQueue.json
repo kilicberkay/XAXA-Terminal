@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Yarım kalan aktarım sayısı {n}. Kayıtlı profillere bağlanıp aktarımları duraklatılmış olarak geri yükleyelim mi? Sürdürmeden önce yolları kontrol edin. Yüklemeler baştan başlar.",
+  "transferQueue.restore": "Yarım kalan aktarım sayısı {n}. Kayıtlı profillere bağlanıp aktarımları duraklatılmış olarak geri yükleyelim mi? Sürdürmeden önce yolları kontrol et. Yüklemeler baştan başlar.",
   "transferQueue.status.paused": "Duraklatıldı",
   "transferQueue.pause": "Duraklat",
   "transferQueue.pauseLabel": "{name} aktarımını duraklat",
