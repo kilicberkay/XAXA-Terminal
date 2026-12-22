@@ -2,7 +2,7 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
-## [Unreleased]
+## [0.9.35]
 
 ### Added
 

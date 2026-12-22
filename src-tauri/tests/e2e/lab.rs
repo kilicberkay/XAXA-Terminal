@@ -267,12 +267,20 @@ async fn lab_zmodem_with_lrzsz() {
             result
         }
     };
+    // `rz` and `sz` throw away what is typed in the very moment they exit, so the command is typed again until it runs.
+    let runs = async |command: String, answer: &[u8]| {
+        wait_until("the shell after a transfer", || {
+            sh.write(&command);
+            std::thread::sleep(Duration::from_millis(300));
+            find(&sh.out.lock().unwrap(), answer).is_some()
+        })
+        .await;
+    };
     sh.write(&format!("exec docker exec -it -w /tmp {container} sh\r"));
     sh.write("rz\r");
     sh.wait_for(b"**\x18B01").await;
     transfer(local.clone(), true).await.unwrap();
-    sh.write("echo up-$((6*7))\r");
-    sh.wait_for(b"up-42").await;
+    runs("echo up-$((6*7))\r".into(), b"up-42").await;
 
     sh.out.lock().unwrap().clear();
     sh.write("rz\r");
@@ -281,16 +289,14 @@ async fn lab_zmodem_with_lrzsz() {
         transfer(local.clone(), true).await.unwrap_err(),
         "err.fs.exists"
     );
-    sh.write("echo again-$((6*7))\r");
-    sh.wait_for(b"again-42").await;
+    runs("echo again-$((6*7))\r".into(), b"again-42").await;
 
     sh.write(&format!("sz {name}\r"));
     sh.wait_for(b"**\x18B00").await;
     let back = dir.path().join("back");
     transfer(back.clone(), false).await.unwrap();
     assert!(std::fs::read(&back).unwrap() == body);
-    sh.write(&format!("rm {name}; echo down-$((6*7))\r"));
-    sh.wait_for(b"down-42").await;
+    runs(format!("rm -f {name}; echo down-$((6*7))\r"), b"down-42").await;
     term::term_close(app().state(), sh.id).unwrap();
 }
 

@@ -509,11 +509,12 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     const drag = async (from, to) => {
       const source = await visible(d, fileCell(from));
       const target = await visible(d, label(`${to} files`));
-      const center = (element) => d.executeScript(`
+      const point = (element, fromBottom) => d.executeScript(`
         const { left, top, width, height } = arguments[0].getBoundingClientRect();
-        return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
-      `, element);
-      await d.actions().move(await center(source)).press().move(await center(target)).release().perform();
+        return { x: Math.round(left + width / 2), y: Math.round(top + (arguments[1] ? height - arguments[1] : height / 2)) };
+      `, element, fromBottom);
+      // Below the rows: a drop on a folder's row goes into that folder
+      await d.actions().move(await point(source, 0)).press().move(await point(target, 60)).release().perform();
     };
     const localPath = async (path) => {
       const pane = await visible(d, label("Local files"));

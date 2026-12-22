@@ -1,6 +1,6 @@
 # Known Limitations
 
-This list documents real architectural boundaries and platform constraints verified directly in the v0.9.34 source code.
+This list documents real architectural boundaries and platform constraints verified directly in the v0.9.35 source code.
 
 ## Protocols & Remote Desktop
 
