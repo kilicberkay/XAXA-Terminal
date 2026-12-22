@@ -1814,18 +1814,18 @@ fn suppress_output(visible: bool, width: u16, height: u16) -> ShareDataPdu {
 
 /// The text both clipboards last had in common.
 #[derive(Default)]
-struct SyncedText {
+pub(crate) struct SyncedText {
     text: Option<String>,
     /// `text` from before the sync was paused (tab switch): the server cannot fetch it.
     paused: Option<String>,
 }
 
 impl SyncedText {
-    fn set(&mut self, text: Option<String>) {
+    pub(crate) fn set(&mut self, text: Option<String>) {
         *self = Self { text, paused: None };
     }
 
-    fn pause(&mut self) {
+    pub(crate) fn pause(&mut self) {
         if let Some(text) = self.text.take() {
             self.paused = Some(text);
         }
@@ -1833,7 +1833,7 @@ impl SyncedText {
 
     /// Whether `text` has to be announced. Announcing the same text again after a tab switch would replace
     /// what was copied on the server in the meantime.
-    fn differs(&mut self, text: &str) -> bool {
+    pub(crate) fn differs(&mut self, text: &str) -> bool {
         if self.text.is_none() && self.paused.as_deref() == Some(text) {
             self.text = self.paused.take();
         }
@@ -2315,6 +2315,10 @@ where
                             // Text synced while the channel was still opening is announced now.
                             let text = [ClipboardFormat::new(CF_UNICODETEXT)];
                             clipboard_owner = clipboard_enabled && local_clipboard.text.is_some();
+                            if !clipboard_owner {
+                                // Paused before the channel opened, so never announced.
+                                local_clipboard.set(None);
+                            }
                             let formats = if clipboard_owner { &text[..] } else { &[] };
                             let msgs = active_stage
                                 .get_svc_processor::<CliprdrClient>()

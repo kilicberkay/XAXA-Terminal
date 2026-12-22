@@ -22,8 +22,8 @@ use crate::desktop_ws::DesktopWsServer;
 use crate::rdp::{
     ConnectOpts, HANDSHAKE_TIMEOUT, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent,
     RdpClosedEvent, RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager,
-    RdpRecorder, RdpSessionHandle, broadcast_frame, close_monitor_windows_for, local_line_ends,
-    os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame, to_crlf,
+    RdpRecorder, RdpSessionHandle, SyncedText, broadcast_frame, close_monitor_windows_for,
+    local_line_ends, os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame, to_crlf,
 };
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
@@ -334,7 +334,7 @@ struct CallbackState {
     mirrors: crate::rdp::MirrorMap,
     fb_size: StdMutex<(u16, u16)>,
     caps: StdMutex<(bool, bool)>,
-    local_clipboard_text: StdMutex<Option<String>>,
+    local_clipboard_text: StdMutex<SyncedText>,
     clipboard_enabled: AtomicBool,
     clipboard_epoch: Arc<AtomicU64>,
     next_repaint_tag: AtomicU64,
@@ -822,7 +822,7 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         };
         cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
-            *slot = Some(to_crlf(&text));
+            slot.set(Some(to_crlf(&text)));
         }
         let _ = cb.app.emit(
             "rdp-clipboard",
@@ -1348,7 +1348,7 @@ pub(crate) async fn connect_embedded(
         mirrors: mirrors_shared.clone(),
         fb_size: StdMutex::new((width, height)),
         caps: StdMutex::new((false, false)),
-        local_clipboard_text: StdMutex::new(None),
+        local_clipboard_text: StdMutex::default(),
         clipboard_enabled: AtomicBool::new(clipboard && !view_only),
         clipboard_epoch: Arc::default(),
         next_repaint_tag: AtomicU64::new(1),
@@ -1641,10 +1641,10 @@ pub(crate) async fn connect_embedded(
                         }
                         RdpControl::ClipboardSend(text) => {
                             if !text.is_empty() {
-                                if task_cb.clipboard_enabled.load(Ordering::Relaxed)
-                                    && let Ok(mut slot) = task_cb.local_clipboard_text.lock()
-                                {
-                                    *slot = Some(text.clone());
+                                // Sent while the sync is off, the server gets it once: it is announced again after.
+                                let synced = task_cb.clipboard_enabled.load(Ordering::Relaxed);
+                                if let Ok(mut slot) = task_cb.local_clipboard_text.lock() {
+                                    slot.set(synced.then(|| text.clone()));
                                 }
                                 let bytes = text.as_bytes();
                                 unsafe {
@@ -1664,12 +1664,11 @@ pub(crate) async fn connect_embedded(
                                         .local_clipboard_text
                                         .lock()
                                         .unwrap_or_else(|e| e.into_inner());
-                                    if slot.as_deref().unwrap_or_default() == text {
-                                        false
-                                    } else {
-                                        *slot = (!text.is_empty()).then(|| text.clone());
-                                        true
+                                    let differs = slot.differs(&text);
+                                    if differs {
+                                        slot.set((!text.is_empty()).then(|| text.clone()));
                                     }
+                                    differs
                                 };
                                 if should_send {
                                     let bytes = text.as_bytes();
@@ -1687,7 +1686,14 @@ pub(crate) async fn connect_embedded(
                             task_cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
                             task_cb.clipboard_enabled.store(enabled, Ordering::Release);
                             if !enabled {
-                                *task_cb.local_clipboard_text.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                let announced = task_cb.caps.lock().unwrap_or_else(|e| e.into_inner()).1;
+                                let mut slot =
+                                    task_cb.local_clipboard_text.lock().unwrap_or_else(|e| e.into_inner());
+                                if announced {
+                                    slot.pause();
+                                } else {
+                                    slot.set(None);
+                                }
                             }
                             unsafe {
                                 xaxa_freerdp_set_clipboard_enabled(handle.raw(), u8::from(enabled));
@@ -2051,6 +2057,32 @@ mod tests {
             xaxa_freerdp_request_stop(sess);
             release_session(SendSessionPtr(sess), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn c_bridge_keeps_the_clipboard_text_across_a_tab_switch() {
+        const LIBS: &str = "freerdp3 freerdp-client3 winpr3";
+        let sh = |script: String| {
+            std::process::Command::new("sh")
+                .args(["-c", &script])
+                .status()
+                .unwrap()
+                .success()
+        };
+        if !sh(format!("pkg-config --exists {LIBS}")) {
+            assert!(
+                std::env::var_os("XAXA_REQUIRE_FREERDP3").is_none(),
+                "the FreeRDP 3 development files are missing"
+            );
+            eprintln!("no FreeRDP 3 development files, test skipped");
+            return;
+        }
+        assert!(sh(format!(
+            "set -e; dir=$(mktemp -d); trap 'rm -rf \"$dir\"' EXIT; \
+             cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wno-deprecated-declarations $(pkg-config --cflags {LIBS}) \
+             -o \"$dir/t\" c/clipboard_test.c $(pkg-config --libs {LIBS}) -ldl; \"$dir/t\""
+        )));
     }
 
     #[cfg(target_os = "linux")]
