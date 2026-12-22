@@ -296,10 +296,14 @@ function cancelRetry(t: Transfer): void {
 const batchDone = new Map<string | undefined, WeakSet<Transfer>>();
 function markBatch(conns: string[]): void {
   for (const c of [undefined, ...conns]) {
-    if (!transfers.some((t) => (c === undefined || usesConn(t, c)) &&
-      (t.status === "running" || t.status === "queued" || t.retryAt !== null))) {
-      batchDone.set(c, new WeakSet());
+    // From the end, where new ones wait: thousands of finished ones before them are not read for each file queued
+    let i = transfers.length - 1;
+    while (i >= 0) {
+      const t = transfers[i];
+      if ((c === undefined || usesConn(t, c)) && (t.status === "running" || t.status === "queued" || t.retryAt !== null)) break;
+      i--;
     }
+    if (i < 0) batchDone.set(c, new WeakSet());
   }
 }
 
@@ -485,13 +489,22 @@ export function holdTransfers(on: boolean): void {
 /** Connections a transfer loads: its source, and the target too for a server-to-server copy */
 const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
 
+const profileLimit = (c: string) => app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers;
 /** Transfers (and FTP folder download sessions) a connection may run at once: its profile's maxTransfers, else the setting */
-const connLimit = (c: string): number =>
-  app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers || settings.transferParallel;
+const connLimit = (c: string): number => profileLimit(c) || settings.transferParallel;
+
+/** Files up to this size cost round trips, not bandwidth: more of them run at once (as inside an SFTP folder transfer) */
+const SMALL = 1024 * 1024;
+const SMALL_LANES = 8;
+/** Not over FTP, where each one is another login */
+const isSmall = (t: Transfer): boolean => t.total > 0 && t.total <= SMALL && protocolOf(t) !== "ftp";
+/** The same for small files; a limit the user set for the profile or lowered to 1 holds for them too */
+const smallLimit = (c: string): number =>
+  profileLimit(c) || (settings.transferParallel > 1 ? Math.max(SMALL_LANES, settings.transferParallel) : 1);
 
 /** What pump has to look at: walking thousands of rows after each finished file would delay the next one. Built again
  * when a row is queued, moved, added or removed; rows that left the queue otherwise are seen by their status */
-let schedule: { rows: number; waiting: Transfer[]; running: Set<Transfer>; conns: Set<string> } | null = null;
+let schedule: { rows: number; waiting: Transfer[]; running: Set<Transfer>; conns: Set<string>; small: Set<string> } | null = null;
 function currentSchedule() {
   if (schedule?.rows === transfers.length) return schedule;
   const waiting = transfers.filter((t) => t.status === "queued");
@@ -500,6 +513,7 @@ function currentSchedule() {
     waiting,
     running: new Set(transfers.filter((t) => t.status === "running")),
     conns: new Set(waiting.flatMap(connsOf)),
+    small: new Set(waiting.filter(isSmall).flatMap(connsOf)),
   });
 }
 
@@ -518,22 +532,24 @@ function pump(): void {
     if (t.status === "running") count(t);
     else s.running.delete(t);
   }
-  const limits = new Map([...s.conns].map((c) => [c, connBlocked(c) ? 0 : connLimit(c)]));
-  const full = (c: string) => (running.get(c) ?? 0) >= (limits.get(c) ?? 0);
-  let allFull = [...s.conns].every(full);
+  const limits = new Map([...s.conns].map((c) => [c, connBlocked(c) ? [0, 0] : [connLimit(c), smallLimit(c)]]));
+  const full = (c: string, small: boolean) => (running.get(c) ?? 0) >= (limits.get(c)?.[small ? 1 : 0] ?? 0);
+  const connsFull = () => [...s.conns].every((c) => full(c, s.small.has(c)));
+  let allFull = connsFull();
   for (let i = 0; i < s.waiting.length && !allFull; i++) {
     const t = s.waiting[i];
     if (t.status !== "queued") {
       s.waiting.splice(i--, 1);
       continue;
     }
-    if (connsOf(t).some(full)) continue;
+    const small = isSmall(t);
+    if (connsOf(t).some((c) => full(c, small))) continue;
     // Two transfers must not write the same target file at once
     if (runningDests.has(destKey(t))) continue;
     count(t);
     s.running.add(t);
     void run(t);
-    allFull = [...s.conns].every(full);
+    allFull = connsFull();
   }
 }
 
@@ -944,6 +960,26 @@ export function moveTransfer(id: string, delta: -1 | 1, connId?: string): void {
   [transfers[i], transfers[j]] = [transfers[j], transfers[i]];
 }
 
+/** Moves a waiting transfer before all others that wait in `connId`'s queue */
+export function moveTransferTop(id: string, connId: string): void {
+  const i = transfers.findIndex((x) => x.id === id);
+  const t = transfers[i];
+  const waits = (x: Transfer) => x.status === "queued" && usesConn(x, connId);
+  const first = transfers.findIndex(waits);
+  if (t?.status !== "queued" || first < 0 || first >= i) return;
+  schedule = null;
+  const others = connsOf(t).filter((c) => c !== connId);
+  const between = transfers.slice(first, i);
+  // As in moveTransfer: its place in its other queue stays, so the ones before it move behind it instead
+  if (between.some((x) => others.some((c) => usesConn(x, c)))) {
+    const rows = [...between.filter((x) => !waits(x)), t, ...between.filter(waits)];
+    rows.forEach((x, k) => (transfers[first + k] = x));
+  } else {
+    transfers.splice(i, 1);
+    transfers.splice(first, 0, t);
+  }
+}
+
 const discard = (id: string): void => void api.transferDiscard(id).catch(() => {});
 
 /** Stops a running transfer and deletes its partial file */
@@ -969,7 +1005,21 @@ export function clearTransfers(connId: string, which: keyof typeof CLEARED): voi
 
 export const clearFinished = (connId: string): void => clearTransfers(connId, "finished");
 
+/** Takes them out in one pass: a splice for each would move thousands of rows thousands of times */
+function takeOut(gone: Set<Transfer>): void {
+  if (!gone.size) return;
+  let n = 0;
+  for (let i = 0; i < transfers.length; i++) {
+    const t = transfers[i];
+    if (gone.has(t)) continue;
+    if (n !== i) transfers[n] = t;
+    n++;
+  }
+  transfers.length = n;
+}
+
 function removeWhere(match: (t: Transfer) => boolean): void {
+  const gone = new Set<Transfer>();
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (!match(t)) continue;
@@ -984,8 +1034,9 @@ function removeWhere(match: (t: Transfer) => boolean): void {
     autoPaused.delete(t.id);
     failedAt.delete(t.id);
     maybeStored.delete(t.id);
-    transfers.splice(i, 1);
+    gone.add(t);
   }
+  takeOut(gone);
 }
 
 /**
@@ -1114,6 +1165,7 @@ export function dropConnTransfers(connId: string): Promise<void> {
   batchDone.delete(connId);
   deadConns.delete(connId);
   const cleanup: Promise<unknown>[] = [];
+  const gone = new Set<Transfer>();
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (!usesConn(t, connId)) continue;
@@ -1132,7 +1184,8 @@ export function dropConnTransfers(connId: string): Promise<void> {
     } else if (t.status === "paused" || t.status === "error" || (t.status === "queued" && t.startedAt)) {
       cleanup.push(api.transferDiscard(t.id).catch(() => {}));
     }
-    transfers.splice(i, 1);
+    gone.add(t);
   }
+  takeOut(gone);
   return Promise.all(cleanup).then(() => {});
 }

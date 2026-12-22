@@ -940,12 +940,14 @@ fn stat_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
 }
 
 /// Entries of the given paths (links are not followed) in input order; a path that cannot be stat'ed is skipped.
+/// `strict`: only one that does not exist is; any other failure is returned.
 #[tauri::command]
 pub async fn sftp_stat(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     paths: Vec<String>,
+    strict: Option<bool>,
 ) -> CmdResult<Vec<FileEntry>> {
     let paths = stat_paths(paths)?;
     let s = session(&ssh, &st, &conn_id).await?;
@@ -955,14 +957,20 @@ pub async fn sftp_stat(
         .map(|(i, path)| {
             let s = s.clone();
             async move {
-                let m = s.symlink_metadata(path.as_str()).await.ok();
-                Ok::<_, ()>(m.map(|m| (i, path, m)))
+                match s.symlink_metadata(path.as_str()).await {
+                    Ok(m) => Ok(Some((i, path, m))),
+                    Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => {
+                        Ok(None)
+                    }
+                    Err(e) if strict == Some(true) => Err(e),
+                    Err(_) => Ok(None),
+                }
             }
         })
         .collect();
     let mut found: Vec<_> = run_bounded(meta_width(&ssh, &conn_id), jobs)
         .await
-        .unwrap_or_default()
+        .map_err(|e| session_err(&st, &conn_id, &s, e))?
         .into_iter()
         .flatten()
         .collect();

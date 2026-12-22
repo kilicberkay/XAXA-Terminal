@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Transfer",
   "settingsTransfer.parallel": "Transfer bersamaan",
-  "settingsTransfer.parallelHelp": "Per koneksi, antara {min} dan {max}",
+  "settingsTransfer.parallelHelp": "Per koneksi, antara {min} dan {max}. Mulai dari 2, hingga 8 file berukuran 1 MB atau kurang ditransfer bersamaan (kecuali lewat FTP).",
   "settingsTransfer.limitDown": "Batas unduh (KiB/s)",
   "settingsTransfer.limitUp": "Batas unggah (KiB/s)",
   "settingsTransfer.limitHelp": "0 = tanpa batas. Batas berlaku bersama untuk semua transfer dan langsung diterapkan.",

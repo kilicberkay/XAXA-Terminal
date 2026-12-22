@@ -17,8 +17,14 @@ All notable changes to XAXA Terminal are documented in this file.
 - **SFTP compatibility mode** also transfers, lists and deletes folders one request at a time.
 - **SCP downloads** are written to the disk before they replace the target, so a power loss cannot leave an empty file.
 
+- **Transfer queue**: a queue that could not be saved is reported. Before, a restart could offer an older one without a word.
+
 ### Changed
 
+- **Small files**: over SFTP, S3 and WebDAV, up to 8 files of 1 MB or less transfer at once. A limit set in the profile holds as before, and so does "Simultaneous transfers" set to 1.
+- **Long transfer queues** no longer make the window stutter. With 2000 finished transfers in the list (measured in a test environment), adding 2000 more took 11 s before and 0.03 s now, clearing them 8 s before and 0.04 s now.
+- **SFTP uploads into large folders** start sooner: only the names being uploaded are checked, not the whole folder.
+- **Folder comparison (sync preview)** reads up to 8 folders at once over SFTP, S3 and WebDAV, and both sides at the same time.
 - **SFTP uploads to distant servers** are faster (OpenSSH with 20 ms of delay): 40 files of 4 MiB 2.7 s before, 1.7 s now; 1000 small files 9.5 s before, 7.6 s now; one file of 100 MiB 1.58 s before, 1.35 s now.
 - **Copying files on one SFTP server** is done by the server itself where it can (OpenSSH 9.0 and later), so the data no longer goes through this computer.
 - **Deleting, changing permissions of and moving SFTP folders** with many entries, and opening folders full of links, take fewer round trips.

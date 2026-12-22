@@ -1518,7 +1518,8 @@ export const api = {
     invoke<void>("sftp_chown", { connId, path, uid, gid, recursive, opId }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   /** Metadata of these paths; paths that cannot be read are left out */
-  sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
+  /** Paths that cannot be read are left out; strict: only those that do not exist, any other failure is an error */
+  sftpStat: (connId: string, paths: string[], strict?: true) => invoke<FileEntry[]>("sftp_stat", { connId, paths, strict }),
   /** At most 5 MiB; error if larger */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
   sftpWriteText: (connId: string, path: string, content: string, expectedBaseline?: string) =>

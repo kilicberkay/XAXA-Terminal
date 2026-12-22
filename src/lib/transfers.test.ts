@@ -120,6 +120,54 @@ describe("queue", () => {
     expect(m.transferLog).toHaveLength(98);
   });
 
+  it("small files get more slots than big ones, unless a limit was set or it is FTP", async () => {
+    settings.transferParallel = 2;
+    io.handlers.ftp_upload = io.handlers.s3_upload = () => new Promise(() => {});
+    const running = (conn: string) => m.transfers.filter((t) => t.connId === conn && t.status === "running").map((t) => t.name);
+    const { app } = await import("./app.svelte");
+    app.connections.c3 = { profileId: "p3" } as (typeof app.connections)[string];
+    app.profiles = [{ id: "p3", maxTransfers: 3 } as Profile];
+    for (const [conn, protocol] of [["c1", undefined], ["c2", "ftp"], ["c3", "s3"]] as const) {
+      for (let i = 0; i < 3; i++) m.enqueue({ ...up(`${conn}-big${i}`, conn), protocol, total: 5_000_000 });
+      for (let i = 0; i < 9; i++) m.enqueue({ ...up(`${conn}-s${i}`, conn), protocol, total: 1000 });
+    }
+    await settle();
+    expect(running("c1")).toEqual(["c1-big0", "c1-big1", "c1-s0", "c1-s1", "c1-s2", "c1-s3", "c1-s4", "c1-s5"]);
+    expect(running("c2")).toHaveLength(2);
+    expect(running("c3")).toHaveLength(3);
+    // A big one does not start in a small one's place
+    jobs.get(byName("c1-s0").id)!.resolve();
+    await settle();
+    expect(running("c1")).toEqual(["c1-big0", "c1-big1", "c1-s1", "c1-s2", "c1-s3", "c1-s4", "c1-s5", "c1-s6"]);
+    delete app.connections.c3;
+    app.profiles = [];
+    settings.transferParallel = 1;
+    m.enqueue({ ...up("one", "c4"), total: 10 });
+    m.enqueue({ ...up("two", "c4"), total: 10 });
+    await settle();
+    expect(running("c4")).toEqual(["one"]);
+  });
+
+  it("moveTransferTop puts it before all that wait in this queue and keeps its place in its other one", async () => {
+    settings.transferParallel = 1;
+    m.enqueue(up("run"));
+    m.enqueue(up("run2", "c2"));
+    await settle();
+    m.enqueue(up("a"));
+    m.enqueue(up("b"));
+    m.enqueue(up("c"));
+    const names = () => m.transfers.map((t) => t.name);
+    m.moveTransferTop(byName("c").id, "c1");
+    expect(names()).toEqual(["run", "run2", "c", "a", "b"]);
+    m.moveTransferTop(byName("c").id, "c1");
+    m.moveTransferTop(byName("run").id, "c1");
+    expect(names()).toEqual(["run", "run2", "c", "a", "b"]);
+    m.enqueue(up("x2", "c2"));
+    m.enqueue({ ...up("copy"), direction: "remote", dstConnId: "c2" });
+    m.moveTransferTop(byName("copy").id, "c1");
+    expect(names()).toEqual(["run", "run2", "x2", "copy", "c", "a", "b"]);
+  });
+
   it("a waiting transfer starts whatever happened to the queue in between", async () => {
     settings.transferParallel = 1;
     for (const n of ["a", "b", "c", "d"]) m.enqueue(up(n));

@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "Abbrechen nicht möglich: {error}",
+  "transfers.queueNotSaved": "Die Übertragungswarteschlange konnte nicht gespeichert werden: Nach einem Neustart wird eventuell eine ältere angeboten",
   "transfers.failedMany": {
     "other": "Fehlgeschlagene Übertragungen: {count}"
   },

@@ -833,6 +833,26 @@ describe("TransferList", { shuffle: false }, () => {
     expect(dialog.textContent).not.toContain("-");
   });
 
+  it("a long list shows the first change at once and the rest within 250 ms", async () => {
+    vi.useFakeTimers();
+    for (let i = 0; i < 400; i++) add({ id: `q${i}`, name: `f${i}`, status: "queued" });
+    render(TransferList, { connId: "c1" });
+    const done = () => screen.getByRole("button", { name: /^Completed \d+$/ }).textContent?.replace(/\D/g, "");
+    const end = async (i: number) => {
+      transfers[i].status = "done";
+      await tick();
+    };
+    await end(0);
+    expect(done()).toBe("1");
+    await end(1);
+    await end(2);
+    expect(done()).toBe("1");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(done()).toBe("3");
+    await end(3);
+    expect(done()).toBe("4");
+  });
+
   it("omits aggregate ~0s ETA when running transfers have unknown total size", () => {
     add({ id: "u", name: "stream.bin", status: "running", done: 4096, total: 0, rate: 1024, startedAt: NOW - 4000 });
     render(TransferList, { connId: "c1" });

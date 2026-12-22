@@ -49,8 +49,27 @@
 
   /** exclude: names matching this mask (excludeMatcher) are neither copied nor deleted; an excluded folder is not entered */
   export async function mirrorPlan(local: string, remote: string, upload: boolean, mode: CompareMode,
-    readLocal: Listing, readRemote: Listing, cancelled: () => boolean, exclude = ""): Promise<MirrorRow[]> {
-    const rows: MirrorRow[] = [];
+    readLocal: Listing, readRemote: Listing, cancelled: () => boolean, exclude = "", lanes = 1): Promise<MirrorRow[]> {
+    let count = 0;
+    let failed = false;
+    // Folders are listed `lanes` at a time; the rows keep the order of the names
+    let free = lanes;
+    const queue: (() => void)[] = [];
+    async function lane<T>(list: () => Promise<T>): Promise<T> {
+      if (free > 0) free--;
+      else await new Promise<void>((resolve) => queue.push(resolve));
+      try {
+        if (failed || cancelled()) throw "err.fs.invalidPath";
+        return await list();
+      } catch (e) {
+        failed = true;
+        throw e;
+      } finally {
+        const next = queue.shift();
+        if (next) next();
+        else free++;
+      }
+    }
     const excluded = excludeMatcher(exclude);
     const fold = (name: string) => caseInsensitiveLocal(local) ? name.normalize().toLowerCase() : name;
     const index = (items: FileEntry[]) => {
@@ -70,14 +89,19 @@
     };
     const source = upload ? readLocal : readRemote;
     const target = upload ? readRemote : readLocal;
-    async function walk(from: string, to: string, hasSource: boolean, hasTarget: boolean, depth: number) {
-      if (cancelled() || depth > 100 || rows.length > 50000) throw "err.fs.invalidPath";
-      const { entries: src, bad: badSrc } = index(hasSource ? await source(from) : []);
+    async function walk(from: string, to: string, hasSource: boolean, hasTarget: boolean, depth: number): Promise<MirrorRow[]> {
+      if (cancelled() || depth > 100 || count > 50000) throw "err.fs.invalidPath";
       let etags: Record<string, string> = {};
-      const { entries: dst, bad: badDst } = index(hasTarget ? await target(to, (_, __, tags) => { etags = tags; }) : []);
+      const [sources, targets] = await lane(() => Promise.all([
+        hasSource ? source(from) : [],
+        hasTarget ? target(to, (_, __, tags) => { etags = tags; }) : [],
+      ]));
+      const { entries: src, bad: badSrc } = index(sources);
+      const { entries: dst, bad: badDst } = index(targets);
+      const rows: (MirrorRow | Promise<MirrorRow[]>)[] = [];
       const changed = differences([...src.values()], [...dst.values()], mode, fold);
       for (const key of [...new Set([...src.keys(), ...dst.keys(), ...badSrc.keys(), ...badDst.keys()])].sort()) {
-        if (cancelled() || rows.length >= 50000) throw "err.fs.invalidPath";
+        if (cancelled() || count++ >= 50000) throw "err.fs.invalidPath";
         const unusable = badSrc.get(key) ?? badDst.get(key);
         if (unusable) {
           rows.push({ action: "skip", from: joinPath(from, unusable.name), to: joinPath(to, unusable.name), badName: true });
@@ -92,17 +116,20 @@
         }
         if ((a ?? b)!.kind === "dir") {
           if (!b) rows.push({ ...row, action: "mkdir" });
-          await walk(left, right, !!a, !!b, depth+1);
+          const inside = walk(left, right, !!a, !!b, depth + 1);
+          // This loop may throw before it is awaited
+          inside.catch(() => (failed = true));
+          rows.push(inside);
         } else if (a && changed.has(a.name)) {
           const newer = b?.mtime != null && a.mtime !== null && b.mtime - a.mtime > 2;
           rows.push({ ...row, action: "copy", etag: b ? etags[b.path] : "", ...(newer && { newer }) });
         }
         if (!a) rows.push({ ...row, action: "delete" });
       }
+      return (await Promise.all(rows)).flat();
     }
     if (!local || !remote) throw "err.fs.invalidPath";
-    await walk(upload ? local : remote, upload ? remote : local, true, true, 0);
-    return rows;
+    return await walk(upload ? local : remote, upload ? remote : local, true, true, 0);
   }
 </script>
 
@@ -514,6 +541,14 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     return pending;
   }
 
+  /** SFTP: whether none of the names exists in the folder, asked without listing it (which takes long for a big one) */
+  async function nothingInTheWay(sources: Source[], dir: string): Promise<boolean> {
+    if (protocol !== "sftp" || sources.length > 100) return false;
+    const names = sources.map((s) => s.name).filter(isSafeName);
+    const found = await api.sftpStat(connId, [dir, ...names.map((name) => joinPath(dir, name))], true).catch(() => []);
+    return found.length === 1 && found[0].path === dir;
+  }
+
   async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
     if (destroyed) throw GONE;
     if (!caps.canServerCopy && direction === "remote") return;
@@ -526,7 +561,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     try {
       const list =
         direction === "upload"
-          ? await rfs.list(targetDir, (free, _, tags) => { available = free; etags = tags; })
+          ? await nothingInTheWay(sources, targetDir) ? [] : await rfs.list(targetDir, (free, _, tags) => { available = free; etags = tags; })
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
@@ -1091,7 +1126,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   const canDelete = $derived(protocol === "sftp" && !mirrorRows.some((r) => r.action === "skip") &&
     !copyRows.length && extraRows.length > 0 && !mirrorBlocked(connId));
   const scan = (generation: number) => mirrorPlan(localPath, remotePath, mirrorUpload, compareBy,
-    (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration, mirrorExclude);
+    (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration, mirrorExclude,
+    // One FTP connection answers one listing at a time
+    isFtp ? 1 : 8);
 
   async function previewMirror(upload: boolean) {
     const generation = ++mirrorGeneration;

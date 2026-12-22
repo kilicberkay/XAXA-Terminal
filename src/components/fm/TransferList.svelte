@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
   import { copyText, errorText } from "../../lib/toast.svelte";
@@ -33,6 +33,7 @@
     connScope,
     isAutoPaused,
     moveTransfer,
+    moveTransferTop,
     pauseAll,
     pauseTransfer,
     pauseTransfers,
@@ -65,16 +66,53 @@
   let { connId, onreveal }: { connId: string; onreveal?: (t: Transfer, end: "from" | "to") => void } = $props();
   const uid = $props.id();
 
-  // A server-to-server copy shows on both of its connections
-  const list = $derived(transfers.filter((x) => x.connId === connId || x.dstConnId === connId));
-  const base = $derived(transferCounts(connId));
+  /** Everything the list needs to know about its transfers, in one pass: each file that ends changes it */
+  function survey() {
+    const list: Transfer[] = [];
+    const by: Record<Filter, Transfer[]> = { all: list, active: [], queued: [], failed: [], done: [] };
+    const states = new Map<string, string>();
+    /** 1-based place of each waiting transfer in this connection's queue (start order over the waiting transfers using
+     * it: a server-to-server copy waits in both its source and target connection's lines) */
+    const positions = new Map<string, number>();
+    let [finished, userPaused, ticking, anyPausable] = [false, false, false, false];
+    let activeN = 0;
+    for (const x of transfers) {
+      // A server-to-server copy shows on both of its connections
+      if (x.connId !== connId && x.dstConnId !== connId) continue;
+      const state = stateOf(x);
+      list.push(x);
+      by[BUCKET[state] ?? "done"].push(x);
+      states.set(x.id, state);
+      if (state === "queued") positions.set(x.id, positions.size + 1);
+      finished ||= isFinished(x) && state !== "retry";
+      userPaused ||= state === "paused";
+      ticking ||= state === "retry" || state === "running";
+      anyPausable ||= pausable(x);
+      if (isActive(x)) activeN++;
+    }
+    return { list, by, states, positions, finished, userPaused, ticking, anyPausable, activeN, base: transferCounts(connId) };
+  }
+  // In a long list small files end many times a second: it is read again at most every 250 ms then
+  let frozen = $state.raw<ReturnType<typeof survey> | null>(null);
+  let thawed = true;
+  const facts = $derived(frozen ?? survey());
+  $effect(() => {
+    if (facts.list.length <= MAX_ROWS || untrack(() => frozen)) return;
+    if (thawed) {
+      thawed = false;
+      return;
+    }
+    frozen = facts;
+    setTimeout(() => {
+      thawed = true;
+      frozen = null;
+    }, 250);
+  });
+  const { list, base, finished, userPaused, anyPausable, activeN } = $derived(facts);
   const sum = $derived(transferSummary(connId, base));
   const busy = $derived(sum.active + sum.queued);
   const failedN = $derived(sum.failed + sum.partial);
   const allFailed = $derived(sum.failed > 0 && !sum.partial && !sum.done && !busy && !sum.paused);
-  const finished = $derived(list.some((x) => isFinished(x) && x.retryAt === null));
-  /** Paused by the user; the others wait for their connection to come back */
-  const userPaused = $derived(list.some((x) => x.status === "paused" && !isAutoPaused(x)));
   const aggregate = $derived(
     [
       fmtNumber(Math.floor(sum.pct) / 100, { style: "percent" }),
@@ -87,29 +125,19 @@
 
   const ROW_ORDER: Filter[] = ["active", "queued", "failed", "done"];
   const FILTERS: Filter[] = ["all", "active", "queued", "failed", "done"];
-  /** Filter bucket; a failure waiting for its automatic retry counts as queued (as in transferSummary) */
-  function bucket(x: Transfer): Filter {
-    if (x.status === "running" || x.status === "paused") return "active";
-    if (x.status === "queued" || (x.status === "error" && x.retryAt !== null)) return "queued";
-    return x.status === "error" ? "failed" : "done";
-  }
-  const counts = $derived.by(() => {
-    const c: Record<Filter, number> = { all: list.length, active: 0, queued: 0, failed: 0, done: 0 };
-    for (const x of list) c[bucket(x)]++;
-    return c;
-  });
+  /** Filter of each `stateOf`, the others are done; one waiting for its automatic retry counts as queued (as in transferSummary) */
+  const BUCKET: Record<string, Filter> = {
+    running: "active", paused: "active", reconnect: "active", queued: "queued", retry: "queued", error: "failed", partial: "failed",
+  };
   const filter = $derived(filters[connId] ?? "all");
   let query = $state("");
   const view = $derived.by(() => {
     const q = list.length > 10 ? query.trim().toLowerCase() : "";
-    const found = list.filter(
-      (x) => (filter === "all" || bucket(x) === filter) && (!q || [x.name, x.from, x.to].some((s) => s.toLowerCase().includes(q))),
-    );
+    const match = (rows: Transfer[]) =>
+      q ? rows.filter((x) => [x.name, x.from, x.to].some((s) => s.toLowerCase().includes(q))) : rows;
+    const found = match(facts.by[filter]);
     // Not every row is drawn: the working ones must not be behind hundreds of finished ones
-    if (found.length <= MAX_ROWS) return found;
-    const by: Record<Filter, Transfer[]> = { all: [], active: [], queued: [], failed: [], done: [] };
-    for (const x of found) by[bucket(x)].push(x);
-    return ROW_ORDER.flatMap((f) => by[f]);
+    return found.length <= MAX_ROWS || filter !== "all" ? found : ROW_ORDER.flatMap((f) => match(facts.by[f]));
   });
 
   const shown = $derived(view.length > MAX_ROWS ? view.slice(0, MAX_ROWS) : view);
@@ -135,9 +163,8 @@
   const selected = new SvelteSet<string>();
   $effect(() => {
     if (detailsOpen && !details) detailsOpen = false;
-    const ids = new Set(list.map((x) => x.id));
-    for (const id of [...expanded]) if (!ids.has(id)) expanded.delete(id);
-    for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
+    for (const id of [...expanded]) if (!facts.states.has(id)) expanded.delete(id);
+    for (const id of [...selected]) if (!facts.states.has(id)) selected.delete(id);
   });
   let cursorId = $state<string | null>(null);
   let anchorId: string | null = null;
@@ -149,7 +176,7 @@
 
   // Countdown of automatic retries and time elapsed: ticks only while one is shown
   let now = $state(Date.now());
-  const ticking = $derived(list.some((x) => x.retryAt !== null || x.status === "running"));
+  const ticking = $derived(facts.ticking);
   $effect(() => {
     if (!ticking) return;
     now = Date.now();
@@ -162,18 +189,17 @@
   let announcement = $state("");
   $effect(() => {
     const said: string[] = [];
-    const ids = new Set<string>();
-    for (const x of list) {
-      ids.add(x.id);
-      const s = stateOf(x);
-      const prev = seen.get(x.id);
-      seen.set(x.id, s);
+    const { states } = facts;
+    for (const [i, [id, s]] of [...states].entries()) {
+      const prev = seen.get(id);
+      seen.set(id, s);
       if (prev === undefined || prev === s) continue;
+      const x = list[i];
       if (s === "done") said.push(t("fmTransfers.announce.done", { name: x.name }));
       else if (s === "partial") said.push(t("fmTransfers.announce.partial", { name: x.name, count: failedCount(x.error ?? "") }));
       else if (s === "error") said.push(t("fmTransfers.announce.failed", { name: x.name, error: kindTitle(classify(x.error ?? "").kind) }));
     }
-    for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
+    for (const id of seen.keys()) if (!states.has(id)) seen.delete(id);
     if (!said.length) return;
     // Cleared first so the same sentence twice in a row is read again
     const text = said.join(" ");
@@ -324,18 +350,7 @@
       .join(" · ");
   }
 
-  /** 1-based place of each waiting transfer in this connection's queue (start order over the waiting transfers using
-   * it: a server-to-server copy waits in both its source and target connection's lines) */
-  const queuePositions = $derived.by(() => {
-    const pos = new Map<string, number>();
-    let n = 0;
-    for (const y of transfers) {
-      if (y.status !== "queued" || (y.connId !== connId && y.dstConnId !== connId)) continue;
-      pos.set(y.id, ++n);
-    }
-    return pos;
-  });
-  const queuePos = (x: Transfer) => queuePositions.get(x.id) ?? 0;
+  const queuePos = (x: Transfer) => facts.positions.get(x.id) ?? 0;
 
   /** A planned path relative to the transferred folder (paths are remote: the source of a download, the target of an upload) */
   function relative(x: Transfer, path: string): string {
@@ -359,9 +374,7 @@
   const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
   /** S3/WebDAV cannot resume, so they offer only cancel */
   const pausable = (x: Transfer) => canPauseTransfer(x) && (x.status === "running" || x.status === "queued" || waiting(x));
-  const anyPausable = $derived(list.some(pausable));
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
-  const activeN = $derived(list.filter(isActive).length);
   let cancelAllOpen = $state(false);
   const cancelAll = (xs: Transfer[]) => cancelTransfers(xs);
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
@@ -479,7 +492,7 @@
           label: t("transferQueue.moveTop"),
           icon: "arrow-up",
           run: () => {
-            for (let n = queuePos(x); n > 1; n--) moveTransfer(x.id, -1, connId);
+            moveTransferTop(x.id, connId);
           },
         });
       if (x.error) items.push({ label: t("fmTransfers.copyError"), icon: "copy", sep: true, run: () => void copy(errorText(x.error ?? "")) });
@@ -748,7 +761,7 @@
         <div class="flex flex-wrap items-center gap-1.5 border-t border-hairline px-1.5 py-1">
           {@render segments(
             t("fmTransfers.filterLabel"),
-            FILTERS.map((f) => ({ id: f, label: t(`fmTransfers.filter.${f}`), count: counts[f] })),
+            FILTERS.map((f) => ({ id: f, label: t(`fmTransfers.filter.${f}`), count: facts.by[f].length })),
             filter,
             (v) => (filters[connId] = v as Filter),
           )}

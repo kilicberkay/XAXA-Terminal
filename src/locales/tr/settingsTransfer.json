@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Aktarımlar",
   "settingsTransfer.parallel": "Aynı anda aktarım",
-  "settingsTransfer.parallelHelp": "Bağlantı başına, {min}–{max} arası",
+  "settingsTransfer.parallelHelp": "Bağlantı başına, {min}–{max} arası. 2 ve üstünde, 1 MB'a kadar olan dosyalardan en çok 8 tanesi aynı anda aktarılır (FTP hariç).",
   "settingsTransfer.limitDown": "İndirme sınırı (KiB/s)",
   "settingsTransfer.limitUp": "Yükleme sınırı (KiB/s)",
   "settingsTransfer.limitHelp": "0 = sınırsız. Sınır tüm aktarımlar için ortaktır ve hemen uygulanır.",
