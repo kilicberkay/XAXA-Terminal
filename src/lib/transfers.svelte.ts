@@ -5,7 +5,7 @@ import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
-import { api, FOLDER_POLICIES, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
+import { api, FOLDER_POLICIES, onTransferProgress, onTransferScan, type FtpConflict, type TransferProgressEvent } from "./api";
 import { app, writeStore } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { connLabel, record as recordHistory } from "./history.svelte";
@@ -179,19 +179,10 @@ export function connScope(connId: string): string | undefined {
   return c && (c.profileId ?? c.address);
 }
 
-function record(t: Transfer) {
-  t.finishedAt = Date.now();
-  t.rate = 0;
-  const { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy } = t;
-  const scopes = connsOf(t).map(connScope).filter((x) => x !== undefined);
-  transferLog.unshift({ connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt, scopes });
-  if (status === "done" || status === "error") {
-    const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
-    const b = historyBatch[status === "done" ? "done" : "fail"];
-    b.count++;
-    b.name = name;
-    b.targets.add(`${arrow} ${connLabel(connId) ?? ""}`.trim());
-  }
+function record(...ended: Transfer[]) {
+  const added = ended.map(logEntry).reverse().slice(0, 100);
+  if (added.length > 1) transferLog.splice(0, transferLog.length, ...added, ...transferLog);
+  else transferLog.unshift(...added);
   // Failures outlive successes: the oldest completed entry (never the one just added) is dropped first
   while (transferLog.length > 100) {
     let i = transferLog.length - 1;
@@ -199,6 +190,22 @@ function record(t: Transfer) {
     transferLog.splice(i > 0 ? i : 100, 1);
   }
   logTimer ??= setTimeout(saveTransferLog, 500);
+}
+
+function logEntry(t: Transfer): TransferLogEntry {
+  t.finishedAt = Date.now();
+  t.rate = 0;
+  const { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy } = t;
+  const scopes = connsOf(t).map(connScope).filter((x) => x !== undefined);
+  const entry = { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, elapsed, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt, scopes };
+  if (status === "done" || status === "error") {
+    const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
+    const b = historyBatch[status === "done" ? "done" : "fail"];
+    b.count++;
+    b.name = name;
+    b.targets.add(`${arrow} ${connLabel(connId) ?? ""}`.trim());
+  }
+  return entry;
 }
 /** The whole log is written at once: with hundreds of small files that must not happen between two of them */
 let logTimer: ReturnType<typeof setTimeout> | undefined;
@@ -218,8 +225,7 @@ const pauseRequested = new Set<string>();
 /** Paused by a disconnect, not by the user: resumed when the connection comes back (rebindConnTransfers) */
 const autoPaused = new SvelteSet<string>();
 /** Paused by a dropped connection; resumes when it is back (the UI shows "waiting for reconnect") */
-export const isAutoPaused = (id: string): boolean =>
-  autoPaused.has(id) && transfers.some((t) => t.id === id && t.status === "paused");
+export const isAutoPaused = (t: Pick<Transfer, "id" | "status">): boolean => t.status === "paused" && autoPaused.has(t.id);
 /** Connections that dropped and have not been rebound yet: their transfers must not resume */
 const deadConns = new Set<string>();
 /** New connections whose backend rebind (remote .part state) is still in flight */
@@ -353,24 +359,46 @@ const runningTransfer = (id: string): Transfer | undefined => {
   return t?.status === "running" ? t : undefined;
 };
 
+/** Transfers report ten times a second each, but not together: drawn one by one, eight of them redraw the list in every frame */
+const REDRAW_MS = 100;
+const unshown = new Map<string, { p: TransferProgressEvent; at: number }>();
+let shownAt = 0;
+let showTimer: ReturnType<typeof setTimeout> | undefined;
+export function showProgress(): void {
+  clearTimeout(showTimer);
+  showTimer = undefined;
+  shownAt = Date.now();
+  for (const { p, at } of unshown.values()) applyProgress(p, at);
+  unshown.clear();
+}
+
+function applyProgress(p: TransferProgressEvent, at: number): void {
+  const t = runningTransfer(p.transferId);
+  if (!t) return;
+  if (startPending.delete(t.id)) t.resumedDone = p.done;
+  if (p.checking) t.checking = true;
+  else {
+    // What was checked did not cross the line now: speed and time left count from here
+    if (t.checking) {
+      t.checking = false;
+      t.resumedDone = p.done;
+      samples.delete(t.id);
+    }
+    sample(t, p.done, at);
+  }
+  t.done = p.done;
+  t.total = p.total;
+  t.current = p.current;
+}
+
 function listenProgress(): Promise<unknown> {
   progressListener ??= onTransferProgress((p) => {
-    const t = runningTransfer(p.transferId);
-    if (!t) return;
-    if (startPending.delete(t.id)) t.resumedDone = p.done;
-    if (p.checking) t.checking = true;
-    else {
-      // What was checked did not cross the line now: speed and time left count from here
-      if (t.checking) {
-        t.checking = false;
-        t.resumedDone = p.done;
-        samples.delete(t.id);
-      }
-      sample(t, p.done, Date.now());
-    }
-    t.done = p.done;
-    t.total = p.total;
-    t.current = p.current;
+    const at = Date.now();
+    const wait = shownAt + REDRAW_MS - at;
+    unshown.set(p.transferId, { p, at });
+    // The first event and the end of a check set the byte count that speed is measured from: the next one must not replace them
+    if (wait <= 0 || wait > REDRAW_MS || startPending.has(p.transferId) || runningTransfer(p.transferId)?.checking) showProgress();
+    else showTimer ??= setTimeout(showProgress, wait);
   }).catch((e) => {
     progressListener = null;
     console.error("Could not set up the transfer-progress listener", e);
@@ -434,39 +462,58 @@ const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.con
 const connLimit = (c: string): number =>
   app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers || settings.transferParallel;
 
+/** What pump has to look at: walking thousands of rows after each finished file would delay the next one. Built again
+ * when a row is queued, moved, added or removed; rows that left the queue otherwise are seen by their status */
+let schedule: { rows: number; waiting: Transfer[]; running: Set<Transfer>; conns: Set<string> } | null = null;
+function currentSchedule() {
+  if (schedule?.rows === transfers.length) return schedule;
+  const waiting = transfers.filter((t) => t.status === "queued");
+  return (schedule = {
+    rows: transfers.length,
+    waiting,
+    running: new Set(transfers.filter((t) => t.status === "running")),
+    conns: new Set(waiting.flatMap(connsOf)),
+  });
+}
+
 function pump(): void {
   if (held) return;
   // Each connection runs up to transferParallel transfers (or its profile's maxTransfers), so one busy server does
   // not stall the others
+  const s = currentSchedule();
   const running = new Map<string, number>();
   const runningDests = new Set<string>();
-  const limits = new Map<string, number>();
-  const limitOf = (c: string) => {
-    let n = limits.get(c);
-    if (n === undefined) {
-      n = connLimit(c);
-      limits.set(c, n);
-    }
-    return n;
-  };
   const count = (t: Transfer) => {
     for (const c of connsOf(t)) running.set(c, (running.get(c) ?? 0) + 1);
     runningDests.add(destKey(t));
   };
-  for (const t of runningById.values()) if (t.status === "running") count(t);
-  for (const t of transfers) {
-    if (t.status !== "queued") continue;
-    if (connsOf(t).some((c) => connBlocked(c) || (running.get(c) ?? 0) >= limitOf(c))) continue;
+  for (const t of s.running) {
+    if (t.status === "running") count(t);
+    else s.running.delete(t);
+  }
+  const limits = new Map([...s.conns].map((c) => [c, connBlocked(c) ? 0 : connLimit(c)]));
+  const full = (c: string) => (running.get(c) ?? 0) >= (limits.get(c) ?? 0);
+  let allFull = [...s.conns].every(full);
+  for (let i = 0; i < s.waiting.length && !allFull; i++) {
+    const t = s.waiting[i];
+    if (t.status !== "queued") {
+      s.waiting.splice(i--, 1);
+      continue;
+    }
+    if (connsOf(t).some(full)) continue;
     // Two transfers must not write the same target file at once
     if (runningDests.has(destKey(t))) continue;
     count(t);
+    s.running.add(t);
     void run(t);
+    allFull = [...s.conns].every(full);
   }
 }
 
 let pumpQueued = false;
-/** One pump for all the transfers queued in the same tick: each one walks the whole list */
+/** One pump for all the transfers queued in the same tick: the first one walks the whole list */
 function pumpSoon(): void {
+  schedule = null;
   if (pumpQueued) return;
   pumpQueued = true;
   queueMicrotask(() => {
@@ -521,6 +568,7 @@ async function run(t: Transfer): Promise<void> {
       if (!t.dstConnId) throw new Error("dstConnId missing");
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume, t.preserveLinks);
     } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
+    showProgress();
     t.status = "done";
     maybeStored.delete(t.id);
     // The target is a new file now: waiting jobs for it were queued with the ETag of the old one
@@ -531,6 +579,7 @@ async function run(t: Transfer): Promise<void> {
     doneCount++;
     doneName = t.name;
   } catch (e) {
+    showProgress();
     // The backend files a stopped SFTP transfer's part under the connections it started on; if a reconnect replaced them
     // meanwhile, its rebind came too early for this part
     if (proto === "sftp")
@@ -594,6 +643,7 @@ function scheduleRetry(t: Transfer, delay: number): void {
     if (t.status !== "error") return;
     t.attempt++;
     requeue(t);
+    pump();
   }, delay));
 }
 
@@ -624,18 +674,34 @@ function reportFailure(t: Transfer): void {
   toast(b.message, "error");
 }
 
+const byId = (id: string): Transfer | undefined => transfers.find((x) => x.id === id);
+
 export async function cancelTransfer(id: string): Promise<void> {
+  const t = byId(id);
+  if (t) await cancel(t);
+}
+
+export function cancelTransfers(list: Transfer[]): void {
+  const waiting = list.filter(cancelWaiting);
+  if (waiting.length) record(...waiting);
+  for (const t of list) if (t.status === "running") void cancel(t);
+}
+
+/** Cancels a transfer that is not running; the caller logs it */
+function cancelWaiting(t: Transfer): boolean {
+  if (t.status !== "queued" && t.status !== "paused" && (t.status !== "error" || t.retryAt === null)) return false;
+  autoPaused.delete(t.id);
+  cancelRetry(t);
+  // The kept partial file (.part) is no longer needed
+  if (t.status !== "queued" || t.startedAt) discard(t.id);
+  t.status = "cancelled";
+  return true;
+}
+
+async function cancel(t: Transfer): Promise<void> {
+  const { id } = t;
+  if (cancelWaiting(t)) return record(t);
   autoPaused.delete(id);
-  const t = transfers.find((x) => x.id === id);
-  if (!t) return;
-  if (t.status === "queued" || t.status === "paused" || (t.status === "error" && t.retryAt !== null)) {
-    cancelRetry(t);
-    // The kept partial file (.part) is no longer needed
-    if (t.status !== "queued" || t.startedAt) discard(id);
-    t.status = "cancelled";
-    record(t);
-    return;
-  }
   if (t.status !== "running") return;
   cancelRequested.add(id);
   try {
@@ -659,17 +725,26 @@ function setResume(t: Transfer): void {
 
 /** Stops a running transfer keeping its partial file; a waiting one leaves the queue but stays in the list */
 export async function pauseTransfer(id: string): Promise<void> {
-  const t = transfers.find((x) => x.id === id);
-  if (t && !canPauseTransfer(t)) return;
+  const t = byId(id);
+  if (t) await pause(t);
+}
+
+export function pauseTransfers(list: Transfer[]): void {
+  for (const t of list) void pause(t);
+}
+
+async function pause(t: Transfer): Promise<void> {
+  if (!canPauseTransfer(t)) return;
+  const { id } = t;
   autoPaused.delete(id);
-  if (t?.status === "queued" || (t?.status === "error" && t.retryAt !== null)) {
+  if (t.status === "queued" || (t.status === "error" && t.retryAt !== null)) {
     if (t.status === "error") t.resume = true;
     cancelRetry(t);
     t.status = "paused";
     t.error = null;
     return;
   }
-  if (t?.status !== "running") return;
+  if (t.status !== "running") return;
   pauseRequested.add(id);
   try {
     await (protocolOf(t) === "ftp" ? api.ftpTransferPause(id) : api.transferPause(id));
@@ -686,15 +761,23 @@ function requeue(t: Transfer): void {
   if (t.status === "error") setResume(t);
   t.status = "queued";
   t.error = null;
-  pump();
+  schedule = null;
 }
 
 /** Queues a paused or failed transfer to resume from its partial file; the automatic retry budget starts over */
 export function resumeTransfer(id: string): void {
-  const t = transfers.find((x) => x.id === id);
-  if (t?.status !== "paused" && t?.status !== "error") return;
-  t.attempt = 0;
-  requeue(t);
+  const t = byId(id);
+  if (t) resumeTransfers([t]);
+}
+
+/** Queues them all before the first one starts: a start walks the whole queue */
+export function resumeTransfers(list: Transfer[]): void {
+  for (const t of list) {
+    if (t.status !== "paused" && t.status !== "error") continue;
+    t.attempt = 0;
+    requeue(t);
+  }
+  pump();
 }
 
 /** A WebDAV upload that stopped because the target exists or changed: it can go again without that check */
@@ -702,7 +785,7 @@ export const canOverwrite = (t: Transfer): boolean =>
   t.status === "error" && t.etag !== undefined && classify(t.error ?? "").key === "err.fs.exists";
 
 export function overwriteTransfer(id: string): void {
-  const t = transfers.find((x) => x.id === id);
+  const t = byId(id);
   if (!t || !canOverwrite(t)) return;
   t.etag = undefined;
   resumeTransfer(id);
@@ -713,13 +796,20 @@ export const retryNow = (id: string): void => resumeTransfer(id);
 
 /** Runs a failed, paused or cancelled transfer again from zero (its partial file is overwritten) */
 export function restartTransfer(id: string): void {
-  const t = transfers.find((x) => x.id === id);
-  if (t?.status !== "paused" && t?.status !== "error" && t?.status !== "cancelled") return;
-  t.attempt = 0;
-  markBatch(connsOf(t));
-  autoPaused.delete(t.id);
-  cancelRetry(t);
-  Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0, elapsed: 0 });
+  const t = byId(id);
+  if (t) restartTransfers([t]);
+}
+
+export function restartTransfers(list: Transfer[]): void {
+  for (const t of list) {
+    if (t.status !== "paused" && t.status !== "error" && t.status !== "cancelled") continue;
+    t.attempt = 0;
+    markBatch(connsOf(t));
+    autoPaused.delete(t.id);
+    cancelRetry(t);
+    Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0, elapsed: 0 });
+  }
+  schedule = null;
   pump();
 }
 
@@ -735,7 +825,7 @@ const retryable = (i: FailedItem): boolean => !NON_RETRYABLE.has(classify(i.erro
  * the parent folder transfer in the list so already-completed files and total stats remain visible.
  */
 export function retryFailedItems(id: string, rels?: string[]): void {
-  const t = transfers.find((x) => x.id === id);
+  const t = byId(id);
   if (t?.status !== "error" || !t.error) return;
   const items = failedItems(t.error);
   const picked = items.filter((i) => retryable(i) && (!rels || rels.includes(i.rel)));
@@ -769,20 +859,20 @@ const skippedParams = (count: number, left: FailedItem[]) => ({
 });
 
 export function pauseAll(connId: string): void {
-  for (const t of transfers) if (usesConn(t, connId)) void pauseTransfer(t.id);
+  for (const t of transfers) if (usesConn(t, connId)) void pause(t);
 }
 
 export function resumeAll(connId: string): void {
-  for (const t of transfers) if (usesConn(t, connId) && t.status === "paused") resumeTransfer(t.id);
+  resumeTransfers(transfers.filter((t) => usesConn(t, connId) && t.status === "paused"));
 }
 
 /** Retries a connection's failed jobs: only the failed entries of a partial folder job, the others resume */
 export function retryFailed(connId: string): void {
-  // A copy: retryFailedItems adds and removes jobs
-  for (const t of transfers.filter((x) => usesConn(x, connId) && x.status === "error")) {
-    if (failedItems(t.error).length) retryFailedItems(t.id);
-    else resumeTransfer(t.id);
-  }
+  const partial: Transfer[] = [];
+  const whole: Transfer[] = [];
+  for (const t of transfers) if (usesConn(t, connId) && t.status === "error") (failedItems(t.error).length ? partial : whole).push(t);
+  for (const t of partial) retryFailedItems(t.id);
+  resumeTransfers(whole);
 }
 
 /**
@@ -794,6 +884,7 @@ export function moveTransfer(id: string, delta: -1 | 1, connId?: string): void {
   const i = transfers.findIndex((x) => x.id === id);
   const t = transfers[i];
   if (t?.status !== "queued") return;
+  schedule = null;
   const c = connId ?? t.connId;
   let j = i + delta;
   while (j >= 0 && j < transfers.length && (!usesConn(transfers[j], c) || transfers[j].status !== "queued")) j += delta;
@@ -955,6 +1046,7 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
   batchDone.delete(oldConnId);
   deadConns.delete(oldConnId);
   deadConns.delete(newConnId);
+  schedule = null;
   for (const t of transfers) {
     if (t.connId === oldConnId) t.connId = newConnId;
     if (t.dstConnId === oldConnId) t.dstConnId = newConnId;
@@ -969,7 +1061,7 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
     .catch(() => {})
     .then(() => {
       rebinding.delete(newConnId);
-      for (const t of transfers) if (usesConn(t, newConnId) && canAutoResume(t)) resumeTransfer(t.id);
+      resumeTransfers(transfers.filter((t) => usesConn(t, newConnId) && canAutoResume(t)));
       pump();
     });
 }

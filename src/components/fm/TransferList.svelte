@@ -27,6 +27,7 @@
   import {
     canPauseTransfer,
     cancelTransfer,
+    cancelTransfers,
     clearTransfers,
     compareChecksum,
     connScope,
@@ -34,13 +35,16 @@
     moveTransfer,
     pauseAll,
     pauseTransfer,
+    pauseTransfers,
     protocolOf,
     removeTransfers,
     restartTransfer,
+    restartTransfers,
     resumeAll,
     canOverwrite,
     overwriteTransfer,
     resumeTransfer,
+    resumeTransfers,
     retryFailed,
     retryFailedItems,
     retryNow,
@@ -70,7 +74,7 @@
   const allFailed = $derived(sum.failed > 0 && !sum.partial && !sum.done && !busy && !sum.paused);
   const finished = $derived(list.some((x) => isFinished(x) && x.retryAt === null));
   /** Paused by the user; the others wait for their connection to come back */
-  const userPaused = $derived(list.some((x) => x.status === "paused" && !isAutoPaused(x.id)));
+  const userPaused = $derived(list.some((x) => x.status === "paused" && !isAutoPaused(x)));
   const aggregate = $derived(
     [
       fmtNumber(Math.floor(sum.pct) / 100, { style: "percent" }),
@@ -102,7 +106,10 @@
       (x) => (filter === "all" || bucket(x) === filter) && (!q || [x.name, x.from, x.to].some((s) => s.toLowerCase().includes(q))),
     );
     // Not every row is drawn: the working ones must not be behind hundreds of finished ones
-    return found.length > MAX_ROWS ? found.sort((a, b) => ROW_ORDER.indexOf(bucket(a)) - ROW_ORDER.indexOf(bucket(b))) : found;
+    if (found.length <= MAX_ROWS) return found;
+    const by: Record<Filter, Transfer[]> = { all: [], active: [], queued: [], failed: [], done: [] };
+    for (const x of found) by[bucket(x)].push(x);
+    return ROW_ORDER.flatMap((f) => by[f]);
   });
 
   const shown = $derived(view.length > MAX_ROWS ? view.slice(0, MAX_ROWS) : view);
@@ -179,7 +186,7 @@
   }
 
   function stateOf(x: Transfer): string {
-    if (x.status === "paused" && isAutoPaused(x.id)) return "reconnect";
+    if (x.status === "paused" && isAutoPaused(x)) return "reconnect";
     if (x.status !== "error") return x.status;
     if (x.retryAt !== null) return "retry";
     return classify(x.error ?? "").kind === "partial" ? "partial" : "error";
@@ -302,7 +309,7 @@
       const skipped = x.skippedByPolicy ? `⤼ ${t("fmTransfers.skipped", { count: fmtNumber(x.skippedByPolicy) })}` : "";
       return [base, summary(x), skipped].filter(Boolean).join(" · ");
     }
-    if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
+    if (x.status === "paused" && isAutoPaused(x)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
     if (x.checking) return `${t("fmTransfers.checking")} · ${size(x.done)} / ${size(x.total)}`;
     const speed = x.rate > 0 || x.stalled ? x.rate : (rate(x) ?? 0);
@@ -339,12 +346,12 @@
     return path;
   }
 
-  function retry(x: Transfer): void {
-    if (x.status === "cancelled") restartTransfer(x.id);
-    else if (x.status !== "error") return;
-    else if (x.retryAt !== null) retryNow(x.id);
-    else if (classify(x.error ?? "").kind === "partial") retryFailedItems(x.id);
-    else resumeTransfer(x.id);
+  function retry(xs: Transfer[]): void {
+    const partial = xs.filter((x) => stateOf(x) === "partial");
+    const failed = xs.filter((x) => x.status === "error" && !partial.includes(x));
+    restartTransfers(xs.filter((x) => x.status === "cancelled"));
+    for (const x of partial) retryFailedItems(x.id);
+    resumeTransfers(failed);
   }
 
   const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
@@ -356,7 +363,7 @@
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
   const activeN = $derived(list.filter(isActive).length);
   let cancelAllOpen = $state(false);
-  const cancelAll = (xs: Transfer[]) => xs.forEach((y) => void cancelTransfer(y.id));
+  const cancelAll = (xs: Transfer[]) => cancelTransfers(xs);
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
   const copy = (text: string) => copyText(text, t("fmTransfers.copied"), "app");
@@ -433,7 +440,7 @@
       for (const y of view) selected.add(y.id);
     } else if (e.key.toLowerCase() === "r" && !mod) {
       e.preventDefault();
-      for (const y of targets(x)) retry(y);
+      retry(targets(x));
     } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -456,12 +463,12 @@
     if (replaceable.length)
       items.push({ label: many(t("fm.overwrite"), replaceable), icon: "upload", run: () => replaceable.forEach((y) => overwriteTransfer(y.id)) });
     if (retryable.length)
-      items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
+      items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retry(retryable) });
     const resumable = sel.filter((y) => stateOf(y) === "paused");
     if (sel.length > 1) {
       const running = sel.filter(pausable);
-      if (running.length) items.push({ label: many(t("transferQueue.pause"), running), icon: "pause", run: () => running.forEach((y) => void pauseTransfer(y.id)) });
-      if (resumable.length) items.push({ label: many(t("transferQueue.resume"), resumable), icon: "play", run: () => resumable.forEach((y) => resumeTransfer(y.id)) });
+      if (running.length) items.push({ label: many(t("transferQueue.pause"), running), icon: "pause", run: () => pauseTransfers(running) });
+      if (resumable.length) items.push({ label: many(t("transferQueue.resume"), resumable), icon: "play", run: () => resumeTransfers(resumable) });
     }
     if (sel.length === 1) {
       if (pausable(x))
@@ -907,7 +914,7 @@
                     tabindex={tab}
                     aria-label={t("transferQueue.retryLabel", { name: x.name })}
                     title={t("transferQueue.retry")}
-                    onclick={() => retry(x)}
+                    onclick={() => retry([x])}
                   >
                     <Icon name="refresh" size={14} />
                   </button>
@@ -1001,7 +1008,7 @@
                   <div class="flex flex-wrap items-center gap-1">
                     {#each info?.actions ?? [] as a (a)}
                       {#if a === "retry"}
-                        <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => retry(x)}>
+                        <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => retry([x])}>
                           <Icon name="refresh" size={12} />{t("transferQueue.retry")}
                         </button>
                       {:else if a === "restart"}
@@ -1257,7 +1264,7 @@
           type="button"
           class="btn btn-primary btn-sm"
           onclick={() => {
-            retry(x);
+            retry([x]);
             detailsOpen = false;
           }}
         >
