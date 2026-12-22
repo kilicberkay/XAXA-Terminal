@@ -309,7 +309,7 @@ describe("SettingsDialog", () => {
       ["external", "External editor"],
       ["ask", "Ask every time"],
     ]);
-    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toContain("SFTP");
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toBe("Used for double-click and Enter.");
     await fireEvent.change(sel, { target: { value: "ask" } });
     expect(settings.remoteOpenWith).toBe("ask");
     await fireEvent.change(sel, { target: { value: "external" } });
@@ -399,7 +399,7 @@ describe("SettingsDialog", () => {
     expect(sw("Start minimized to tray").disabled).toBe(true);
   });
 
-  it("kullanılamayan sistem tepsisi kayıtlı tercihi değiştirmeden kapalı gösterilir", async () => {
+  it("an unavailable system tray is shown as off without changing the saved choice", async () => {
     const prev = platformState.trayAvailable;
     platformState.trayAvailable = false;
     settings.closeToTray = true;
@@ -420,7 +420,7 @@ describe("SettingsDialog", () => {
     }
   });
 
-  it("IronRDP GPU seçimini devre dışı gösterir, boşta kalma eylemi zaman aşımına bağlıdır", async () => {
+  it("IronRDP shows the GPU option disabled, and the idle action depends on the timeout", async () => {
     settings.desktopGpuVideo = true;
     settings.desktopIdleTimeoutMin = 0;
     mockApi({ rdp_embedded_engine: () => "IronRDP" });
@@ -505,7 +505,25 @@ describe("SettingsDialog", () => {
       "st-confirmCloseTab-help",
     ]);
     expect(within(group).getByRole("switch", { name: "Restore tabs" })).toBeTruthy();
-    expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
+    expect(within(group).getByText(/Passwords are not\./)).toBeTruthy();
+  });
+
+  it("never dims the help text of a disabled setting: it says how to enable it", async () => {
+    settings.restoreTabs = false;
+    settings.closeToTray = false;
+    settings.desktopIdleTimeoutMin = 0;
+    settings.checkUpdates = false;
+    render(SettingsDialog);
+    let disabled = 0;
+    for (const cat of ["General", "Terminal", "Remote Desktop", "About & Updates"]) {
+      await openCat(cat);
+      for (const el of document.querySelectorAll<HTMLElement>("#st-panel :disabled[aria-describedby]")) {
+        disabled++;
+        const help = document.getElementById(el.getAttribute("aria-describedby")!.split(" ")[0])!;
+        expect(help.closest("[class*=opacity-]"), help.id).toBeNull();
+      }
+    }
+    expect(disabled).toBeGreaterThanOrEqual(4);
   });
 
   it("lists shortcuts in groups", async () => {
@@ -644,7 +662,7 @@ describe("SettingsDialog", () => {
     expect(missed).toEqual([]);
   });
 
-  it("arama kabuk eş anlamlısını ve değiştirilmiş ayarı doğru denetime odaklar", async () => {
+  it("search focuses the right control for a shell synonym and for a modified setting", async () => {
     settings.fontSize = 21;
     render(SettingsDialog);
     const search = screen.getByRole("searchbox", { name: "Search settings" });
@@ -662,7 +680,7 @@ describe("SettingsDialog", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Font size"));
   });
 
-  it("Ctrl+C ve Ctrl+V tercihi mevcut özel atamayı geçersiz kılmaz", async () => {
+  it("the Ctrl+C and Ctrl+V setting does not override an existing custom shortcut", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
     try {
       settings.ctrlCopyPaste = false;

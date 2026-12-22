@@ -19,6 +19,7 @@ mod rdp;
 mod rdp_audio;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod rdp_freerdp;
+mod rdp_guard;
 mod rdp_native;
 mod s3;
 mod scp;
@@ -276,7 +277,7 @@ fn set_close_to_tray(
     let available = tray_host_available();
     if !enabled || !available {
         if state.0.swap(false, Ordering::Relaxed) {
-            // Gizli açılmış pencere, tepsi kaldırıldığında erişilemez kalmasın.
+            // A window started hidden must not stay unreachable once the tray icon is gone.
             if app
                 .get_webview_window("main")
                 .is_some_and(|w| matches!(w.is_visible(), Ok(false)))
@@ -550,6 +551,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "vault_create",
     "vault_unlock",
     "vault_unlock_remembered",
+    "vault_unlock_backup",
     "vault_lock",
     "vault_reset",
     // Only while the vault folder is missing, before the first unlock.
@@ -567,6 +569,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "term_resize",
     "term_close",
     "term_ack",
+    "vnc_ack",
     // Only re-routes the output of an already open terminal (a tab moving between windows).
     "term_attach",
     "ssh_disconnect",
@@ -875,6 +878,7 @@ pub fn run() {
             vault::vault_create,
             vault::vault_unlock,
             vault::vault_unlock_remembered,
+            vault::vault_unlock_backup,
             vault::vault_remember,
             vault::vault_lock,
             vault::vault_change_password,
@@ -890,6 +894,7 @@ pub fn run() {
             vault::set_content_protection,
             profiles::profiles_list,
             profiles::profile_save,
+            profiles::profiles_import,
             profiles::credentials_list,
             profiles::identity_save,
             profiles::identity_delete,
@@ -1042,6 +1047,7 @@ pub fn run() {
             vnc::vnc_set_view_only,
             vnc::vnc_set_quality,
             vnc::vnc_attach,
+            vnc::vnc_ack,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
             rdp::rdp_disconnect,
@@ -1112,6 +1118,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
+                ftp::FtpState::quit(app);
                 close_all_sessions(app);
                 external_edit::cleanup(app);
                 vault::lock_all();
@@ -1255,6 +1262,7 @@ mod tests {
             "vault_status",
             "vault_unlock",
             "vault_unlock_remembered",
+            "vault_unlock_backup",
             "term_close",
             "local_shells",
             "ssh_probe",

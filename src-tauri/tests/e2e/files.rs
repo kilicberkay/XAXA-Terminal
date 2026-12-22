@@ -384,7 +384,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     // Cut off (not stopped) with the size known from SIZE: the part is kept for resuming, until discarded
     if matches!(end, FtpDownloadEnd::Timeout | FtpDownloadEnd::ServerClosed) {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-        sftp::transfer_discard(app().state(), app().state(), app().state(), id.into())
+        sftp::transfer_discard(app().state(), app().state(), app().state(), id.into(), None)
             .await
             .unwrap();
     }
@@ -1231,6 +1231,165 @@ async fn ftp_disconnect_cleans_up_transfers_and_kept_uploads() {
     assert!(!kept("ftp-close-running-up"));
 }
 
+/// Quitting keeps what a transfer of a saved profile can go on from at the next start: the parts of a running and of a
+/// paused download. A source that changed meanwhile starts over. An upload's truncated file under the real name does not
+/// stay on the server, as the user may decline the restore.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_downloads_go_on_after_a_quit() {
+    let data = pattern(256 * 1024, 7);
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/run-half.bin", Some(&data)),
+        ("/paused-half.bin", Some(&data)),
+        ("/changed-half.bin", Some(&data)),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let connect = || async {
+        let request = serde_json::from_value(json!({
+            "host": "127.0.0.1", "port": server.port, "protocol": "ftp", "profileId": "ftp-quit",
+            "username": "alice", "secret": "test-password", "saveSecret": false
+        }))
+        .unwrap();
+        ftp::ftp_connect(app().clone(), app().state(), request)
+            .await
+            .unwrap()
+    };
+    let half = data.len() as u64 / 2;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let src_dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("up.bin");
+    std::fs::write(&src, &data).unwrap();
+
+    let conn = connect().await;
+    let mut parts = Vec::new();
+    for name in ["paused", "changed"] {
+        parts.push(half);
+        pause_halfway(
+            ftp_get(
+                &conn,
+                &format!("/{name}-half.bin"),
+                &path.join(name),
+                &format!("ftp-quit-{name}"),
+                false,
+            ),
+            &format!("ftp-quit-{name}"),
+            || part_sizes(&path) == parts,
+        )
+        .await;
+    }
+    let remote = fs.clone();
+    pause_halfway(
+        ftp_put(&conn, &src, "/up-half.bin", "ftp-quit-up", false),
+        "ftp-quit-up",
+        || remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD),
+    )
+    .await;
+    let running = tokio::spawn(ftp_get(
+        &conn,
+        "/run-half.bin",
+        &path.join("run"),
+        "ftp-quit-run",
+        false,
+    ));
+    wait_until("download halfway", || part_sizes(&path) == [half; 3]).await;
+
+    ftp::test_quit(&app().state::<ftp::FtpState>(), &conn).await;
+    assert!(
+        tokio::time::timeout(WAIT, running)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(part_sizes(&path), [half; 3]);
+    assert_eq!(remote_len(&fs, "/up-half.bin"), None);
+    assert!(!kept("ftp-quit-up"));
+
+    // The restart: only what the list on disk says about the parts is left.
+    let st = app().state::<sftp::SftpState>();
+    for id in ["ftp-quit-paused", "ftp-quit-changed", "ftp-quit-run"] {
+        let part = st.parts.lock().unwrap().remove(id).expect(id);
+        let saved = serde_json::to_vec(&part).unwrap();
+        let loaded = serde_json::from_slice(&saved).unwrap();
+        st.parts.lock().unwrap().insert(id.into(), loaded);
+    }
+    let other = pattern(200 * 1024, 9);
+    fs.lock()
+        .unwrap()
+        .insert("/changed-half.bin".into(), Some(other.clone()));
+
+    let conn = connect().await;
+    for (name, expected) in [("paused", &data), ("run", &data), ("changed", &other)] {
+        let id = format!("ftp-quit-{name}");
+        let resumed = ftp_get(
+            &conn,
+            &format!("/{name}-half.bin"),
+            &path.join(name),
+            &id,
+            true,
+        );
+        tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+        assert!(
+            &std::fs::read(path.join(name)).unwrap() == expected,
+            "{name} differs"
+        );
+        assert!(!kept(&id));
+    }
+    assert_eq!(
+        server.count(&format!("REST {half}")),
+        2,
+        "not the changed one"
+    );
+    assert_eq!(part_sizes(&path), [0; 0]);
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A restore that was declined: the remote parts go through the profile's next connection, FTP and SFTP alike. A file
+/// under its real name stays: it may be another one by now.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn declined_uploads_are_discarded_over_a_new_connection() {
+    let discard = |conn: &str| {
+        let st = app().state::<sftp::SftpState>();
+        for (key, path) in [("declined", "/.a.xaxa-1.part"), ("declined#2", "/a")] {
+            let part =
+                json!({ "Remote": { "conn_id": "before-restart", "target": "/a", "path": path } });
+            let part = serde_json::from_value(part).unwrap();
+            st.parts.lock().unwrap().insert(key.into(), part);
+        }
+        sftp::transfer_discard(
+            app().state(),
+            app().state(),
+            app().state(),
+            "declined".into(),
+            Some(conn.into()),
+        )
+    };
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/a", Some(b"new")),
+        ("/.a.xaxa-1.part", Some(b"half")),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    discard(&conn).await.unwrap();
+    assert_eq!(remote_len(&fs, "/.a.xaxa-1.part"), None);
+    assert_eq!(remote_len(&fs, "/a"), Some(3));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("a"), b"new").unwrap();
+    std::fs::write(root.join(".a.xaxa-1.part"), b"half").unwrap();
+    let c = connect_ok(&req(&b)).await;
+    discard(&c).await.unwrap();
+    assert!(!root.join(".a.xaxa-1.part").exists() && root.join("a").exists());
+    assert!(!kept("declined") && !kept("declined#2"));
+    disconnect(&c).await;
+}
+
 /// A part fake-kept for the same local target by the other protocol.
 fn foreign_part(id: &str, target: &Path, src_size: Option<u64>) -> PathBuf {
     let path = target.with_file_name(format!(".xaxa-{id}.part"));
@@ -1287,7 +1446,7 @@ async fn ftp_and_sftp_resume_leave_each_others_parts() {
 
     for id in ["sftp-paused", "ftp-paused"] {
         let discard =
-            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into());
+            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into(), None);
         discard.await.unwrap();
     }
     assert!(!sftp_part.exists() && !ftp_part.exists());
@@ -3100,10 +3259,13 @@ async fn external_edit_uploads_changes() {
         );
         assert!(no_temp_files(&s.names(&base).await));
 
+        // Stop right after a save, before the watcher has seen it: the save is uploaded, not deleted.
+        std::fs::write(&local, "saved, then stopped\n").unwrap();
         external_edit::external_edit_stop(app().clone(), app().state(), id.clone())
             .await
             .unwrap();
         assert!(!local.exists(), "local copy was not deleted");
+        assert_eq!(s.read(&remote).await.unwrap(), "saved, then stopped\n");
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
     }
@@ -3589,6 +3751,35 @@ async fn sftp_striped_upload_pause_keeps_the_part() {
     disconnect(&c).await;
 }
 
+/// A local folder in the place of one remote file: that file is skipped, the rest arrives and no part is left.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_download_skips_a_file_whose_place_is_a_folder() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::create_dir(root.join("tree")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(root.join("tree").join(name), name).unwrap();
+    }
+    let c = connect_ok(&req(&b)).await;
+    let dl = local_temp().join("tree");
+    std::fs::create_dir_all(dl.join("b/keep")).unwrap();
+    let r = Sftp(c.clone())
+        .download("/tree", &dl, "e2e-folder-in-place")
+        .await;
+    assert_eq!(skipped_count(&r), 1, "{r:?}");
+    assert_eq!(
+        local_tree(&dl),
+        BTreeMap::from([
+            ("a".to_string(), Some(b"a".to_vec())),
+            ("b".to_string(), None),
+            ("b/keep".to_string(), None),
+            ("c".to_string(), Some(b"c".to_vec())),
+        ])
+    );
+    disconnect(&c).await;
+}
+
 /// Every completed SFTP upload flushes (fsync@openssh.com) exactly once before its part replaces the target:
 /// single/resumed files, folder small-file workers, remote copy and text saves. A failed fsync never replaces the
 /// target or leaves a part/temp file behind.
@@ -4033,6 +4224,7 @@ async fn transfer_rebind_and_discard() {
         app().state(),
         app().state(),
         "e2e-discard".into(),
+        None,
     )
     .await
     .unwrap();
@@ -4043,6 +4235,7 @@ async fn transfer_rebind_and_discard() {
         app().state(),
         app().state(),
         "missing".into(),
+        None,
     )
     .await
     .unwrap();
@@ -4070,6 +4263,42 @@ async fn remote_copy(
         None,
     )
     .await
+}
+
+/// A late answer to the SFTP request is waited for longer than a connection, but not forever; a close ends the wait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_waits_for_a_server_that_answers_late() {
+    let connect_to = async |sftp_delay: Duration| {
+        let backend = in_process(Opts {
+            sftp_delay,
+            ..Opts::default()
+        })
+        .await;
+        let mut request = req(&backend);
+        // Without the test's 1 s keepalive, which would find the busy server dead first
+        request["keepaliveSecs"] = 0.into();
+        (connect_ok(&request).await, backend)
+    };
+    let home = async |conn: &str| sftp::sftp_home(app().state(), app().state(), conn.into()).await;
+
+    let (conn, _backend) = connect_to(CONNECT_TIMEOUT + Duration::from_secs(1)).await;
+    assert_eq!(home(&conn).await.unwrap(), "/");
+    disconnect(&conn).await;
+
+    let never = Duration::from_secs(3600);
+    let (conn, _backend) = connect_to(never).await;
+    assert_eq!(home(&conn).await.unwrap_err(), "err.ssh.timeout");
+    disconnect(&conn).await;
+
+    let (conn, _backend) = connect_to(never).await;
+    let started = std::time::Instant::now();
+    let (waited, ()) = tokio::join!(home(&conn), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        disconnect(&conn).await;
+    });
+    assert!(waited.is_err());
+    assert!(started.elapsed() < Duration::from_secs(2), "{waited:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4270,7 +4499,7 @@ fn exec_path(b: &Backend, p: &str) -> String {
     }
 }
 
-// Git Bash, Windows sürücülerini /c, /d gibi dizinlerle gösterir.
+// Git Bash shows Windows drives as directories such as /c and /d.
 fn shell_root(root: &str) -> String {
     let path = root.strip_prefix(r"\\?\").unwrap_or(root);
     if let [drive, b':', b'\\' | b'/', ..] = path.as_bytes()

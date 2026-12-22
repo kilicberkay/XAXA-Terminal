@@ -29,7 +29,7 @@
   "profile.jumpNone": "بدون",
   "profile.jumpHelp": "يتم الاتصال عبر الخادم المحدد أولًا. لا تُعرض الجلسات التي تستخدم خادمًا وسيطًا.",
   "profile.auth": "المصادقة",
-  "profile.agentHelp": "تُستخدم المفاتيح من وكيل SSH قيد التشغيل.",
+  "profile.agentHelp": "تُستخدم المفاتيح من وكيل SSH قيد التشغيل، ثم المفاتيح الافتراضية غير المشفرة في ~/.ssh.",
   "profile.keyFile": "ملف المفتاح الخاص",
   "profile.browse": "استعراض",
   "profile.savePassphrase": "حفظ عبارة مرور المفتاح في الخزنة",

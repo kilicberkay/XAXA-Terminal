@@ -82,7 +82,7 @@
   "fmTransfers.announce.partial": "{name} mit Fehlern beendet: {count} fehlgeschlagen",
   "fmTransfers.logFilter": "Protokoll filtern",
   "fmTransfers.log.errors": "Fehler",
-  "fmTransfers.log.skipped": "Übersprungen",
+  "fmTransfers.log.skipped": "Unvollständig",
   "fmTransfers.searchLog": "Protokoll durchsuchen",
   "fmTransfers.copyLog": "Protokoll kopieren",
   "fmTransfers.noMatch": "Keine passenden Einträge.",

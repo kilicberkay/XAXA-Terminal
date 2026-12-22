@@ -239,7 +239,7 @@
 <svelte:window onkeydown={undoKey} />
 
 <div bind:this={undoScope} class="text-sm">
-  <div class="flex flex-wrap items-center justify-end px-2 py-0.5">
+  <div class="flex flex-wrap items-center justify-end px-2 py-1">
     <button type="button" class="btn btn-ghost btn-xs" onclick={() => (composing = true)}>
       <Icon name="broadcast" size={13} /> {t("snippets.compose")}
     </button>

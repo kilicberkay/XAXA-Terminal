@@ -14,10 +14,13 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::{AuthMethod, Protocol};
 use crate::ssh;
-use crate::types::{CmdResult, hex_val, percent_decode, read_capped};
+use crate::types::{CmdResult, hex_val, percent_decode_bytes, read_capped};
 
 const MAX_IMPORT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_HOSTS: usize = 2000;
+/// Every session carries its folder path, so one huge folder name would be copied thousands of times. Well over the
+/// 100 characters a profile group may have: the import dialog still names a path that is too long.
+const MAX_GROUP_CHARS: usize = 400;
 
 #[derive(Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +124,14 @@ fn decode_ini_bytes(bytes: Vec<u8>) -> String {
         #[cfg(not(windows))]
         Err(e) => decode_cp1252(e.as_bytes()),
     }
+}
+
+/// Percent-encoded names and values of PuTTY and WinSCP: UTF-8, which WinSCP marks with a BOM, or the ANSI code page.
+fn decode_munged(s: &str) -> String {
+    let text = decode_ini_bytes(percent_decode_bytes(s));
+    text.strip_prefix('\u{feff}')
+        .map(str::to_string)
+        .unwrap_or(text)
 }
 
 fn decode_cp1252(bytes: &[u8]) -> String {
@@ -474,7 +485,7 @@ fn mobaxterm_registry_bookmarks() -> Option<String> {
             "/y".as_ref(),
         ])
         .is_some()
-            && let Ok(text) = read_reg_text_capped(&file)
+            && let Ok(text) = read_ini_text_capped(&file)
         {
             ini.push_str(&reg_export_to_ini(&text));
         }
@@ -598,11 +609,6 @@ fn decode_reg_bytes(bytes: &[u8]) -> String {
     }
 }
 
-fn read_reg_text_capped(path: &Path) -> CmdResult<String> {
-    let bytes = read_capped(path, MAX_IMPORT_FILE_BYTES)?;
-    Ok(decode_reg_bytes(&bytes))
-}
-
 #[tauri::command]
 pub async fn import_putty(path: String) -> CmdResult<ImportResult> {
     let p = PathBuf::from(path.trim());
@@ -611,7 +617,7 @@ pub async fn import_putty(path: String) -> CmdResult<ImportResult> {
     }
     require_abs(&p)?;
     tokio::task::spawn_blocking(move || {
-        let text = read_reg_text_capped(&p)?;
+        let text = read_ini_text_capped(&p)?;
         Ok(parse_putty_reg(&text))
     })
     .await
@@ -972,12 +978,17 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                         && xml_filezilla_pass_locked(block);
                     (username, auth, key_path, password, password_locked)
                 };
-            let group_str: Vec<&str> = folders
-                .iter()
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .collect();
-            let group = (!group_str.is_empty()).then(|| group_str.join("/"));
+            let mut group = String::new();
+            for folder in folders.iter().filter(|s| !s.is_empty()) {
+                if !group.is_empty() {
+                    group.push('/');
+                }
+                group.extend(folder.chars().take(MAX_GROUP_CHARS));
+                if group.len() > MAX_GROUP_CHARS {
+                    break;
+                }
+            }
+            let group = (!group.is_empty()).then_some(group);
 
             out.push(ImportedHost {
                 name,
@@ -1104,7 +1115,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
         if key.eq_ignore_ascii_case("SubRep") {
             let clean = val.replace('\\', "/");
             let trimmed = clean.trim_matches('/').trim();
-            group = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            group = (!trimmed.is_empty()).then(|| trimmed.chars().take(MAX_GROUP_CHARS).collect());
             for (h, _) in &mut out[section_start..] {
                 h.group.clone_from(&group);
             }
@@ -1591,7 +1602,7 @@ pub fn parse_winscp_ini(text: &str) -> ImportResult {
                 if !raw_path.is_empty() && !raw_path.eq_ignore_ascii_case("Default%20Settings") {
                     let parts: Vec<String> = raw_path
                         .split('/')
-                        .map(percent_decode)
+                        .map(decode_munged)
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                         .collect();
@@ -1616,13 +1627,13 @@ pub fn parse_winscp_ini(text: &str) -> ImportResult {
         let key = lhs.trim();
         let val = rhs.trim();
         if key.eq_ignore_ascii_case("HostName") {
-            sess.host = Some(percent_decode(val));
+            sess.host = Some(decode_munged(val));
         } else if key.eq_ignore_ascii_case("PortNumber") {
             sess.port = val.parse::<u16>().ok();
         } else if key.eq_ignore_ascii_case("UserName") {
-            sess.username = Some(percent_decode(val));
+            sess.username = Some(decode_munged(val));
         } else if key.eq_ignore_ascii_case("PublicKeyFile") {
-            sess.key_path = Some(percent_decode(val));
+            sess.key_path = Some(decode_munged(val));
         } else if key.eq_ignore_ascii_case("Password") {
             sess.password_hex = (!val.is_empty()).then(|| val.to_string());
         } else if key.eq_ignore_ascii_case("FSProtocol") {
@@ -1678,7 +1689,7 @@ pub fn parse_putty_reg(text: &str) -> ImportResult {
                 && !raw_name.eq_ignore_ascii_case("Default%20Settings")
             {
                 current = Some(PuttySession {
-                    name: percent_decode(raw_name),
+                    name: decode_munged(raw_name),
                     ..Default::default()
                 });
             }
@@ -2980,6 +2991,52 @@ Password={ftp_pw}\r\n"
         assert_eq!(fz6_hosts.len(), 1);
         assert_eq!(fz6_hosts[0].protocol, Protocol::Ftp);
         assert_eq!(fz6_hosts[0].port, 21);
+    }
+
+    #[test]
+    fn non_ascii_winscp_and_putty_names_are_decoded() {
+        // WinSCP escapes such a name or value as UTF-8 behind an escaped BOM
+        let ini = "[Sessions\\%EF%BB%BFB%C3%BCro/M%C3%BCnchen]\r\nHostName=a.example.com\r\n\
+                   UserName=%EF%BB%BFj%C3%BCrgen\r\n";
+        let h = parse_winscp_ini(ini).hosts.remove(0);
+        assert_eq!(
+            (h.name.as_str(), h.group.as_deref(), h.username.as_deref()),
+            ("München", Some("Büro"), Some("jürgen"))
+        );
+        // PuTTY escapes the bytes of the ANSI code page (on Windows the machine's own, which may not be 1252)
+        #[cfg(not(windows))]
+        {
+            let reg = "[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\M%FCnchen]\r\n\
+                       \"HostName\"=\"a.example.com\"\r\n";
+            assert_eq!(parse_putty_reg(reg).hosts[0].name, "München");
+        }
+    }
+
+    /// Every session carries its folder path: 4 MB of folder names must not become gigabytes.
+    #[test]
+    fn huge_folder_names_are_not_copied_into_every_session() {
+        let size = |r: ImportResult| {
+            assert_eq!(r.hosts.len(), 100);
+            // Still over the limit of a profile's group, so the import dialog names the problem
+            assert!(r.hosts[0].group.as_deref().unwrap().chars().count() > 100);
+            r.hosts
+                .iter()
+                .map(|h| h.group.as_deref().unwrap_or("").len())
+                .sum::<usize>()
+        };
+        let big = "g".repeat(100_000);
+        let server =
+            "<Server><Host>a.example.com</Host><Protocol>1</Protocol></Server>".repeat(100);
+        assert!(
+            size(parse_filezilla_xml(&format!(
+                "<Folder>{big}\n{server}</Folder>"
+            ))) < 100_000
+        );
+        let nested = "<Folder>g".repeat(10_000);
+        assert!(size(parse_filezilla_xml(&format!("{nested}{server}"))) < 100_000);
+        let sessions = "s=#109#0%a.example.com%22%root%\n".repeat(100);
+        let ini = format!("[Bookmarks]\nSubRep={big}\n{sessions}");
+        assert!(size(parse_mobaxterm(&ini, None)) < 100_000);
     }
 
     #[test]

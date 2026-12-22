@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Unfinished transfers ({n}). Reconnect saved profiles and restore these transfers paused? Review paths before resuming. Uploads restart from the beginning.",
+  "transferQueue.restore": "Unfinished transfers ({n}). Reconnect saved profiles and restore these transfers paused? Review paths before resuming. SFTP transfers, FTP downloads and most FTP uploads that replace a file go on from where they stopped. All others start from the beginning. If you don't restore them, only their unfinished partial files are deleted.",
   "transferQueue.status.paused": "Paused",
   "transferQueue.pause": "Pause",
   "transferQueue.pauseLabel": "Pause transfer of {name}",

@@ -238,7 +238,7 @@ export const shortcut = (id: ShortcutId): string => {
   return settings.ctrlCopyPaste && clipboardCombo(combo) ? "" : combo;
 };
 
-/** Özel atama varsayılandan önceliklidir; bir tuş yalnız bir eyleme atanır. */
+/** A custom assignment wins over a default; a key belongs to one action only. */
 function cleanShortcuts(raw: unknown, ctrlCopyPaste: boolean): Settings["shortcuts"] {
   const out: Settings["shortcuts"] = {};
   const custom = new Set<string>();
@@ -638,7 +638,7 @@ export function portableSettings(): Partial<Settings> {
 }
 
 export function exportSettings(): string {
-  // Özel vurgulama desenleri serbest metin içerir, yalnız şifreli yedekte taşınır.
+  // Custom highlight patterns hold free text: they are only part of the encrypted backup.
   const out = portableSettings();
   delete out.highlightRules;
   delete out.keywordHighlight;
@@ -727,7 +727,7 @@ export interface SettingsImportPreview {
   apply: (confirmed?: boolean) => boolean | Promise<boolean>;
 }
 
-// Kasa JSON anahtarlarını farklı sıralayabilir. Doğrulayıcının attığı veya dönüştürdüğü geçersiz alanları reddet.
+// The vault may order JSON keys differently. Rejects invalid fields that the validator dropped or converted.
 function matchesSchema(value: unknown, parsed: unknown): boolean {
   if (Array.isArray(parsed)) {
     return Array.isArray(value) && value.length === parsed.length && value.every((v, i) => matchesSchema(v, parsed[i]));
@@ -757,10 +757,10 @@ export function previewVaultSettings(raw: unknown): SettingsImportPreview | null
   if (overwritePolicy !== undefined && cleanOverwrite(overwritePolicy) !== overwritePolicy) return null;
   const legacy = overwritePolicy === undefined ? {} : { overwriteDownload: overwritePolicy, overwriteUpload: overwritePolicy };
   const parsed = parseSettings({ ...current, ...legacy, ...rest } as Partial<Settings>);
-  // Pano tercihi yerel kalır, kısayollar içe aktarılan değil yerel tercihle doğrulanır.
+  // The clipboard preference stays local: shortcuts are checked against it, not against the imported one.
   if (Object.hasOwn(rest, "shortcuts")) parsed.shortcuts = cleanShortcuts(rest.shortcuts, current.ctrlCopyPaste);
   for (const [key, value] of Object.entries(rest)) {
-    // Başka platformdan alınan geçerli DISPLAY değeri yerel ayarı zaten değiştiremez.
+    // A valid DISPLAY value from another platform cannot change the local setting anyway.
     if (key === "x11Display" && typeof value === "string") {
       const trimmed = value.trim();
       if (trimmed.length <= 255 && validX11Display(trimmed, false)) continue;
@@ -771,13 +771,13 @@ export function previewVaultSettings(raw: unknown): SettingsImportPreview | null
       continue;
     }
     const validated = parsed[key as SettingKey];
-    // Eski dosyalarda sayısal değerler izin verilen aralığa çekilir.
+    // Numbers in older files are clamped to the allowed range.
     if (typeof validated === "number" && typeof value === "number" && Number.isFinite(value)
       && !["autoLockMinutes", "desktopIdleTimeoutMin", "desktopScrollSpeed"].includes(key)) continue;
     const candidate = (key === "fontFamily" || key === "externalEditor") && typeof value === "string" ? value.trim() : value;
     if (!matchesSchema(candidate, validated)) return null;
   }
-  // Dosyada bulunmayan tercihleri yeniden biçimlendirme.
+  // Settings that are not in the file are left as they are.
   const incoming = { ...legacy, ...rest };
   const patch = Object.fromEntries(keys.filter((k) => Object.hasOwn(incoming, k)).map((k) => [k, parsed[k]]));
   const next = guardImport(current, { ...current, ...patch });
@@ -804,7 +804,7 @@ export function importSettings(text: string): boolean | Promise<boolean> {
   return previewSettingsImport(text)?.apply() ?? false;
 }
 
-// Geçmiş ve sıfırlama içindir. Dosyalar önce doğrulanıp önizlenir.
+// For history and reset. Files are validated and previewed first.
 export function applySettings(raw: object, recover = false): boolean | Promise<boolean> {
   return withSettingsLock(() => persistSettings(parseSettings({ ...$state.snapshot(settings), ...raw }), recover));
 }
@@ -854,14 +854,14 @@ function applyTheme(): void {
 
 media.addEventListener("change", applyTheme);
 
-// Her pencere yalnızca kendi değiştirdiği alanları en yeni kayıt üzerine uygular.
+// Each window applies only the fields it changed on top of the newest record.
 function persistSettings(staged?: Settings, recover = false, imported = false, abortOnRemote = false): boolean {
   try {
     const text = localStorage.getItem(KEY);
     const stored = decodeStored(text);
     if (!stored) {
       if (!recover) return false;
-      // Kullanıcı kurtarma istediğinde bozuk kaydı değiştirmeden önce sakla.
+      // When the user asks for a recovery, the corrupt record is kept before it is replaced.
       const backup = KEY + ".corrupt";
       const previous = localStorage.getItem(backup);
       if (previous !== text) localStorage.setItem(previous === null ? backup : backup + "." + Date.now(), text!);
@@ -869,7 +869,7 @@ function persistSettings(staged?: Settings, recover = false, imported = false, a
     let next = staged ? { ...staged } : $state.snapshot(settings);
     const remote: Partial<Settings> = {};
     if (stored && !same(stored, baseline)) {
-      // Önizleme başka bir pencerenin değişikliklerini içermiyor.
+      // The preview does not include another window's changes.
       if (abortOnRemote) {
         persistSettings();
         return false;
@@ -905,7 +905,7 @@ function persistSettings(staged?: Settings, recover = false, imported = false, a
   }
 }
 
-// Web Locks aynı origin'deki pencerelerin okuma/yazma işlemlerini sıraya alır.
+// Web Locks puts the reads and writes of the windows of one origin in order.
 function withSettingsLock(action: () => boolean, timeoutMs?: number): boolean | Promise<boolean> {
   if (!navigator.locks) return action();
   const previous = settingsSave.status;
@@ -940,12 +940,12 @@ function scheduleSettingsSave(): void {
   if (typeof result !== "boolean") void result.finally(() => { if (!started) pendingSave = false; });
 }
 
-/** Çıkış/kilit öncesinde sıradaki kayıt işlemlerini tamamla. */
+/** Finishes the waiting saves before quitting or locking. */
 export async function flushSettingsSave(): Promise<boolean> {
   return await withSettingsLock(() => persistSettings(), 2000);
 }
 
-// Sırada eski olaylar kalabilir. Olaydaki değer yerine en son kaydı oku.
+// Old events may still be queued: the newest record is read instead of the event's value.
 addEventListener("storage", (e) => {
   if (e.key === KEY || e.key === null) scheduleSettingsSave();
 });

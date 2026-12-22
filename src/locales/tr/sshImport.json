@@ -47,10 +47,6 @@
   "sshImport.mobaNoPasswords": "Hiç parola çözülemedi (ana parola yanlış olabilir ya da kayıtlı parola yok). Oturumlar parolasız içe aktarılabilir.",
   "sshImport.jumpNotImported": "ProxyJump ({jump}) içe aktarılmadı: eşleşen oturum yok",
   "sshImport.jumpFirstHop": "Çoklu ProxyJump desteklenmiyor: yalnızca ilk atlama ({jump}) kullanılır",
-  "sshImport.secretFailed": "Oturum kaydedildi ama parola kaydedilemedi: {error}",
-  "sshImport.secretsFailed": {
-    "other": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden gir."
-  },
   "sshImport.importStartupCommands": "Başlangıç komutlarını içe aktar (her bağlantıdan sonra otomatik çalışır)",
   "sshImport.startupCommandRow": "Başlangıç komutu:",
   "sshImport.skippedSummary": {

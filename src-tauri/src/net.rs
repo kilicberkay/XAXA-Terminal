@@ -61,6 +61,16 @@ fn notice_dead_link(stream: &TcpStream) {
     // Windows gives up on its own after about 20 s of retransmits.
 }
 
+/// Lets a bulk download fill a fast link with a round trip of a few ms or more. No-op except on Windows, whose window
+/// stayed at 256 KiB: 100 MB over 20 ms and 1 Gbit/s took 9 s at 11 MiB/s, and 1.2 s at 83 MiB/s with this (also what
+/// FileZilla sets). Elsewhere a fixed size would only turn off autotuning.
+pub(crate) fn widen_receive_window(stream: &TcpStream) {
+    #[cfg(windows)]
+    let _ = socket2::SockRef::from(stream).set_recv_buffer_size(4 * 1024 * 1024);
+    #[cfg(not(windows))]
+    let _ = stream;
+}
+
 /// Alternates address families, starting with the resolver's first choice.
 fn interleave(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let Some(first_v6) = addrs.first().map(SocketAddr::is_ipv6) else {
@@ -178,6 +188,23 @@ mod tests {
             assert_eq!(sock.tcp_user_timeout().unwrap(), Some(DEAD_LINK));
             assert_eq!(sock.tcp_keepalive_time().unwrap(), Duration::from_secs(30));
         }
+    }
+
+    #[tokio::test]
+    async fn receive_window_is_widened_on_windows_only() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let size = || socket2::SockRef::from(&stream).recv_buffer_size().unwrap();
+        let before = size();
+        widen_receive_window(&stream);
+        let expected = if cfg!(windows) {
+            4 * 1024 * 1024
+        } else {
+            before
+        };
+        assert_eq!(size(), expected);
     }
 
     #[test]

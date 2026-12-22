@@ -142,8 +142,9 @@ async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
             b.name,
             expected.len() - got.len()
         );
+        // A chunk is joined from SSH packets (up to 32 KiB) until it reaches `FLUSH_MAX_BYTES`
         assert!(
-            peak <= term::FLOW_HIGH + term::FLUSH_MAX_BYTES,
+            peak <= term::FLOW_HIGH + term::FLUSH_MAX_BYTES + 32 * 1024,
             "{}: {peak} bytes in flight",
             b.name
         );
@@ -685,7 +686,7 @@ async fn host_certificate_connects_only_with_matching_ca() {
     let entry = format!("@cert-authority {pattern} {authority}\n");
     edit_known_hosts(|t| format!("{entry}{t}"));
     let Ok(ConnectResult::Connected { conn_id, .. }) = connect(&req(&b)).await else {
-        panic!("Geçerli sertifika kabul edilmedi");
+        panic!("a valid certificate was not accepted");
     };
     disconnect(&conn_id).await;
     let revoked = format!("@revoked {pattern} {authority}\n");

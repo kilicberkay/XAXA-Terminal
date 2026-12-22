@@ -2534,11 +2534,13 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
     blocking(move || {
         let args: &[&str] = match op.as_str() {
             "fetch" => &["fetch", "--prune", "--no-recurse-submodules"],
-            // `--no-rebase`: an interactive rebase (`pull.rebase=interactive`) runs the configured editor
+            // `--no-rebase`: an interactive rebase (`pull.rebase=interactive`) runs the configured editor.
+            // `--no-autostash`: putting local changes back is a three-way merge, which runs a `merge.*.driver`
             "pull" => &[
                 "pull",
                 "--ff-only",
                 "--no-rebase",
+                "--no-autostash",
                 "--no-recurse-submodules",
             ],
             "push" => &["push", "--no-recurse-submodules"],
@@ -2563,29 +2565,45 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
             ("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file"),
             ("GIT_LFS_SKIP_SMUDGE", "1"),
         ];
-        let mut cmd = match wsl {
-            Some((exe, d)) => {
-                let mut c = Command::new(exe);
-                c.args(["-d", d, "--exec", "/usr/bin/env"])
-                    .args(net_env.map(|(k, v)| format!("{k}={v}")))
-                    .arg("git");
-                c
-            }
-            None => {
-                let mut c = Command::new("git");
-                clear_git_env(&mut c);
-                c.envs(net_env);
-                c
-            }
+        let run = |args: &[&str]| {
+            let mut cmd = match wsl {
+                Some((exe, d)) => {
+                    let mut c = Command::new(exe);
+                    c.args(["-d", d, "--exec", "/usr/bin/env"])
+                        .args(net_env.map(|(k, v)| format!("{k}={v}")))
+                        .arg("git");
+                    c
+                }
+                None => {
+                    let mut c = Command::new("git");
+                    clear_git_env(&mut c);
+                    c.envs(net_env);
+                    c
+                }
+            };
+            cmd.arg("-C")
+                .arg(&repo.root)
+                .args(GUARD_ARGS)
+                .args(&guards)
+                .args(args)
+                .args(receive_pack)
+                .args(upload_pack);
+            run_git(cmd, SYNC_TIMEOUT, SMALL_OUT_MAX)
         };
-        cmd.arg("-C")
-            .arg(&repo.root)
-            .args(GUARD_ARGS)
-            .args(&guards)
-            .args(args)
-            .args(receive_pack)
-            .args(upload_pack);
-        let ran = run_git(cmd, SYNC_TIMEOUT, SMALL_OUT_MAX)?;
+        let mut ran = run(args)?;
+        // git before 2.27 stashes only for a rebase and refuses the option without one
+        if !ran.ok
+            && ran
+                .err
+                .contains("autostash option is only valid with --rebase")
+        {
+            let args: Vec<&str> = args
+                .iter()
+                .copied()
+                .filter(|a| *a != "--no-autostash")
+                .collect();
+            ran = run(&args)?;
+        }
         if !ran.ok {
             return Err(ran.error());
         }
@@ -4055,6 +4073,47 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             fs::remove_file(&marker).unwrap();
             assert!(git(&repo, &["config", "--unset", key]));
         }
+    }
+
+    /// A fast-forward pull over a locally changed file runs no merge driver the repository configures.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pull_runs_no_merge_driver() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        let marker = tmp.join("pwned");
+        let commit = |text: &str| {
+            write(&tmp.join("up/f"), text);
+            git(&tmp.join("up"), &["add", "."])
+                && git(&tmp.join("up"), &["commit", "-q", "-m", "c"])
+        };
+        if !git(tmp, &["init", "-q", "-b", "main", "up"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        write(&tmp.join("up/.gitattributes"), "* merge=x\n");
+        assert!(commit("1\n2\n3\n4\n5\n6\n"));
+        assert!(git(tmp, &["clone", "-q", "up", "repo"]));
+        assert!(commit("one\n2\n3\n4\n5\n6\n"));
+        let repo = tmp.join("repo");
+        let touch = format!("touch '{}'; false", marker.display());
+        assert!(git(&repo, &["config", "merge.x.driver", &touch]));
+        // Wins over `-c merge.autoStash=false`
+        assert!(git(
+            &repo,
+            &["config", "branch.main.mergeOptions", "--autostash"]
+        ));
+        write(&repo.join("f"), "1\n2\n3\n4\n5\nsix\n");
+        let pulled = git_sync(repo.display().to_string(), None, "pull".into()).await;
+        assert!(!marker.exists(), "the pull ran the merge driver");
+        assert!(pulled.unwrap_err().contains("would be overwritten"));
+        assert_eq!(
+            fs::read_to_string(repo.join("f")).unwrap(),
+            "1\n2\n3\n4\n5\nsix\n"
+        );
+        // The same pull without the guards does run it (the setup is live)
+        git(&repo, &["pull", "-q", "--ff-only"]);
+        assert!(marker.exists());
     }
 
     /// A push to a local repository runs none of its hooks, its alternate-refs command or an `updateInstead`

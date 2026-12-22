@@ -16,5 +16,9 @@
   "lock.create": "Tresor erstellen",
   "lock.unlock": "Entsperren",
   "lock.forgot": "Ich habe mein Master-Passwort vergessen",
-  "lock.unlockRemembered": "Mit Systemschlüsselbund entsperren"
+  "lock.unlockRemembered": "Mit Systemschlüsselbund entsperren",
+  "lock.openBackup": "Aus Sicherung öffnen",
+  "lock.openBackupHelp": "Wenn Sie sicher sind, dass das Passwort stimmt, können Sie die Sicherung vom {date} öffnen.",
+  "lock.backupInfo": "Öffnet die Sicherung Ihres Tresors vom {date}. Sie kann älter sein: Spätere Änderungen fehlen darin. Falls Sie Ihr Master-Passwort seitdem geändert haben, benötigen Sie möglicherweise das vorherige. Ihre aktuelle Tresordatei bleibt erhalten.",
+  "lock.backupOpened": "Sicherung vom {date} geöffnet. Spätere Änderungen fehlen."
 }

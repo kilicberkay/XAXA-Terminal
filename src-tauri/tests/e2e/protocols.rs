@@ -622,6 +622,19 @@ async fn lab_rdp_connect_frames_wrong_password_cut_and_cleanup() {
     };
     assert!(width > 0 && height > 0);
     wait_for_live_frames(&log, width, height, "rdp").await;
+    // A hidden tab gets no frames of the moving picture; showing it again resumes them.
+    rdp::rdp_set_output_visible(app().state(), conn_id.clone(), false).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let hidden = log.snapshot().1;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let late = log.snapshot().1 - hidden;
+    assert!(late <= 1, "{late} frames while hidden");
+    rdp::rdp_set_output_visible(app().state(), conn_id.clone(), true).unwrap();
+    let shown = Instant::now();
+    while log.snapshot().1 < hidden + late + 5 {
+        assert!(shown.elapsed() < WAIT, "no frames after showing the tab");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     rdp::rdp_pointer(app().state(), conn_id.clone(), 10, 10, 0, 0, None).unwrap();
     rdp::rdp_set_view_only(app().state(), conn_id.clone(), true).unwrap();
     rdp::rdp_disconnect(app().clone(), app().state(), conn_id.clone())

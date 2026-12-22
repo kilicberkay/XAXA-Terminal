@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app, initVault, remember } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
+import { toasts } from "../lib/toast.svelte";
 import LockScreen from "./LockScreen.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
@@ -339,6 +340,99 @@ describe("LockScreen", () => {
       expect(d.open).toBe(false);
       expect(lock().open).toBe(true);
       expect(ipc.called("vault_reset")).toBe(false);
+    });
+  });
+
+  describe("open from backup", () => {
+    const AT = new Date(2026, 4, 3, 14, 5).getTime();
+    const tryPassword = async (error = "err.vault.wrongPassword", backupAt: number | null = AT, more = {}) => {
+      app.vault = "locked";
+      const ipc = mockApi({
+        ...OPENED,
+        vault_unlock: () => Promise.reject(error),
+        vault_status: () => ({ exists: true, unlocked: false, legacyProfiles: false, ...(backupAt ? { backupAt } : {}) }),
+        ...more,
+      });
+      render(LockScreen);
+      expect(screen.queryByRole("button", { name: "Open from backup" })).toBeNull();
+      await type(field("Master password"), "some-password");
+      await fireEvent.click(button("Unlock"));
+      await flush();
+      return ipc;
+    };
+    const dialog = () => screen.getByRole("dialog", { name: "Open from backup" }) as HTMLDialogElement;
+
+    it("is offered after a wrong password, with its date, and says what may differ", async () => {
+      await tryPassword();
+      expect(screen.getByRole("status").textContent).toContain("you can open the backup from May 3, 2026");
+      expect(document.activeElement).toBe(field("Master password"));
+      const offer = button("Open from backup");
+      expect(document.getElementById(offer.getAttribute("aria-describedby")!)!.textContent).toContain("May 3, 2026");
+      await fireEvent.click(offer);
+      await flush();
+      expect(isModal(dialog())).toBe(true);
+      const text = dialog().textContent!;
+      expect(text).toContain("May 3, 2026");
+      expect(text).toContain("It may be older");
+      expect(text).toContain("you may need the previous one");
+      expect(text).not.toMatch(/damage|corrupt/i);
+      expectAccessibleNames(dialog());
+    });
+
+    it("is not offered without a backup or for another error", async () => {
+      await tryPassword("err.vault.wrongPassword", null);
+      expect(screen.queryByRole("button", { name: "Open from backup" })).toBeNull();
+      clearMocks();
+      document.body.innerHTML = "";
+      const ipc = await tryPassword("err.vault.unknownFormat");
+      expect(screen.queryByRole("button", { name: "Open from backup" })).toBeNull();
+      expect(ipc.called("vault_status")).toBe(false);
+    });
+
+    it("needs a password; a wrong one is shown on the field, the right one unlocks and says the backup is open", async () => {
+      let fail = true;
+      const ipc = await tryPassword(undefined, undefined, {
+        vault_unlock_backup: () => (fail ? Promise.reject("err.vault.wrongPassword") : true),
+      });
+      await fireEvent.click(button("Open from backup"));
+      await flush();
+      const pw = within(dialog()).getByLabelText("Master password") as HTMLInputElement;
+      const submit = within(dialog()).getByRole("button", { name: "Open from backup" }) as HTMLButtonElement;
+      expect(submit.disabled).toBe(true);
+      await type(pw, "wrong");
+      await fireEvent.submit(pw.form!);
+      await flush();
+      expect(within(dialog()).getByRole("alert").textContent).toBe("Wrong master password");
+      expect(pw.value).toBe("");
+      expect(document.activeElement).toBe(pw);
+      expect(app.vault).toBe("locked");
+      fail = false;
+      await type(pw, "old-password");
+      await fireEvent.submit(pw.form!);
+      await flush();
+      expect(ipc.argsOf("vault_unlock_backup")).toEqual([{ password: "wrong" }, { password: "old-password" }]);
+      expect(app.vault).toBe("unlocked");
+      expect(toasts.at(-1)).toMatchObject({ kind: "info", message: expect.stringContaining("Opened the backup from May 3, 2026") });
+    });
+
+    it("says nothing about a backup when the password opened the vault itself; Esc only closes the dialog", async () => {
+      toasts.length = 0;
+      await tryPassword(undefined, undefined, { vault_unlock_backup: () => false });
+      await fireEvent.click(button("Open from backup"));
+      await flush();
+      const d = dialog();
+      d.close();
+      await flush();
+      expect(d.open).toBe(false);
+      expect(lock().open).toBe(true);
+      await fireEvent.click(button("Open from backup"));
+      await flush();
+      const pw = within(dialog()).getByLabelText("Master password") as HTMLInputElement;
+      await type(pw, "right");
+      await fireEvent.submit(pw.form!);
+      await flush();
+      expect(app.vault).toBe("unlocked");
+      expect(toasts).toEqual([]);
     });
   });
 

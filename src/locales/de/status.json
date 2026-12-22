@@ -53,10 +53,12 @@
   "status.agentKind.auth": "Braucht Login",
   "status.agentSource.command": "langer Befehl",
   "status.agentsWaiting": {
-    "other": "{count} wartet"
+    "one": "{count} wartet",
+    "other": "{count} warten"
   },
   "status.agentsWorking": {
-    "other": "{count} arbeitet"
+    "one": "{count} arbeitet",
+    "other": "{count} arbeiten"
   },
   "status.agentsError": {
     "one": "{count} Fehler",

@@ -6,6 +6,8 @@
 //! Optional env: XAXA_BENCH_REPS (5), XAXA_BENCH_RTT_MS (`0,20`), XAXA_BENCH_CASES (all of `CASES`),
 //! XAXA_BENCH_DIRS (`up,down`), XAXA_BENCH_LABEL (`xaxa`), XAXA_BENCH_SERVER_NODELAY (`1`: TCP_NODELAY on the
 //! server; russh's default leaves Nagle on). Summary: benchmarks/transfer/summarize_sftp.py.
+//! Real server instead of the in-process one: XAXA_BENCH_SSH (`host:port`), XAXA_BENCH_USER, XAXA_BENCH_KEY and
+//! XAXA_BENCH_ROOT, a folder that has the same path here and on the server (the dataset and uploads go there).
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
@@ -15,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-const CASES: &str = "rand-1M,rand-10M,rand-100M,small1000,tree";
+const CASES: &str = "rand-1M,rand-10M,rand-100M,small1000,mid40,tree";
 
 fn env_or(k: &str, default: &str) -> String {
     std::env::var(k).unwrap_or_else(|_| default.into())
@@ -46,6 +48,11 @@ fn make_dataset(data: &Path) {
     for i in 0..1000 {
         let len = 1024 + (i * 7919) % (63 * 1024);
         std::fs::write(small.join(format!("f{i:04}.bin")), pattern(len, i as u32)).unwrap();
+    }
+    let mid = data.join("mid40");
+    std::fs::create_dir_all(&mid).unwrap();
+    for i in 0..40 {
+        std::fs::write(mid.join(format!("m{i:02}.bin")), pattern(4 * MIB, 500 + i)).unwrap();
     }
     fn tree(dir: &Path, depth: u32, seed: &mut u32) {
         std::fs::create_dir_all(dir).unwrap();
@@ -196,15 +203,26 @@ async fn bench_sftp_transfer() {
         .open(std::env::var("XAXA_BENCH_OUT").expect("XAXA_BENCH_OUT is required"))
         .unwrap();
     let server_nodelay = std::env::var("XAXA_BENCH_SERVER_NODELAY").is_ok_and(|v| v == "1");
-    let b = in_process(Opts {
+    let mut b = in_process(Opts {
         window_size: Some(2 * 1024 * 1024),
         nodelay: server_nodelay,
         ..Opts::default()
     })
     .await;
-    let server = b.server.as_ref().unwrap();
-    let data = server.root.join("data");
-    std::fs::create_dir_all(server.root.join("bench")).unwrap();
+    let server = b.server.take().unwrap();
+    // `root`: the server's files as seen here, `prefix`: the same folder as seen by the client
+    let (mut root, mut prefix, mut addr) = (server.root.clone(), String::new(), server.addr);
+    if let Ok(external) = std::env::var("XAXA_BENCH_SSH") {
+        addr = external.parse().expect("XAXA_BENCH_SSH=ip:port");
+        forget_port(addr.port());
+        b.port = addr.port();
+        b.user = std::env::var("XAXA_BENCH_USER").unwrap();
+        b.key = std::env::var("XAXA_BENCH_KEY").unwrap();
+        prefix = std::env::var("XAXA_BENCH_ROOT").unwrap();
+        root = prefix.clone().into();
+    }
+    let data = root.join("data");
+    std::fs::create_dir_all(root.join("bench")).unwrap();
     std::fs::create_dir_all(&data).unwrap();
     make_dataset(&data);
     let local = local_temp();
@@ -217,7 +235,7 @@ async fn bench_sftp_transfer() {
         assert!(matches!(lanes, 1 | 2 | 4));
         r["sftpLanes"] = lanes.into();
         let _proxy = if rtt > 0 {
-            let (port, set) = delay_proxy(server.addr, Duration::from_millis(rtt / 2)).await;
+            let (port, set) = delay_proxy(addr, Duration::from_millis(rtt / 2)).await;
             forget_port(port);
             r["port"] = port.into();
             Some(set)
@@ -226,8 +244,8 @@ async fn bench_sftp_transfer() {
         };
         let (c, _) = drive(&r, None).await.unwrap();
         let s = Sftp(c.clone());
-        // Keep the SFTP session (channel + init) out of the first transfer's timing.
-        s.home().await;
+        // Keep the SFTP session (channel + init) out of the first transfer's timing (none on an SCP-only server).
+        let _ = sftp::sftp_home(app().state(), app().state(), c.clone()).await;
         for case in cases.split(',') {
             let src = data.join(case);
             let want = tree_hash(&src);
@@ -235,11 +253,11 @@ async fn bench_sftp_transfer() {
             for rep in 0..reps {
                 for dir in dirs.split(',') {
                     let (remote_dst, local_dst) = (
-                        format!("/bench/up-{case}"),
+                        format!("{prefix}/bench/up-{case}"),
                         local.join(format!("down-{case}")),
                     );
                     let dst = match dir {
-                        "up" => server.root.join("bench").join(format!("up-{case}")),
+                        "up" => root.join("bench").join(format!("up-{case}")),
                         _ => local_dst.clone(),
                     };
                     remove(&dst);
@@ -250,7 +268,10 @@ async fn bench_sftp_transfer() {
                     let (cpu0, t0) = (cpu_secs(), Instant::now());
                     let res = match dir {
                         "up" => s.upload(&src, &remote_dst, &id).await,
-                        _ => s.download(&format!("/data/{case}"), &local_dst, &id).await,
+                        _ => {
+                            let from = format!("{prefix}/data/{case}");
+                            s.download(&from, &local_dst, &id).await
+                        }
                     };
                     let secs = t0.elapsed().as_secs_f64();
                     let cpu = cpu_secs() - cpu0;

@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Password required",
   "security.changed": "Master password changed",
+  "security.changedNotRemembered": "This device no longer remembers the vault: the new key could not be saved. Unlock with the new master password; to remember it again, turn on “{setting}”. {error}",
   "security.exported": "Encrypted export saved",
   "security.imported": {
     "one": "{count} profile added",

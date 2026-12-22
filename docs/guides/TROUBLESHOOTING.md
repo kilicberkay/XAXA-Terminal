@@ -17,6 +17,9 @@ On Linux, XAXA probes D-Bus (`org.kde.StatusNotifierWatcher`) before hiding the 
 ### Windows: Diagnosing a startup crash
 During the first 120 seconds of launch on Windows, XAXA writes local startup diagnostics to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. This log never leaves your machine. Redact local paths before attaching it to an issue.
 
+### The vault does not open with my master password
+After a failed unlock, the unlock screen offers the backup (`vault.xaxa.bak`) with its date. It opens with the password it was made with. The vault file that did not open is kept next to it.
+
 ---
 
 ## Protocols & Connections

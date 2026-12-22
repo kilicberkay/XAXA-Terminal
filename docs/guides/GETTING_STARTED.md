@@ -37,7 +37,7 @@ You can also launch sessions directly from your system shell via CLI arguments (
 
 Bring your existing server inventory without re-typing hosts:
 
-Open **Sidebar → Import** (or **Settings → Backup & Import**) to import from:
+Open **Sidebar → Import** to import from:
 
 - **`~/.ssh/config`** (supports `Include` up to depth 5, `ProxyJump`, `ProxyCommand`, `LocalForward` / `RemoteForward` / `DynamicForward`, and `ForwardX11`)
 - **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`, including master-password decryption; SSH, FTP, and Telnet sessions)

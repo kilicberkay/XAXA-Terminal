@@ -1161,61 +1161,61 @@
         <kbd class="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">Esc</kbd>
       </div>
 
+      {#if filtered.length === 0}
+        <div class="px-4.5 py-7.5 text-center text-sm text-muted" role="status">
+          {t("palette.noResults")}
+        </div>
+      {/if}
       <div
         bind:this={listEl}
         id="command-palette-list"
         role="listbox"
         aria-label={t("palette.results")}
         class="min-h-0 flex-1 overflow-y-auto p-1.5"
+        hidden={filtered.length === 0}
       >
-        {#if filtered.length === 0}
-          <div class="px-3 py-6 text-center text-sm text-muted" role="status">
-            {t("palette.noResults")}
-          </div>
-        {:else}
-          {#each filtered as item, i (item.id)}
-            {@const active = i === selected}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <div
-              id="palette-item-{i}"
-              role="option"
-              tabindex="-1"
-              aria-selected={active}
-              class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors {active
-                ? 'bg-primary-500/15 text-fg-strong'
-                : 'text-fg hover:bg-wash'}"
-              onpointermove={(e) => {
-                if (e.movementX || e.movementY) selected = i;
-              }}
-              onclick={(e) => execute(item, e.shiftKey && !item.id.startsWith("workspace:"))}
-            >
-              <Icon name={item.icon} size={15} class={active ? "text-link" : "text-muted"} />
-              <div class="min-w-0 flex-1">
-                <div class="truncate font-medium" aria-live={item.confirmMultiExec ? "polite" : undefined}>
-                  {confirmSnippetId === item.id ? t("snippets.confirmBroadcast") : item.label}
-                </div>
-                {#if item.detail}
-                  <!-- Hosts and commands read left to right; other details follow their own text -->
-                  {@const code = item.category === "profile" || item.category === "snippet" || item.category === "project"}
-                  <div class="truncate text-xs text-muted {code ? 'font-mono' : ''}" dir={code ? "ltr" : "auto"}>{item.detail}</div>
-                {/if}
+        {#each filtered as item, i (item.id)}
+          {@const active = i === selected}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            id="palette-item-{i}"
+            role="option"
+            tabindex="-1"
+            aria-selected={active}
+            class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors {active
+              ? 'bg-accent-soft text-fg-strong'
+              : 'text-fg hover:bg-wash'}"
+            onpointermove={(e) => {
+              if (e.movementX || e.movementY) selected = i;
+            }}
+            onclick={(e) => execute(item, e.shiftKey && !item.id.startsWith("workspace:"))}
+          >
+            <Icon name={item.icon} size={15} class={active ? "text-link" : "text-muted"} />
+            <div class="min-w-0 flex-1">
+              <div class="truncate font-medium" title={item.label} aria-live={item.confirmMultiExec ? "polite" : undefined}>
+                {confirmSnippetId === item.id ? t("snippets.confirmBroadcast") : item.label}
               </div>
-              <!-- In the shortcut list every item has the same category: not repeated on each row -->
-              {#if mode !== "shortcuts"}
-                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
-                  {item.categoryLabel}
-                </span>
-              {/if}
-              {#if item.shortcut}
-                <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
-                  {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
-                    ? item.shortcut
-                    : keyLabel(item.shortcut)}
-                </kbd>
+              {#if item.detail}
+                <!-- Hosts and commands read left to right; other details follow their own text -->
+                {@const code = item.category === "profile" || item.category === "snippet" || item.category === "project"}
+                <div class="truncate text-xs text-muted {code ? 'font-mono' : ''}" dir={code ? "ltr" : "auto"} title={item.detail}>{item.detail}</div>
               {/if}
             </div>
-          {/each}
-        {/if}
+            <!-- In the shortcut list every item has the same category: not repeated on each row -->
+            {#if mode !== "shortcuts"}
+              <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                {item.categoryLabel}
+              </span>
+            {/if}
+            {#if item.shortcut}
+              <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
+                  ? item.shortcut
+                  : keyLabel(item.shortcut)}
+              </kbd>
+            {/if}
+          </div>
+        {/each}
       </div>
     </div>
   {/if}

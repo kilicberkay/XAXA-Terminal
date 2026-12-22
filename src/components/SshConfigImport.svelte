@@ -7,6 +7,7 @@
     type ImportResult,
     type ImportedHost,
     type Profile,
+    type ProfileImportItem,
     type SshConfigHost,
     type SshConfigSkip,
   } from "../lib/api";
@@ -350,14 +351,12 @@
       order.push(...next);
       pending = pending.filter((r) => !next.includes(r));
     }
-    let ok = 0;
-    let secretFailed = 0;
-    for (const r of order) {
+    const items = order.map((r): ProfileImportItem => {
       const proto = r.h.protocol ?? "ssh";
-      let saved: Profile;
-      try {
-        const target = jumpTarget(r);
-        saved = await api.profileSave({
+      const target = jumpTarget(r);
+      const jumpItem = target?.row ? order.indexOf(target.row) : -1;
+      return {
+        profile: {
           id: "",
           name: r.h.name,
           group: profileGroup(r) || null,
@@ -374,36 +373,40 @@
           ...(proto === "ssh" && r.h.forwardX11 ? { forwardX11: true } : {}),
           ...(proto === "ssh" && x11Trusted(r.h) ? { forwardX11Trusted: true } : {}),
           ...(r.tunnels.length ? { tunnels: r.tunnels } : {}),
-        });
-      } catch (e) {
-        r.error = errorText(e);
-        continue;
-      }
-      ok++;
-      // The profile was saved: even if saving the password failed, a retry must not create a duplicate
-      r.checked = false;
-      r.exists = true;
-      r.id = saved?.id ?? null;
-      if (r.id && r.h.password && ((proto === "ssh" && r.h.auth === "password") || isFtpProtocol(proto))) {
-        try {
-          await api.secretSet(r.id, r.h.password);
-          r.h.password = null;
-        } catch (e) {
-          secretFailed++;
-          r.error = t("sshImport.secretFailed", { error: errorText(e) });
+        },
+        ...(r.h.password && ((proto === "ssh" && r.h.auth === "password") || isFtpProtocol(proto)) ? { secret: r.h.password } : {}),
+        ...(jumpItem >= 0 ? { jumpItem } : {}),
+      };
+    });
+    let ok = 0;
+    try {
+      const results = await api.profilesImport(items);
+      order.forEach((r, i) => {
+        const res = results[i];
+        if ("Err" in res) {
+          r.error = errorText(res.Err);
+          return;
         }
-      }
+        ok++;
+        // A retry of the failed ones must not create a duplicate
+        r.checked = false;
+        r.exists = true;
+        r.id = res.Ok;
+        r.h.password = null;
+      });
+    } catch (e) {
+      // The vault was not written: nothing was saved
+      for (const r of order) r.error = errorText(e);
     }
     busy = false;
     const failed = sel.length - ok;
     if (failed) toast(t("sshImport.importedFailed", { count: ok, failed }), "error");
     else toast(t("sshImport.imported", { count: ok }), "success");
-    if (secretFailed) toast(t("sshImport.secretsFailed", { count: secretFailed }), "error");
     if (ok) {
       record("hosts.import", SOURCE_NAMES[source], { count: ok });
       onImported();
     }
-    if (!failed && !secretFailed) open = false;
+    if (!failed) open = false;
   }
 
   function onsubmit(e: SubmitEvent): void {

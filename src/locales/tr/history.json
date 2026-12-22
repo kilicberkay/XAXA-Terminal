@@ -80,8 +80,8 @@
   "history.confirmTitle": "Bu değişiklik geri alınsın mı?",
   "history.sum.settings": "Bu ayarlar önceki değerlerine döner:",
   "history.sum.profileEdit": "“{name}” oturumu önceki ayarlarına döner. Kayıtlı parolalar ve anahtarlar olduğu gibi kalır.",
-  "history.sum.snippet": "Silinen “{name}” kod parçası geri gelir:",
-  "history.sum.snippetEdit": "“{name}” kod parçası önceki sürümüne döner:",
+  "history.sum.snippet": "Silinen “{name}” komutu geri gelir:",
+  "history.sum.snippetEdit": "“{name}” komutu önceki sürümüne döner:",
   "history.sum.groups": {
     "one": "{count} oturum {name} grubuna geri taşınır",
     "other": "{count} oturum {name} grubuna geri taşınır"

@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Transferências pendentes ({n}). Reconectar os perfis e restaurar em pausa? Confira os caminhos antes de retomar. Os envios recomeçam do zero.",
+  "transferQueue.restore": "Transferências pendentes ({n}). Reconectar os perfis e restaurar em pausa? Confira os caminhos antes de retomar. As transferências SFTP, os downloads FTP e a maioria dos uploads FTP que substituem um arquivo continuam de onde pararam. As demais recomeçam do zero. Se você não as restaurar, só os arquivos parciais incompletos serão excluídos.",
   "transferQueue.status.paused": "Pausado",
   "transferQueue.pause": "Pausar",
   "transferQueue.pauseLabel": "Pausar transferência de {name}",

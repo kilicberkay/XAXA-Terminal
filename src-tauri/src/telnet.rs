@@ -16,6 +16,8 @@ use crate::types::CmdResult;
 
 const WRITE_QUEUE_CAP: usize = 1024;
 const CTRL_QUEUE_CAP: usize = 256;
+/// After a failed write the rest of the output is still read, until the server is silent for this long.
+const DRAIN_IDLE: Duration = Duration::from_secs(2);
 const READ_BUF_SIZE: usize = 4096;
 const MAX_SUBNEG_LEN: usize = 4096;
 
@@ -497,6 +499,8 @@ async fn write_or_close(
     }
 }
 
+/// Ends the session when it is closed or its handle is gone. After a failed write only the writer ends: the server's
+/// last output may still be unread.
 async fn telnet_writer(
     mut writer: OwnedWriteHalf,
     mut data_rx: mpsc::Receiver<Vec<u8>>,
@@ -518,7 +522,7 @@ async fn telnet_writer(
             }
             Some(reply) = ctrl_rx.recv() => {
                 if !write_or_close(&mut writer, &reply, &mut close_rx).await {
-                    break;
+                    return;
                 }
             }
             res = resize_rx.changed() => {
@@ -531,7 +535,7 @@ async fn telnet_writer(
                 if let Some((cols, rows)) = dims {
                     let pkt = encode_naws(cols, rows);
                     if !write_or_close(&mut writer, &pkt, &mut close_rx).await {
-                        break;
+                        return;
                     }
                 }
             }
@@ -540,7 +544,7 @@ async fn telnet_writer(
                     break;
                 };
                 if !write_or_close(&mut writer, &d, &mut close_rx).await {
-                    break;
+                    return;
                 }
             }
         }
@@ -590,13 +594,11 @@ async fn telnet_reader<F, S>(
                     if parser.rejected { break; }
                     if !reply.is_empty() {
                         let bytes = std::mem::take(&mut reply);
-                        let failed = tokio::select! {
+                        tokio::select! {
                             biased;
-                            _ = close_rx.wait_for(|c| *c) => true,
-                            r = ctrl_tx.send(bytes) => r.is_err(),
-                        };
-                        if failed {
-                            break;
+                            _ = close_rx.wait_for(|c| *c) => break,
+                            // Fails after a failed write: the reply is dropped, the text still counts.
+                            _ = ctrl_tx.send(bytes) => {}
                         }
                     }
                     if !clean.is_empty() {
@@ -606,7 +608,12 @@ async fn telnet_reader<F, S>(
                         }
                     }
                 }
-            }
+            },
+            // The writer is gone. Normally the read side reports the end too; this bounds the wait if it does not.
+            _ = async {
+                ctrl_tx.closed().await;
+                tokio::time::sleep(DRAIN_IDLE).await;
+            } => break,
         }
     }
     let _ = close_tx.send(true);
@@ -749,7 +756,7 @@ pub async fn telnet_open<R: Runtime>(
         early = tokio::time::timeout(CONNECT_TIMEOUT, parts.negotiate_serial())
             .await
             .map_err(|_| "err.serial.rfc2217")??;
-        Arc::get_mut(&mut handle).expect("tek sahip").rfc2217 = true;
+        Arc::get_mut(&mut handle).expect("sole owner").rfc2217 = true;
     }
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
@@ -1403,5 +1410,69 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    /// Runs a session whose first write fails before anything was read (one thread: the writer task runs first).
+    async fn output_with_dead_write_side(term: Arc<TelnetTerm>, parts: SessionParts) -> Vec<u8> {
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        term.write(b"key").unwrap();
+        parts.spawn(
+            move |chunk| std::future::ready(out_tx.send(chunk).is_ok()),
+            move |_| done_tx.send(()).unwrap(),
+        );
+        tokio::time::timeout(DRAIN_IDLE + Duration::from_secs(5), done_rx)
+            .await
+            .expect("the session must end")
+            .unwrap();
+        let mut out = Vec::new();
+        while let Some(chunk) = out_rx.recv().await {
+            out.extend(chunk);
+        }
+        out
+    }
+
+    /// The option request in front of the text needs a reply, which cannot be sent either.
+    const LAST_WORDS: &[u8] = b"\xff\xfd\x18Goodbye\r\n";
+
+    // Linux only: other systems may discard what was received before a reset.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn last_output_survives_a_close_with_our_input_unread() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let (term, mut parts) = prepare_session(stream, 80, 24);
+        parts.write_half.write_all(b"unread").await.unwrap();
+        server.readable().await.unwrap();
+        server.write_all(LAST_WORDS).await.unwrap();
+        drop(server);
+        while parts.write_half.write_all(b"x").await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            output_with_dead_write_side(term, parts).await,
+            b"Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dead_write_side_shows_the_rest_and_ends_an_idle_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        // Stays open: only the idle time can end the session.
+        let (mut server, _) = listener.accept().await.unwrap();
+        let (term, mut parts) = prepare_session(stream, 80, 24);
+        parts.write_half.shutdown().await.unwrap();
+        server.write_all(LAST_WORDS).await.unwrap();
+        parts.read_half.readable().await.unwrap();
+        assert_eq!(
+            output_with_dead_write_side(term, parts).await,
+            b"Goodbye\r\n"
+        );
     }
 }

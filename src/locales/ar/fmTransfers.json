@@ -95,7 +95,7 @@
   "fmTransfers.announce.partial": "انتهى {name} مع إخفاقات: الفاشلة {count}",
   "fmTransfers.logFilter": "تصفية السجل",
   "fmTransfers.log.errors": "الأخطاء",
-  "fmTransfers.log.skipped": "المتخطاة",
+  "fmTransfers.log.skipped": "غير مكتملة",
   "fmTransfers.searchLog": "البحث في السجل",
   "fmTransfers.copyLog": "نسخ السجل",
   "fmTransfers.noMatch": "لا توجد إدخالات مطابقة.",

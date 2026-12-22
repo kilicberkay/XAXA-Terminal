@@ -49,6 +49,8 @@ pub struct Opts {
     /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
+    /// The server is busy this long before it answers an SFTP subsystem request (Windows creating the user's profile).
+    pub sftp_delay: std::time::Duration,
     /// SFTP subsystem requests accepted per connection; later ones are rejected (like OpenSSH's MaxSessions).
     pub sftp_channels: Option<usize>,
     /// SETSTAT with more than one attribute group is rejected (server without combined request support).
@@ -218,8 +220,6 @@ impl TestServer {
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-            // With russh on both ends and several MB pending in both directions, the session loops can deadlock
-            // while writing to each other; a small window limits in-flight data (OpenSSH keeps reading here).
             window_size: opts.window_size.unwrap_or(64 * 1024),
             ..Default::default()
         });
@@ -246,7 +246,20 @@ impl TestServer {
                         key_ok: false,
                         forwards: HashMap::new(),
                     };
-                    if let Ok(s) = server::run_stream(config.clone(), tcp, handler).await {
+                    // russh reads nothing while it writes: with russh on both ends, each side can wait for the other
+                    // forever once the socket buffers are full (small on Windows). Keep reading, like OpenSSH.
+                    // The benchmark (the only user of `window_size`) sends one way and measures the plain socket.
+                    let session = if opts.window_size.is_some() {
+                        server::run_stream(config.clone(), tcp, handler).await
+                    } else {
+                        let (near, mut far) = tokio::io::duplex(64 * 1024 * 1024);
+                        let mut tcp = tcp;
+                        tokio::spawn(async move {
+                            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut far).await;
+                        });
+                        server::run_stream(config.clone(), near, handler).await
+                    };
+                    if let Ok(s) = session {
                         sessions.lock().unwrap().push(s.handle());
                         tokio::spawn(s);
                     }
@@ -543,7 +556,7 @@ impl server::Handler for Conn {
                 .unwrap()
                 .into_iter()
                 .find(|shell| shell.name == "Git Bash")
-                .expect("Windows sağlama toplamı testi Git Bash gerektirir");
+                .expect("the checksum test needs Git Bash on Windows");
             let mut process = std::process::Command::new(bash.path);
             process.args(["--noprofile", "--norc"]);
             process
@@ -583,6 +596,9 @@ impl server::Handler for Conn {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if name == "sftp" {
+            tokio::time::sleep(self.opts.sftp_delay).await;
+        }
         if name == "sftp" && std::mem::take(&mut self.opts.reject_first_sftp_request) {
             return session.channel_failure(channel);
         }

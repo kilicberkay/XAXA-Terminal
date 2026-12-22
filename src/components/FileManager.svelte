@@ -130,6 +130,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   import Modal from "./Modal.svelte";
   import { movedFiles, snapshot, type Snapshot } from "./fm/moveSource";
   import { dropPoint } from "../lib/dropPosition";
+  import { windowLabel } from "../lib/windowRole";
 
   let {
     connId,
@@ -588,6 +589,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         let policy = s.askOverwrite && !answeredAll ? null : all;
         if (policy === null) {
           const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
+          // Dropped outside: the target's window is in front and would hide the question
+          if (draggingOut) await api.tabWindowFocus(windowLabel()).catch(() => {});
           const r = await askOverwrite(s, dst, remaining);
           policy = r.policy;
           if (r.all) {
@@ -774,8 +777,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     void beginDesktopDrag(desktopBatch);
   });
 
-  // Windows: the drag leaves the window at once; after the drop Explorer asks for the items (drag-out-fetch), gets
-  // their listing and reads each file while it downloads through the queue. Elsewhere the items download first.
+  // Windows: the drag leaves the window at once. Dropped on a plain folder, the items download straight into it; any
+  // other target (another app, a zip folder) asks for them (drag-out-fetch), gets their listing and reads each file
+  // while it downloads through the queue. Elsewhere the items download first.
   const virtualDrag = isTauri() && /Windows/i.test(navigator.userAgent);
   /** Dropped items the target has not asked for yet, by drag id */
   const dropped = new Map<string, FileEntry[]>();
@@ -788,7 +792,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     const id = crypto.randomUUID();
     dropped.set(id, entries);
     try {
-      if (!(await api.dragOutStart(id, entries.map(({ name }) => name)))) dropped.delete(id);
+      const drop = await api.dragOutStart(id, entries.map(({ name }) => name));
+      if (drop.status !== "fetching") dropped.delete(id);
+      if (drop.status === "dropped") await transfer("download", entries, drop.dir);
     } catch (e) {
       dropped.delete(id);
       toast(errorText(e), "error");

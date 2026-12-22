@@ -79,6 +79,8 @@ const FTP_CLOSED: &str = "err.ftp.notFound";
 /// The server's 421 (closing the control connection), with its reply: handled like FTP_CLOSED.
 const FTP_CLOSED_BY_SERVER: &str = "err.ftp.closedByServer";
 const CANCELLED: &str = "err.sftp.cancelled";
+/// The app quits: it offers to restore the transfer at the next start (see keep_part).
+const QUIT: &str = "quit";
 /// A connection dropped by a network error; the detail travels in the `err!` parameter, the session is closed like FTP_CLOSED.
 const FTP_LOST: &str = "err.ftp.connectionLost";
 /// The data connection could not be established (timeout/refused/unreachable); the session is closed like FTP_LOST, but first
@@ -416,6 +418,14 @@ pub(crate) fn test_transfer_idle(state: &FtpState, conn_id: &str) -> bool {
         .is_some_and(|c| !c.pool.idle.lock().unwrap().is_empty())
 }
 
+/// Closes one connection the way a quit closes all of them.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) async fn test_quit(state: &FtpState, conn_id: &str) {
+    let connection = state.sessions.lock().unwrap().get(conn_id).cloned();
+    connection.unwrap().close(conn_id, true).await;
+    state.sessions.lock().unwrap().remove(conn_id);
+}
+
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
@@ -514,6 +524,10 @@ struct FtpConnection {
     pausing: StdMutex<HashSet<String>>,
     /// Closed on purpose (disconnect, quit): interrupted transfers clean up like a cancel instead of keeping parts.
     closing: AtomicBool,
+    /// Closed because the app quits, on a saved profile: its transfers can be restored at the next start.
+    quitting: AtomicBool,
+    /// Opened from a saved profile.
+    saved: bool,
     listing: Arc<StdMutex<Listing>>,
 }
 
@@ -549,8 +563,11 @@ impl FtpConnection {
 
     /// Closes the connection for good (disconnect, quit). Within CLOSE_TIMEOUT, running transfers are cancelled and
     /// clean up their partial files, and kept partial uploads (under their real names) are deleted; then the sessions
-    /// end. A connection that dropped on its own keeps its parts for resuming after a reconnect.
-    async fn close(&self, conn_id: &str) {
+    /// end. A connection that dropped on its own keeps its parts for resuming after a reconnect. With `quit_app` the parts
+    /// a restored transfer can go on from stay (see keep_part).
+    async fn close(&self, conn_id: &str, quit_app: bool) {
+        self.quitting
+            .store(quit_app && self.saved, Ordering::Relaxed);
         self.closing.store(true, Ordering::Relaxed);
         for job in self.jobs.lock().unwrap().values() {
             job.send_replace(true);
@@ -562,7 +579,9 @@ impl FtpConnection {
             }
             let st = self.app.state::<SftpState>();
             let mut kept = Vec::new();
+            let quitting = self.quitting.load(Ordering::Relaxed);
             st.parts.lock().unwrap().retain(|_, part| match part {
+                part if quitting && keep_part(QUIT, part) => true,
                 Part::Remote {
                     conn_id: owner,
                     path,
@@ -629,6 +648,9 @@ struct Pool {
     size: AtomicUsize,
     /// Serializes shrinking: concurrent refusals must not forget the last remaining permit too.
     shrink: StdMutex<()>,
+    /// Held while the keep-alive has the idle session out for its NOOP: a caller waits for it instead of logging in
+    /// once more.
+    checking: AsyncMutex<()>,
     /// Callers waiting for a place: extra sessions of a folder download give theirs back (see download_more).
     waiting: AtomicUsize,
 }
@@ -657,6 +679,7 @@ impl Pool {
             slots: Semaphore::new(size),
             size: AtomicUsize::new(size),
             shrink: StdMutex::default(),
+            checking: AsyncMutex::default(),
             waiting: AtomicUsize::new(0),
         }
     }
@@ -682,7 +705,7 @@ impl Pool {
         true
     }
 
-    /// A session and its place in the pool: an idle one (checked with NOOP if it was idle a while), else a new login
+    /// A session and its place in the pool: an idle one (checked with NOOP), else a new login
     /// (`open`) while fewer than `size` are in use. Waits for a free place if `wait`, otherwise returns None.
     ///
     /// A server that refuses another login (421, or 530 "too many") while other sessions are open has reached its
@@ -709,6 +732,7 @@ impl Pool {
                 };
                 permit
             };
+            drop(until_closed(stop, async { Ok(self.checking.lock().await) }).await?);
             // The server or a NAT may have dropped an idle session: check it before reuse.
             let idle = self.idle.lock().unwrap().pop();
             if let Some((mut session, _)) = idle
@@ -846,6 +870,7 @@ async fn keep_transfers_alive(pool: &Pool, closed: &watch::Sender<bool>) {
     let Ok(permit) = pool.slots.try_acquire() else {
         return;
     };
+    let _checking = pool.checking.lock().await;
     let Some((session, _)) = pool.idle.lock().unwrap().pop() else {
         return;
     };
@@ -1021,8 +1046,19 @@ impl FtpState {
         }
     }
 
-    /// On quit: every connection is closed in parallel (bounded), deleting its transfers' partial uploads.
+    /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
+    pub fn quit(app: &AppHandle) {
+        Self::close_all(app, true);
+        // The process ends right after this: the list of parts must be on disk by then.
+        let _ = tauri::async_runtime::block_on(app.state::<SftpState>().persist_parts());
+    }
+
+    /// Every connection is closed in parallel (bounded), deleting its transfers' partial uploads.
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
+        Self::close_all(app, false);
+    }
+
+    fn close_all<R: tauri::Runtime>(app: &AppHandle<R>, quit_app: bool) {
         let state = app.state::<FtpState>();
         let sessions: Vec<_> = state
             .sessions
@@ -1037,7 +1073,7 @@ impl FtpState {
         tauri::async_runtime::block_on(async {
             let mut all = tokio::task::JoinSet::new();
             for (conn_id, connection) in sessions {
-                all.spawn(async move { connection.close(&conn_id).await });
+                all.spawn(async move { connection.close(&conn_id, quit_app).await });
             }
             all.join_all().await;
         });
@@ -1117,6 +1153,7 @@ impl FtpState {
         };
         // A connection closed on purpose (disconnect, quit) cleans up like a cancel; one that dropped keeps its parts.
         let error = match &result {
+            Err(_) if closing() && connection.quitting.load(Ordering::Relaxed) => Some(QUIT),
             Err(_) if closing() => Some(CANCELLED),
             Err(e) => Some(e.as_str()),
             Ok(_) => None,
@@ -1224,9 +1261,16 @@ impl FtpState {
 /// Whether an interrupted transfer's part is kept for resuming: it was paused or cut off (not cancelled or refused),
 /// and the source's size is known, so resuming can tell whether it is still the same file and complete. The mtime is
 /// compared too when the server reports one (MDTM).
+///
+/// When the app quits, an upload keeps only a temp file. The user may decline the restore, and then nothing would remove
+/// a truncated file under the real name; and by the next start someone may have replaced that file.
 fn keep_part(error: &str, part: &Part) -> bool {
     let (Part::Local { src_size, .. } | Part::Remote { src_size, .. }) = part;
-    (error == PAUSED || interrupted(error)) && src_size.is_some()
+    let is_temp = match part {
+        Part::Local { .. } => true,
+        Part::Remote { path, target, .. } => !path.is_empty() && path != target,
+    };
+    (error == PAUSED || interrupted(error) || (error == QUIT && is_temp)) && src_size.is_some()
 }
 
 /// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
@@ -2348,6 +2392,17 @@ async fn remote_entry<T: TokioTlsStream + Send>(
     }
 }
 
+/// The entry of `path` in the folder listed last, if that was a moment ago.
+fn recent_entry(listing: &StdMutex<Listing>, path: &str) -> Option<FileEntry> {
+    let (dir, name) = path.rsplit_once('/')?;
+    let dir = if dir.is_empty() { "/" } else { dir };
+    let listing = listing.lock().unwrap();
+    let recent = listing.recent.as_ref()?;
+    (recent.dir == dir && recent.at.elapsed() < RECENT_LISTING)
+        .then(|| recent.entries.get(name).cloned())
+        .flatten()
+}
+
 /// `remote_entry` answered from the folder's recent listing if it holds the file: transferring many single files of a
 /// large folder must not list it again for each.
 async fn known_entry<T: TokioTlsStream + Send>(
@@ -2356,15 +2411,7 @@ async fn known_entry<T: TokioTlsStream + Send>(
     closed: &watch::Sender<bool>,
     path: &str,
 ) -> CmdResult<Option<FileEntry>> {
-    let known = path.rsplit_once('/').and_then(|(dir, name)| {
-        let dir = if dir.is_empty() { "/" } else { dir };
-        let listing = listing.lock().unwrap();
-        let recent = listing.recent.as_ref()?;
-        (recent.dir == dir && recent.at.elapsed() < RECENT_LISTING)
-            .then(|| recent.entries.get(name).cloned())
-            .flatten()
-    });
-    match known {
+    match recent_entry(listing, path) {
         Some(entry) => Ok(Some(entry)),
         None => remote_entry(stream, listing, closed, path).await,
     }
@@ -2710,6 +2757,7 @@ async fn download_from<T: TokioTlsStream + Send>(
         stream.retr_as_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
+    crate::net::widen_receive_window(transfer.get_ref().get_ref());
     // The entry is taken only now (an active-mode retry of a failed RETR still finds it); another transfer's part
     // only if it is continued.
     let mut part_path = None;
@@ -3518,7 +3566,14 @@ async fn download<T: TokioTlsStream + Send>(
     policy: FolderPolicy,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
-    let Some(root_real) = real_dir(stream, closed, remote_root, true).await? else {
+    // Asking the server costs two round trips, a quarter of a small file's download.
+    let listed_file = recent_entry(listing, remote_root).is_some_and(|e| e.kind == EntryKind::File);
+    let root_real = if listed_file {
+        None
+    } else {
+        real_dir(stream, closed, remote_root, true).await?
+    };
+    let Some(root_real) = root_real else {
         let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
         let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
         let perms = known_entry(stream, listing, closed, remote_root)
@@ -4434,6 +4489,8 @@ pub async fn ftp_connect(
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
         closing: AtomicBool::new(false),
+        quitting: AtomicBool::new(false),
+        saved: req.profile_id.is_some(),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
     });
@@ -4462,7 +4519,7 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
     let connection = state.sessions.lock().unwrap().get(&conn_id).cloned();
     if let Some(connection) = connection {
         // Stays registered while closing: discarding a kept part looks the connection up.
-        connection.close(&conn_id).await;
+        connection.close(&conn_id, false).await;
         state.sessions.lock().unwrap().remove(&conn_id);
         let app = &connection.app;
         crate::external_edit::drop_conn(app, &app.state(), &conn_id);
@@ -5010,6 +5067,16 @@ mod tests {
         // Without the source's size, resuming could not tell a changed or complete file apart; the size alone
         // (no MDTM) is enough.
         assert!(keep_part(PAUSED, &part(None, Some(2))));
+        // Quitting: a truncated file under the real name, or one overwritten in place, is not left for a restore.
+        let at = |path: &str| {
+            let mut part = part(Some(1), Some(2));
+            if let Part::Remote { path: p, .. } = &mut part {
+                *p = path.into();
+            }
+            part
+        };
+        assert!(keep_part(QUIT, &at("/.a.xaxa-1.part")));
+        assert!(!keep_part(QUIT, &at("/a")) && !keep_part(QUIT, &at("")));
         assert!(!keep_part(PAUSED, &part(Some(1), None)));
     }
 
@@ -6288,6 +6355,62 @@ mod tests {
         assert_eq!(local_mtime(&meta), Some(MTIME));
     }
 
+    /// A file the user just saw in its folder's listing is downloaded without asking whether it is a folder.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib listed_file -- --ignored"]
+    async fn listed_file_downloads_without_a_folder_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "LIST -a /" => ("150", vec!["-rw-r--r-- 1 a b 7 Jan 15 10:30 f.txt"]),
+            "PWD" => ("257 \"/\"", vec![]),
+            "SIZE /f.txt" => ("213 7", vec![]),
+            "RETR /f.txt" => ("150", vec!["hello"]),
+            _ => ("550 no", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "listed-download");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+            rest: &StdMutex::default(),
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        // The first download lists the folder (for the mode), so the second one knows the file.
+        for name in ["first", "second"] {
+            download(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                "/f.txt",
+                &dir.path().join(name),
+                FolderPolicy::Overwrite,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join("second")).unwrap(),
+            b"hello\r\n"
+        );
+        drop(session);
+        let seen = server.await.unwrap();
+        let count = |cmd: &str| seen.iter().filter(|c| c.starts_with(cmd)).count();
+        assert_eq!((count("RETR"), count("CWD")), (2, 1), "{seen:?}");
+    }
+
     /// A downloaded file gets the source's permission bits, so private and executable files keep their mode.
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread")]
@@ -7451,6 +7574,35 @@ mod tests {
             ends.push(last(server.await.unwrap()));
         }
         assert_eq!(ends, ["QUIT", "QUIT", "NOOP"]);
+    }
+
+    /// A transfer that starts while the keep-alive checks the idle session uses that session: another login could go
+    /// over the server's limit.
+    #[tokio::test]
+    async fn transfer_waits_for_the_keep_alive_check() {
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let checking = Arc::new(tokio::sync::Notify::new());
+        let started = checking.clone();
+        let (addr, _server) = fake_server(move |cmd| {
+            if cmd == "NOOP" {
+                started.notify_one();
+            }
+            logged_in(|_| ("500 no", vec![]))(cmd)
+        })
+        .await;
+        let session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let pool = Pool::new(MAX_TRANSFER_SESSIONS);
+        pool.idle.lock().unwrap().push((session, Instant::now()));
+        let transfer = async {
+            checking.notified().await;
+            pool.take(&stop, true, &mode, async || Err("second login".into()))
+                .await
+                .map(|lease| lease.is_some())
+        };
+        let (_, taken) = tokio::join!(keep_transfers_alive(&pool, &stop), transfer);
+        assert_eq!(taken, Ok(true));
     }
 
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {

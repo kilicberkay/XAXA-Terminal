@@ -532,6 +532,76 @@ struct LocalTerm {
     pid: Option<u32>,
     /// Windows WSL shells: (wsl.exe path, distro name; empty = default distro); used for resource accounting.
     wsl: Option<(String, String)>,
+    /// Dropping it ends the reader, which holds the PTY open too (on Windows closing ConPTY ends it).
+    #[cfg(unix)]
+    reading: Mutex<Option<std::io::PipeWriter>>,
+}
+
+impl LocalTerm {
+    /// Closing ConPTY waits for its programs to exit (before Windows 11 24H2) and needs its output read meanwhile:
+    /// never done while holding the lock, on the main thread or on the thread that takes the output.
+    fn release_master(&self) {
+        let master = self.master.lock().ok().and_then(|mut m| m.take());
+        #[cfg(windows)]
+        std::thread::spawn(move || drop(master));
+        #[cfg(not(windows))]
+        drop(master);
+    }
+
+    /// The PTY hangs up for programs that outlived the shell, as in any other terminal, instead of being read forever.
+    #[cfg(unix)]
+    fn stop_reading(&self) {
+        if let Ok(mut reading) = self.reading.lock() {
+            reading.take();
+        }
+    }
+}
+
+/// Reads the PTY until it closes or the other end of `stop` is dropped.
+#[cfg(unix)]
+struct PtyReader {
+    pty: std::fs::File,
+    stop: std::io::PipeReader,
+}
+
+#[cfg(unix)]
+impl Read for PtyReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::fd::AsRawFd;
+        let wait = |fd, events| libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        let mut fds = [
+            wait(self.pty.as_raw_fd(), libc::POLLIN),
+            wait(self.stop.as_raw_fd(), libc::POLLIN),
+        ];
+        // SAFETY: both descriptors are open and `fds` holds two entries.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if fds[1].revents != 0 {
+            return Ok(0);
+        }
+        self.pty.read(buf)
+    }
+}
+
+#[cfg(unix)]
+type PtyEnds = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+
+/// Plain descriptors: portable-pty's own writer types a newline and an end-of-file character when it is dropped, so
+/// closing a tab would run a half-typed command or answer a waiting prompt.
+#[cfg(unix)]
+fn pty_ends(master: &dyn MasterPty, stop: std::io::PipeReader) -> std::io::Result<PtyEnds> {
+    use std::os::fd::BorrowedFd;
+    let fd = master.as_raw_fd().ok_or(std::io::ErrorKind::Unsupported)?;
+    // SAFETY: `master` keeps the descriptor open for the whole call.
+    let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+    let pty = std::fs::File::from(fd.try_clone_to_owned()?);
+    let writer = std::fs::File::from(fd.try_clone_to_owned()?);
+    Ok((Box::new(PtyReader { pty, stop }), Box::new(writer)))
 }
 
 impl TermHandle for LocalTerm {
@@ -576,10 +646,10 @@ impl TermHandle for LocalTerm {
         if let Ok(mut tx) = self.write_tx.lock() {
             tx.take();
         }
-        // The master PTY is released immediately: the kernel sends SIGHUP to the foreground process group (on Windows ConPTY closes).
-        if let Ok(mut master) = self.master.lock() {
-            master.take();
-        }
+        // The PTY is released immediately: the kernel sends SIGHUP to the foreground process group (on Windows ConPTY closes).
+        self.release_master();
+        #[cfg(unix)]
+        self.stop_reading();
         if let Ok(mut killer) = self.killer.lock()
             && let Some(k) = killer.as_mut()
         {
@@ -1060,11 +1130,16 @@ fn local_open_sync<R: Runtime>(
 
     let killer = child.clone_killer();
     let pid = child.process_id();
+    #[cfg(unix)]
+    let setup = std::io::pipe()
+        .and_then(|(stop, reading)| Ok((pty_ends(pair.master.as_ref(), stop)?, reading)));
+    #[cfg(not(unix))]
     let setup = pair
         .master
         .try_clone_reader()
-        .and_then(|r| Ok((r, pair.master.take_writer()?)));
-    let (mut reader, mut writer) = match setup {
+        .and_then(|r| Ok(((r, pair.master.take_writer()?), ())));
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    let ((mut reader, mut writer), reading) = match setup {
         Ok(rw) => rw,
         Err(e) => {
             let mut killer = killer;
@@ -1089,6 +1164,8 @@ fn local_open_sync<R: Runtime>(
         killer: Arc::new(Mutex::new(Some(killer))),
         pid,
         wsl,
+        #[cfg(unix)]
+        reading: Mutex::new(Some(reading)),
     });
     app.state::<Terminals>().insert(id.clone(), handle.clone());
     let flow = app.state::<Terminals>().flow(&id);
@@ -1141,9 +1218,7 @@ fn local_open_sync<R: Runtime>(
         if let Ok(mut tx) = handle.write_tx.lock() {
             tx.take();
         }
-        if let Ok(mut m) = handle.master.lock() {
-            m.take();
-        }
+        handle.release_master();
         // Wait briefly for remaining output to flow; even if a background process keeps the PTY open, the tab must not hang forever.
         // If the PTY closed (EOF), wait until queued output reaches the screen: the exit message must not appear before the last output.
         let wait = std::time::Duration::from_millis(300);
@@ -1153,6 +1228,12 @@ fn local_open_sync<R: Runtime>(
             let _ = done_rx.recv_timeout(wait);
         }
         term::finished(&app, &term_id, code);
+        // What is still queued has a moment to be read
+        #[cfg(unix)]
+        {
+            let _ = eof_rx.recv_timeout(std::time::Duration::from_secs(1));
+            handle.stop_reading();
+        }
     });
 
     Ok(id)
@@ -2133,6 +2214,51 @@ mod tests {
             // A process ended by SIGHUP is reported as code 1 by portable-pty.
             assert_eq!(wait_event(&app, &exits, "termId", &id)["code"], 1);
             term_close(app.state(), id).unwrap();
+        }
+
+        /// Nothing is typed into the terminal on closing: a waiting prompt must not be answered by it.
+        #[test]
+        fn pty_close_sends_no_input() {
+            let app = mock_app();
+            let dir = tempfile::tempdir().unwrap();
+            let (id, out) = open(&app, Some(dir.path()), 80, 24).unwrap();
+            send(
+                &app,
+                &id,
+                "sh -c 'trap \"\" HUP; echo ask-$((40+2)); if read -r a; then : > answered; fi; : > ended'",
+            );
+            wait_output(&app, &out, "ask-42");
+            term_close(app.state(), id).unwrap();
+            // The program sees the terminal hang up, as in any other terminal, instead of staying behind.
+            wait_until(&app, "the prompt ended", || {
+                dir.path().join("ended").exists()
+            });
+            assert!(!dir.path().join("answered").exists());
+        }
+
+        /// Programs that outlive the shell do not keep the reader (and its output) running after the tab is gone.
+        #[test]
+        fn pty_reader_ends_with_the_terminal() {
+            for exit in [false, true] {
+                let app = mock_app();
+                let exits = collect(&app, "term-exit");
+                let (id, out) = open(&app, None, 80, 24).unwrap();
+                send(
+                    &app,
+                    &id,
+                    "sh -c 'trap \"\" HUP; while echo tick; do sleep 0.05; done' & echo bg-$((40+2))",
+                );
+                wait_output(&app, &out, "bg-42");
+                wait_output(&app, &out, "tick");
+                if exit {
+                    send(&app, &id, "exit");
+                } else {
+                    term_close(app.state(), id.clone()).unwrap();
+                }
+                wait_event(&app, &exits, "termId", &id);
+                // The reader's threads own the output channel, so it is freed when they end.
+                wait_until(&app, "reader ended", || Arc::strong_count(&out) == 1);
+            }
         }
 
         #[test]

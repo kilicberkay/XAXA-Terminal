@@ -271,6 +271,9 @@ pub struct VaultStatus {
     /// so a window can tell whether it is unlocked again into the same vault. Random, not derived from any secret.
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// After a master password did not open the vault: when the `.bak` that can be opened instead was written (ms)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_at: Option<u64>,
 }
 
 // ---------- cryptography ----------
@@ -473,10 +476,16 @@ fn ensure_private_dir(dir: &Path) -> CmdResult<()> {
 thread_local! {
     /// Tests: how many more atomic writes succeed before one fails (None: all succeed).
     static WRITES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests: runs once, before the next atomic write (what another device does at that moment).
+    static BEFORE_WRITE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Atomic write: 0600 temp file in the same folder, fsync, then rename.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+    #[cfg(test)]
+    if let Some(f) = BEFORE_WRITE.take() {
+        f();
+    }
     #[cfg(test)]
     if let Some(left) = WRITES_LEFT.get() {
         if left == 0 {
@@ -1034,6 +1043,11 @@ pub struct Vault {
     /// (mtime, size) stamp of the last read/written `vault.xaxa` (for merging external Syncthing/Nextcloud changes);
     /// size catches external changes within the mtime resolution.
     last_stamp: Option<(std::time::SystemTime, u64)>,
+    /// A write merged external changes the windows were not told about yet (see `sync_from_disk`)
+    merged_by_write: std::cell::Cell<bool>,
+    /// Stamp of the `vault.xaxa` a master password did not open, until a password or a write makes it known again.
+    /// Allows `unlock_backup`; a write keeps that file first (see `previous`).
+    unreadable: std::cell::Cell<Option<(std::time::SystemTime, u64)>>,
 }
 
 const FOLDER_HAS_VAULT: &str = "err.vault.folderHasVault";
@@ -1092,6 +1106,8 @@ impl Vault {
             locked_in_session: false,
             fails: 0,
             last_stamp: None,
+            merged_by_write: false.into(),
+            unreadable: None.into(),
         }
     }
 
@@ -1207,6 +1223,13 @@ impl Vault {
                 .ok()
                 .map(|d| d.id.clone())
                 .filter(|id| !id.is_empty()),
+            backup_at: self
+                .unreadable
+                .get()
+                .filter(|_| self.open.is_none())
+                .and_then(|_| fs::metadata(self.backup_path()).ok()?.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64),
         }
     }
 
@@ -1230,30 +1253,46 @@ impl Vault {
             return Err("err.fs.tooBig".into());
         }
         ensure_private_dir(&self.config_dir)?;
+        if let Some(old) = self.previous(sealer)? {
+            write_atomic(&self.backup_path(), &old)?;
+        }
+        write_atomic(&self.path(), &bytes)?;
+        self.unreadable.set(None);
+        Ok(())
+    }
+
+    /// The file about to be replaced, if it opens with this key: a corrupt main file must not overwrite a good `.bak`.
+    /// Opened from the `.bak` instead, the file that did not open is first kept under a new name.
+    fn previous(&self, sealer: &Sealer) -> CmdResult<Option<Vec<u8>>> {
         let path = self.path();
-        match read_vault_file(&path) {
-            // Only a previous file that opens with this key is backed up: a corrupt main file must not overwrite a good `.bak`.
-            Ok(old)
-                if unseal_with(
-                    VAULT_MAGIC,
-                    &old,
-                    |_, _| Ok(sealer.key.clone()),
-                    UNKNOWN_FORMAT,
-                )
-                .is_ok() =>
-            {
-                write_atomic(&self.backup_path(), &old)?
-            }
-            Ok(_) => {}
+        let old = match read_vault_file(&path) {
+            Ok(old) => old,
             // A missing or oversized file (which this key cannot open) is not backed up.
             Err(e)
                 if matches!(
                     e.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::FileTooLarge
-                ) => {}
+                ) =>
+            {
+                return Ok(None);
+            }
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
+        };
+        let key_for = |_: &[u8], _| Ok(sealer.key.clone());
+        if unseal_with(VAULT_MAGIC, &old, key_for, UNKNOWN_FORMAT).is_ok() {
+            return Ok(Some(old));
         }
-        write_atomic(&path, &bytes)
+        if self.unreadable.get().is_some() {
+            // A copy, not a rename: a crash before the new file is written must not leave the folder without a vault.
+            let mut kept = path.into_os_string();
+            kept.push(format!(
+                ".unreadable-{}-{}",
+                now_ms() / 1000,
+                uuid::Uuid::new_v4().simple()
+            ));
+            write_atomic(Path::new(&kept), &old)?;
+        }
+        Ok(None)
     }
 
     /// Modifies a copy; if writing to disk fails, the in-memory state is unchanged.
@@ -1294,13 +1333,14 @@ impl Vault {
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
             sync::sync_merge(&mut next, &external, user_known_hosts().as_deref());
+            self.merged_by_write.set(true);
         }
         Ok(next)
     }
 
     /// Merges external disk changes (from Syncthing/Nextcloud/iCloud/OneDrive) into the open in-memory vault.
     /// Writes back to disk only when the merge kept local state differing from the external file.
-    /// Returns Ok(true) if new external changes were merged.
+    /// Returns Ok(true) if external changes were merged, now or by a write since the last call.
     fn sync_from_disk(&mut self) -> CmdResult<bool> {
         let Some(u) = self.open.as_ref() else {
             return Ok(false);
@@ -1309,7 +1349,7 @@ impl Vault {
             return Ok(false);
         };
         if !self.last_stamp.is_some_and(|prev| cur_stamp != prev) {
-            return Ok(false);
+            return Ok(self.merged_by_write.take());
         }
         let bytes =
             read_vault_file(&self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?;
@@ -1331,6 +1371,7 @@ impl Vault {
         if let Some(u) = self.open.as_mut() {
             u.data = merged;
         }
+        self.merged_by_write.set(false);
         Ok(true)
     }
 
@@ -1476,52 +1517,54 @@ impl Vault {
     }
 
     /// Always verifies against the file (even when unlocked); a wrong password increments `fails`.
-    /// If the main file is corrupt (format/JSON error), automatically tries the `.bak` backup.
     fn unlock(&mut self, password: &str) -> CmdResult<()> {
-        let bytes = match read_vault_file(&self.path()) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                self.require_folder()?;
-                return Err("err.vault.notFound".into());
-            }
-            Err(e) => return Err(crate::err!("err.vault.read", error = e)),
-        };
-        let res = match unseal_checked(
-            VAULT_MAGIC,
-            &bytes,
-            |salt, kdf| derive(password, salt, kdf),
-            WRONG_PASSWORD,
-        ) {
-            Err((e, true)) => {
-                if let Ok(bak) = read_vault_file(&self.backup_path()) {
-                    unseal(VAULT_MAGIC, &bak, password, WRONG_PASSWORD)
-                } else {
-                    Err(e)
-                }
-            }
-            Err((e, false)) => Err(e),
-            Ok(v) => Ok(v),
-        };
-        match res {
-            Ok((sealer, data)) => {
-                self.set_open(Some(Unlocked { sealer, data }));
-                self.fails = 0;
-                self.last_stamp = self.disk_stamp();
-                self.after_unlock();
-                Ok(())
-            }
-            Err(e) => {
-                if e == WRONG_PASSWORD {
-                    self.fails = self.fails.saturating_add(1);
-                }
-                Err(e)
-            }
+        let stamp = self.disk_stamp();
+        let res = self.open_with(|salt, kdf| derive(password, salt, kdf), WRONG_PASSWORD);
+        if res.as_ref().is_err_and(|e| e == WRONG_PASSWORD) {
+            self.fails = self.fails.saturating_add(1);
+            self.unreadable.set(stamp);
         }
+        res
+    }
+
+    /// Opens the `.bak` after a failed `unlock`, when the user asks for it. True if the backup was opened, false if the
+    /// password opened the vault itself (mistyped before, or a good file was synced in since).
+    fn unlock_backup(&mut self, password: &str) -> CmdResult<bool> {
+        let Some(stamp) = self.unreadable.get().filter(|_| self.open.is_none()) else {
+            return self.unlock(password).map(|()| false);
+        };
+        let bak = read_vault_file(&self.backup_path())
+            .map_err(|e| crate::err!("err.vault.read", error = e))?;
+        let key_for = |salt: &[u8], kdf| derive(password, salt, kdf);
+        match self.open_with(key_for, WRONG_PASSWORD) {
+            Err(e) if e == WRONG_PASSWORD => {}
+            res => return res.map(|()| false),
+        }
+        // Counted for any error: the password was tried on the vault above. A success does not reset the count, or an old
+        // password that opens the backup would give free guesses at the current one.
+        let (sealer, data) = unseal_with(VAULT_MAGIC, &bak, key_for, WRONG_PASSWORD)
+            .inspect_err(|_| self.fails = self.fails.saturating_add(1))?;
+        self.set_open(Some(Unlocked { sealer, data }));
+        // Of the file that failed, not of the one there now: one synced in since is an external change, never overwritten.
+        self.last_stamp = Some(stamp);
+        self.after_unlock();
+        Ok(true)
     }
 
     /// Unlocks with the remembered key; REMEMBER_STALE if the key is not for this vault (password changed, vault reset).
-    /// If the main file is corrupt, tries the `.bak` backup; a corrupt file does not delete the remembered key.
+    /// A corrupt file does not delete the remembered key.
     fn unlock_with_key(&mut self, key: &[u8; 32]) -> CmdResult<()> {
+        self.open_with(|_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE)
+    }
+
+    /// If the main file is corrupt (format/JSON error), automatically tries the `.bak` backup.
+    fn open_with(
+        &mut self,
+        key_for: impl Fn(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
+        bad: &str,
+    ) -> CmdResult<()> {
+        // Taken before the read: a file synced in while the key is derived must count as an external change.
+        let stamp = self.disk_stamp();
         let bytes = match read_vault_file(&self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -1530,31 +1573,17 @@ impl Vault {
             }
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
-        let res = match unseal_checked(
-            VAULT_MAGIC,
-            &bytes,
-            |_, _| Ok(Zeroizing::new(*key)),
-            REMEMBER_STALE,
-        ) {
-            Err((e, true)) => {
-                if let Ok(bak) = read_vault_file(&self.backup_path()) {
-                    unseal_with(
-                        VAULT_MAGIC,
-                        &bak,
-                        |_, _| Ok(Zeroizing::new(*key)),
-                        REMEMBER_STALE,
-                    )
-                } else {
-                    Err(e)
-                }
-            }
-            Err((e, false)) => Err(e),
-            Ok(v) => Ok(v),
+        let (sealer, data) = match unseal_checked(VAULT_MAGIC, &bytes, &key_for, bad) {
+            Err((e, true)) => match read_vault_file(&self.backup_path()) {
+                Ok(bak) => unseal_with(VAULT_MAGIC, &bak, &key_for, bad)?,
+                Err(_) => return Err(e),
+            },
+            res => res.map_err(|(e, _)| e)?,
         };
-        let (sealer, data) = res?;
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
-        self.last_stamp = self.disk_stamp();
+        self.last_stamp = stamp;
+        self.unreadable.set(None);
         self.after_unlock();
         Ok(())
     }
@@ -1599,6 +1628,7 @@ impl Vault {
 
     fn lock(&mut self) {
         self.locked_in_session = true;
+        self.unreadable.set(None);
         self.set_open(None);
     }
 
@@ -1616,8 +1646,6 @@ impl Vault {
             return Err(WRONG_PASSWORD.into());
         }
         check_password(next)?;
-        // Like update(): changes synced from another device are merged in, not overwritten.
-        let data = self.with_external_changes()?;
         // Read before anything is written: a history that cannot be read now fails the change instead of being dropped.
         let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
         // An unreadable scrollback is dropped below rather than failing the change.
@@ -1629,13 +1657,20 @@ impl Vault {
         let sealer = Sealer::new(next, self.kdf)?;
         // File versions are re-sealed into a staging folder before the vault changes key (see versions.rs).
         self.versions_stage_reseal(&self.open.as_ref().ok_or(LOCKED)?.sealer, &sealer)?;
-        let written = sealer.seal(VAULT_MAGIC, &data).and_then(|bytes| {
+        // Like update(): changes synced from another device are merged in, not overwritten. Last, because the key and the
+        // versions above take seconds in which a sync tool may replace the file.
+        let written = self.with_external_changes().and_then(|data| {
+            let bytes = sealer.seal(VAULT_MAGIC, &data)?;
             ensure_private_dir(&self.config_dir)?;
+            if self.unreadable.get().is_some() {
+                self.previous(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
+            }
             write_atomic(&self.path(), &bytes)?;
-            Ok(bytes)
+            self.unreadable.set(None);
+            Ok((data, bytes))
         });
-        let bytes = match written {
-            Ok(bytes) => bytes,
+        let (data, bytes) = match written {
+            Ok(written) => written,
             Err(e) => {
                 self.versions_discard_reseal();
                 return Err(e);
@@ -1970,6 +2005,15 @@ impl Vault {
             return Err(FOLDER_HAS_VAULT.into());
         }
         let copied = if !target_exists && src_vault.exists() {
+            // Opened from the backup: the file that did not open is kept and replaced here first, not moved as the vault
+            if self.unreadable.get().is_some() {
+                self.update(|_| Ok(()))?;
+            }
+            // What another device wrote since the last poll is copied too, so it must be in memory: the new file counts
+            // as known below, and the next change here would drop it.
+            if self.sync_from_disk()? {
+                self.merged_by_write.set(true);
+            }
             // A `.bak` without its vault is stale (it may still open with an old password): unlock must not fall back to it.
             let target_bak = target_dir.join("vault.xaxa.bak");
             if target_bak.exists() {
@@ -2207,10 +2251,12 @@ fn attempt<T>(
     v: &mut Vault,
     op: impl FnOnce(&mut Vault) -> CmdResult<T>,
 ) -> (CmdResult<T>, Duration) {
+    let before = v.fails;
     let result = op(v);
-    let delay = match &result {
-        Err(e) if e == WRONG_PASSWORD => fail_delay(v.fails),
-        _ => Duration::ZERO,
+    let delay = if v.fails > before {
+        fail_delay(v.fails)
+    } else {
+        Duration::ZERO
     };
     (result, delay)
 }
@@ -2252,6 +2298,14 @@ pub async fn vault_unlock(password: String) -> CmdResult<()> {
     with_fail_delay(move |v| v.unlock(&password)).await
 }
 
+/// Only after a failed `vault_unlock`; same wrong-password count and delay. True if the backup was opened, false if the
+/// password opened the vault itself.
+#[tauri::command]
+pub async fn vault_unlock_backup(password: String) -> CmdResult<bool> {
+    let password = Zeroizing::new(password);
+    with_fail_delay(move |v| v.unlock_backup(&password)).await
+}
+
 #[tauri::command]
 pub async fn vault_lock() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| {
@@ -2262,8 +2316,9 @@ pub async fn vault_lock() -> CmdResult<()> {
     .map_err(|e| e.to_string())?
 }
 
+/// Ok(Some(error)): the password was changed, but this device could not remember the new key.
 #[tauri::command]
-pub async fn vault_change_password(current: String, next: String) -> CmdResult<()> {
+pub async fn vault_change_password(current: String, next: String) -> CmdResult<Option<String>> {
     let (current, next) = (Zeroizing::new(current), Zeroizing::new(next));
     // The new key is taken under the same vault lock: a lock right after the change must not leave the old key
     // remembered (or fail a change that already succeeded).
@@ -2272,15 +2327,28 @@ pub async fn vault_change_password(current: String, next: String) -> CmdResult<(
         v.key()
     })
     .await?;
-    // The old remembered key no longer unlocks: replace it with the new one if present
-    tokio::task::spawn_blocking(move || {
-        if keychain::load().is_ok_and(|k| k.is_some()) {
-            keychain::store(&key)?;
-        }
-        Ok(())
+    // From here on the change is done: nothing below may report it as failed
+    Ok(tokio::task::spawn_blocking(move || {
+        replace_remembered(keychain::load, || keychain::store(&key), keychain::delete)
     })
     .await
-    .map_err(|e| crate::err!("err.vault.keychain", error = e))?
+    .unwrap_or_else(|e| Some(crate::err!("err.vault.keychain", error = e))))
+}
+
+/// The old remembered key no longer unlocks: replaced with the new one if present. If that fails it is deleted, and the
+/// error is returned.
+fn replace_remembered(
+    load: impl FnOnce() -> CmdResult<Option<Zeroizing<[u8; 32]>>>,
+    store: impl FnOnce() -> CmdResult<()>,
+    delete: impl FnOnce() -> CmdResult<()>,
+) -> Option<String> {
+    let error = match load() {
+        Ok(None) => return None,
+        Ok(Some(_)) => store().err()?,
+        Err(e) => e,
+    };
+    let _ = delete();
+    Some(error)
 }
 
 #[tauri::command]

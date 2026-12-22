@@ -5,7 +5,7 @@ import type { FileEntry } from "../../lib/api";
 import { app } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
-import { transfers } from "../../lib/transfers.svelte";
+import { transfers, type Transfer } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
@@ -2487,6 +2487,38 @@ describe("FilePane: the list changes under the user", () => {
     expect(names()).toEqual(["readme.md"]);
   });
 
+  it("a slow listing is not repeated back to back while a batch is still uploading, but at once after its last file", async () => {
+    vi.useFakeTimers();
+    try {
+      let lists = 0;
+      mockApi({
+        sftp_home: () => "/home/u",
+        sftp_list: async (a) => {
+          lists++;
+          await new Promise((r) => setTimeout(r, 1_000));
+          return structuredClone(tree[String(a.path)]);
+        },
+      });
+      const { component } = render(FilePane, { side: "remote", connId: "c1" });
+      await vi.advanceTimersByTimeAsync(2_000);
+      transfers.push({ id: "slow", connId: "c1", direction: "upload", from: "/l/z", to: "/home/u/z", name: "z", status: "queued" } as Transfer);
+      lists = 0;
+      const ended = () => (component as unknown as { refreshAfterTransfer(): void }).refreshAfterTransfer();
+      for (let i = 0; i < 90; i++) {
+        ended();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(lists).toBe(1);
+      transfers.splice(0);
+      ended();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(lists).toBe(2);
+    } finally {
+      transfers.splice(0);
+      vi.useRealTimers();
+    }
+  });
+
   it("the cursor and the range anchor stay on their file after a refresh, a sort and showing hidden files", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("b.log"));
@@ -2531,7 +2563,7 @@ describe("FilePane: the list changes under the user", () => {
     expect(selectedNames()).toHaveLength(1);
   });
 
-  it("aynı yola çözümlenen satırlar başka bir dosyanın yolunu kullanamaz", async () => {
+  it("rows that resolve to the same path cannot use the path of another file", async () => {
     const name = "caf\ufffd.txt";
     const other = name + "\ufffd";
     const files = [ent("/home/u", name, "file", 1), ent("/home/u", name, "file", 2), ent("/home/u", other, "file", 3)];

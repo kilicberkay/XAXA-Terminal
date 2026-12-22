@@ -1,5 +1,5 @@
-// Focused UI e2e suite for the self-hosted Windows VM runner (also runnable on Linux for debugging).
-// Covers 5 main flows: first launch/vault, local terminal, SSH + SFTP against the protocol lab,
+// Focused UI e2e suite for the Windows runner (also runnable on Linux for debugging).
+// Covers 5 main flows: first launch/vault, local terminal, SSH + SFTP against a real OpenSSH server,
 // settings/lock/tabs, and language/RTL. Run: node --test e2e-ui/windows.runner.mjs
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";

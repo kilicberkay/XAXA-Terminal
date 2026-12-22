@@ -131,6 +131,10 @@ afterEach(async () => {
   clearMocks();
 });
 
+/** What a terminal was sent in all; input that comes while a write is under way goes out joined */
+const received = (ipc: ReturnType<typeof mockApi>, termId: string): string =>
+  ipc.argsOf("term_write").filter((a) => a.termId === termId).map((a) => a.data).join("");
+
 describe("ZMODEM", () => {
   beforeEach(() => {
     app.vault = "unlocked";
@@ -139,7 +143,7 @@ describe("ZMODEM", () => {
   });
   afterEach(() => { app.vault = "loading"; });
 
-  it("parçalı başlık kullanıcı seçiminden önce dosya açmaz", async () => {
+  it("a header split between reads opens no file before the user chooses one", async () => {
     const { ipc, outputs } = await mountLocal();
     const feed = (s: string) => outputs[0].onmessage(new TextEncoder().encode(s).buffer as ArrayBuffer);
     feed("**\x18B0100000023be51\r");
@@ -207,7 +211,7 @@ describe("ZMODEM", () => {
     expect(screen.getByText("Upload…")).toBeTruthy();
   });
 
-  it("indirme reddedildiğinde hiçbir yol seçilmez", async () => {
+  it("no path is chosen when a download is refused", async () => {
     const { ipc, outputs } = await mountLocal();
     outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
     await flush();
@@ -218,7 +222,7 @@ describe("ZMODEM", () => {
     expect(ipc.argsOf("term_write")).toEqual([stopped]);
   });
 
-  it("kasa kilitliyken isteği yok sayar", async () => {
+  it("ignores the request while the vault is locked", async () => {
     const { ipc, outputs } = await mountLocal();
     app.vault = "locked";
     outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
@@ -229,7 +233,7 @@ describe("ZMODEM", () => {
 });
 
 describe("TerminalPane — input and output", () => {
-  it("2031 yalnız istek üzerine tema değişikliğini bildirir", async () => {
+  it("mode 2031 reports a theme change only when asked to", async () => {
     settings.theme = "dark";
     const { term, ipc } = await mountLocal();
     expect(term.csi("?n", 6)).toBe(false);
@@ -241,7 +245,7 @@ describe("TerminalPane — input and output", () => {
     term.csi("?l", 2031);
     settings.theme = "dark";
     await flush();
-    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b[?997;1n", "\x1b[?2031;1$y", "\x1b[?997;2n"]);
+    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;2n");
   });
 
   it("the terminal stays dark in the light theme too", async () => {
@@ -395,11 +399,8 @@ describe("TerminalPane — input and output", () => {
     term.type("input");
     await flush();
 
-    expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "t1", data: "reply" },
-      { termId: "t1", data: "input" },
-      { termId: "t2", data: "input" },
-    ]);
+    expect(received(ipc, "t1")).toBe("replyinput");
+    expect(received(ipc, "t2")).toBe("input");
   });
 
   it("does not broadcast mouse reports or wheel cursor keys, but still broadcasts typed keys", async () => {
@@ -419,12 +420,8 @@ describe("TerminalPane — input and output", () => {
     term.type("\x1b[A");
     await flush();
 
-    expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "t1", data: mouse },
-      { termId: "t1", data: "\x1b[A" },
-      { termId: "t1", data: "\x1b[A" },
-      { termId: "t2", data: "\x1b[A" },
-    ]);
+    expect(received(ipc, "t1")).toBe(`${mouse}\x1b[A\x1b[A`);
+    expect(received(ipc, "t2")).toBe("\x1b[A");
   });
 
   it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
@@ -511,7 +508,7 @@ describe("TerminalPane — input and output", () => {
     expect(tab.panes[0].termId).toBe("ser1");
   });
 
-  it("seri port kopunca yalnız açıkça etkinleştirilmişse aynı yolu yeniden açar", async () => {
+  it("reopens the same path after a serial port disconnects only if that was turned on", async () => {
     const ipc = mockApi({ serial_open: () => "ser1" });
     openSerial("/dev/serial/by-id/device", 9600);
     const tab = app.tabs.at(-1)!;
@@ -1322,7 +1319,7 @@ describe("TerminalPane — clipboard", () => {
     expect(term.focusCount).toBe(focus + 1);
   });
 
-  it("pano okuması sürerken yeniden başlatılan kabuğa önceki metni göndermez", async () => {
+  it("sends no earlier text to a shell restarted while the clipboard is being read", async () => {
     let finish!: (text: string) => void;
     clipboard.readText.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
     const { ipc, term, tab, pane } = await mountLocal();
@@ -1335,7 +1332,7 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
-  it("yeniden başlatılan kabukta önceki yapıştırma onayını kapatır", async () => {
+  it("closes the earlier paste confirmation when the shell is restarted", async () => {
     const { ipc, tab, pane } = await mountLocal();
     paneActions.get(pane.id)!.paste!("echo 1\necho 2");
     await flush();
@@ -1561,7 +1558,7 @@ describe("TerminalPane — clipboard", () => {
     ]);
   });
 
-  it("OSC 133 satır sonu olmayan çıktıya sonraki istemi eklemez", async () => {
+  it("OSC 133 does not add the next prompt to output without a final newline", async () => {
     const { container, term } = await mountLocal();
     term.lines.push({ text: "" });
     term.osc(133, "C");
@@ -1573,7 +1570,7 @@ describe("TerminalPane — clipboard", () => {
     expect(clipboard.writeText).toHaveBeenCalledWith("son");
   });
 
-  it("OSC 133 çok satırlı çıktının sonundaki eksik satırı korur", async () => {
+  it("OSC 133 keeps the unfinished last line of multi-line output", async () => {
     const { container, term } = await mountLocal();
     term.lines.push({ text: "" });
     term.osc(133, "C");
@@ -1772,7 +1769,7 @@ describe("TerminalPane — clipboard", () => {
 
   const ctrl = (code: string) => new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), ctrlKey: true, cancelable: true });
 
-  it("macOS üzerinde hem ⌘C hem de kısayol listesindeki ⌘⇧C seçimi kopyalar", async () => {
+  it("on macOS both ⌘C and the ⌘⇧C of the shortcut list copy the selection", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     try {
       const { term } = await mountLocal();
@@ -1786,7 +1783,7 @@ describe("TerminalPane — clipboard", () => {
     }
   });
 
-  it("macOS Meta için seçilen Option tarafını kullanır", async () => {
+  it("macOS uses the chosen Option side as Meta", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     const before = { macOptionIsMeta: settings.macOptionIsMeta, macOptionSide: settings.macOptionSide };
     try {
@@ -1964,9 +1961,9 @@ describe("TerminalPane — agent status (OSC 7501)", () => {
     for (const report of mouse) term.type(report);
     term.wheel(-120);
     term.wheel(120);
-    await Promise.resolve();
+    await flush();
     expect(pane.agent?.state).toBe("done");
-    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual([...mouse, "\x1b[A", "\x1b[B"]);
+    expect(received(ipc, "t1")).toBe([...mouse, "\x1b[A", "\x1b[B"].join(""));
     // The same cursor key typed on the keyboard counts
     term.type("\x1b[A");
     expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
@@ -2549,7 +2546,7 @@ describe("TerminalPane — WebGL contexts", () => {
     }
     return tabs;
   }
-  it("WebGL kapatıldığında açık sekmeler DOM çizimine geçer ve yenilenir", async () => {
+  it("turning WebGL off switches open tabs to DOM rendering and refreshes them", async () => {
     const refreshSpy = vi.fn();
     proto.refresh = refreshSpy;
     await mountTabs(2);

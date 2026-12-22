@@ -321,6 +321,18 @@ describe("FileManager: dual panel", () => {
       expect(ipc.argsOf("sftp_download")).toMatchObject([{ localPath: "/home/me/Desktop/b.txt", remotePath: "/srv/b.txt" }]);
     });
 
+    it("KDE: the window comes to the front only when the dropped item has to be asked about", async () => {
+      local["/home/me/Desktop"] = [];
+      expect((await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }))).called("tab_window_focus")).toBe(false);
+      cleanup();
+      transfers.splice(0);
+      local["/home/me/Desktop"] = [ent("/home/me/Desktop/b.txt")];
+      const ipc = await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }));
+      expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "main" }]);
+      expect(ipc.called("sftp_download")).toBe(false);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
     it("KDE: a cancelled drag downloads nothing", async () => {
       const ipc = await dragOut(() => ({ status: "cancelled" }));
       expect(ipc.called("sftp_drag_prepare") || ipc.called("sftp_download")).toBe(false);
@@ -361,7 +373,7 @@ describe("FileManager: dual panel", () => {
       const { ipc } = await setup(protocol === "ftp" ? { protocol } : {}, {
         ftp_home: () => "/srv",
         ftp_list: lister(remote),
-        drag_out_start: () => true,
+        drag_out_start: () => ({ status: "fetching" }),
         sftp_drag_prepare: () => "/tmp/cache",
         drag_out_ready: () => true,
         [`${protocol}_download`]: download,
@@ -406,6 +418,59 @@ describe("FileManager: dual panel", () => {
         { path: ["docs", "sub", "c.txt"], dir: false, size: 1, mtime: null },
         { path: ["docs", "big.iso"], dir: false, size: 20 * 1024 * 1024, mtime: null },
       ]);
+    });
+
+    async function dropOn(reply: unknown, props = {}) {
+      osDrop.tauri = true;
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+      onTestFinished(() => ua.mockRestore());
+      const { ipc } = await setup(props, {
+        ftp_home: () => "/srv",
+        ftp_list: lister(remote),
+        drag_out_start: () => reply,
+        drag_out_done: () => undefined,
+        sftp_download: () => new Promise<void>(() => {}),
+        ftp_download: () => new Promise<void>(() => {}),
+      });
+      const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+      await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+      await flush();
+      return ipc;
+    }
+
+    it("the window comes to the front when the dropped item has to be asked about", async () => {
+      local["/home/me/Desktop"] = [ent("/home/me/Desktop/b.txt")];
+      const ipc = await dropOn({ status: "dropped", dir: "/home/me/Desktop" });
+      expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "main" }]);
+      expect(ipc.called("sftp_download")).toBe(false);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it.each(["sftp", "ftp"] as const)("%s: dropped on a known folder, the items download straight into it", async (protocol) => {
+      local["C:\\Users\\me\\Desktop"] = [];
+      const ipc = await dropOn({ status: "dropped", dir: "C:\\Users\\me\\Desktop" }, protocol === "ftp" ? { protocol } : {});
+      expect(ipc.argsOf(`${protocol}_download`)).toMatchObject([{ localPath: "C:\\Users\\me\\Desktop\\b.txt", remotePath: "/srv/b.txt" }]);
+      // A late request or release of the ended drag changes nothing
+      const [{ id }] = ipc.argsOf("drag_out_start");
+      await emit("drag-out-fetch", id);
+      await emit("drag-out-end", id);
+      await flush();
+      expect(ipc.called("sftp_drag_prepare") || ipc.called("transfer_cancel")).toBe(false);
+      expect(ipc.argsOf(`${protocol}_download`)).toHaveLength(1);
+    });
+
+    it("dropped on a folder that has the name already, it asks before anything is overwritten", async () => {
+      local["C:\\out"] = [ent("C:\\out\\B.TXT")];
+      local["C:\\out"][0].name = "B.TXT";
+      const ipc = await dropOn({ status: "dropped", dir: "C:\\out" });
+      expect(ipc.called("sftp_download")).toBe(false);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it("a cancelled drag downloads nothing", async () => {
+      const ipc = await dropOn({ status: "cancelled" });
+      expect(ipc.called("sftp_drag_prepare") || ipc.called("sftp_download")).toBe(false);
     });
 
     it("a paused download (by the user or a dropped connection) fails the drop instead of leaving Explorer waiting", async () => {

@@ -178,6 +178,10 @@ impl Parser<'_> {
                     });
                 }
                 _ => {
+                    let args = match command_text(&key, line) {
+                        Some(command) if !args.is_empty() => vec![command],
+                        _ => args,
+                    };
                     if let (false, Some(b)) = (args.is_empty(), self.blocks.last_mut()) {
                         b.opts.push((key, args));
                     }
@@ -312,10 +316,15 @@ impl Parser<'_> {
                 proxy_jump = Some(v[0].clone()).filter(|v| !v.eq_ignore_ascii_case("none"));
             }
             Some((_, v)) => {
-                if let Some(j) = proxy_command_jump(v) {
+                if let Some(j) = proxy_command_jump(&split_args(&v[0]).0) {
                     proxy_jump = Some(j).filter(|v| !v.eq_ignore_ascii_case("none"));
                 } else {
-                    let cmd = format_proxy_command(v);
+                    let mut cmd = v[0].clone();
+                    if crate::ssh::valid_host(alias) && !alias.starts_with('-') {
+                        // The name as typed is known only here
+                        let parts = cmd.split("%%").map(|p| p.replace("%n", alias));
+                        cmd = parts.collect::<Vec<_>>().join("%%");
+                    }
                     if cmd.chars().count() <= 512
                         && !cmd.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
                     {
@@ -365,21 +374,6 @@ impl Parser<'_> {
             skipped,
         })
     }
-}
-
-/// Reconstructs a `ProxyCommand` string from parsed config tokens, re-quoting arguments that contain
-/// whitespace or double quotes so `ssh::parse_proxy_command` reproduces the exact argv.
-fn format_proxy_command(args: &[String]) -> String {
-    args.iter()
-        .map(|a| {
-            if a.is_empty() || a.chars().any(|c| c.is_whitespace() || c == '"') {
-                format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\""))
-            } else {
-                a.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// ProxyCommand as a ProxyJump value: `[user@]host[:port]` from `[exec] ssh [-q] [-x] [-T] [-p port]
@@ -557,34 +551,62 @@ fn forward_fields(spec: &str) -> Option<Vec<(String, bool)>> {
     Some(out)
 }
 
-/// `Key value` or `Key=value`; quoted values and comments.
-fn split_line(line: &str) -> Option<(String, Vec<String>)> {
+/// `Key value` or `Key=value`: the key and the text after it.
+fn key_value(line: &str) -> (&str, &str) {
     let line = line.trim();
-    if line.is_empty() || line.starts_with('#') {
-        return None;
-    }
     let end = line
         .find(|c: char| c.is_whitespace() || c == '=')
         .unwrap_or(line.len());
     let (key, rest) = line.split_at(end);
     let rest = rest.trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest);
+    (key, rest.strip_prefix('=').unwrap_or(rest))
+}
 
+/// The key (in lower case) and its arguments; None for an empty line or a comment.
+fn split_line(line: &str) -> Option<(String, Vec<String>)> {
+    let (key, rest) = key_value(line);
+    if line.trim().is_empty() || key.starts_with('#') {
+        return None;
+    }
+    Some((key.to_ascii_lowercase(), split_args(rest).0))
+}
+
+/// A ProxyCommand as written: its quotes are part of the command and are read when it runs. None for other keys.
+fn command_text(key: &str, line: &str) -> Option<String> {
+    let (_, rest) = key_value(line);
+    (key == "proxycommand").then(|| rest[..split_args(rest).1].trim().to_string())
+}
+
+/// Splits like OpenSSH: single or double quotes, a backslash before a quote or (outside quotes) a space, comments.
+/// `\\` stays as written, so that Windows network paths are recognized. Second value: where a comment starts, or the end.
+fn split_args(rest: &str) -> (Vec<String>, usize) {
     let mut args = Vec::new();
-    let (mut cur, mut in_tok, mut quoted) = (String::new(), false, false);
-    for c in rest.chars() {
+    let (mut cur, mut in_tok, mut quote) = (String::new(), false, None);
+    let mut chars = rest.char_indices().peekable();
+    let mut end = rest.len();
+    while let Some((i, c)) = chars.next() {
         match c {
-            '"' => {
-                quoted = !quoted;
+            '\\' => {
+                let escaped = chars
+                    .next_if(|(_, n)| matches!(n, '"' | '\'') || (quote.is_none() && *n == ' '));
+                cur.push(escaped.map_or(c, |(_, n)| n));
                 in_tok = true;
             }
-            c if c.is_whitespace() && !quoted => {
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(c);
+                in_tok = true;
+            }
+            c if quote == Some(c) => quote = None,
+            c if c.is_whitespace() && quote.is_none() => {
                 if in_tok {
                     args.push(std::mem::take(&mut cur));
                     in_tok = false;
                 }
             }
-            '#' if !quoted && !in_tok => break,
+            '#' if quote.is_none() && !in_tok => {
+                end = i;
+                break;
+            }
             c => {
                 cur.push(c);
                 in_tok = true;
@@ -594,7 +616,7 @@ fn split_line(line: &str) -> Option<(String, Vec<String>)> {
     if in_tok {
         args.push(cur);
     }
-    Some((key.to_ascii_lowercase(), args))
+    (args, end)
 }
 
 fn expand_tilde(p: &str, home: &Path) -> PathBuf {
@@ -1276,6 +1298,47 @@ Host *
             [
                 tunnel(R, "127.0.0.1", 9000, Some(("localhost", 3000))),
                 tunnel(D, "127.0.0.1", 1080, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn quotes_like_openssh() {
+        let list = parse(
+            "Host x\n  IdentityFile '/keys/my key'\n  User 'Alice \"A\" Smith'\n\
+             Host y\n  IdentityFile /keys/my\\ key # comment\n  User \"it's\"\n",
+        );
+        let (x, y) = (by_alias(&list, "x"), by_alias(&list, "y"));
+        assert_eq!(x.key_path.as_deref(), Some("/keys/my key"));
+        assert_eq!(x.username.as_deref(), Some("Alice \"A\" Smith"));
+        assert_eq!(y.key_path.as_deref(), Some("/keys/my key"));
+        assert_eq!(y.username.as_deref(), Some("it's"));
+    }
+
+    /// The quotes of a ProxyCommand belong to the command, and `%n` is the name that was typed.
+    #[test]
+    fn proxy_command_keeps_its_quotes() {
+        let command = |line: &str| {
+            let h = parse(&format!(
+                "Host vm\n  HostName 192.0.2.7\n  ProxyCommand {line}\n"
+            ))
+            .remove(0);
+            let command = h.proxy_command.unwrap();
+            crate::ssh::parse_proxy_command(&command, &h.host, h.port, "root").unwrap()
+        };
+        let (prog, args) = command("bash -c 'connect \"to  %h\" --port \"%p\"' # via the gateway");
+        assert_eq!(prog, "bash");
+        assert_eq!(args, ["-c", "connect \"to  192.0.2.7\" --port \"22\""]);
+        let (_, args) = command("gcloud compute start-iap-tunnel %n %p --label 100%%n");
+        assert_eq!(
+            args,
+            [
+                "compute",
+                "start-iap-tunnel",
+                "vm",
+                "22",
+                "--label",
+                "100%n"
             ]
         );
     }

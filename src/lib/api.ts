@@ -548,6 +548,8 @@ export interface VaultStatus {
   legacyProfiles: boolean;
   /** Identifies the open vault (stable over lock/unlock); missing while locked */
   id?: string | null;
+  /** After a wrong master password: when the backup that can be opened instead was written (ms) */
+  backupAt?: number;
 }
 
 export interface VaultLocation {
@@ -862,7 +864,7 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
-export type DirectDrag = { status: "unsupported" | "cancelled" } | { status: "dropped"; dir: string };
+export type DirectDrag = { status: "unsupported" | "cancelled" | "fetching" } | { status: "dropped"; dir: string };
 
 /** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutReady, then api.dragOutDone */
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
@@ -910,6 +912,13 @@ export interface SshConfigHost {
   skipped: SshConfigSkip[];
 }
 export type SshConfigSkip = "proxyCommand" | "forwardUnsupported" | "forwardInvalid";
+
+export interface ProfileImportItem {
+  profile: ProfileInput;
+  secret?: string | null;
+  /** Index of the earlier item that is its jump host */
+  jumpItem?: number;
+}
 
 /** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {
@@ -1069,6 +1078,30 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   return ch;
 }
 
+const VNC_ACK_BYTES = 4 * 1024 * 1024;
+
+/** Frame channel that reports what arrived, so the backend never queues more than the webview takes. */
+function vncChannel(onFrame: TermOutput, id?: string) {
+  let connId = id;
+  let received = 0;
+  const report = () => {
+    if (!connId || received < VNC_ACK_BYTES) return;
+    void invoke<void>("vnc_ack", { connId, bytes: received });
+    received = 0;
+  };
+  const channel = outputChannel((data) => {
+    received += data.byteLength;
+    report();
+    onFrame(data);
+  });
+  /** Frames can arrive before the connection id: they are reported once it is known, as no later one may come. */
+  const connected = (id: string) => {
+    connId = id;
+    report();
+  };
+  return { channel, connected };
+}
+
 export type ClipSource = "app" | "terminal" | "osc52" | "paste" | "editor" | "desktop";
 export interface ClipEntry {
   id: string;
@@ -1088,6 +1121,107 @@ export interface ClipEdit {
   clearPinned?: boolean;
 }
 
+// Every invoke is its own request, and WebView2 may deliver two of them in the wrong order ("printf '" → "prin tf'",
+// a key-up before its key-down). So the input of a terminal or remote desktop has one request under way; the rest waits.
+
+/** After this long without an answer the next request goes out anyway */
+const ANSWER_MS = 2000;
+const CTRL_C = "\x03";
+interface QueuedRequest {
+  cmd: string;
+  args: Record<string, unknown>;
+  /** A pointer move that changes no button: a later one may replace it */
+  move?: boolean;
+  // Only of a request that had to wait
+  result: Promise<void>;
+  answer?: (request: Promise<void>) => void;
+  drop: (error: string) => void;
+}
+/** Per terminal or desktop connection: the request under way, then the waiting ones */
+const inputQueues = new Map<string, QueuedRequest[]>();
+
+/** join: puts the request into the last waiting one, if it can */
+function sendInOrder(
+  id: string,
+  cmd: string,
+  args: QueuedRequest["args"],
+  { move, join }: { move?: boolean; join?: (last: QueuedRequest) => boolean } = {},
+): Promise<void> {
+  const request = { cmd, args, move } as QueuedRequest;
+  const queue = inputQueues.get(id);
+  if (!queue) {
+    const started = [request];
+    inputQueues.set(id, started);
+    return sendFirst(id, started);
+  }
+  const last = queue[queue.length - 1];
+  if (queue.length > 1 && join?.(last)) return last.result;
+  request.result = new Promise((resolve, reject) => {
+    request.answer = resolve;
+    request.drop = reject;
+  });
+  queue.push(request);
+  return request.result;
+}
+
+function sendFirst(id: string, queue: QueuedRequest[]): Promise<void> {
+  const { cmd, args, answer } = queue[0];
+  const request = invoke<void>(cmd, args);
+  answer?.(request);
+  let done = false;
+  const next = () => {
+    clearTimeout(timer);
+    if (done) return; // answered after the time ran out
+    done = true;
+    queue.shift();
+    if (queue.length) void sendFirst(id, queue);
+    else inputQueues.delete(id);
+  };
+  const timer = setTimeout(next, ANSWER_MS);
+  request.then(next, next);
+  return request;
+}
+
+function dropWaiting(id: string, error: string, keep: (request: QueuedRequest) => boolean = () => false): void {
+  const queue = inputQueues.get(id);
+  for (const request of queue?.splice(1) ?? []) {
+    if (keep(request)) queue!.push(request);
+    else request.drop(error);
+  }
+}
+
+function writeInOrder(termId: string, data: string | number[]): Promise<void> {
+  return sendInOrder(termId, typeof data === "string" ? "term_write" : "term_write_raw", { termId, data }, {
+    join: ({ args }) => {
+      // Ctrl+C stays alone: only then does the backend cancel a running file transfer (Terminals::input)
+      if (args.data === CTRL_C || data === CTRL_C || typeof args.data !== typeof data) return false;
+      args.data = typeof data === "string" ? (args.data as string) + data : (args.data as number[]).concat(data);
+      return true;
+    },
+  });
+}
+
+/** Of several waiting moves only the latest is sent; button changes and wheel steps all are */
+function pointerInOrder(connId: string, cmd: string, args: { x: number; y: number; buttons: number; wheelDelta?: number; wheelX?: number }): Promise<void> {
+  const before = inputQueues.get(connId)?.filter((r) => r.cmd === cmd).pop();
+  const move = !args.wheelDelta && !args.wheelX && before?.args.buttons === args.buttons;
+  return sendInOrder(connId, cmd, { connId, ...args }, {
+    move,
+    join: (last) => {
+      if (!move || !last.move) return false;
+      last.args = { connId, ...args };
+      return true;
+    },
+  });
+}
+
+/** Nothing may stay held down on the server: releases still go out, then the disconnect */
+function disconnectInOrder(connId: string, kind: "vnc" | "rdp"): Promise<void> {
+  dropWaiting(connId, `err.${kind}.closed`, ({ cmd, args }) =>
+    cmd === "rdp_release_all" || args.down === false || (args.buttons === 0 && !args.wheelDelta && !args.wheelX));
+  return sendInOrder(connId, `${kind}_disconnect`, { connId });
+}
+
 export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
@@ -1098,12 +1232,15 @@ export const api = {
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  /** Only after a wrong password. True: the backup was opened; false: the password opened the vault itself */
+  vaultUnlockBackup: (password: string) => invoke<boolean>("vault_unlock_backup", { password }),
   /** Unlocks with the vault key remembered in the OS keychain */
   vaultUnlockRemembered: () => invoke<void>("vault_unlock_remembered"),
   /** Writes (true) or deletes (false) the unlocked vault's key in the OS keychain */
   vaultRemember: (enabled: boolean) => invoke<void>("vault_remember", { enabled }),
   vaultLock: () => invoke<void>("vault_lock"),
-  vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
+  /** Resolves once the password is changed; a string: the remembered key could not be updated (why) */
+  vaultChangePassword: (current: string, next: string) => invoke<string | null>("vault_change_password", { current, next }),
   /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
   /** Writes profiles, passwords, snippets, known_hosts and the app settings to a file encrypted with a separate password */
@@ -1149,6 +1286,8 @@ export const api = {
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput, embeddedKey?: string | null) =>
     invoke<Profile>("profile_save", embeddedKey ? { profile, embeddedKey } : { profile }),
+  /** One vault write for all; per item the new profile's id or why it was not saved */
+  profilesImport: (items: ProfileImportItem[]) => invoke<({ Ok: string } | { Err: string })[]>("profiles_import", { items }),
   /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */
@@ -1269,19 +1408,22 @@ export const api = {
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
-  termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termWrite: (termId: string, data: string) => writeInOrder(termId, data),
   termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
   /** onProgress: bytes done and the file's size */
   termZmodem: (termId: string, path: string, upload: boolean, generation: number, onProgress: (p: [number, number]) => void) =>
     invoke<void>("term_zmodem", { termId, path, upload, generation, onProgress: new Channel(onProgress) }),
-  termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
+  termWriteRaw: (termId: string, data: number[]) => writeInOrder(termId, data),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
    * generation: the attachment generation from termAttach (0 for a terminal opened in this window); stale ones are ignored.
    */
   termAck: (termId: string, bytes: number, generation = 0) => invoke<void>("term_ack", { termId, bytes, generation }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
-  termClose: (termId: string) => invoke<void>("term_close", { termId }),
+  termClose: (termId: string) => {
+    dropWaiting(termId, "err.term.closed");
+    return invoke<void>("term_close", { termId });
+  },
   /** Sends the open terminal's further output to this window (a tab moved here); the session stays open. Returns the ack generation. */
   termAttach: (termId: string, onOutput: TermOutput) => invoke<number>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
@@ -1387,8 +1529,9 @@ export const api = {
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
-  /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
-  dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
+  /** Windows: starts the drag at once; "dropped" on a plain folder, "fetching" once another drop target took the items
+   * and will ask for them (onDragOutFetch) */
+  dragOutStart: (id: string, names: string[]) => invoke<DirectDrag>("drag_out_start", { id, names }),
   /** KDE: starts a drag at once and returns the local folder it was dropped on; "unsupported" on every other desktop */
   dragOutDirect: () => invoke<DirectDrag>("drag_out_direct"),
   /** Answers onDragOutFetch with every dropped item (each folder before its contents), before they download into
@@ -1399,8 +1542,8 @@ export const api = {
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
-  /** Deletes the kept partial file of a paused/failed transfer */
-  transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
+  /** Deletes the kept partial file of a paused/failed transfer; connId: reaches the remote one of a transfer from before a restart */
+  transferDiscard: (transferId: string, connId?: string) => invoke<void>("transfer_discard", { transferId, connId }),
   /** Moves remote partial files to the new connId when the connection is renewed */
   /** After a restart: the server-side parts of transfer `transferId` are reached through this connection */
   transferAdopt: (transferId: string, connId: string) => invoke<void>("transfer_adopt", { transferId, connId }),
@@ -1550,12 +1693,16 @@ export const api = {
   sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),
 
   // VNC remote desktop
-  vncConnect: (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) =>
-    invoke<VncConnectResult>("vnc_connect", { req, onFrame: outputChannel(onFrame) }),
-  vncDisconnect: (connId: string) => invoke<void>("vnc_disconnect", { connId }),
+  vncConnect: async (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) => {
+    const { channel, connected } = vncChannel(onFrame);
+    const res = await invoke<VncConnectResult>("vnc_connect", { req, onFrame: channel });
+    if (res.status === "connected") connected(res.connId);
+    return res;
+  },
+  vncDisconnect: (connId: string) => disconnectInOrder(connId, "vnc"),
   vncPointer: (connId: string, x: number, y: number, buttons: number) =>
-    invoke<void>("vnc_pointer", { connId, x, y, buttons }),
-  vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
+    pointerInOrder(connId, "vnc_pointer", { x, y, buttons }),
+  vncKey: (connId: string, keysym: number, down: boolean) => sendInOrder(connId, "vnc_key", { connId, keysym, down }),
   vncSetClipboard: (connId: string, enabled: boolean) => invoke<void>("vnc_set_clipboard", { connId, enabled }),
   vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
@@ -1566,32 +1713,32 @@ export const api = {
   vncSetOutputVisible: (connId: string, visible: boolean) => invoke<void>("vnc_set_output_visible", { connId, visible }),
   /** Like rdpSyncOsClipboard */
   vncSyncOsClipboard: (connId: string) => invoke<boolean>("vnc_sync_os_clipboard", { connId }),
-  vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+  vncSetViewOnly: (connId: string, viewOnly: boolean) => sendInOrder(connId, "vnc_set_view_only", { connId, viewOnly }),
   /** Fixes the VNC image quality; null follows the link speed again */
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
     invoke<void>("vnc_set_quality", { connId, quality }),
   vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
-    invoke<void>("vnc_attach", { connId, onFrame: outputChannel(onFrame) }),
+    invoke<void>("vnc_attach", { connId, onFrame: vncChannel(onFrame, connId).channel }),
 
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
     invoke<RdpConnectResult>("rdp_connect", { req, onFrame: outputChannel(onFrame) }),
   rdpTrustCert: (host: string, port: number, fingerprint: string) =>
     invoke<void>("rdp_trust_cert", { host, port, fingerprint }),
-  rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
+  rdpDisconnect: (connId: string) => disconnectInOrder(connId, "rdp"),
   rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number, wheelX?: number) =>
-    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta, ...(wheelX ? { wheelX } : {}) }),
+    pointerInOrder(connId, "rdp_pointer", { x, y, buttons, wheelDelta, ...(wheelX ? { wheelX } : {}) }),
   rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
-    invoke<void>("rdp_key", { connId, scancode, extended, down }),
+    sendInOrder(connId, "rdp_key", { connId, scancode, extended, down }),
   rdpUnicodeKey: (connId: string, ch: string, down: boolean) =>
-    invoke<void>("rdp_unicode_key", { connId, ch, down }),
-  rdpTypeText: (connId: string, text: string) => invoke<void>("rdp_type_text", { connId, text }),
+    sendInOrder(connId, "rdp_unicode_key", { connId, ch, down }),
+  rdpTypeText: (connId: string, text: string) => sendInOrder(connId, "rdp_type_text", { connId, text }),
   rdpTypeStoredSecret: (connId: string, profileId: string | null, host: string, port: number, username: string) =>
     invoke<boolean>("rdp_type_stored_secret", { connId, profileId, host, port, username }),
-  rdpLockAndDisconnect: (connId: string) => invoke<void>("rdp_lock_and_disconnect", { connId }),
+  rdpLockAndDisconnect: (connId: string) => sendInOrder(connId, "rdp_lock_and_disconnect", { connId }),
   rdpSyncLocks: (connId: string, scrollLock: boolean, numLock: boolean, capsLock: boolean) =>
-    invoke<void>("rdp_sync_locks", { connId, scrollLock, numLock, capsLock }),
-  rdpReleaseAll: (connId: string) => invoke<void>("rdp_release_all", { connId }),
+    sendInOrder(connId, "rdp_sync_locks", { connId, scrollLock, numLock, capsLock }),
+  rdpReleaseAll: (connId: string) => sendInOrder(connId, "rdp_release_all", { connId }),
   rdpResize: (connId: string, width: number, height: number, scaleFactor?: number) =>
     invoke<void>("rdp_resize", { connId, width, height, ...(scaleFactor !== undefined ? { scaleFactor } : {}) }),
   rdpSetMonitors: (connId: string, monitors: RdpMonitorInput[]) =>
@@ -1599,7 +1746,7 @@ export const api = {
   rdpClipboardSend: (connId: string, text: string) => invoke<void>("rdp_clipboard_send", { connId, text }),
   rdpSetClipboard: (connId: string, enabled: boolean) => invoke<void>("rdp_set_clipboard", { connId, enabled }),
   rdpSetAudioMuted: (connId: string, muted: boolean) => invoke<void>("rdp_set_audio_muted", { connId, muted }),
-  rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
+  rdpSetViewOnly: (connId: string, viewOnly: boolean) => sendInOrder(connId, "rdp_set_view_only", { connId, viewOnly }),
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
   rdpRepaint: (connId: string) => invoke<void>("rdp_repaint", { connId }),

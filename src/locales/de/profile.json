@@ -29,7 +29,7 @@
   "profile.jumpNone": "Keiner",
   "profile.jumpHelp": "Die Verbindung wird zunächst über den ausgewählten Server hergestellt. Sitzungen, die einen Jump-Host verwenden, werden nicht aufgelistet.",
   "profile.auth": "Authentifizierung",
-  "profile.agentHelp": "Es werden Schlüssel des laufenden SSH-Agenten verwendet.",
+  "profile.agentHelp": "Es werden Schlüssel des laufenden SSH-Agenten verwendet, danach unverschlüsselte Standardschlüssel in ~/.ssh.",
   "profile.keyFile": "Datei des privaten Schlüssels",
   "profile.browse": "Durchsuchen",
   "profile.savePassphrase": "Schlüssel-Passphrase im Tresor speichern",

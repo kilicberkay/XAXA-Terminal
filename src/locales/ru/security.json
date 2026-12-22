@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Требуется пароль",
   "security.changed": "Мастер-пароль изменён",
+  "security.changedNotRemembered": "Это устройство больше не помнит хранилище: новый ключ не удалось сохранить. Разблокируйте его новым мастер-паролем; чтобы снова запомнить, включите «{setting}». {error}",
   "security.exported": "Зашифрованный экспорт сохранён",
   "security.imported": {
     "one": "Добавлен {count} профиль",

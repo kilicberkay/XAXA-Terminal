@@ -36,6 +36,8 @@ use ironrdp::pdu::geometry::InclusiveRectangle;
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
+use ironrdp::pdu::rdp::headers::ShareDataPdu;
+use ironrdp::pdu::rdp::suppress_output::SuppressOutputPdu;
 use ironrdp::session::fast_path::ProcessorBuilder as FastPathProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
@@ -525,9 +527,14 @@ impl RdpManager {
         RdpRecorder::finish(Some(recorder), reply);
     }
 
-    /// Stops sending frames to the mirrors of a destroyed window.
+    /// Stops sending frames to the mirrors of a destroyed window and releases what is held down:
+    /// key-ups still waiting in the window's page were lost with it.
     pub(crate) fn drop_window_mirrors(&self, label: &str) {
-        for s in self.sessions.lock().unwrap().values() {
+        for (conn_id, s) in self.sessions.lock().unwrap().iter_mut() {
+            if label.starts_with(&monitor_window_prefix(conn_id)) && !s.releases.is_empty() {
+                s.releases.clear();
+                let _ = s.input_tx.try_send(RdpInput::ReleaseAll);
+            }
             s.mirrors
                 .lock()
                 .unwrap()
@@ -1798,6 +1805,67 @@ fn deliberate_end_text(description: &str) -> Option<&'static str> {
     .and_then(|code| deliberate_end(code as u32))
 }
 
+/// [MS-RDPBCGR] 2.2.11.3.1: a client whose window is hidden asks the server for no display updates.
+fn suppress_output(visible: bool, width: u16, height: u16) -> ShareDataPdu {
+    ShareDataPdu::SuppressOutput(SuppressOutputPdu {
+        desktop_rect: visible.then(|| InclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: width.saturating_sub(1),
+            bottom: height.saturating_sub(1),
+        }),
+    })
+}
+
+/// The text both clipboards last had in common.
+#[derive(Default)]
+pub(crate) struct SyncedText {
+    text: Option<String>,
+    /// `text` from before the sync was paused (tab switch): the server cannot fetch it.
+    paused: Option<String>,
+    /// Sent by the user while the sync is paused: the server gets it once.
+    once: Option<String>,
+}
+
+impl SyncedText {
+    pub(crate) fn set(&mut self, text: Option<String>) {
+        *self = Self {
+            text,
+            ..Self::default()
+        };
+    }
+
+    /// Text the user sends. While the sync is paused it is announced again afterwards.
+    fn send(&mut self, text: String, synced: bool) {
+        self.set(None);
+        if synced {
+            self.text = Some(text);
+        } else {
+            self.once = Some(text);
+        }
+    }
+
+    /// The text for a server that asks for it.
+    fn fetch(&mut self) -> Option<String> {
+        self.text.clone().or_else(|| self.once.take())
+    }
+
+    pub(crate) fn pause(&mut self) {
+        if let Some(text) = self.text.take() {
+            self.paused = Some(text);
+        }
+    }
+
+    /// Whether `text` has to be announced. Announcing the same text again after a tab switch would replace
+    /// what was copied on the server in the meantime.
+    pub(crate) fn differs(&mut self, text: &str) -> bool {
+        if self.text.is_none() && self.paused.as_deref() == Some(text) {
+            self.text = self.paused.take();
+        }
+        self.text.as_deref() != Some(text)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
@@ -2123,13 +2191,18 @@ where
             connection_result.desktop_size.width,
             connection_result.desktop_size.height,
         );
+        let mut guard = crate::rdp_guard::ServerGuard::new(
+            connection_result
+                .static_channels
+                .get_channel_id_by_type::<DrdynvcClient>(),
+        );
         let mut active_stage = ActiveStage::new(connection_result);
         let mut input_db = Database::new();
         let mut display_control_ready = false;
         let mut max_num_monitors: u32 = 1;
         let mut pending_display_cmd: Option<RdpControl> = None;
         let mut clipboard_ready = false;
-        let mut local_clipboard_text: Option<String> = None;
+        let mut local_clipboard = SyncedText::default();
         // The server's clipboard currently is the text this session announced.
         let mut clipboard_owner = false;
         let mut recorder: Option<RdpRecorder> = None;
@@ -2152,6 +2225,11 @@ where
                         }
                         Err(e) => break Some(e.to_string()),
                     };
+                    match guard.check((image.width(), image.height()), action, &payload) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(e) => break Some(e.into()),
+                    }
                     let outputs = match active_stage.process(&mut image, action, &payload) {
                         Ok(o) => o,
                         Err(e) => break Some(e.to_string()),
@@ -2261,7 +2339,11 @@ where
                         ClipEvent::RequestFormatList => {
                             // Text synced while the channel was still opening is announced now.
                             let text = [ClipboardFormat::new(CF_UNICODETEXT)];
-                            clipboard_owner = clipboard_enabled && local_clipboard_text.is_some();
+                            clipboard_owner = clipboard_enabled && local_clipboard.text.is_some();
+                            if !clipboard_owner {
+                                // Paused before the channel opened, so never announced.
+                                local_clipboard.set(None);
+                            }
                             let formats = if clipboard_owner { &text[..] } else { &[] };
                             let msgs = active_stage
                                 .get_svc_processor::<CliprdrClient>()
@@ -2287,13 +2369,9 @@ where
                         }
                         ClipEvent::FormatDataRequest(req) => {
                             let resp = if crate::vault::is_unlocked() && req.format == CF_UNICODETEXT
-                                && let Some(ref text) = local_clipboard_text
+                                && let Some(text) = local_clipboard.fetch()
                             {
-                                let data = encode_utf16le_nul(text);
-                                if !clipboard_enabled {
-                                    local_clipboard_text = None;
-                                }
-                                OwnedFormatDataResponse::new_data(data)
+                                OwnedFormatDataResponse::new_data(encode_utf16le_nul(&text))
                             } else {
                                 OwnedFormatDataResponse::new_error()
                             };
@@ -2309,7 +2387,7 @@ where
                         ClipEvent::FormatDataResponse { is_error, data } => {
                             if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
                                 let text = decode_utf16le_nul(&data);
-                                local_clipboard_text = Some(to_crlf(&text));
+                                local_clipboard.text = Some(to_crlf(&text));
                                 let _ = task_app.emit(
                                     "rdp-clipboard",
                                     RdpClipboardEvent {
@@ -2382,7 +2460,7 @@ where
                         RdpControl::ClipboardSend(text) => {
                             if clipboard_ready {
                                 clipboard_owner = true;
-                                local_clipboard_text = Some(text);
+                                local_clipboard.send(text, clipboard_enabled);
                                 let msgs = active_stage
                                     .get_svc_processor::<CliprdrClient>()
                                     .and_then(|c| {
@@ -2400,11 +2478,11 @@ where
                             let changed = if text.is_empty() {
                                 clipboard_owner
                             } else {
-                                local_clipboard_text.as_deref() != Some(text.as_str())
+                                local_clipboard.differs(&text)
                             };
                             if clipboard_enabled && changed {
                                 clipboard_owner = !text.is_empty();
-                                local_clipboard_text = clipboard_owner.then_some(text);
+                                local_clipboard.set(clipboard_owner.then_some(text));
                                 if !clipboard_ready {
                                     continue;
                                 }
@@ -2422,13 +2500,23 @@ where
                         }
                         RdpControl::SetClipboard(enabled) => {
                             clipboard_enabled = enabled;
-                            if !enabled { local_clipboard_text = None; }
+                            if !enabled { local_clipboard.pause(); }
                         }
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
                         }
-                        // shortcut: IronRDP keeps receiving updates for hidden tabs, send the Suppress Output PDU here if its CPU use matters
-                        RdpControl::SetOutputVisible(_) => {}
+                        RdpControl::SetOutputVisible(visible) => {
+                            let mut buf = WriteBuf::new();
+                            let sent = match active_stage
+                                .encode_static(&mut buf, suppress_output(visible, image.width(), image.height()))
+                            {
+                                Ok(_) => framed.write_all(buf.filled()).await.map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            if let Err(e) = sent {
+                                break Some(e);
+                            }
+                        }
                         RdpControl::StartRecord { path, reply } => {
                             record_dirty = true;
                             let result = RdpRecorder::begin(&mut recorder, &path, image.width(), image.height());
@@ -4633,6 +4721,53 @@ pub(crate) use tests::tls_fixture;
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_tab_switch_does_not_announce_the_same_text_again() {
+        let mut clip = SyncedText::default();
+        assert!(clip.differs("a"));
+        clip.set(Some("a".into()));
+        clip.pause();
+        assert!(clip.text.is_none(), "the server must not fetch it now");
+        clip.pause();
+        assert!(!clip.differs("a"));
+        assert_eq!(clip.text.as_deref(), Some("a"));
+        clip.pause();
+        assert!(clip.differs("b"));
+        // Withdrawn from the server: the same text is announced again.
+        clip.set(None);
+        assert!(clip.differs("a"));
+    }
+
+    /// "a" was synced, "b" sent by hand while the sync was off, then "a" copied again: the server has "b".
+    #[test]
+    fn text_sent_while_the_sync_is_off_is_fetched_once_and_announced_again() {
+        for local in ["a", "b"] {
+            let mut clip = SyncedText::default();
+            clip.set(Some("a".into()));
+            clip.pause();
+            clip.send("b".into(), false);
+            assert_eq!(clip.fetch().as_deref(), Some("b"));
+            assert_eq!(clip.fetch(), None);
+            assert!(clip.differs(local));
+        }
+        let mut clip = SyncedText::default();
+        clip.send("b".into(), true);
+        assert_eq!(clip.fetch(), clip.fetch());
+        assert!(!clip.differs("b"));
+    }
+
+    #[test]
+    fn hidden_output_is_suppressed_and_shown_for_the_whole_desktop() {
+        let encode = |visible| {
+            let ShareDataPdu::SuppressOutput(pdu) = suppress_output(visible, 1920, 1080) else {
+                panic!("wrong PDU");
+            };
+            ironrdp::core::encode_vec(&pdu).unwrap()
+        };
+        assert_eq!(encode(false), [0, 0, 0, 0]);
+        assert_eq!(encode(true), [1, 0, 0, 0, 0, 0, 0, 0, 0x7f, 7, 0x37, 4]);
+    }
+
+    #[test]
     fn deliberate_ends_are_told_apart_from_lost_connections() {
         use ironrdp::pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
         let of =
@@ -5935,9 +6070,9 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     }
 
     #[tokio::test]
-    async fn destroyed_window_mirrors_are_dropped() {
+    async fn destroyed_window_drops_its_mirrors_and_releases_held_keys() {
         let mgr = RdpManager::default();
-        let (input_tx, _rx) = mpsc::channel(8);
+        let (input_tx, mut rx) = mpsc::channel(8);
         let (control_tx, _ctrl_rx) = mpsc::channel(32);
         let sink = |window: &str| MirrorSink {
             ch: Channel::new(|_| Ok(())),
@@ -5966,7 +6101,17 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 target: rdp_cert_pin_key("win.example.com", 3389),
             },
         );
+        let ctrl = RdpInput::Key {
+            scancode: 0x1d,
+            extended: false,
+            down: true,
+        };
+        mgr.send_input("r1", ctrl).unwrap();
+        mgr.drop_window_mirrors("rdp-mon-other-0");
+        assert!(matches!(rx.try_recv(), Ok(RdpInput::Key { .. })));
+        assert!(rx.try_recv().is_err());
         mgr.drop_window_mirrors("rdp-mon-r1-0");
+        assert!(matches!(rx.try_recv(), Ok(RdpInput::ReleaseAll)));
         let left: Vec<String> = mirrors.lock().unwrap().keys().cloned().collect();
         assert_eq!(left, vec!["b".to_string()]);
     }

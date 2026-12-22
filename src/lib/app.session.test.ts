@@ -65,6 +65,26 @@ it("pauses only the approved transfer of the same vault on the new connection", 
   expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
 });
 
+it("a long queue is not written again after each finished transfer, but completely when the vault locks", async () => {
+  const queue = await import("./transfers.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  await unlock([prof("p")]);
+  a.app.connections.c1 = { label: "p", profileId: "p", status: "connected" };
+  a.io.handlers.sftp_upload = () => undefined;
+  const set = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    for (let i = 0; i < 50; i++) queue.enqueue({ connId: "c1", direction: "upload", from: `/l/${i}`, to: `/r/${i}`, name: `${i}` });
+    for (let i = 0; i < 50 && queue.transfers.some((t) => t.status !== "done"); i++) await settle();
+    expect(queue.transfers.every((t) => t.status === "done")).toBe(true);
+    expect(set.mock.calls.filter(([k]) => k === "xaxa.pending.vault1").length).toBeLessThanOrEqual(1);
+    queue.enqueue({ connId: "c1", direction: "upload", from: "/l/last", to: "/r/last", name: "last" }, undefined, true);
+    a.vaultLocked();
+    expect(JSON.parse(localStorage.getItem("xaxa.pending.vault1")!)).toMatchObject([{ from: "/l/last" }]);
+  } finally {
+    set.mockRestore();
+  }
+});
+
 // 2 items: the lock is seen after the loop; 3 items: at the top of the next loop turn
 it.each([2, 3])("a lock in the middle of restoring the transfer queue neither duplicates nor drops transfers after unlock (%i items)", async (n) => {
   const queue = await import("./transfers.svelte");
@@ -100,6 +120,61 @@ it("previous output is stripped of control characters when the session layout ma
   const id = tab().panes[0].id;
   expect(a.takePreviousOutput(id)).toBe("a]52;c;data");
   expect(a.takePreviousOutput(id)).toBeUndefined();
+});
+
+describe("a declined transfer restore", () => {
+  const item = { id: "t1", profile: "p", protocol: "ftp", direction: "download", from: "/remote/a", to: "/local/a" };
+  const items = [item, { ...item, id: "t2", direction: "upload", from: "/local/b", to: "/remote/b" },
+    { ...item, id: "t3", protocol: "sftp", direction: "remote", profile: "x", target: "p", to: "/remote/c" }];
+  const pending = () => JSON.parse(localStorage.getItem("xaxa.pending.vault1") ?? "null");
+  beforeEach(() => {
+    a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+    a.io.handlers.transfer_discard = () => undefined;
+    localStorage.setItem("xaxa.pending.vault1", JSON.stringify(items));
+  });
+
+  it("discards local parts at once and remote ones at the next connection, also after another restart", async () => {
+    const ask = vi.fn(() => "No");
+    a.io.handlers["plugin:dialog|message"] = ask;
+    await unlock([prof("p")]);
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: "t1" }]);
+    expect(pending()).toMatchObject([{ id: "t2", discard: true }, { id: "t3", discard: true }]);
+
+    await disposeApp(a);
+    a = await loadApp();
+    a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+    a.io.handlers.transfer_discard = () => undefined;
+    a.io.handlers["plugin:dialog|message"] = ask;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "new" });
+    await unlock([prof("p")]);
+    await persist();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    await a.openProfile(prof("p"), "sftp");
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: "t2", connId: "new" }, { transferId: "t3", connId: "new" }]);
+    expect(pending()).toBeNull();
+  });
+
+  it("keeps everything while the question is not answered", async () => {
+    a.io.handlers["plugin:dialog|message"] = () => new Promise(() => {});
+    await unlock([prof("p")]);
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    expect(pending()).toEqual(items);
+  });
+
+  it("keeps everything when the vault was locked before the answer", async () => {
+    const answer = deferred<string>();
+    a.io.handlers["plugin:dialog|message"] = () => answer.promise;
+    await unlock([prof("p")]);
+    a.vaultLocked();
+    answer.resolve("No");
+    await persist();
+    expect(a.io.of("transfer_discard")).toEqual([]);
+    expect(pending()).toEqual(items);
+  });
 });
 
 describe("session record (xaxa.session)", () => {
@@ -1328,7 +1403,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(2);
   });
 
-  it("ayar kapatıldığında sekme ve bölmelerin bekleyen denemeleri durur", async () => {
+  it("turning the setting off stops the pending attempts of tabs and panes", async () => {
     const t = await connectedTab();
     a.app.profiles = [prof("p1")];
     a.openLocal(null);
@@ -1343,7 +1418,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(0);
   });
 
-  it("başka pencerede kapatılan otomatik bağlantı sunucu yanıtını beklemez", async () => {
+  it("automatic reconnect turned off in another window does not wait for the server's answer", async () => {
     const d = deferred<ConnectResult>();
     const t = await connectedTab(() => d.promise);
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

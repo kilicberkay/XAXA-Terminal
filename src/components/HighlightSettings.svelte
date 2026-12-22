@@ -160,7 +160,7 @@
     <p class="help">{t("highlight.offNote")}</p>
   {/if}
 
-  <div class="space-y-4 transition-opacity {settings.keywordHighlight ? '' : 'opacity-60'}">
+  <div class="space-y-4">
     <div>
       <label class="label" for="{uid}-sample">{t("highlight.preview")}</label>
       <input id="{uid}-sample" class="field font-mono" dir="ltr" spellcheck="false" maxlength="300" bind:value={sample} />

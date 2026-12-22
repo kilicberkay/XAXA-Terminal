@@ -78,7 +78,7 @@ fn resolve_test_display<'a>(explicit: &'a str, env_display: Option<&'a str>) -> 
         .unwrap_or(DEFAULT_DISPLAY)
 }
 
-// Yalnız sokete erişimi dener. Kimlik bilgisi veya X11 komutu göndermez.
+// Only tries to reach the socket. Sends no credentials and no X11 command.
 #[tauri::command]
 pub(crate) async fn test_x11_display(display: String) -> Result<String, String> {
     let trimmed = display.trim();
@@ -185,6 +185,7 @@ impl X11 {
                 match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(host, *port)).await
                 {
                     Ok(Ok(sock)) => {
+                        let _ = sock.set_nodelay(true);
                         forward(sock, &first, &mut ch).await;
                         true
                     }

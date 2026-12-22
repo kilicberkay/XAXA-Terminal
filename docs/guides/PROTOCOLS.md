@@ -42,8 +42,8 @@ Verified against `src/components/fm/capabilities.ts`:
 | Browse, mkdir, rename, delete | Yes | Yes | Yes | Yes |
 | Single-file upload & download | Yes | Yes | Yes | Yes |
 | Recursive folder transfers | Yes (12-worker small-file pool) | Yes (pooled connections) | No (single files only) | No (single files only) |
-| Multi-channel large transfers | Yes (1, 2, or 4 channels ≥ 64 MiB) | Yes (up to 10 parallel) | Multipart upload/copy | Nextcloud chunked upload |
-| Pause & resume transfers | Yes (`sftp-parts.json`) | Yes (`REST`/`APPE`) | No | No |
+| Multi-channel large transfers | Yes (1, 2, or 4 channels ≥ 64 MiB) | Yes (up to 10 parallel) | Multipart upload/copy; downloads ≥ 16 MiB over up to 8 connections | Nextcloud chunked upload (4 at once); downloads ≥ 16 MiB over up to 8 connections |
+| Pause & resume transfers | Yes (`sftp-parts.json`) | Yes (`REST`/`APPE`; with a saved session also after a restart) | No | No |
 | Speed limits & retry queue | Yes | Yes | Yes | Yes |
 | SHA-256 integrity verification | Yes (via remote `sha256sum`/`shasum`) | Yes (if server supports `HASH`) | No | No |
 | Built-in text editor & diff | Yes (+ Save with sudo) | Yes | Yes | Yes (ETag `If-Match`) |
@@ -54,6 +54,8 @@ Verified against `src/components/fm/capabilities.ts`:
 | `chmod` / `chown` / symlinks | Yes (`chmod`, `chown`, symlinks) | `chmod` only | No | No |
 | Server-side copy | Yes | No | No | No |
 | Free space / quota display | Yes | No | No | Yes |
+
+**Transfers after a restart**: transfers of a saved session can be restored on the next start. FTP continues downloads when the server gives file times, and uploads that replace a file through a temp file; uploads of new files and in-place writes start over. Declining the restore deletes the partial files, those on a server at the next connection to that profile.
 
 **Save & redirect behavior**:
 
@@ -72,6 +74,7 @@ Verified against `src/components/fm/capabilities.ts`:
 ### RDP (IronRDP & FreeRDP 3)
 - **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
 - **Clipboard**: text in both directions, up to 8 MiB. Images and files are not transferred.
+- **Hidden tabs**: the server is asked to pause the picture until the tab is shown again.
 - **Session end**: a sign-out, an administrator, a time limit or another connection taking over ends the session without an automatic reconnect.
 - **Controls**: Fit / Stretch / 1:1 / Zoom scaling, DPI (100–200%), view-only mode (enforced in backend), special keys (`Ctrl+Alt+Del`, `Win+L/D/R`, `Alt+Tab`, `Alt+F4`, `Ctrl+Shift+Esc`), stored-secret typing, lock-and-disconnect, Desktop Wall multi-session preview grid, screenshot annotator with solid-box Redact tool, `.mp4` recording (via external `ffmpeg`), `.rdp` import/export, and external native FreeRDP 3 launch.
 

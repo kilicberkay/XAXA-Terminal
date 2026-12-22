@@ -16,5 +16,9 @@
   "lock.create": "Criar cofre",
   "lock.unlock": "Desbloquear",
   "lock.forgot": "Esqueci minha senha mestra",
-  "lock.unlockRemembered": "Desbloquear com o chaveiro do sistema"
+  "lock.unlockRemembered": "Desbloquear com o chaveiro do sistema",
+  "lock.openBackup": "Abrir do backup",
+  "lock.openBackupHelp": "Se você tem certeza de que a senha está correta, pode abrir o backup de {date}.",
+  "lock.backupInfo": "Abre o backup do seu cofre de {date}. Ele pode ser mais antigo: as alterações posteriores não estão nele. Se você alterou a senha mestra desde então, talvez precise da anterior. O arquivo atual do cofre é mantido.",
+  "lock.backupOpened": "Backup de {date} aberto. As alterações posteriores não estão nele."
 }

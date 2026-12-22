@@ -59,11 +59,12 @@ import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
 import { flushSettingsSave, settings } from "./settings.svelte";
 import { adoptForwards, dropForwards, rebindForwards, sameForward, startForward, wantedForwards } from "./forwards.svelte";
-import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
+import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, saveTransferLog, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
 import { clearPendingSecrets, clipboardLocked, flushClipboard } from "./clipboard.svelte";
+import { canPause } from "../components/fm/capabilities";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 import { applyReport, idleRecords, recordsAgent, type AgentState, type PaneAgent, type StatusRecords, type StatusReport } from "./agentStatus";
@@ -396,7 +397,7 @@ export const remember = $state({
   lockedInSession: false,
 });
 
-function setRememberFlag(on: boolean): void {
+export function setRememberFlag(on: boolean): void {
   remember.on = on;
   writeStore(REMEMBER_KEY, on ? "1" : null);
 }
@@ -523,6 +524,8 @@ async function persistNow(): Promise<void> {
   // Lost scrollback must not keep the vault from locking or the app from quitting
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
   flushSession(); // the debounced save may not have run yet
+  saveQueue();
+  saveTransferLog();
   commitSettingsChange(); // record() drops events once the vault is locked
   await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
@@ -553,6 +556,7 @@ export function dropLockedEditor(): void {
 /** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
+  saveQueue(); // not possible any more once it is locked
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
@@ -2789,7 +2793,7 @@ export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pan
 /** The local shell id a pane runs; null for the default shell or a pane that is not local */
 export const paneShell = (tab: Tab, pane: Pane): string | null =>
   pane.source ? (pane.source.kind === "local" ? pane.source.shell : null) : tab.kind === "local" ? tab.shell : null;
-/** Rust null ile açılan oturumda ilk kabuğu kullanır. Sonraki tercih değişiklikleri çalışan oturumu etkilemez. */
+/** Rust uses the first shell for a session opened with null. Later changes of the preference do not affect a running session. */
 export const effectivePaneShell = (tab: Tab, pane: Pane): string | null =>
   paneShell(tab, pane) ?? (isLocalPane(tab, pane) ? (app.shells[0]?.id ?? null) : null);
 export function toggleFollow(tab: Tab): void {
@@ -4580,7 +4584,7 @@ $effect.root(() => {
   $effect(() => {
     if (settings.autoReconnect) return;
     untrack(() => {
-      // Yeniden açmak, önceki denemelerin geç gelen sonuçlarını geçerli kılmaz.
+      // Turning it on again does not make late results of earlier attempts valid.
       reconnectEpoch++;
       let pending = paneReconnecting.size > 0;
       for (const tab of app.tabs) {
@@ -4823,27 +4827,70 @@ export function openSearch(pane: Pane): void {
 let queueKey = $state<string | null>(null);
 let restoringQueue = false;
 
-let deferredTransfers: ReturnType<typeof readPending> = [];
+let deferredTransfers = $state.raw<ReturnType<typeof readPending>>([]);
+
+/** While true, changes wait: a queue of thousands must not be written again after each of its small files */
+let queueHeld = $state(false);
+let savedQueue = "";
+
+function saveQueue(): boolean {
+  if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return false;
+  const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
+  items.push(...deferredTransfers);
+  const next = items.length ? JSON.stringify(items) : null;
+  if (savedQueue === `${queueKey} ${next}`) return false;
+  savedQueue = `${queueKey} ${next}`;
+  writeStore(queueKey, next);
+  return true;
+}
+addEventListener("pagehide", saveQueue);
 
 $effect.root(() => {
   $effect(() => {
-    if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return;
-    const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
-    items.push(...deferredTransfers);
-    writeStore(queueKey, items.length ? JSON.stringify(items) : null);
+    if (queueHeld || !saveQueue()) return;
+    untrack(() => (queueHeld = true));
+    setTimeout(() => (queueHeld = false), 1_000);
   });
 });
+
+/** The profile whose server holds the part of an upload or a copy between servers */
+const partProfile = (item: (typeof deferredTransfers)[number]) => (item.direction === "remote" ? item.target : item.profile) ?? "";
+
+$effect.root(() => {
+  $effect(() => {
+    if (!queueKey || app.vault !== "unlocked") return;
+    for (const item of deferredTransfers) {
+      const conn = item.discard && item.id && liveConn(partProfile(item));
+      if (!conn) continue;
+      deferredTransfers = deferredTransfers.filter((x) => x !== item);
+      void api.transferDiscard(item.id!, conn).catch((e) => console.error("transfer_discard", e));
+    }
+  });
+});
+
+/** The restore was declined: parts on this computer go now, those on a server at the next connection to its profile */
+function discardSaved(items: typeof deferredTransfers): void {
+  // Still in the queue: restored before a lock
+  const gone = items.filter((item) => item.id && !transfers.some((t) => t.id === item.id));
+  for (const { id, direction } of gone) {
+    if (direction === "download") void api.transferDiscard(id!).catch((e) => console.error("transfer_discard", e));
+  }
+  deferredTransfers = [...deferredTransfers, ...gone.filter((x) => x.direction !== "download" && canPause(x.protocol)).map((x) => ({ ...x, discard: true }))];
+}
 
 async function restoreQueue(vault: string, gen: number) {
   const key = "xaxa.pending." + vault;
   if (queueKey === key || restoringQueue) return;
   restoringQueue = true;
   try {
-    const saved = readPending(readStore(key));
-    deferredTransfers = [];
+    const pending = readPending(readStore(key));
+    const saved = pending.filter((item) => !item.discard);
+    deferredTransfers = pending.filter((item) => item.discard);
     const active = () => gen === vaultGen && app.vault === "unlocked";
     if (!saved.length || !await askDialog(tr("transferQueue.restore", { n: saved.length }), { kind: "warning" })) {
-      if (active()) queueKey = key;
+      if (!active()) return;
+      discardSaved(saved);
+      queueKey = key;
       return;
     }
     const tried = new Set<string>();
@@ -4866,12 +4913,12 @@ async function restoreQueue(vault: string, gen: number) {
       if (!active()) return stop(i);
       const id = await connection(item.profile, item.protocol);
       if (!id) {
-        deferredTransfers.push(item);
+        deferredTransfers = [...deferredTransfers, item];
         continue;
       }
       const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
       if (!active()) return stop(i);
-      if (item.direction === "remote" && !dst) deferredTransfers.push(item);
+      if (item.direction === "remote" && !dst) deferredTransfers = [...deferredTransfers, item];
       else await restoreTransfer(item, id, dst ?? undefined);
     }
     if (active()) queueKey = key;

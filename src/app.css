@@ -763,7 +763,7 @@
     box-shadow: var(--shadow-pop);
     animation: pop-in 120ms var(--ease-smooth);
   }
-  /* Ölçekli üst öğe, sabit konumlu alt menünün koordinatlarını değiştirir. */
+  /* Fade only: a scaled parent would shift the coordinates of the fixed-position submenu */
   .menu[role="menu"] {
     animation-name: fade-in;
   }

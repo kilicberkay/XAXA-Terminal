@@ -3,7 +3,7 @@ import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { SERIAL_VIEW_DEFAULTS, api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
-import { ipc } from "./test-utils";
+import { deferred, ipc, settle } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
 beforeEach(() => {
@@ -107,6 +107,7 @@ const cases: Case[] = [
   ["vaultMergeConflicts", [], "vault_merge_conflicts", {}],
   ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
   ["vaultUnlock", ["test-password"], "vault_unlock", { password: "test-password" }],
+  ["vaultUnlockBackup", ["test-password"], "vault_unlock_backup", { password: "test-password" }],
   ["vaultLock", [], "vault_lock", {}],
   ["vaultChangePassword", ["a", "b"], "vault_change_password", { current: "a", next: "b" }],
   ["vaultReset", [], "vault_reset", {}],
@@ -130,6 +131,7 @@ const cases: Case[] = [
   ["appShow", [], "app_show", {}],
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
+  ["profilesImport", [[{ profile, secret: "s", jumpItem: 0 }]], "profiles_import", { items: [{ profile, secret: "s", jumpItem: 0 }] }],
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
   ["profileRestore", ["p1"], "profile_restore", { id: "p1" }],
   ["trashEmpty", [], "trash_empty", {}],
@@ -430,6 +432,238 @@ describe("api wrappers", () => {
   });
 });
 
+describe("terminal writes", () => {
+  let id = "";
+  let n = 0;
+  let answers: ReturnType<typeof deferred<void>>[] = [];
+  const sent = () => io.calls.filter((c) => c.cmd.startsWith("term_write")).map((c) => c.args.data);
+  beforeEach(() => {
+    id = `order-${n++}`;
+    answers = [];
+    io.handlers.term_write = io.handlers.term_write_raw = () => {
+      answers.push(deferred<void>());
+      return answers[answers.length - 1].promise;
+    };
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("keys arrive in order when the requests overtake each other", async () => {
+    // Each request takes less time than the one before it, so requests sent together arrive in reverse
+    vi.useFakeTimers();
+    let shell = "";
+    let delay = 100;
+    io.handlers.term_write = (a) =>
+      new Promise<void>((done) => setTimeout(() => { shell += a.data; done(); }, (delay -= 5)));
+    const text = "printf 'win-ssh'";
+    const all = Promise.all([...text].map((key) => api.termWrite(id, key)));
+    await vi.advanceTimersByTimeAsync(1000);
+    await all;
+    expect(shell).toBe(text);
+  });
+
+  it("the first key goes out at once; the keys behind it are joined, also after an answer", async () => {
+    void api.termWrite(id, "a");
+    expect(sent()).toEqual(["a"]);
+    void api.termWrite(id, "b");
+    void api.termWrite(id, "c");
+    await settle();
+    expect(sent()).toEqual(["a"]);
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "bc"]);
+    answers[1].resolve();
+    await settle();
+    void api.termWrite(id, "d");
+    expect(sent()).toEqual(["a", "bc", "d"]);
+  });
+
+  it("text, raw bytes and Ctrl+C keep their order; Ctrl+C is not joined", async () => {
+    io.handlers.term_write = io.handlers.term_write_raw = () => undefined;
+    await Promise.all([
+      api.termWrite(id, "a"), api.termWrite(id, "b"), api.termWriteRaw(id, [1]), api.termWriteRaw(id, [2]),
+      api.termWrite(id, "c"), api.termWrite(id, "\x03"), api.termWrite(id, "d"),
+    ]);
+    expect(sent()).toEqual(["a", "b", [1, 2], "c", "\x03", "d"]);
+  });
+
+  it("another terminal does not wait", () => {
+    void api.termWrite(id, "a");
+    void api.termWrite(`${id}-other`, "b");
+    expect(sent()).toEqual(["a", "b"]);
+  });
+
+  it("each caller gets the result of its own write, and a failed write does not stop the next", async () => {
+    const results = Promise.allSettled([api.termWrite(id, "a"), api.termWrite(id, "b"), api.termWriteRaw(id, [1])]);
+    answers[0].reject("err.term.busy");
+    await settle();
+    answers[1].reject("err.term.closed");
+    await settle();
+    answers[2].resolve();
+    expect((await results).map((r) => (r.status === "rejected" ? r.reason : "ok"))).toEqual(["err.term.busy", "err.term.closed", "ok"]);
+  });
+
+  it("a write without an answer holds the next one for 2 s; its late answer sends nothing early", async () => {
+    vi.useFakeTimers();
+    void api.termWrite(id, "a");
+    void api.termWrite(id, "b");
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(sent()).toEqual(["a"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toEqual(["a", "b"]);
+    void api.termWrite(id, "c");
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "b"]);
+    answers[1].resolve();
+    await settle();
+    expect(sent()).toEqual(["a", "b", "c"]);
+  });
+
+  it("closing the terminal drops what waits", async () => {
+    void api.termWrite(id, "a");
+    const waiting = api.termWrite(id, "rm");
+    void api.termClose(id);
+    await expect(waiting).rejects.toBe("err.term.closed");
+    answers[0].resolve();
+    await settle();
+    expect(sent()).toEqual(["a"]);
+  });
+});
+
+describe("remote desktop input", () => {
+  let id = "";
+  let n = 0;
+  /** The commands sent and, unless a test answers itself, their open answers */
+  let answers: ReturnType<typeof deferred<void>>[] = [];
+  const sent = () => io.calls.map(({ cmd, args: { connId: _, ...args } }) => [cmd, ...Object.values(args)]);
+  const answerAll = async () => {
+    for (let i = 0; i < answers.length; i++) {
+      answers[i].resolve();
+      await settle();
+    }
+  };
+  const COMMANDS = [
+    "vnc_key", "vnc_pointer", "vnc_disconnect", "vnc_set_view_only", "rdp_key", "rdp_unicode_key", "rdp_pointer",
+    "rdp_release_all", "rdp_disconnect", "rdp_lock_and_disconnect", "rdp_set_view_only", "rdp_type_text",
+  ];
+  beforeEach(() => {
+    id = `desk-${n++}`;
+    answers = [];
+    for (const cmd of COMMANDS) {
+      io.handlers[cmd] = () => {
+        answers.push(deferred<void>());
+        return answers[answers.length - 1].promise;
+      };
+    }
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("no key stays held and Ctrl+click stays whole when the requests overtake each other", async () => {
+    vi.useFakeTimers();
+    const server: string[] = [];
+    let delay = 100;
+    for (const cmd of ["vnc_key", "vnc_pointer"]) {
+      io.handlers[cmd] = (a) =>
+        new Promise<void>((done) => setTimeout(() => {
+          server.push(cmd === "vnc_key" ? `${a.keysym}${a.down ? "+" : "-"}` : `b${a.buttons}`);
+          done();
+        }, (delay -= 10)));
+    }
+    const all = Promise.all([
+      api.vncKey(id, 1, true), api.vncPointer(id, 5, 5, 1), api.vncPointer(id, 5, 5, 0), api.vncKey(id, 1, false),
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await all;
+    expect(server).toEqual(["1+", "b1", "b0", "1-"]);
+  });
+
+  it("the first event goes out at once; of the waiting moves only the latest, a press stays where it was made", async () => {
+    void api.vncPointer(id, 1, 1, 0);
+    expect(sent()).toEqual([["vnc_pointer", 1, 1, 0]]);
+    void api.vncPointer(id, 2, 2, 0);
+    void api.vncPointer(id, 3, 3, 0);
+    void api.vncPointer(id, 4, 4, 1); // press
+    void api.vncPointer(id, 5, 5, 1);
+    void api.vncPointer(id, 6, 6, 1);
+    void api.vncPointer(id, 7, 7, 0); // release
+    void api.vncPointer(id, 8, 8, 0);
+    await answerAll();
+    expect(sent().map(([, x, , buttons]) => [x, buttons])).toEqual([[1, 0], [3, 0], [4, 1], [6, 1], [7, 0], [8, 0]]);
+  });
+
+  it("wheel steps are all sent, and a key between two moves keeps both", async () => {
+    void api.rdpPointer(id, 1, 1, 0, 0);
+    void api.rdpPointer(id, 2, 2, 0, 120);
+    void api.rdpPointer(id, 2, 2, 0, 120);
+    void api.rdpPointer(id, 2, 2, 0, 0, 120);
+    void api.rdpPointer(id, 3, 3, 0, 0);
+    void api.rdpKey(id, 29, false, true);
+    void api.rdpPointer(id, 4, 4, 0, 0);
+    await answerAll();
+    expect(sent()).toEqual([
+      ["rdp_pointer", 1, 1, 0, 0], ["rdp_pointer", 2, 2, 0, 120], ["rdp_pointer", 2, 2, 0, 120], ["rdp_pointer", 2, 2, 0, 0, 120],
+      ["rdp_pointer", 3, 3, 0, 0], ["rdp_key", 29, false, true], ["rdp_pointer", 4, 4, 0, 0],
+    ]);
+  });
+
+  it("after a button state it does not know, the first move is kept as a possible press", async () => {
+    void api.vncKey(id, 1, true);
+    void api.vncPointer(id, 1, 1, 1);
+    void api.vncPointer(id, 2, 2, 1);
+    void api.vncPointer(id, 3, 3, 1);
+    await answerAll();
+    expect(sent().slice(1).map(([, x]) => x)).toEqual([1, 3]);
+  });
+
+  it("a missing answer holds the input for 2 s only", async () => {
+    vi.useFakeTimers();
+    void api.rdpKey(id, 30, false, true);
+    void api.rdpKey(id, 30, false, false);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(sent()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("view-only and lock wait for the releases before them: the backend would drop those", async () => {
+    void api.vncKey(id, 1, true);
+    void api.vncKey(id, 1, false);
+    void api.vncSetViewOnly(id, true);
+    await answerAll();
+    expect(sent().map(([cmd]) => cmd)).toEqual(["vnc_key", "vnc_key", "vnc_set_view_only"]);
+    io.calls.length = 0;
+    void api.rdpKey(`${id}-rdp`, 1, false, true);
+    void api.rdpKey(`${id}-rdp`, 1, false, false);
+    void api.rdpLockAndDisconnect(`${id}-rdp`);
+    await answerAll();
+    expect(sent().map(([cmd]) => cmd)).toEqual(["rdp_key", "rdp_key", "rdp_lock_and_disconnect"]);
+  });
+
+  it("disconnect drops what waits but sends the releases first", async () => {
+    void api.rdpKey(id, 1, false, true);
+    const typed = api.rdpTypeText(id, "secret");
+    const down = api.rdpKey(id, 2, false, true);
+    const wheel = api.rdpPointer(id, 1, 1, 0, 120);
+    const dropped = Promise.allSettled([typed, down, wheel]);
+    void api.rdpPointer(id, 1, 1, 0, 0);
+    void api.rdpKey(id, 1, false, false);
+    void api.rdpUnicodeKey(id, "x", false);
+    void api.rdpReleaseAll(id);
+    void api.rdpDisconnect(id);
+    expect((await dropped).map((r) => r.status === "rejected" && r.reason)).toEqual(Array(3).fill("err.rdp.closed"));
+    await answerAll();
+    expect(sent()).toEqual([
+      ["rdp_key", 1, false, true], ["rdp_pointer", 1, 1, 0, 0], ["rdp_key", 1, false, false],
+      ["rdp_unicode_key", "x", false], ["rdp_release_all"], ["rdp_disconnect"],
+    ]);
+  });
+
+  it("an idle connection disconnects at once", () => {
+    void api.vncDisconnect(id);
+    expect(sent()).toEqual([["vnc_disconnect"]]);
+  });
+});
+
 describe("terminal output channel", () => {
   type Internals = { runCallback: (id: number, data: unknown) => void };
   const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
@@ -483,6 +717,23 @@ describe("terminal output channel", () => {
     const id = (onFrame as Channel<ArrayBuffer>).id;
     internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
     expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+    // The backend waits for these reports before it queues more frames.
+    const chunk = new Uint8Array(3 * 1024 * 1024).buffer;
+    internals().runCallback(id, { index: 1, message: chunk });
+    expect(io.calls).toHaveLength(1);
+    internals().runCallback(id, { index: 2, message: chunk });
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 6 * 1024 * 1024 + 5 }]]);
+  });
+
+  it("vncConnect: reports frames that arrived before the connection id", async () => {
+    io.handlers.vnc_connect = (args) => {
+      const id = (args as { onFrame: Channel<ArrayBuffer> }).onFrame.id;
+      internals().runCallback(id, { index: 0, message: new Uint8Array(5 * 1024 * 1024).buffer });
+      return { status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" };
+    };
+    await api.vncConnect(vncReq, () => {});
+    // No later frame arrives: at its limit the backend waits for this report.
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 5 * 1024 * 1024 }]]);
   });
 
   it("rdpConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {

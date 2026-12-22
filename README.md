@@ -27,14 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.34: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.36: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
-<summary><b>Watch live product walkthrough (23 s real recording — SSH, SFTP, split multi-exec, command palette, theme switch &amp; FreeRDP 3)</b></summary>
+<summary><b>Watch the product walkthrough (21 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="Live XAXA Terminal v0.9.34 product walkthrough recorded from the compiled release binary" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.36 product walkthrough with sample data" src="docs/demos/overview.gif" width="100%">
 </details>
+
+<sub>Screenshots and demos show the real v0.9.36 interface running on a simulated backend: hosts, files, remote desktops and all figures in them are sample data.</sub>
 
 ---
 
@@ -74,8 +76,8 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 | --- | --- | --- |
 | **SSH** | `russh 0.66` (`ring`) | Password, keys, certs, FIDO2/`ssh-agent`, TOTP 2FA, post-quantum `mlkem768x25519`, multi-hop `ProxyJump`, `ProxyCommand`, `-L`/`-R`/`-D` tunnels, X11, Linux `/proc` server telemetry |
 | **SFTP + SCP** | `russh-sftp 4.0` + `scp` | Side panel or dual-pane manager, automatic SCP fallback, pooled 4-channel transfers, pause/resume, SHA-256 verification, external editor round-trip, remote file version history |
-| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pinned TLS certificates; atomic temp+rename saves with in-place fallback |
-| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, binary/image preview; S3 rejects `.`/`..` key segments and disables redirects; WebDAV ETag `If-Match` safe saves, quota display, and write redirects refused |
+| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pause/resume, pinned TLS certificates; atomic temp+rename saves with in-place fallback |
+| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, large downloads over up to 8 connections, binary/image preview; S3 rejects `.`/`..` key segments and disables redirects; WebDAV ETag `If-Match` safe saves, quota display, and write redirects refused |
 | **RDP** | `ironrdp 0.13` + `libfreerdp3` | NLA/TLS only (no plain RDP), cert pinning, SSH jump tunnel, clipboard, audio, multi-monitor; runtime FreeRDP 3 bridge in Linux packages adds GFX H.264, RD Gateway & device redirection (official macOS `.dmg` uses IronRDP only) |
 | **VNC** | Pure-Rust RFB 3.8 | Tight/JPEG/ZRLE with lossless settle, VeNCrypt X509 TLS pinning, SSH jump tunnel, dynamic resize, UTF-8 clipboard |
 | **Local PTY** | `portable-pty` + ConPTY | `/etc/shells` on Linux/macOS; PowerShell 7, Windows PowerShell, `cmd`, Git Bash & WSL distros on Windows; per-terminal local CPU/RAM monitor |
@@ -86,27 +88,27 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (real v0.9.34 recordings — SSH+SFTP, Split Multi-Exec, Command Palette &amp; FreeRDP 3 desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.36, sample data — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/demos/ssh-sftp-transfer.gif"><img alt="Live SSH and SFTP side panel demo in XAXA Terminal" src="docs/demos/ssh-sftp-transfer.gif" width="100%"></a>
-      <p align="center"><b>SSH + SFTP side panel</b> — live terminal, remote folder actions &amp; server telemetry</p>
+      <a href="docs/demos/ssh-sftp-transfer.gif"><img alt="SSH and SFTP side panel demo in XAXA Terminal" src="docs/demos/ssh-sftp-transfer.gif" width="100%"></a>
+      <p align="center"><b>SSH + SFTP side panel</b> — terminal, remote folder actions, uploads &amp; server telemetry</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/demos/split-multi-exec.gif"><img alt="Live split terminal and Multi-exec broadcast demo in XAXA Terminal" src="docs/demos/split-multi-exec.gif" width="100%"></a>
+      <a href="docs/demos/split-multi-exec.gif"><img alt="Split terminal and Multi-exec broadcast demo in XAXA Terminal" src="docs/demos/split-multi-exec.gif" width="100%"></a>
       <p align="center"><b>Split panes &amp; Multi-exec</b> — type once, execute simultaneously across panes</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/demos/command-palette-themes.gif"><img alt="Live Command Palette and Dark/Light theme switching demo in XAXA Terminal" src="docs/demos/command-palette-themes.gif" width="100%"></a>
+      <a href="docs/demos/command-palette-themes.gif"><img alt="Command Palette and Dark/Light theme switching demo in XAXA Terminal" src="docs/demos/command-palette-themes.gif" width="100%"></a>
       <p align="center"><b>Command palette &amp; themes</b> — instant fuzzy search, Dark/Light &amp; terminal settings</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/demos/remote-desktop.gif"><img alt="Live FreeRDP 3 Ubuntu desktop session and live stats popover demo in XAXA Terminal" src="docs/demos/remote-desktop.gif" width="100%"></a>
-      <p align="center"><b>Embedded RDP (FreeRDP 3)</b> — live Linux desktop stream with FPS, bandwidth &amp; channel telemetry</p>
+      <a href="docs/demos/remote-desktop.gif"><img alt="RDP session with a sample desktop and the session stats popover in XAXA Terminal" src="docs/demos/remote-desktop.gif" width="100%"></a>
+      <p align="center"><b>Embedded RDP (FreeRDP 3)</b> — remote desktop in a tab with FPS, bandwidth &amp; channel telemetry</p>
     </td>
   </tr>
 </table>
@@ -164,12 +166,12 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/vnc-desktop-dark.png"><img alt="Live VNC session streaming an Ubuntu Linux desktop with htop, Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/vnc-desktop-dark.png" width="100%"></a>
-      <p align="center"><b>VNC (RFB 3.8)</b> — live Linux desktop with VeNCrypt TLS, lossless refresh &amp; stats</p>
+      <a href="docs/screenshots/vnc-desktop-dark.png"><img alt="VNC session with a sample desktop and the Session info stats popover" src="docs/screenshots/vnc-desktop-dark.png" width="100%"></a>
+      <p align="center"><b>VNC (RFB 3.8)</b> — remote desktop with VeNCrypt TLS, lossless refresh &amp; stats</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/rdp-desktop-dark.png"><img alt="Live RDP FreeRDP 3 session streaming an Ubuntu Linux desktop with htop, nginx.conf in Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/rdp-desktop-dark.png" width="100%"></a>
-      <p align="center"><b>RDP (FreeRDP 3 / IronRDP)</b> — live desktop, multi-monitor, audio &amp; redactable screenshots</p>
+      <a href="docs/screenshots/rdp-desktop-dark.png"><img alt="RDP session with a sample desktop and the Session info stats popover" src="docs/screenshots/rdp-desktop-dark.png" width="100%"></a>
+      <p align="center"><b>RDP (FreeRDP 3 / IronRDP)</b> — remote desktop, multi-monitor, audio &amp; redactable screenshots</p>
     </td>
   </tr>
 </table>
@@ -180,7 +182,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/ftp-s3-files-dark.png"><img alt="Dual-pane S3 object storage browser connected to MinIO" src="docs/screenshots/ftp-s3-files-dark.png" width="100%"></a>
+      <a href="docs/screenshots/ftp-s3-files-dark.png"><img alt="Dual-pane S3 object storage browser next to the local files" src="docs/screenshots/ftp-s3-files-dark.png" width="100%"></a>
       <p align="center"><b>S3, WebDAV &amp; FTP/FTPS</b> in the same dual-pane file workspace</p>
     </td>
     <td width="50%" valign="top">
@@ -238,9 +240,9 @@ Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full
 | **WebView** | WebKitGTK 4.1 | Edge WebView2 | WKWebView |
 | **Local shells** | `/etc/shells` | Bundled ConPTY, PowerShell, `cmd`, Git Bash, WSL | `/etc/shells` (+ Homebrew `PATH`) |
 | **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | IronRDP (official `.dmg` does not bundle the FreeRDP 3 bridge; external FreeRDP launcher supported) |
-| **Remote file drag-out** | Direct to the drop folder on KDE, download-first elsewhere (GTK) | Virtual COM streaming (`IDataObject`) | Download-first (`drag`) |
+| **Remote file drag-out** | Direct to the drop folder on KDE, download-first elsewhere (GTK) | Direct to the drop folder (desktop, open Explorer folder), virtual COM streaming (`IDataObject`) elsewhere | Download-first (`drag`) |
 | **Screenshot protection** | Not enforced by Linux compositors | Supported | Supported |
-| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Self-hosted Win11 UI E2E + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
+| **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Benchmarks | CI + Nightly UI E2E on Windows Server 2022 + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
 
 ---
 
@@ -281,11 +283,11 @@ All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Li
 
 ## Technical Architecture
 
-XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**44 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**278 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
+XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**48 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**291 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.34 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.36 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---

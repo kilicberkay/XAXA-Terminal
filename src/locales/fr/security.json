@@ -35,6 +35,7 @@
   "security.exportFileName": "xaxa-backup.xaxa-export",
   "security.passwordRequired": "Mot de passe requis",
   "security.changed": "Mot de passe principal modifié",
+  "security.changedNotRemembered": "Cet appareil ne mémorise plus le coffre : la nouvelle clé n'a pas pu être enregistrée. Déverrouillez-le avec le nouveau mot de passe principal ; pour le mémoriser à nouveau, activez « {setting} ». {error}",
   "security.exported": "Export chiffré enregistré",
   "security.imported": {
     "one": "{count} profil ajouté",
