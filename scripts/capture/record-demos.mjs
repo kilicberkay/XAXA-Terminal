@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible authentic product demo recorder for XAXA Terminal (v0.9.34, Linux x86_64).
+ * Reproducible authentic product demo recorder for XAXA Terminal (Linux x86_64).
  * Launches the real compiled release binary via tauri-driver under Xvfb (1280x800),
  * records live X11 frames with ffmpeg (x11grab), and encodes crisp, palette-optimized GIFs
  * into docs/demos/:
@@ -40,9 +40,10 @@ if (!existsSync(APP)) {
 }
 mkdirSync(OUT_DIR, { recursive: true });
 
-const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "xaxa-demos-"));
-const home = path.join(tmpRoot, "home");
-const demoRepo = path.join(tmpRoot, "workspace", "edge-proxy");
+// XAXA_DEMO_ROOT: an empty folder with a presentable path (it shows in the command palette), never deleted here.
+const tmpRoot = process.env.XAXA_DEMO_ROOT ?? mkdtempSync(path.join(os.tmpdir(), "xaxa-demos-"));
+const home = tmpRoot;
+const demoRepo = path.join(tmpRoot, "edge-proxy");
 mkdirSync(home, { recursive: true });
 mkdirSync(demoRepo, { recursive: true });
 writeFileSync(path.join(demoRepo, "README.md"), "# edge-proxy\n");
@@ -215,6 +216,12 @@ async function connectRdp(driver, password) {
   await visible(driver, label("Disconnect"), { timeout: 10_000 });
 }
 
+async function setMultiExec(driver, on) {
+  const toggle = await visible(driver, By.xpath('//button[@aria-pressed][contains(normalize-space(), "Multi-exec")]'));
+  if ((await toggle.getAttribute("aria-pressed")) !== String(on)) await toggle.click();
+  await waitFor(async () => (await toggle.getAttribute("aria-pressed")) === String(on), { message: `multi-exec ${on}` });
+}
+
 async function main() {
   const xvfb = spawn("Xvfb", [DISPLAY, "-screen", "0", `${WIDTH}x${HEIGHT}x24`, "-nolisten", "tcp", "-noreset"], {
     stdio: "ignore",
@@ -304,7 +311,7 @@ async function main() {
       await profileMenu(d, "web-01", "SSH terminal");
       const pane = await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 25_000 });
       await sleep(1200);
-      await typeSlow(d, "uname -sr && df -h /\n", 30);
+      await typeSlow(d, "df -h /\n", 30);
       await sleep(1000);
       // Create a real remote folder via the SFTP side panel
       await pane.findElement(label("New folder")).click();
@@ -342,19 +349,23 @@ async function main() {
       await h.ctrlShift(d, "d");
       await waitFor(async () => (await d.findElements(By.css(".xterm-screen"))).length >= 2, { timeout: 15_000, message: "2 panes" });
       await sleep(700);
-      await h.typeInTerminal(d, `cd ${demoRepo} && export PS1='node-2:~/edge-proxy$ ' && clear\n`);
+      const second = (await d.findElements(By.css(".xterm-screen"))).at(-1);
+      await second.click();
+      await second
+        .findElement(By.xpath("ancestor::div[contains(@class,'xterm')][1]//textarea"))
+        .sendKeys(`cd ${demoRepo} && export PS1='node-2:~/edge-proxy$ ' && clear\n`);
       await sleep(700);
 
       // Enable Multi-exec broadcast in the top bar
-      await click(d, By.xpath('//button[contains(normalize-space(), "Multi-exec")]'));
+      await setMultiExec(d, true);
       await sleep(600);
       await typeSlow(d, "git status -sb\n", 40);
       await sleep(900);
-      await typeSlow(d, "uname -srm && ls -1\n", 38);
+      await typeSlow(d, "ls -1\n", 38);
       await sleep(1500);
 
       // Turn off Multi-exec
-      await click(d, By.xpath('//button[contains(normalize-space(), "Multi-exec")]'));
+      await setMultiExec(d, false);
       await sleep(600);
 
       await stopRecording(ff);
@@ -371,7 +382,7 @@ async function main() {
       await profileMenu(d, "web-01", "SSH terminal");
       await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 25_000 });
       await sleep(700);
-      await h.typeInTerminal(d, "uname -sr && uptime\n");
+      await h.typeInTerminal(d, "uptime\n");
       await sleep(600);
 
       const ff = startRecording(mp4);
@@ -450,18 +461,18 @@ async function main() {
       await profileMenu(d, "web-01", "SSH terminal");
       await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 25_000 });
       await sleep(1200);
-      await typeSlow(d, "uname -a && df -h /\n", 26);
+      await typeSlow(d, "df -h /\n", 26);
       await sleep(1400);
 
       // 2) Split pane + Multi-exec
       await h.ctrlShift(d, "d");
       await waitFor(async () => (await d.findElements(By.css(".xterm-screen"))).length >= 2, { timeout: 15_000, message: "2 panes" });
       await sleep(800);
-      await click(d, By.xpath('//button[contains(normalize-space(), "Multi-exec")]'));
+      await setMultiExec(d, true);
       await sleep(500);
       await typeSlow(d, "uptime\n", 45);
       await sleep(1200);
-      await click(d, By.xpath('//button[contains(normalize-space(), "Multi-exec")]'));
+      await setMultiExec(d, false);
       await sleep(500);
 
       // 3) Command Palette
@@ -491,7 +502,7 @@ async function main() {
       try { process.kill(-p.pid, "SIGTERM"); } catch {}
     }
     await sleep(1200);
-    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    if (!process.env.XAXA_DEMO_ROOT) rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   }
 }
 

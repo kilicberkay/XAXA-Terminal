@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Captures the remaining authentic HiDPI (2560x1600) screenshots for XAXA Terminal v0.9.34:
+ * Captures the remaining authentic HiDPI (2560x1600) screenshots for XAXA Terminal:
  * SSH terminal with SFTP side panel (dark/light), dual-pane SFTP file manager with live transfers
  * (dark/light), external edit conflict review, clipboard history, file history, file restore,
  * port forwarding, file versions settings, Arabic (RTL) settings, Multi-exec, Projects & agents,
@@ -14,7 +14,7 @@
  *   env -u WAYLAND_DISPLAY dbus-run-session -- node scripts/capture/capture-extra-screenshots.mjs
  */
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ const { button, click, field, label, text, type, visible, waitFor, sleep } = h;
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const APP = path.resolve(process.env.XAXA_CAPTURE_APP ?? path.join(REPO, "src-tauri/target/release/xaxa-terminal"));
+const VERSION = `v${JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8")).version}`;
 const OUT_DIR = path.resolve(process.env.XAXA_SHOTS_OUT ?? path.join(REPO, "docs/screenshots"));
 const DISPLAY = process.env.XAXA_EXTRA_DISPLAY ?? ":96";
 const PORT = Number(process.env.XAXA_EXTRA_PORT ?? 4596);
@@ -33,6 +34,8 @@ const PASSWORD = "Demo-Vault-Password-2026!";
 const [sshHost, sshPort = "2222"] = (process.env.XAXA_E2E_SSH ?? "127.0.0.1:2222").split(/:(?=\d+$)/);
 const SSH_HOST = sshHost || "127.0.0.1";
 const SSH_PORT = sshPort || "2222";
+// XAXA_DEMO_SSH_DOMAIN: every profile connects to its own host, "<profile>.<domain>".
+const sshHostOf = (name) => (process.env.XAXA_DEMO_SSH_DOMAIN ? `${name}.${process.env.XAXA_DEMO_SSH_DOMAIN}` : SSH_HOST);
 const LAB_USER = process.env.XAXA_E2E_USER ?? "xaxa";
 const LAB_PASSWORD = process.env.XAXA_E2E_PASSWORD ?? "test-password";
 
@@ -42,11 +45,12 @@ if (!existsSync(APP)) {
 }
 mkdirSync(OUT_DIR, { recursive: true });
 
-const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "xaxa-extra-"));
-const home = path.join(tmpRoot, "home");
+// XAXA_DEMO_ROOT: an empty folder with a presentable path (it shows in the file manager), never deleted here.
+const tmpRoot = process.env.XAXA_DEMO_ROOT ?? mkdtempSync(path.join(os.tmpdir(), "xaxa-extra-"));
+const home = tmpRoot;
 const workRoot = path.join(tmpRoot, "work");
 const binDir = path.join(tmpRoot, "bin");
-const localProjects = path.join(home, "dev", "projects");
+const localProjects = path.join(home, "projects");
 const localIncoming = path.join(tmpRoot, "incoming");
 for (const dir of [home, workRoot, binDir, localProjects, localIncoming]) mkdirSync(dir, { recursive: true });
 
@@ -115,7 +119,7 @@ const authRepo = initRepo("auth-fix", "fix/auth", {
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 function agentScript(file, title, report, banner) {
   const script = `#!/bin/sh
-printf '\\033]0;${title}\\007'
+printf '\\033[H\\033[2J\\033]0;${title}\\007'
 cat <<'EOF'
 ${banner}
 EOF
@@ -326,9 +330,9 @@ async function saveShot(filename, { require = [], name = filename } = {}) {
     if (!el) throw new Error(`Refusing to capture ${filename}: required ${String(sel)} is not visible`);
   }
   const version = await d.executeScript(
-    "return [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'v0.9.34')",
+    `return [...document.querySelectorAll('button')].some(b => b.textContent.trim() === '${VERSION}')`,
   );
-  if (!version) throw new Error(`Refusing to capture ${filename}: v0.9.34 label is not present in the UI`);
+  if (!version) throw new Error(`Refusing to capture ${filename}: ${VERSION} label is not present in the UI`);
   const b64shot = await d.takeScreenshot();
   const buf = Buffer.from(b64shot, "base64");
   if (buf.length < 2048 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
@@ -559,14 +563,14 @@ async function main() {
     // Profiles: realistic Connections sidebar + real lab profiles
     // -----------------------------------------------------------------------
     await createProfile(d, "web-01", "ssh", {
-      host: SSH_HOST, port: SSH_PORT, username: LAB_USER, group: "Production", savePassword: LAB_PASSWORD,
+      host: sshHostOf("web-01"), port: SSH_PORT, username: LAB_USER, group: "Production", savePassword: LAB_PASSWORD,
     });
     await createProfile(d, "db-primary", "ssh", { host: "192.0.2.20", port: 22, username: "postgres", group: "Production" });
     await createProfile(d, "bastion-eu", "ssh", { host: "198.51.100.10", port: 22, username: "admin", group: "Infrastructure" });
     await createProfile(d, "assets-cdn", "ftpes", { host: "203.0.113.40", port: 2990, username: "cdn-deploy", group: "Staging" });
     for (const host of ["staging-api", "staging-db", "staging-web", "staging-worker"]) {
       await createProfile(d, host, "ssh", {
-        host: SSH_HOST, port: SSH_PORT, username: LAB_USER, group: "Staging", savePassword: LAB_PASSWORD,
+        host: sshHostOf(host), port: SSH_PORT, username: LAB_USER, group: "Staging", savePassword: LAB_PASSWORD,
       });
     }
 
@@ -1086,7 +1090,7 @@ async function main() {
       try { process.kill(-p.pid, "SIGTERM"); } catch {}
     }
     await sleep(1000);
-    if (process.env.XAXA_EXTRA_KEEP !== "1") rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    if (process.env.XAXA_EXTRA_KEEP !== "1" && !process.env.XAXA_DEMO_ROOT) rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   }
 }
 

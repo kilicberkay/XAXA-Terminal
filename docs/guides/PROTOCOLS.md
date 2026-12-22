@@ -41,10 +41,11 @@ Verified against `src/components/fm/capabilities.ts`:
 | --- | :---: | :---: | :---: | :---: |
 | Browse, mkdir, rename, delete | Yes | Yes | Yes | Yes |
 | Single-file upload & download | Yes | Yes | Yes | Yes |
-| Recursive folder transfers | Yes (12-worker small-file pool) | Yes (pooled connections) | No (single files only) | No (single files only) |
+| Recursive folder transfers | Yes (12-worker small-file pool) | Yes (pooled connections, also for scans and deletes) | No (single files only) | No (single files only) |
 | Multi-channel large transfers | Yes (1, 2, or 4 channels ≥ 64 MiB) | Yes (up to 10 parallel) | Multipart upload/copy; downloads ≥ 16 MiB over up to 8 connections | Nextcloud chunked upload (4 at once); downloads ≥ 16 MiB over up to 8 connections |
 | Pause & resume transfers | Yes (`sftp-parts.json`) | Yes (`REST`/`APPE`; with a saved session also after a restart) | No | No |
 | Speed limits & retry queue | Yes | Yes | Yes | Yes |
+| Files of 1 MB or less at once | Up to 8 | As set in "Simultaneous transfers" | Up to 8 | Up to 8 |
 | SHA-256 integrity verification | Yes (via remote `sha256sum`/`shasum`) | Yes (if server supports `HASH`) | No | No |
 | Built-in text editor & diff | Yes (+ Save with sudo) | Yes | Yes | Yes (ETag `If-Match`) |
 | External editor round-trip | Yes (text & binary ≤ 100 MiB) | Yes (UTF-8 ≤ 5 MiB) | Yes (UTF-8 ≤ 5 MiB) | Yes (UTF-8 ≤ 5 MiB + ETag) |
