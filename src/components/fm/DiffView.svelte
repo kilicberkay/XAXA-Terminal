@@ -261,14 +261,14 @@
       <pre
         dir="ltr"
         tabindex="0"
-        class="max-h-[60vh] overflow-auto p-3 text-xs [tab-size:2]"
+        class="max-h-[60vh] overflow-auto p-3 text-xs [tab-size:2] focus-visible:-outline-offset-2"
         {@attach bindPane(side)}
         onscroll={(e) => syncScroll(side, e.currentTarget)}
       >{added ? after : before}</pre>
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5"
+        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         tabindex="0"
         role="group"
@@ -286,7 +286,7 @@
               <button
                 type="button"
                 dir="auto"
-                class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2"
+                class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2 focus-visible:-outline-offset-2"
                 title={t("diff.expand")}
                 onclick={() => expanded.push(item.old)}
               >
@@ -363,7 +363,7 @@
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-y-auto py-1.5 font-mono text-xs leading-5"
+        class="max-h-[60vh] overflow-y-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         role="group"
         aria-label={`${beforeLabel} / ${afterLabel}`}
@@ -374,7 +374,7 @@
             <button
               type="button"
               dir="auto"
-              class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2"
+              class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2 focus-visible:-outline-offset-2"
               title={t("diff.expand")}
               onclick={() => expanded.push(item.old)}
             >
@@ -397,7 +397,7 @@
       </h3>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5"
+        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         tabindex="0"
         role="group"
@@ -408,7 +408,7 @@
             <button
               type="button"
               dir="auto"
-              class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2"
+              class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2 focus-visible:-outline-offset-2"
               title={t("diff.expand")}
               onclick={() => expanded.push(row.old)}
             >

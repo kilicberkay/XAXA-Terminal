@@ -1968,7 +1968,7 @@
         {/if}
         <button
           type="button"
-          class="h-full min-w-4 flex-1 cursor-text"
+          class="h-full min-w-4 flex-1 cursor-text focus-visible:-outline-offset-2"
           aria-label={t("fm.editPath")}
           title={t("fm.editPath")}
           onclick={startEditPath}
