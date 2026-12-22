@@ -1072,17 +1072,25 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
 const VNC_ACK_BYTES = 4 * 1024 * 1024;
 
 /** Frame channel that reports what arrived, so the backend never queues more than the webview takes. */
-function vncChannel(onFrame: TermOutput, connId: () => string | undefined): Channel<ArrayBuffer> {
+function vncChannel(onFrame: TermOutput, id?: string) {
+  let connId = id;
   let received = 0;
-  return outputChannel((data) => {
+  const report = () => {
+    if (!connId || received < VNC_ACK_BYTES) return;
+    void invoke<void>("vnc_ack", { connId, bytes: received });
+    received = 0;
+  };
+  const channel = outputChannel((data) => {
     received += data.byteLength;
-    const id = connId();
-    if (id && received >= VNC_ACK_BYTES) {
-      void invoke<void>("vnc_ack", { connId: id, bytes: received });
-      received = 0;
-    }
+    report();
     onFrame(data);
   });
+  /** Frames can arrive before the connection id: they are reported once it is known, as no later one may come. */
+  const connected = (id: string) => {
+    connId = id;
+    report();
+  };
+  return { channel, connected };
 }
 
 export type ClipSource = "app" | "terminal" | "osc52" | "paste" | "editor" | "desktop";
@@ -1567,9 +1575,9 @@ export const api = {
 
   // VNC remote desktop
   vncConnect: async (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) => {
-    let connId: string | undefined;
-    const res = await invoke<VncConnectResult>("vnc_connect", { req, onFrame: vncChannel(onFrame, () => connId) });
-    if (res.status === "connected") connId = res.connId;
+    const { channel, connected } = vncChannel(onFrame);
+    const res = await invoke<VncConnectResult>("vnc_connect", { req, onFrame: channel });
+    if (res.status === "connected") connected(res.connId);
     return res;
   },
   vncDisconnect: (connId: string) => invoke<void>("vnc_disconnect", { connId }),
@@ -1591,7 +1599,7 @@ export const api = {
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
     invoke<void>("vnc_set_quality", { connId, quality }),
   vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
-    invoke<void>("vnc_attach", { connId, onFrame: vncChannel(onFrame, () => connId) }),
+    invoke<void>("vnc_attach", { connId, onFrame: vncChannel(onFrame, connId).channel }),
 
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>

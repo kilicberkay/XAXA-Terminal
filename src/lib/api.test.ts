@@ -491,6 +491,17 @@ describe("terminal output channel", () => {
     expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 6 * 1024 * 1024 + 5 }]]);
   });
 
+  it("vncConnect: reports frames that arrived before the connection id", async () => {
+    io.handlers.vnc_connect = (args) => {
+      const id = (args as { onFrame: Channel<ArrayBuffer> }).onFrame.id;
+      internals().runCallback(id, { index: 0, message: new Uint8Array(5 * 1024 * 1024).buffer });
+      return { status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" };
+    };
+    await api.vncConnect(vncReq, () => {});
+    // No later frame arrives: at its limit the backend waits for this report.
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["vnc_ack", { connId: "v1", bytes: 5 * 1024 * 1024 }]]);
+  });
+
   it("rdpConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {
     io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "Windows" });
     const frames: number[][] = [];
