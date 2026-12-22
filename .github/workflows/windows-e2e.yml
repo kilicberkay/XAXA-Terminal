@@ -60,6 +60,7 @@ jobs:
 
       # The suite needs one server: OpenSSH with a POSIX shell. A local one replaces the Docker lab, which needs Linux.
       - name: Start an SSH server
+        timeout-minutes: 15
         shell: powershell
         run: |
           if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
@@ -72,7 +73,22 @@ jobs:
           Write-Host "::add-mask::$password"
           New-LocalUser -Name xaxa -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
           Add-LocalGroupMember -Group Users -Member xaxa
+          # The first start writes the default sshd_config; the keys file is only for the login below.
           Start-Service sshd
+          Stop-Service sshd
+          $conf = "$env:ProgramData\ssh\sshd_config"
+          $own = "ListenAddress 127.0.0.1`nStrictModes no`nAuthorizedKeysFile __PROGRAMDATA__/ssh/e2e_keys`n"
+          [System.IO.File]::WriteAllText($conf, $own + [System.IO.File]::ReadAllText($conf))
+          Start-Service sshd
+          # Windows creates the profile of a new user at the first login (15-18 s); the app's timeouts must not cover that.
+          $id = "$env:RUNNER_TEMP\e2e_key"
+          ssh-keygen -q -t ed25519 -N '""' -f $id
+          Copy-Item "$id.pub" "$env:ProgramData\ssh\e2e_keys"
+          New-Item -ItemType File "$id.stdin" | Out-Null
+          # cmd: PowerShell 5 turns redirected stderr into an error.
+          cmd /c "$env:WINDIR\System32\OpenSSH\ssh.exe -i $id -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$id.hosts xaxa@127.0.0.1 exit <$id.stdin >NUL 2>&1"
+          if ($LASTEXITCODE -ne 0) { throw "The first SSH login failed ($LASTEXITCODE)" }
+          if (Get-NetTCPConnection -State Listen -LocalPort 22 | Where-Object LocalAddress -ne '127.0.0.1') { throw 'sshd listens beyond 127.0.0.1' }
           $vars = "XAXA_E2E_SSH=127.0.0.1:22`nXAXA_E2E_USER=xaxa`nXAXA_E2E_PASSWORD=$password`nXAXA_E2E_REQUIRE=1`n"
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, $vars, (New-Object System.Text.UTF8Encoding($false)))
 
