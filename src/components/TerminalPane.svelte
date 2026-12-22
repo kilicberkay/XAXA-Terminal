@@ -1887,6 +1887,9 @@
         gl?.dispose();
         webglFailed = true;
       }
+    } else if (active && webgl) {
+      // WebKitGTK can lose the picture of a hidden canvas; a pane without the focus would stay blank until a click
+      t.refresh(0, t.rows - 1);
     }
     if (webgl) {
       webglPanes.delete(webglPane);

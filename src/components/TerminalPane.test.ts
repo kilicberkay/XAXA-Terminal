@@ -2597,6 +2597,15 @@ describe("TerminalPane — WebGL contexts", () => {
     expect(owners()).toEqual([0, 1]);
   });
 
+  it("draws a pane again when its tab is shown again", async () => {
+    const refreshSpy = vi.fn();
+    proto.refresh = refreshSpy;
+    const [a] = await mountTabs(2);
+    refreshSpy.mockClear();
+    await show(a.tab);
+    expect(refreshSpy.mock.calls).toEqual([[0, terms[0].rows - 1]]);
+  });
+
   it("holds at most 9 and gives up the least recently shown hidden one", async () => {
     const tabs = await mountTabs(9);
     expect(owners()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);

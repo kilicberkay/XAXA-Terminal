@@ -29,6 +29,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **FTP uploads of folders with many files** no longer slow down with the number of files already there, and a file whose name differs only in upper and lower case no longer lends its permissions to another.
 - **FTP previews** no longer block browsing while a large file loads.
 - **Terminals in the tray or a minimized window on Linux**: programs with a lot of output no longer slow to a crawl until the window is shown again (WebKitGTK 2.42 or later).
+- **Split tabs on Linux**: a pane without the focus is no longer blank after switching to another tab and back.
 - **Session logs of local terminals** no longer lose parts of very fast output.
 - **Telnet**: the NUL that servers send after a carriage return no longer ends up in session logs.
 
