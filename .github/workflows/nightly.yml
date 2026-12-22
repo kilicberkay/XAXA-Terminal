@@ -91,9 +91,9 @@ jobs:
 
       # Ignored because it measures /proc/self/status RssAnon: parallel test allocations would distort
       # the reading, so it runs alone with its own filter.
-      - name: trim_heap returns freed arena pages
+      - name: trim_heap returns freed pages
         working-directory: src-tauri
-        run: cargo test --locked --lib trim_heap_returns_freed_arena_pages -- --ignored --test-threads=1
+        run: cargo test --locked --lib trim_heap_ -- --ignored --test-threads=1
 
       - name: Start protocol lab
         env:

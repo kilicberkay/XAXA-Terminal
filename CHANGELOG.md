@@ -41,6 +41,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Ctrl+V in RDP** pastes what was just copied, also when pressed quickly or right after connecting, and no longer steals the focus on GNOME Wayland. When an image or file was copied, the old text is not pasted and a notice says that only text is sent.
 - **RDP on high-resolution screens** is sharp in **Auto** mode, keeps its scale when the window moves to another monitor and starts at the size of the window.
 - **RDP recordings** cut off by a lost connection are saved instead of reported as failed.
+- **Memory after RDP sessions (Linux)**: it no longer grows with every session that was opened and closed. Closed sessions left freed memory with the app, about 8 MB each.
 - **Native FreeRDP** asks again after a wrong password, saves the password only after a session that worked, and shows why FreeRDP stopped.
 - **Dead connections** (Wi-Fi gone, laptop slept, server powered off) are noticed after about a minute in SSH, VNC, RDP, Telnet and FTP, also in the middle of an upload. Before, the screen could stay frozen for 15 minutes without reconnecting.
 - **Servers that want a key and a password** (`AuthenticationMethods publickey,password`) can be used: the password is asked after the key is accepted.
