@@ -4265,6 +4265,42 @@ async fn remote_copy(
     .await
 }
 
+/// A late answer to the SFTP request is waited for longer than a connection, but not forever; a close ends the wait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_waits_for_a_server_that_answers_late() {
+    let connect_to = async |sftp_delay: Duration| {
+        let backend = in_process(Opts {
+            sftp_delay,
+            ..Opts::default()
+        })
+        .await;
+        let mut request = req(&backend);
+        // Without the test's 1 s keepalive, which would find the busy server dead first
+        request["keepaliveSecs"] = 0.into();
+        (connect_ok(&request).await, backend)
+    };
+    let home = async |conn: &str| sftp::sftp_home(app().state(), app().state(), conn.into()).await;
+
+    let (conn, _backend) = connect_to(CONNECT_TIMEOUT + Duration::from_secs(1)).await;
+    assert_eq!(home(&conn).await.unwrap(), "/");
+    disconnect(&conn).await;
+
+    let never = Duration::from_secs(3600);
+    let (conn, _backend) = connect_to(never).await;
+    assert_eq!(home(&conn).await.unwrap_err(), "err.ssh.timeout");
+    disconnect(&conn).await;
+
+    let (conn, _backend) = connect_to(never).await;
+    let started = std::time::Instant::now();
+    let (waited, ()) = tokio::join!(home(&conn), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        disconnect(&conn).await;
+    });
+    assert!(waited.is_err());
+    assert!(started.elapsed() < Duration::from_secs(2), "{waited:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_retries_share_session_slot_after_subsystem_rejection() {
