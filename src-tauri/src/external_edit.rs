@@ -195,6 +195,8 @@ struct Auto {
     baseline: AsyncMutex<Content>,
     /// The server copy changed and there is no text to review: nothing is uploaded until the user overwrites
     blocked: AtomicBool,
+    /// The last upload failed: the user has been told that this save is not on the server
+    failed: AtomicBool,
     /// Hash of a newer server copy written to `local` (`refresh`): the watcher must not send it back
     refreshed: Mutex<Option<u64>>,
     /// Server texts `refresh` replaced since the last upload (None: not kept): an editor window may still show one
@@ -630,13 +632,72 @@ pub async fn external_edit_stop<R: Runtime>(
         .and_then(|edit| edit.review.clone());
     let _review = match &review {
         Some(review) => Some(review.lock().await),
-        None => None,
+        None => {
+            send_last_save(&app, &edits, &edit_id).await?;
+            None
+        }
     };
     let edit = edits.edits.lock().unwrap().remove(&edit_id);
     if let Some(e) = edit {
         finish_async(&app, e, None).await;
     }
     Ok(())
+}
+
+/// The watcher needs a moment to notice a save: one made right before Stop is uploaded here, not deleted with the copy.
+/// What the user was told is not on the server (failed, blocked, still uploading) is left to the UI's question.
+async fn send_last_save<R: Runtime>(
+    app: &AppHandle<R>,
+    edits: &EditState,
+    edit_id: &str,
+) -> CmdResult<()> {
+    let edit = edits
+        .edits
+        .lock()
+        .unwrap()
+        .get(edit_id)
+        .map(|edit| (edit.info.clone(), edit.auto.clone()));
+    let Some((info, auto)) = edit else {
+        return Ok(());
+    };
+    let told = [&auto.failed, &auto.blocked, &auto.lost];
+    let Some(sent) = auto.baseline.try_lock().ok().map(|b| b.hash) else {
+        return Ok(());
+    };
+    if told.iter().any(|flag| flag.load(Ordering::Relaxed))
+        || hash_file(&auto.local).await.is_none_or(|now| now == sent)
+    {
+        return Ok(());
+    }
+    let mut last = stamp(&auto.local).await;
+    loop {
+        tokio::time::sleep(SETTLE).await;
+        let now = stamp(&auto.local).await;
+        if now == last {
+            break;
+        }
+        last = now;
+    }
+    info.emit(app, Status::Uploading, None);
+    match upload(app, &info, &auto).await {
+        Ok(Upload::Done(saved)) => {
+            info.emit_saved(app, Status::Uploaded, None, Some(&saved));
+            Ok(())
+        }
+        Ok(Upload::Conflict) => {
+            info.emit(app, Status::Conflict, None);
+            Err(CONFLICT.into())
+        }
+        Ok(Upload::Blocked) => {
+            info.emit(app, Status::Blocked, None);
+            Err(CONFLICT.into())
+        }
+        Err(e) => {
+            let message = crate::err!("err.editor.upload", error = e);
+            info.emit(app, Status::Error, Some(message.clone()));
+            Err(message)
+        }
+    }
 }
 
 type ReviewHandle = (Arc<EditInfo>, Arc<AtomicBool>, Arc<AsyncMutex<Review>>);
@@ -1180,7 +1241,7 @@ async fn outdated(auto: &Auto, baseline: &Content) -> Option<Option<String>> {
     (!newer).then_some(first)
 }
 
-async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
+async fn upload<R: Runtime>(app: &AppHandle<R>, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
     let mut baseline = auto.baseline.lock().await;
     let outdated = outdated(auto, &baseline).await;
     let r = if outdated.is_some() {
@@ -1210,6 +1271,7 @@ async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Uplo
         })
         .await
     };
+    auto.failed.store(r.is_err(), Ordering::Relaxed);
     match r? {
         Upload::Conflict
             if !to_review(

@@ -3100,10 +3100,13 @@ async fn external_edit_uploads_changes() {
         );
         assert!(no_temp_files(&s.names(&base).await));
 
+        // Stop right after a save, before the watcher has seen it: the save is uploaded, not deleted.
+        std::fs::write(&local, "saved, then stopped\n").unwrap();
         external_edit::external_edit_stop(app().clone(), app().state(), id.clone())
             .await
             .unwrap();
         assert!(!local.exists(), "local copy was not deleted");
+        assert_eq!(s.read(&remote).await.unwrap(), "saved, then stopped\n");
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
     }
