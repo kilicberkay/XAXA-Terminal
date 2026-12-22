@@ -124,25 +124,20 @@ const TILE: usize = 64;
 pub(crate) fn decode_zrle(data: &[u8], w: usize, h: usize, out: &mut [u8]) -> io::Result<()> {
     let mut c = Cursor::new(data);
     let stride = w * 4;
+    let mut tile = [[0u8; 4]; TILE * TILE];
     for ty in (0..h).step_by(TILE) {
         let th = TILE.min(h - ty);
         for tx in (0..w).step_by(TILE) {
             let tw = TILE.min(w - tx);
             let n = tw * th;
-            let mut put = |i: usize, px: [u8; 4]| {
-                let o = (ty + i / tw) * stride + (tx + i % tw) * 4;
-                out[o..o + 4].copy_from_slice(&px);
-            };
+            let tile = &mut tile[..n];
             match c.u8()? {
                 0 => {
-                    for i in 0..n {
-                        put(i, c.pixel()?);
+                    for (out, p) in tile.iter_mut().zip(c.take(n * 3)?.as_chunks::<3>().0) {
+                        *out = [p[0], p[1], p[2], 0xFF];
                     }
                 }
-                1 => {
-                    let px = c.pixel()?;
-                    (0..n).for_each(|i| put(i, px));
-                }
+                1 => tile.fill(c.pixel()?),
                 sub @ 2..=16 => {
                     let pal = c.palette(usize::from(sub))?;
                     let bits = match sub {
@@ -150,19 +145,17 @@ pub(crate) fn decode_zrle(data: &[u8], w: usize, h: usize, out: &mut [u8]) -> io
                         3..=4 => 2,
                         _ => 4,
                     };
-                    for y in 0..th {
-                        let (mut byte, mut left) = (0u8, 0u32);
-                        for x in 0..tw {
-                            if left == 0 {
-                                byte = c.u8()?;
-                                left = 8;
+                    let per_byte = 8 / bits;
+                    for row in tile.chunks_exact_mut(tw) {
+                        let packed = c.take(tw.div_ceil(per_byte))?;
+                        for (pixels, byte) in row.chunks_mut(per_byte).zip(packed) {
+                            let mut byte = *byte;
+                            for out in pixels {
+                                *out = *pal
+                                    .get(usize::from(byte >> (8 - bits)))
+                                    .ok_or_else(|| invalid("ZRLE palette index"))?;
+                                byte <<= bits;
                             }
-                            left -= bits;
-                            let idx = usize::from((byte >> left) & ((1u8 << bits) - 1));
-                            put(
-                                y * tw + x,
-                                *pal.get(idx).ok_or_else(|| invalid("ZRLE palette index"))?,
-                            );
                         }
                     }
                 }
@@ -171,7 +164,7 @@ pub(crate) fn decode_zrle(data: &[u8], w: usize, h: usize, out: &mut [u8]) -> io
                     while i < n {
                         let px = c.pixel()?;
                         let run = c.run_len(n - i)?;
-                        (i..i + run).for_each(|j| put(j, px));
+                        tile[i..i + run].fill(px);
                         i += run;
                     }
                 }
@@ -184,11 +177,15 @@ pub(crate) fn decode_zrle(data: &[u8], w: usize, h: usize, out: &mut [u8]) -> io
                             .get(usize::from(b & 0x7F))
                             .ok_or_else(|| invalid("ZRLE palette index"))?;
                         let run = if b & 0x80 != 0 { c.run_len(n - i)? } else { 1 };
-                        (i..i + run).for_each(|j| put(j, px));
+                        tile[i..i + run].fill(px);
                         i += run;
                     }
                 }
                 _ => return Err(invalid("invalid ZRLE subencoding")),
+            }
+            for (y, row) in tile.chunks_exact(tw).enumerate() {
+                let o = (ty + y) * stride + tx * 4;
+                out[o..o + tw * 4].copy_from_slice(row.as_flattened());
             }
         }
     }
@@ -388,14 +385,24 @@ pub(crate) async fn read_tight<R: AsyncRead + Unpin>(
                     let row = wu.div_ceil(8);
                     let packed = size <= 2;
                     let data = tight_data(reader, dec, if packed { row * hu } else { n }).await?;
-                    for (i, out) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                        let idx = if packed {
-                            let (xx, yy) = (i % wu, i / wu);
-                            usize::from((data[yy * row + xx / 8] >> (7 - xx % 8)) & 1)
-                        } else {
-                            usize::from(data[i])
-                        };
-                        *out = *pal.get(idx).ok_or_else(|| invalid("Tight palette index"))?;
+                    let color = |idx: u8| {
+                        pal.get(usize::from(idx))
+                            .copied()
+                            .ok_or_else(|| invalid("Tight palette index"))
+                    };
+                    let px = px.as_chunks_mut::<4>().0;
+                    if packed {
+                        for (out, bits) in px.chunks_mut(wu.max(1)).zip(data.chunks(row.max(1))) {
+                            for (out, byte) in out.chunks_mut(8).zip(bits) {
+                                for (i, out) in out.iter_mut().enumerate() {
+                                    *out = color((byte >> (7 - i)) & 1)?;
+                                }
+                            }
+                        }
+                    } else {
+                        for (out, idx) in px.iter_mut().zip(data) {
+                            *out = color(idx)?;
+                        }
                     }
                 }
                 2 => {
