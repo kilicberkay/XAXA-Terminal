@@ -798,6 +798,8 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
 /// `..` cannot escape the root. Like SFTPv3, rename does not overwrite an existing target (same as OpenSSH).
 /// fsync@openssh.com requests the in-process server answered (e2e tests run one at a time).
 pub(crate) static FSYNCS: AtomicU64 = AtomicU64::new(0);
+/// Most files one SFTP session of the in-process server had open at the same time.
+pub(crate) static OPEN_PEAK: AtomicU64 = AtomicU64::new(0);
 
 struct SftpFs {
     root: PathBuf,
@@ -979,6 +981,7 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         let h = self.handle();
         self.files.insert(h.clone(), file);
+        OPEN_PEAK.fetch_max(self.files.len() as u64, Ordering::SeqCst);
         Ok(Handle {
             id,
             handle: h.into(),

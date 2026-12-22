@@ -4079,7 +4079,8 @@ async fn sftp_folder_speed_limit_keeps_parallel_workers() {
     }
     let dir = local_temp();
 
-    // 100 ms RTT: one by one, 24 files cost ~10 s down and ~20 s up; 12 workers need about a second.
+    // 100 ms RTT keeps every file open long enough to overlap with others. Counted on the server instead of timed:
+    // a slow CI runner breaks any time limit.
     sftp::transfer_set_limits(app().state(), 1024 * 1024, 1024 * 1024).unwrap();
     let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(50)).await;
     forget_port(port);
@@ -4088,17 +4089,19 @@ async fn sftp_folder_speed_limit_keeps_parallel_workers() {
     let c = connect_ok(&r).await;
     let s = Sftp(c.clone());
     s.home().await;
-    let t = Instant::now();
+    server::OPEN_PEAK.store(0, Ordering::SeqCst);
     s.download("/many", &dir.join("many"), "e2e-limit-folder-down")
         .await
         .unwrap();
-    let down = t.elapsed();
+    let down = server::OPEN_PEAK.swap(0, Ordering::SeqCst);
     s.upload(&dir.join("many"), "/many-up", "e2e-limit-folder-up")
         .await
         .unwrap();
-    let up = t.elapsed() - down;
-    assert!(down < Duration::from_secs(5), "download {down:?}");
-    assert!(up < Duration::from_secs(8), "upload {up:?}");
+    let up = server::OPEN_PEAK.load(Ordering::SeqCst);
+    assert!(
+        down >= 4 && up >= 4,
+        "files open at once: {down} down, {up} up"
+    );
     assert_eq!(
         local_tree(&dir.join("many")),
         local_tree(&root.join("many"))
