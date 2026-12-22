@@ -1,7 +1,7 @@
 name: UI e2e
 
 # The real built app is launched via tauri-driver (WebKitWebDriver) and the UI is driven (e2e-ui/).
-# Windows runs in a separate self-hosted VM workflow (.github/workflows/windows-e2e.yml) because it
+# Windows runs in a separate nightly workflow (.github/workflows/windows-e2e.yml) because it
 # needs an msedgedriver matching the WebView2 version and the VM's AppData cannot be isolated by env.
 on:
   push:

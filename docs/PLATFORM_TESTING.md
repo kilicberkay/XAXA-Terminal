@@ -1,7 +1,7 @@
 # Platform testing and release gate
 
 This document describes how XAXA Terminal is verified on Linux, Windows and macOS, including the
-parts that need real machines or self-hosted infrastructure.
+parts that need real machines.
 
 ## Automated coverage
 
@@ -12,7 +12,7 @@ parts that need real machines or self-hosted infrastructure.
 | Backend e2e against the protocol lab | `.github/workflows/ci.yml` (`ubuntu-22.04`) | Real OpenSSH, Dropbear, legacy SSH, SFTP, ProFTPD FTP/FTPES/FTPS, vsftpd, Telnet, serial, plus RDP, VNC, MinIO S3 and rclone WebDAV |
 | UI e2e (Linux, tauri-driver) | `.github/workflows/ui-e2e.yml` | Local, SSH, SFTP, FTP, Telnet, S3, WebDAV, VNC and RDP main flows, settings, tabs, language/RTL |
 | Memory and stability soak | `.github/workflows/nightly.yml` (`schedule` + `workflow_dispatch`) | Local, SSH, SFTP, VNC and RDP repeated sessions; total/app USS growth/retention and thread/fd retention thresholds; JSON artifacts; optional heavy 150k-object S3/durability run |
-| Windows self-hosted UI + resource measurement | `.github/workflows/windows-e2e.yml` (`schedule` + `workflow_dispatch`) | 4–5 main UI flows and `PrivateMemorySize64`/`WorkingSet64` on a real Windows 11 VM |
+| Windows UI + resource measurement | `.github/workflows/windows-e2e.yml` (`schedule` + `workflow_dispatch`) | 5 main UI flows (vault, local terminal, tabs, language, SSH/SFTP) and `PrivateMemorySize64`/`WorkingSet64` on a hosted Windows Server 2022 runner |
 | Release package smoke | `.github/workflows/release.yml` | NSIS install and portable files (Windows), `.deb` + AppImage startup (Linux), `.app` startup (macOS) |
 
 ### Protocol lab (Linux)
@@ -72,47 +72,19 @@ local `docs/benchmarks/v0.9.34/soak.json` still cannot substitute for the nightl
 
 ## Windows
 
-### VM and self-hosted runner
+### UI e2e runner
 
-The reference environment is a Windows 11 (25H2 Enterprise) VM with 4 vCPU, 8 GiB RAM and an
-80 GiB disk on KVM, with UEFI, Secure Boot and TPM 2.0. Take a clean snapshot after installation so
-the 90-day evaluation can be reset in minutes. If the VM has no snapshot, keep a fresh export.
+`windows-e2e.yml` runs nightly and on demand on a GitHub-hosted `windows-2022` runner. A local OpenSSH
+server with Git Bash as its shell stands in for the protocol lab, which needs Linux containers.
+`packaging/windows/get-msedgedriver.ps1` downloads the Edge WebDriver matching the WebView2 runtime.
 
-Install a GitHub Actions self-hosted runner **inside the VM** (not on the host) and give it the
-labels `self-hosted`, `windows`, `x64`, `xaxa-vm`. The workflow selector is:
-
-```yaml
-runs-on: [self-hosted, windows, x64, xaxa-vm]
-```
-
-From an elevated PowerShell on the VM (create a registration token in the repository's
-*Settings → Actions → Runners* page first):
-
-```powershell
-.\packaging\windows\setup-runner.ps1 `
-  -RepoUrl https://github.com/kilicberkay/xaxa-terminal -Token <registration-token> `
-  -Name xaxa-win11 -Labels xaxa-vm
-```
-
-The script downloads the latest `actions/runner` Windows x64 package, configures the labels and
-registers the runner as a Windows service via `config.cmd --runasservice`. The workflow uses
-Windows PowerShell 5.1 (`shell: powershell`, with `ExecutionPolicy Bypass` for the helper scripts),
-so PowerShell 7 is not required. Remember to remove or re-register the runner after recreating the
-VM from a snapshot.
-
-Runner prerequisites inside the VM:
-
-- Windows PowerShell 5.1 (built in), Node.js LTS, Rust stable (`x86_64-pc-windows-msvc`), Visual
-  Studio C++ Build Tools and WebView2. No PowerShell 7 install is needed.
-- `tauri-driver` (`cargo install tauri-driver --locked`).
-- The test protocol lab reachable on the libvirt host address. On the Linux host run
-  `packaging/linux/lab-relay.sh`; on the VM set repository variable `XAXA_WIN_LAB_HOST` to the host
-  address (`192.168.122.1` by default) or adjust it in the workflow.
-- `packaging/windows/get-msedgedriver.ps1` downloads the Edge WebDriver matching the VM's WebView2
-  runtime during the workflow. Set `XAXA_E2E_NATIVE_DRIVER` on the runner if the VM is offline.
-
-The workflow uses a throwaway VM: on Windows the Tauri/WebView2 data folders cannot be isolated by
-environment variables, so it only runs with `CI=true` on a dedicated runner.
+- The Tauri and WebView2 data folders cannot be isolated by environment variables on Windows, so the suite
+  only runs with `CI=true` on a throwaway machine.
+- `windows-latest` (Server 2025) is not used: `msedgedriver` is reported to fail there with "DevToolsActivePort
+  file doesn't exist" ([runner-images#14738](https://github.com/actions/runner-images/issues/14738)). The
+  WebView2 runtime updates itself, so the same can happen on `windows-2022`; the job then fails.
+- FTP, Telnet, S3, WebDAV, VNC and RDP have no automated UI test on Windows. To try them on a Windows VM, relay
+  the lab to it with `packaging/linux/lab-relay.sh`.
 
 ### Windows resource measurement
 
@@ -198,7 +170,7 @@ Before tagging a release, all of these must be green:
    build; backend protocol-lab e2e; bundle budget and packaging checks.
 2. UI e2e on Ubuntu (all protocol main flows including RDP/VNC/S3/WebDAV).
 3. The latest nightly memory/stability soak on `main` (the release preflight gate checks it).
-4. Windows: latest self-hosted VM workflow green, plus the manual checklist above (15 minutes).
+4. Windows: latest `windows-e2e.yml` run green, plus the manual checklist above (15 minutes).
 5. Linux: `.deb`/AppImage smoke green in release build and Ubuntu 24.04 VM manual checklist
    (10 minutes); Fedora RPM install smoke before the release.
 6. macOS: CI Rust tests and release `.app` smoke green.
