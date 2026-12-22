@@ -3259,10 +3259,13 @@ async fn external_edit_uploads_changes() {
         );
         assert!(no_temp_files(&s.names(&base).await));
 
+        // Stop right after a save, before the watcher has seen it: the save is uploaded, not deleted.
+        std::fs::write(&local, "saved, then stopped\n").unwrap();
         external_edit::external_edit_stop(app().clone(), app().state(), id.clone())
             .await
             .unwrap();
         assert!(!local.exists(), "local copy was not deleted");
+        assert_eq!(s.read(&remote).await.unwrap(), "saved, then stopped\n");
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
     }
@@ -3745,6 +3748,35 @@ async fn sftp_striped_upload_pause_keeps_the_part() {
     let target = std::fs::read(root.join("target.bin")).unwrap();
     assert_same_content(&target, &data, "striped upload");
     assert!(!part.exists());
+    disconnect(&c).await;
+}
+
+/// A local folder in the place of one remote file: that file is skipped, the rest arrives and no part is left.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_download_skips_a_file_whose_place_is_a_folder() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::create_dir(root.join("tree")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(root.join("tree").join(name), name).unwrap();
+    }
+    let c = connect_ok(&req(&b)).await;
+    let dl = local_temp().join("tree");
+    std::fs::create_dir_all(dl.join("b/keep")).unwrap();
+    let r = Sftp(c.clone())
+        .download("/tree", &dl, "e2e-folder-in-place")
+        .await;
+    assert_eq!(skipped_count(&r), 1, "{r:?}");
+    assert_eq!(
+        local_tree(&dl),
+        BTreeMap::from([
+            ("a".to_string(), Some(b"a".to_vec())),
+            ("b".to_string(), None),
+            ("b/keep".to_string(), None),
+            ("c".to_string(), Some(b"c".to_vec())),
+        ])
+    );
     disconnect(&c).await;
 }
 
