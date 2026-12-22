@@ -501,9 +501,8 @@ impl Session {
                 return Err(BAD.into());
             }
             self.control(FIN, 0)?;
-            if [self.raw()?, self.raw()?] != *b"OO" {
-                return Err(BAD.into());
-            }
+            self.finished = true;
+            self.skip_goodbye();
             if self.stopped.load(Ordering::Acquire) {
                 return Err(BAD.into());
             }
@@ -525,6 +524,23 @@ impl Session {
         })();
         let _ = fs::remove_file(tmp);
         result
+    }
+
+    /// The sender's last word is "OO". `sz` may throw it away as it exits, so the shell's prompt can come instead: the
+    /// file is complete either way, and what is not "OO" stays for the terminal.
+    fn skip_goodbye(&mut self) {
+        let mut rest: Vec<u8> = std::mem::take(&mut self.bytes).collect();
+        let give_up = Instant::now() + Duration::from_secs(1);
+        while rest.len() < 2
+            && !self.stopped.load(Ordering::Acquire)
+            && let Some(bytes) = self.take(give_up.saturating_duration_since(Instant::now()))
+        {
+            rest.extend(bytes);
+        }
+        if rest.starts_with(b"OO") {
+            rest.drain(..2);
+        }
+        self.bytes = rest.into_iter();
     }
 
     /// Writes data frames until the end of the file. After damaged data (`resuming`) everything up to the frame that
@@ -869,17 +885,41 @@ mod tests {
     fn zmodem_bad_finish_never_publishes() {
         let dir = tempfile::tempdir().unwrap();
         let (a, mut b) = pair();
+        a.send(&small_file(ACK)).unwrap();
+        let chosen = dir.path().join("chosen");
+        assert_eq!(b.download(&chosen, &|_, _| {}).unwrap_err(), BAD);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// "abc" as a sender's whole session, ended by a header of kind `last`.
+    fn small_file(last: u8) -> Vec<u8> {
         let mut raw = header(FILE, 0, true);
         packet(&mut raw, b"x\x003 0 0\0", WAIT);
         raw.extend(header(DATA, 0, true));
         packet(&mut raw, b"abc", END);
         raw.extend(header(EOF, 3, false));
-        raw.extend(header(FIN, 0, false));
-        raw.extend(b"XX");
-        a.send(&raw).unwrap();
-        let chosen = dir.path().join("chosen");
-        assert_eq!(b.download(&chosen, &|_, _| {}).unwrap_err(), BAD);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        raw.extend(header(last, 0, false));
+        raw
+    }
+
+    #[test]
+    fn zmodem_download_is_kept_when_sz_drops_its_goodbye() {
+        for (sent, shown) in [
+            ("OO# ", "# "),
+            ("# ", "# "),
+            ("Office$ ", "Office$ "),
+            ("", ""),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (a, mut b) = pair();
+            a.send(&small_file(FIN)).unwrap();
+            a.send(sent.as_bytes()).unwrap();
+            let chosen = dir.path().join("chosen");
+            b.download(&chosen, &|_, _| {}).unwrap();
+            assert_eq!(fs::read(&chosen).unwrap(), b"abc");
+            assert!(b.finished);
+            assert_eq!(b.bytes.collect::<Vec<_>>(), shown.as_bytes());
+        }
     }
     #[test]
     fn zmodem_cancel_stops_io() {
