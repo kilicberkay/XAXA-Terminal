@@ -37,6 +37,11 @@ use crate::{external_edit, forward, secrets, sftp, stats, vault, x11};
 const CONNECT_TIMEOUT: Duration = crate::net::CONNECT_TIMEOUT;
 #[cfg(test)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// For a shell or SFTP channel once signed in: the first login of a new Windows user took OpenSSH's own client 18 s.
+#[cfg(not(test))]
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(6);
 #[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(30);
 #[cfg(test)]
@@ -2112,9 +2117,10 @@ impl Hop {
             ]);
         }
         let config = Arc::new(client::Config {
-            // Also bounds what 64 SFTP reads (sftp::read_depth) leave queued in the server: OpenSSH slows down with its
-            // backlog. 100 MiB down at 20 ms RTT, 32 -> 6 MiB: 23 -> 68 MiB/s at 1 Gbit, but 399 -> 905 ms on a faster link.
-            window_size: if conservative_sftp { 2 } else { 6 } * 1024 * 1024,
+            // Room for 64 SFTP reads on long links (sftp::read_depth). Smaller windows were slower (100 MiB down from OpenSSH
+            // at 1 Gbit and 80 ms RTT: 6 MiB 3.07 s, 16 MiB 1.49 s, 32 MiB 1.33 s), and with 6 and 12 MiB the russh test
+            // server lost connections in folder downloads. At 20 ms RTT sshd was sometimes slower with 32 MiB (0.97-2.53 s).
+            window_size: if conservative_sftp { 2 } else { 32 } * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.
@@ -3571,7 +3577,7 @@ pub async fn ssh_open_shell(
         (c.target.clone(), c.forward_agent, c.x11.clone())
     };
     // If the server does not answer (forever with keepalive off), the command must not hang.
-    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + CHANNEL_TIMEOUT;
     let mut channel = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
@@ -3669,7 +3675,7 @@ pub async fn ssh_open_shell(
 /// Used by sftp.rs: opens a new session channel on the connection and requests the "sftp" subsystem.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
-    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + CHANNEL_TIMEOUT;
     let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?

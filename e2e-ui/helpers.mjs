@@ -121,15 +121,16 @@ export async function launch() {
   caps.setBrowserName("wry");
   caps.set("tauri:options", { application });
   // An app started right after the previous one quit has been seen to fail GTK init once on CI; a second try is fresh
-  for (let attempt = 1; ; attempt++) {
+  let driver = null;
+  for (let attempt = 1; !driver; attempt++) {
     let timer;
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`app did not start within ${LAUNCH_TIMEOUT_MS / 1000} s`)), LAUNCH_TIMEOUT_MS);
     });
     try {
-      const driver = await Promise.race([new Builder().withCapabilities(caps).usingServer(driverUrl).build(), timeout]);
-      await driver.manage().setTimeouts({ implicit: 0 });
-      return driver;
+      const started = await Promise.race([new Builder().withCapabilities(caps).usingServer(driverUrl).build(), timeout]);
+      await started.manage().setTimeouts({ implicit: 0 });
+      driver = started;
     } catch (e) {
       if (attempt >= 2) throw e;
       console.warn(`launch attempt ${attempt} failed (${e.message}); retrying`);
@@ -138,6 +139,12 @@ export async function launch() {
       clearTimeout(timer);
     }
   }
+  // The session can start on about:blank, where localStorage throws
+  await waitFor(() => driver.executeScript("return location.protocol.startsWith('http') || location.protocol === 'tauri:'"), {
+    timeout: 30_000,
+    message: "app page loaded",
+  });
+  return driver;
 }
 
 /** Ends the session (the app exits). Waits briefly first so persistent data (localStorage, vault) reaches disk. */

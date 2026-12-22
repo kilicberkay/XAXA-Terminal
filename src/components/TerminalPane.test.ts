@@ -131,6 +131,10 @@ afterEach(async () => {
   clearMocks();
 });
 
+/** What a terminal was sent in all; input that comes while a write is under way goes out joined */
+const received = (ipc: ReturnType<typeof mockApi>, termId: string): string =>
+  ipc.argsOf("term_write").filter((a) => a.termId === termId).map((a) => a.data).join("");
+
 describe("ZMODEM", () => {
   beforeEach(() => {
     app.vault = "unlocked";
@@ -241,7 +245,7 @@ describe("TerminalPane — input and output", () => {
     term.csi("?l", 2031);
     settings.theme = "dark";
     await flush();
-    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b[?997;1n", "\x1b[?2031;1$y", "\x1b[?997;2n"]);
+    expect(received(ipc, "t1")).toBe("\x1b[?997;1n\x1b[?2031;1$y\x1b[?997;2n");
   });
 
   it("the terminal stays dark in the light theme too", async () => {
@@ -395,11 +399,8 @@ describe("TerminalPane — input and output", () => {
     term.type("input");
     await flush();
 
-    expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "t1", data: "reply" },
-      { termId: "t1", data: "input" },
-      { termId: "t2", data: "input" },
-    ]);
+    expect(received(ipc, "t1")).toBe("replyinput");
+    expect(received(ipc, "t2")).toBe("input");
   });
 
   it("does not broadcast mouse reports or wheel cursor keys, but still broadcasts typed keys", async () => {
@@ -419,12 +420,8 @@ describe("TerminalPane — input and output", () => {
     term.type("\x1b[A");
     await flush();
 
-    expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "t1", data: mouse },
-      { termId: "t1", data: "\x1b[A" },
-      { termId: "t1", data: "\x1b[A" },
-      { termId: "t2", data: "\x1b[A" },
-    ]);
+    expect(received(ipc, "t1")).toBe(`${mouse}\x1b[A\x1b[A`);
+    expect(received(ipc, "t2")).toBe("\x1b[A");
   });
 
   it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
@@ -1964,9 +1961,9 @@ describe("TerminalPane — agent status (OSC 7501)", () => {
     for (const report of mouse) term.type(report);
     term.wheel(-120);
     term.wheel(120);
-    await Promise.resolve();
+    await flush();
     expect(pane.agent?.state).toBe("done");
-    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual([...mouse, "\x1b[A", "\x1b[B"]);
+    expect(received(ipc, "t1")).toBe([...mouse, "\x1b[A", "\x1b[B"].join(""));
     // The same cursor key typed on the keyboard counts
     term.type("\x1b[A");
     expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });

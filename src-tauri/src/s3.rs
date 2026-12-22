@@ -1900,6 +1900,12 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
 #[cfg(test)]
 static REAL_TIMEOUTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(test)]
+thread_local! {
+    /// Production timeouts for one test (its runtime has one thread): a slow machine must not look like a silent server.
+    static PATIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Unit tests use short timeouts to exercise stalls quickly; the E2E app (same test binary, `--ignored`)
 /// opts back into production timeouts so real 64 MiB uploads are not cut off after 300 ms.
 #[cfg(all(test, not(target_os = "macos")))]
@@ -1909,7 +1915,7 @@ pub(crate) fn use_production_timeouts() {
 
 fn timeouts() -> (Duration, Duration) {
     #[cfg(test)]
-    if !REAL_TIMEOUTS.load(std::sync::atomic::Ordering::Acquire) {
+    if !REAL_TIMEOUTS.load(std::sync::atomic::Ordering::Acquire) && !PATIENT.get() {
         return (Duration::from_millis(300), Duration::from_secs(1));
     }
     (IDLE_TIMEOUT, RESPONSE_TIMEOUT)
@@ -4240,21 +4246,29 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"old");
     }
 
-    /// 20 MiB whose bytes tell their place.
-    fn large_object() -> String {
+    /// 20 MiB whose bytes tell their place. Built once: it takes long enough to stall another download of the same test.
+    static LARGE_OBJECT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         (0..20 * 1024 * 1024 / 8)
             .map(|i| format!("{i:08}"))
             .collect()
-    }
+    });
 
-    /// A slow server with `large_object` that answers `refusal` to more than `connections` requests at a time; `range`
+    /// At the end of a reply: the server sends no more, but the request keeps its slot until the client gives it up.
+    const HANG: &str = "HANG";
+
+    /// A slow server with `LARGE_OBJECT` that answers `refusal` to more than `connections` requests at a time; `range`
     /// may answer a range request itself (its last argument: how many other requests are being answered).
     async fn ranged_server(
         connections: usize,
         refusal: &'static str,
         range: impl Fn(u64, u64, usize) -> Option<String> + Send + Sync + 'static,
-    ) -> (String, Arc<StdMutex<Vec<String>>>) {
-        let object = large_object();
+    ) -> (
+        String,
+        Arc<StdMutex<Vec<String>>>,
+        Arc<tokio::sync::Semaphore>,
+    ) {
+        PATIENT.set(true);
+        let object = LARGE_OBJECT.as_str();
         let reply = Arc::new(move |request: &str, others: usize| {
             let header = |name: &str| request.lines().find_map(|l| l.strip_prefix(name));
             let Some((from, to)) = header("range: bytes=").and_then(|r| r.split_once('-')) else {
@@ -4277,13 +4291,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(StdMutex::new(Vec::new()));
-        let (log, slots) = (
-            seen.clone(),
-            Arc::new(tokio::sync::Semaphore::new(connections)),
-        );
+        let slots = Arc::new(tokio::sync::Semaphore::new(connections));
+        let (log, places) = (seen.clone(), slots.clone());
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = listener.accept().await {
-                let (log, slots, reply) = (log.clone(), slots.clone(), reply.clone());
+                let (log, slots, reply) = (log.clone(), places.clone(), reply.clone());
                 tokio::spawn(async move {
                     let mut head = Vec::new();
                     while !head.ends_with(b"\r\n\r\n") {
@@ -4302,25 +4314,32 @@ mod tests {
                             "HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         )
                     };
-                    // One range takes longer than all retries of `upload_retries` in a test, the fourth even more.
-                    let pace = if head.contains("bytes=12582912-") {
-                        12
-                    } else {
-                        3
-                    };
-                    for (i, piece) in text.as_bytes().chunks(64 * 1024).enumerate() {
+                    let sent = text.strip_suffix(HANG).unwrap_or(&text);
+                    // One range takes longer than all retries of `upload_retries` in a test.
+                    for (i, piece) in sent.as_bytes().chunks(64 * 1024).enumerate() {
                         // A short reply gives its slot back at once.
                         if i > 0 {
-                            tokio::time::sleep(Duration::from_millis(pace)).await;
+                            tokio::time::sleep(Duration::from_millis(3)).await;
                         }
                         if sock.write_all(piece).await.is_err() {
                             return;
                         }
                     }
+                    if text.ends_with(HANG) {
+                        let _ = sock.read_u8().await;
+                    }
                 });
             }
         });
-        (base, seen)
+        (base, seen, slots)
+    }
+
+    /// Accepts the range, but sends none of its bytes.
+    fn hanging_range(from: u64, to: u64) -> String {
+        format!(
+            "HTTP/1.1 206 X\r\nContent-Range: bytes {from}-{to}/20971520\r\nContent-Length: {}\r\n\r\n{HANG}",
+            to - from + 1
+        )
     }
 
     /// Downloads the object of a `ranged_server`; also tells if the file is the whole object.
@@ -4347,7 +4366,7 @@ mod tests {
         assert!(part_files(dir.path()).is_empty());
         let stored = std::fs::read(&local).unwrap();
         assert!(result.is_ok() || stored == b"old");
-        (result, stored == large_object().as_bytes())
+        (result, stored == LARGE_OBJECT.as_bytes())
     }
 
     async fn ranged_download(
@@ -4355,7 +4374,7 @@ mod tests {
         refusal: &'static str,
         range: impl Fn(u64, u64, usize) -> Option<String> + Send + Sync + 'static,
     ) -> (CmdResult<()>, bool, Vec<String>) {
-        let (base, seen) = ranged_server(connections, refusal, range).await;
+        let (base, seen, _) = ranged_server(connections, refusal, range).await;
         let (result, whole) = download_large(&base).await;
         let range = |r: &String| {
             let line = r.lines().find_map(|l| l.strip_prefix("range: bytes="))?;
@@ -4434,29 +4453,47 @@ mod tests {
     /// One download must not keep all the connections the server allows: the other one needs its own.
     #[tokio::test]
     async fn two_large_downloads_share_a_server_that_limits_connections() {
-        let pause = || tokio::time::sleep(Duration::from_millis(100));
-        let (base, _) = ranged_server(2, "503 X", |_, _, _| None).await;
+        let tick = || tokio::time::sleep(Duration::from_millis(1));
+        let (base, _, slots) = ranged_server(2, "503 X", |_, _, _| None).await;
         let together = async || {
             let first = download_large(&base).await;
             if first.0.is_ok() {
                 return first;
             }
-            // The other one may have been trying its connections just then: the queue starts a refused download again
-            // after 2 s, here sooner, while the other one is still running.
-            pause().await;
+            // The other one was trying its connections just then. The queue starts a refused download again after 2 s;
+            // here as soon as the other one gave a connection back.
+            while slots.available_permits() == 0 {
+                tick().await;
+            }
             download_large(&base).await
         };
         let (a, b) = tokio::join!(together(), together());
         assert_eq!((a, b), ((Ok(()), true), (Ok(()), true)));
 
-        // One refused range is enough: the first one goes on with one connection, and a later one needs no retry.
-        let (base, _) = ranged_server(4, "503 X", |from, _, others| {
-            (from == 4 * RANGE_SIZE && others > 0)
-                .then(|| "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+        // One refused range is enough: the first one gives its other connections back, though none of them ends by
+        // itself, and goes on with one. A later one needs no retry.
+        let (base, seen, slots) = ranged_server(4, "503 X", |from, to, _| {
+            Some(if from == 4 * RANGE_SIZE {
+                "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else {
+                hanging_range(from, to)
+            })
         })
         .await;
         let later = async {
-            pause().await;
+            let refused = || {
+                let seen = seen.lock().unwrap();
+                seen.iter().any(|r| r.contains("bytes=16777216-"))
+            };
+            let given_back = async {
+                while !refused() || slots.available_permits() < 3 {
+                    tick().await;
+                }
+            };
+            // Sooner than the idle timeout, which would end the hanging ranges too.
+            tokio::time::timeout(IDLE_TIMEOUT / 2, given_back)
+                .await
+                .expect("connections kept");
             download_large(&base).await
         };
         let (a, b) = tokio::join!(download_large(&base), later);
@@ -4465,7 +4502,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_proxy_that_ignores_ranges_still_gives_the_whole_file() {
-        let object = large_object();
+        let object = LARGE_OBJECT.as_str();
         let whole_reply = format!(
             "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{object}",
             object.len()
@@ -4479,9 +4516,12 @@ mod tests {
     /// The server gets stricter during the download: the ranges ahead must give way to the one that is due.
     #[tokio::test]
     async fn a_range_that_is_due_gets_the_connection_of_a_later_one() {
-        let (result, whole, _) = ranged_download(9, "", |from, _, others| {
-            (from == 2 * RANGE_SIZE && others > 0)
-                .then(|| "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+        let (result, whole, _) = ranged_download(9, "", |from, to, others| {
+            if from == 2 * RANGE_SIZE && others > 0 {
+                Some("HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+            } else {
+                (from == 3 * RANGE_SIZE).then(|| hanging_range(from, to))
+            }
         })
         .await;
         assert_eq!(result, Ok(()));

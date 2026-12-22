@@ -368,7 +368,7 @@ export function rdpWheelEvents(wheel: WheelAccumulator, e: WheelEvent, speed: nu
 
 const KEY_GATE_MS = 700;
 
-/** Keys wait behind a clipboard sync: the text must be announced before the V of Ctrl+V arrives. Their order is kept. */
+/** Input waits behind a clipboard sync: the text must be announced before the V of Ctrl+V arrives. Its order is kept. */
 export class KeyGate {
   private gate: Promise<void> | null = null;
 

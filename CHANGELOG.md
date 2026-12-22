@@ -10,11 +10,13 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Fixed
 
+- **Fast typing on Windows**: keys can no longer reach the shell in the wrong order.
+- **Keyboard and mouse in RDP and VNC**: keys and clicks can no longer reach the server in the wrong order, which could leave a key held down.
 - **FTP and FTPS downloads on Windows** use the full speed of fast connections. 100 MB with 20 ms of delay: FTP from 11.6 to 84 MiB/s, FTPS from about 10 to 56 MiB/s (FTPS measured with a test client).
 - **Large S3 and WebDAV downloads** use up to 8 connections. 512 MiB with 30 ms of delay on Linux: S3 3.3 s before, 1.5 s now; WebDAV 5.3 s before, 2.5 s now. When a server refuses the extra connections, the download goes on with one.
 - **Nextcloud uploads** send four pieces at once (200 MiB with 30 ms of delay: 9.3 s before, 3.7 s now), and small WebDAV files download with one request less.
 - **SFTP folders with many small files** transfer faster (1000 small files down on a local test server: 660 ms before, 296 ms now).
-- **Large SFTP downloads from OpenSSH servers** over long links are faster: from 23 to 68 MiB/s with 20 ms of delay on a 1 Gbit link. Where more than 1 Gbit is available they are slower than before (100 MiB: 0.9 s instead of 0.4 s). On Windows, large downloads also use a bigger receive buffer, which helps on distant servers.
+- **Large SFTP downloads on Windows** use a bigger receive buffer, which helps on distant servers.
 - **Dragging files out on Windows**: files dropped on the desktop or an Explorer folder now download straight into it. Before, Explorer copied every file a second time after the download and showed its own copy dialog. Other targets (another app, a zip folder) work as before.
 - **FTP transfers after quitting**: with a saved session, downloads and most uploads that replace a file go on where they stopped when the transfers are restored. Uploads of new files, those the server only lets write in place, and downloads from servers that give no file time start from the beginning. Answering no deletes the partial files, on the server at the next connection to that profile.
 - **FTP keep-alive**: a transfer that starts during the keep-alive check no longer opens an extra login, which could go over the server's limit.
@@ -31,6 +33,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **The transfer log** keeps the entries of other windows.
 - **Closing a terminal tab** no longer sends Enter to the shell, which could run a half-typed command or answer a waiting question.
 - **Programs that outlive a closed tab** no longer keep its reader running in the background.
+- **First login to a Windows SSH server**: the file pane waits long enough while Windows creates the user's profile.
 - **Telnet**: the last output before the server closes the connection is no longer lost.
 - **SSH config import** understands single quotes, escaped spaces and `%n`, and keeps the quotes of a `ProxyCommand`.
 - **Local tunnels (`-L`)**: small answers no longer wait about 40 ms.

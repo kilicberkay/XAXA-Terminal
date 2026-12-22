@@ -145,6 +145,7 @@ if ($Command) {
   # Encode the command so paths/arguments with spaces or quotes reach the child PowerShell intact.
   $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($Command))
   $proc = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-EncodedCommand', $encoded) -PassThru -NoNewWindow
+  $null = $proc.Handle # Windows PowerShell leaves ExitCode empty without it
   $timeoutSeconds = if ($DurationSec -gt 0) { $DurationSec } else { $TimeoutSec }
   $end = $started.AddSeconds($timeoutSeconds)
   while (-not $proc.HasExited -and (Get-Date) -lt $end) {

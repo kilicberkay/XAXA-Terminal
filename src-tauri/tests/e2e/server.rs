@@ -49,6 +49,8 @@ pub struct Opts {
     /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
+    /// The server is busy this long before it answers an SFTP subsystem request (Windows creating the user's profile).
+    pub sftp_delay: std::time::Duration,
     /// SFTP subsystem requests accepted per connection; later ones are rejected (like OpenSSH's MaxSessions).
     pub sftp_channels: Option<usize>,
     /// SETSTAT with more than one attribute group is rejected (server without combined request support).
@@ -594,6 +596,9 @@ impl server::Handler for Conn {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if name == "sftp" {
+            tokio::time::sleep(self.opts.sftp_delay).await;
+        }
         if name == "sftp" && std::mem::take(&mut self.opts.reject_first_sftp_request) {
             return session.channel_failure(channel);
         }

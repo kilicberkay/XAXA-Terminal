@@ -527,9 +527,14 @@ impl RdpManager {
         RdpRecorder::finish(Some(recorder), reply);
     }
 
-    /// Stops sending frames to the mirrors of a destroyed window.
+    /// Stops sending frames to the mirrors of a destroyed window and releases what is held down:
+    /// key-ups still waiting in the window's page were lost with it.
     pub(crate) fn drop_window_mirrors(&self, label: &str) {
-        for s in self.sessions.lock().unwrap().values() {
+        for (conn_id, s) in self.sessions.lock().unwrap().iter_mut() {
+            if label.starts_with(&monitor_window_prefix(conn_id)) && !s.releases.is_empty() {
+                s.releases.clear();
+                let _ = s.input_tx.try_send(RdpInput::ReleaseAll);
+            }
             s.mirrors
                 .lock()
                 .unwrap()
@@ -6065,9 +6070,9 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     }
 
     #[tokio::test]
-    async fn destroyed_window_mirrors_are_dropped() {
+    async fn destroyed_window_drops_its_mirrors_and_releases_held_keys() {
         let mgr = RdpManager::default();
-        let (input_tx, _rx) = mpsc::channel(8);
+        let (input_tx, mut rx) = mpsc::channel(8);
         let (control_tx, _ctrl_rx) = mpsc::channel(32);
         let sink = |window: &str| MirrorSink {
             ch: Channel::new(|_| Ok(())),
@@ -6096,7 +6101,17 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 target: rdp_cert_pin_key("win.example.com", 3389),
             },
         );
+        let ctrl = RdpInput::Key {
+            scancode: 0x1d,
+            extended: false,
+            down: true,
+        };
+        mgr.send_input("r1", ctrl).unwrap();
+        mgr.drop_window_mirrors("rdp-mon-other-0");
+        assert!(matches!(rx.try_recv(), Ok(RdpInput::Key { .. })));
+        assert!(rx.try_recv().is_err());
         mgr.drop_window_mirrors("rdp-mon-r1-0");
+        assert!(matches!(rx.try_recv(), Ok(RdpInput::ReleaseAll)));
         let left: Vec<String> = mirrors.lock().unwrap().keys().cloned().collect();
         assert_eq!(left, vec!["b".to_string()]);
     }
