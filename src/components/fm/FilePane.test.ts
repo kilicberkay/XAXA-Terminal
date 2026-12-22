@@ -2563,7 +2563,7 @@ describe("FilePane: the list changes under the user", () => {
     expect(selectedNames()).toHaveLength(1);
   });
 
-  it("aynı yola çözümlenen satırlar başka bir dosyanın yolunu kullanamaz", async () => {
+  it("rows that resolve to the same path cannot use the path of another file", async () => {
     const name = "caf\ufffd.txt";
     const other = name + "\ufffd";
     const files = [ent("/home/u", name, "file", 1), ent("/home/u", name, "file", 2), ent("/home/u", other, "file", 3)];

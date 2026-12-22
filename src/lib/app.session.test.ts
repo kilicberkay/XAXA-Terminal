@@ -1348,7 +1348,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(2);
   });
 
-  it("ayar kapatıldığında sekme ve bölmelerin bekleyen denemeleri durur", async () => {
+  it("turning the setting off stops the pending attempts of tabs and panes", async () => {
     const t = await connectedTab();
     a.app.profiles = [prof("p1")];
     a.openLocal(null);
@@ -1363,7 +1363,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(0);
   });
 
-  it("başka pencerede kapatılan otomatik bağlantı sunucu yanıtını beklemez", async () => {
+  it("automatic reconnect turned off in another window does not wait for the server's answer", async () => {
     const d = deferred<ConnectResult>();
     const t = await connectedTab(() => d.promise);
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

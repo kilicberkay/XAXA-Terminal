@@ -503,7 +503,7 @@ describe("App", () => {
     },
   );
 
-  it("ayar kayıt hatasını başarılı kayda kadar bir kez bildirir", async () => {
+  it("reports a settings save error once until a save succeeds", async () => {
     render(App);
     await flush();
     const errors = () => toasts.filter((item) => item.message.startsWith("Could not save settings"));
@@ -527,7 +527,7 @@ describe("App", () => {
     }
   });
 
-  it("açık RDP yan ekranında koruma değişikliğini uygular", async () => {
+  it("applies a change of the screenshot protection to an open RDP side monitor", async () => {
     const original = location.href;
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     history.replaceState(null, "", "?rdpMonitor=1&connId=r&idx=1&vw=1024&vh=768");
@@ -659,7 +659,7 @@ describe("App", () => {
     expect(app.settingsOpen).toBe(true);
   });
 
-  it("Ctrl+F5 atanmışsa terminal dışında da çalışır ve sayfayı yenilemez", async () => {
+  it("an assigned Ctrl+F5 also works outside the terminal and does not reload the page", async () => {
     const prev = settings.shortcuts.newTab;
     try {
       settings.shortcuts.newTab = "Ctrl+F5";
@@ -673,7 +673,7 @@ describe("App", () => {
     }
   });
 
-  it("tepsi yoksa gizli başlangıcı önler ve yazma hatasını bildirir", async () => {
+  it("without a tray prevents a hidden start and reports the write error", async () => {
     const before = { startMinimized: settings.startMinimized, closeToTray: settings.closeToTray };
     try {
       Object.assign(settings, { startMinimized: true, closeToTray: true });

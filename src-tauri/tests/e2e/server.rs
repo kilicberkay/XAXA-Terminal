@@ -554,7 +554,7 @@ impl server::Handler for Conn {
                 .unwrap()
                 .into_iter()
                 .find(|shell| shell.name == "Git Bash")
-                .expect("Windows sağlama toplamı testi Git Bash gerektirir");
+                .expect("the checksum test needs Git Bash on Windows");
             let mut process = std::process::Command::new(bash.path);
             process.args(["--noprofile", "--norc"]);
             process

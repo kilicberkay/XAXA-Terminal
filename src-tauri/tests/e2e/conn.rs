@@ -685,7 +685,7 @@ async fn host_certificate_connects_only_with_matching_ca() {
     let entry = format!("@cert-authority {pattern} {authority}\n");
     edit_known_hosts(|t| format!("{entry}{t}"));
     let Ok(ConnectResult::Connected { conn_id, .. }) = connect(&req(&b)).await else {
-        panic!("Geçerli sertifika kabul edilmedi");
+        panic!("a valid certificate was not accepted");
     };
     disconnect(&conn_id).await;
     let revoked = format!("@revoked {pattern} {authority}\n");

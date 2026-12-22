@@ -399,7 +399,7 @@ describe("SettingsDialog", () => {
     expect(sw("Start minimized to tray").disabled).toBe(true);
   });
 
-  it("kullanılamayan sistem tepsisi kayıtlı tercihi değiştirmeden kapalı gösterilir", async () => {
+  it("an unavailable system tray is shown as off without changing the saved choice", async () => {
     const prev = platformState.trayAvailable;
     platformState.trayAvailable = false;
     settings.closeToTray = true;
@@ -420,7 +420,7 @@ describe("SettingsDialog", () => {
     }
   });
 
-  it("IronRDP GPU seçimini devre dışı gösterir, boşta kalma eylemi zaman aşımına bağlıdır", async () => {
+  it("IronRDP shows the GPU option disabled, and the idle action depends on the timeout", async () => {
     settings.desktopGpuVideo = true;
     settings.desktopIdleTimeoutMin = 0;
     mockApi({ rdp_embedded_engine: () => "IronRDP" });
@@ -662,7 +662,7 @@ describe("SettingsDialog", () => {
     expect(missed).toEqual([]);
   });
 
-  it("arama kabuk eş anlamlısını ve değiştirilmiş ayarı doğru denetime odaklar", async () => {
+  it("search focuses the right control for a shell synonym and for a modified setting", async () => {
     settings.fontSize = 21;
     render(SettingsDialog);
     const search = screen.getByRole("searchbox", { name: "Search settings" });
@@ -680,7 +680,7 @@ describe("SettingsDialog", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Font size"));
   });
 
-  it("Ctrl+C ve Ctrl+V tercihi mevcut özel atamayı geçersiz kılmaz", async () => {
+  it("the Ctrl+C and Ctrl+V setting does not override an existing custom shortcut", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
     try {
       settings.ctrlCopyPaste = false;

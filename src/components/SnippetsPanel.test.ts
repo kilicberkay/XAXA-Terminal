@@ -224,7 +224,7 @@ describe("SnippetsPanel", () => {
     expect(screen.getByRole("button", { name: "Type snippet Disk space into the terminal" })).toBeTruthy();
   });
 
-  it("başka pencerede silinen komutun taslağını yeni kayıt olarak açık tutar", async () => {
+  it("keeps the draft of a snippet deleted in another window open as a new record", async () => {
     const { m } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
     await type("Name", "Disk space");

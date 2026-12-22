@@ -272,7 +272,7 @@ describe("emitters", () => {
     expect(appended()).toHaveLength(1);
   });
 
-  it("yazılamayan değişiklik, başarılı yeniden denemeden önce geçmişe girmez", async () => {
+  it("a change that could not be written enters the history only after a successful retry", async () => {
     const m = await import("./settings.svelte");
     const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
     try {
@@ -303,7 +303,7 @@ describe("emitters", () => {
     expect(appended()).toMatchObject([{ type: "settings.change", target: "cursorStyle" }]);
   });
 
-  it("uzak değişiklikten önceki ve sonraki yerel değişiklikler kaybolmaz, geri alma yalnız kendi alanını etkiler", async () => {
+  it("local changes before and after a remote one are kept, and an undo affects only its own field", async () => {
     a.settings.theme = "dark";
     a.flushSync();
     const next = JSON.stringify({ ...a.settings, cursorStyle: "bar" });

@@ -433,7 +433,7 @@ describe("SecuritySettings", () => {
       }
     });
 
-    it("kasa ayarlarında hassas değişiklikler açık onay istiyor ve iptal edilebiliyor", async () => {
+    it("sensitive changes in the settings of a vault file need explicit approval and can be cancelled", async () => {
       dlg.open.mockResolvedValue("/backup.xaxa-export");
       mockApi({
         vault_import: () => ({ added: 0, settings: { overwriteUpload: "overwrite" } }),
@@ -464,7 +464,7 @@ describe("SecuritySettings", () => {
       }
     });
 
-    it("kasadaki geçersiz ayarlar kısmen uygulanmaz", async () => {
+    it("invalid settings in a vault file are not applied in part", async () => {
       dlg.open.mockResolvedValue("/backup.xaxa-export");
       const cursorStyle = settings.cursorStyle;
       mockApi({

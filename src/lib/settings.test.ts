@@ -348,7 +348,7 @@ describe("helpers", () => {
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
   });
 
-  it("X11 ayarı geçerli adresi korur, geçersiz kaydı boş değere döndürür", async () => {
+  it("the X11 setting keeps a valid address and turns an invalid record into an empty value", async () => {
     expect((await load({ x11Display: "  192.0.2.10:0.0 " })).settings.x11Display).toBe("192.0.2.10:0.0");
     expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toBe("");
     expect((await load({ x11Display: "/tmp/launchd-x/org.xquartz:0" })).settings.x11Display).toBe("/tmp/launchd-x/org.xquartz:0");
@@ -363,7 +363,7 @@ describe("helpers", () => {
       expect(validX11Display(bad), bad).toBe(false);
   });
 
-  it("Windows X11 ayarında Unix soketlerini ve taşan ekran numaralarını reddeder", async () => {
+  it("Windows refuses Unix sockets and overflowing screen numbers in the X11 setting", async () => {
     const { validX11Display } = await load();
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     try {
@@ -404,7 +404,7 @@ describe("helpers", () => {
 });
 
 describe("persistence", () => {
-  it("eşzamanlı pencere yazıları kilit altında birleştirilir ve eski önizleme reddedilir", async () => {
+  it("concurrent writes of several windows are merged under the lock and a stale preview is refused", async () => {
     const m = await load(DEFAULTS);
     flushSync();
     let release!: () => void;
@@ -439,7 +439,7 @@ describe("persistence", () => {
     }
   });
 
-  it("sıfırlama yazılamıyorsa bellekteki ayarı da korur", async () => {
+  it("a reset that cannot be written keeps the setting in memory too", async () => {
     const m = await load({ ...DEFAULTS, theme: "light" });
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
     try {
@@ -451,7 +451,7 @@ describe("persistence", () => {
     }
   });
 
-  it("bozuk kaydı açık kurtarma isteğine kadar korur, kurtarmadan önce yedekler", async () => {
+  it("keeps a corrupt record until a recovery is asked for and backs it up first", async () => {
     const m = await load("{bad", true);
     m.settings.theme = "light";
     flushSync();
@@ -463,7 +463,7 @@ describe("persistence", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ theme: "light" });
   });
 
-  it("bozuk yedek yazımı hata verirse bir sonraki retrySettingsSave tek seferde kurtarır", async () => {
+  it("if backing up a corrupt record fails, the next retrySettingsSave recovers in one go", async () => {
     const m = await load("{bad", true);
     expect(m.settingsSave.status).toBe("corrupt");
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
@@ -479,7 +479,7 @@ describe("persistence", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(DEFAULTS);
   });
 
-  it("resetSettings bozuk kaydı yedekleyip varsayılanları yazar ve zoom offset'i sıfırlar", async () => {
+  it("resetSettings backs up a corrupt record, writes the defaults and resets the zoom offset", async () => {
     const m = await load("{corrupt", true);
     expect(m.settingsSave.status).toBe("corrupt");
     m.zoomFont(3);
@@ -491,7 +491,7 @@ describe("persistence", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(DEFAULTS);
   });
 
-  it("resetSettings ve applySettings başka pencerenin ilgisiz değişikliği üzerine rebase eder", async () => {
+  it("resetSettings and applySettings rebase onto an unrelated change of another window", async () => {
     const m = await load({ ...DEFAULTS, theme: "dark", fontSize: 18 });
     localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "dark", fontSize: 18, cursorStyle: "bar" }));
     expect(m.resetSettings("theme")).toBe(true);
@@ -504,7 +504,7 @@ describe("persistence", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ fontSize: 15, scrollback: 25000, cursorStyle: "bar" });
   });
 
-  it("kayıt hatasında önceki veriyi korur ve yeniden denemede son değişiklikleri kaydeder", async () => {
+  it("keeps the earlier data after a save error and saves the latest changes on retry", async () => {
     const m = await load({ ...DEFAULTS, theme: "dark" });
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
     try {
@@ -520,7 +520,7 @@ describe("persistence", () => {
     expect((await load(localStorage.getItem(KEY)!, true)).settings.cursorStyle).toBe("bar");
   });
 
-  it("değişmemiş tam kayıt açılırken tekrar yazılmaz", async () => {
+  it("an unchanged complete record is not written again on start", async () => {
     const write = vi.spyOn(Storage.prototype, "setItem");
     try {
       await load(DEFAULTS);
@@ -531,7 +531,7 @@ describe("persistence", () => {
     }
   });
 
-  it("tek alan ve kategori sıfırlaması yalnız seçilen alanları değiştirir", async () => {
+  it("resetting one field or a category changes only the chosen fields", async () => {
     const m = await load({ theme: "dark", fontSize: 25, cursorStyle: "bar", scrollback: 5000 });
     m.resetSettings("theme");
     expect(m.modifiedSettings(["theme", "fontSize"])).toEqual(["fontSize"]);
@@ -576,7 +576,7 @@ describe("persistence", () => {
 });
 
 describe("other windows", () => {
-  it("önizleme sonrası henüz bildirilmeyen pencere değişikliği varsa içe aktarmayı durdurur", async () => {
+  it("stops an import when another window changed something after the preview that was not reported yet", async () => {
     const m = await load(DEFAULTS);
     const preview = m.previewVaultSettings({ theme: "dark" });
     localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "light" }));
@@ -584,7 +584,7 @@ describe("other windows", () => {
     expect(m.settings.theme).toBe("light");
     expect(JSON.parse(localStorage.getItem(KEY)!).theme).toBe("light");
   });
-  it("depolama olayı gelmeden yapılan yerel değişiklik uzak alanı ezmez", async () => {
+  it("a local change made before the storage event arrives does not overwrite the remote field", async () => {
     const m = await load(DEFAULTS);
     localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "dark" }));
     m.settings.fontSize = 22;
@@ -749,7 +749,7 @@ describe("export, import and reset", () => {
     expect(m.settings.remoteOpenWith).toBe("internal");
   });
 
-  it("iki aktarım yolu da yerel alanları korur ve eski önizleme kaydedilmez", async () => {
+  it("both import paths keep the local fields and a stale preview is not saved", async () => {
     const local = { defaultShell: "local-shell", externalEditor: "local-editor", autoLogDir: "/local-log", desktopCaptureDir: "/local-capture", x11Display: ":1" };
     const m = await load(local);
     const file = JSON.parse(m.exportSettings()).settings;
@@ -766,7 +766,7 @@ describe("export, import and reset", () => {
     expect(m.settings.fontSize).toBe(21);
   });
 
-  it("kayıt başarısız olursa önizleme bellekteki ayarları değiştirmez", async () => {
+  it("a preview does not change the settings in memory when the save fails", async () => {
     const m = await load({ fontSize: 18 });
     const preview = m.previewVaultSettings({ fontSize: 22 })!;
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
@@ -914,7 +914,7 @@ describe("shortcuts", () => {
     expect(comboOf(ev({ code: "NumpadMultiply", key: "*", ctrlKey: true }))).toBe("Ctrl+*");
   });
 
-  it("kısayollar gerçek tuşlarla sınırlıdır, yinelenen ve yerel pano kısayolları reddedilir", async () => {
+  it("shortcuts are limited to real keys; duplicates and local clipboard shortcuts are refused", async () => {
     const m = await load({
       ctrlCopyPaste: true,
       shortcuts: {
