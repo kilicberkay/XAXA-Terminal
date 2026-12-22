@@ -218,8 +218,6 @@ impl TestServer {
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-            // With russh on both ends and several MB pending in both directions, the session loops can deadlock
-            // while writing to each other; a small window limits in-flight data (OpenSSH keeps reading here).
             window_size: opts.window_size.unwrap_or(64 * 1024),
             ..Default::default()
         });
@@ -246,7 +244,20 @@ impl TestServer {
                         key_ok: false,
                         forwards: HashMap::new(),
                     };
-                    if let Ok(s) = server::run_stream(config.clone(), tcp, handler).await {
+                    // russh reads nothing while it writes: with russh on both ends, each side can wait for the other
+                    // forever once the socket buffers are full (small on Windows). Keep reading, like OpenSSH.
+                    // The benchmark (the only user of `window_size`) sends one way and measures the plain socket.
+                    let session = if opts.window_size.is_some() {
+                        server::run_stream(config.clone(), tcp, handler).await
+                    } else {
+                        let (near, mut far) = tokio::io::duplex(64 * 1024 * 1024);
+                        let mut tcp = tcp;
+                        tokio::spawn(async move {
+                            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut far).await;
+                        });
+                        server::run_stream(config.clone(), near, handler).await
+                    };
+                    if let Ok(s) = session {
                         sessions.lock().unwrap().push(s.handle());
                         tokio::spawn(s);
                     }
