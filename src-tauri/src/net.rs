@@ -64,7 +64,6 @@ fn notice_dead_link(stream: &TcpStream) {
 /// Lets a bulk download fill a fast link with a round trip of a few ms or more. No-op except on Windows, whose window
 /// stayed at 256 KiB: 100 MB over 20 ms and 1 Gbit/s took 9 s at 11 MiB/s, and 1.2 s at 83 MiB/s with this (also what
 /// FileZilla sets). Elsewhere a fixed size would only turn off autotuning.
-#[allow(dead_code)] // Remove with the first caller.
 pub(crate) fn widen_receive_window(stream: &TcpStream) {
     #[cfg(windows)]
     let _ = socket2::SockRef::from(stream).set_recv_buffer_size(4 * 1024 * 1024);

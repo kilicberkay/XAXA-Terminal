@@ -2348,6 +2348,17 @@ async fn remote_entry<T: TokioTlsStream + Send>(
     }
 }
 
+/// The entry of `path` in the folder listed last, if that was a moment ago.
+fn recent_entry(listing: &StdMutex<Listing>, path: &str) -> Option<FileEntry> {
+    let (dir, name) = path.rsplit_once('/')?;
+    let dir = if dir.is_empty() { "/" } else { dir };
+    let listing = listing.lock().unwrap();
+    let recent = listing.recent.as_ref()?;
+    (recent.dir == dir && recent.at.elapsed() < RECENT_LISTING)
+        .then(|| recent.entries.get(name).cloned())
+        .flatten()
+}
+
 /// `remote_entry` answered from the folder's recent listing if it holds the file: transferring many single files of a
 /// large folder must not list it again for each.
 async fn known_entry<T: TokioTlsStream + Send>(
@@ -2356,15 +2367,7 @@ async fn known_entry<T: TokioTlsStream + Send>(
     closed: &watch::Sender<bool>,
     path: &str,
 ) -> CmdResult<Option<FileEntry>> {
-    let known = path.rsplit_once('/').and_then(|(dir, name)| {
-        let dir = if dir.is_empty() { "/" } else { dir };
-        let listing = listing.lock().unwrap();
-        let recent = listing.recent.as_ref()?;
-        (recent.dir == dir && recent.at.elapsed() < RECENT_LISTING)
-            .then(|| recent.entries.get(name).cloned())
-            .flatten()
-    });
-    match known {
+    match recent_entry(listing, path) {
         Some(entry) => Ok(Some(entry)),
         None => remote_entry(stream, listing, closed, path).await,
     }
@@ -2710,6 +2713,7 @@ async fn download_from<T: TokioTlsStream + Send>(
         stream.retr_as_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
+    crate::net::widen_receive_window(transfer.get_ref().get_ref());
     // The entry is taken only now (an active-mode retry of a failed RETR still finds it); another transfer's part
     // only if it is continued.
     let mut part_path = None;
@@ -3518,7 +3522,14 @@ async fn download<T: TokioTlsStream + Send>(
     policy: FolderPolicy,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
-    let Some(root_real) = real_dir(stream, closed, remote_root, true).await? else {
+    // Asking the server costs two round trips, a quarter of a small file's download.
+    let listed_file = recent_entry(listing, remote_root).is_some_and(|e| e.kind == EntryKind::File);
+    let root_real = if listed_file {
+        None
+    } else {
+        real_dir(stream, closed, remote_root, true).await?
+    };
+    let Some(root_real) = root_real else {
         let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
         let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
         let perms = known_entry(stream, listing, closed, remote_root)
@@ -6286,6 +6297,62 @@ mod tests {
         .unwrap();
         let meta = std::fs::metadata(&local).unwrap();
         assert_eq!(local_mtime(&meta), Some(MTIME));
+    }
+
+    /// A file the user just saw in its folder's listing is downloaded without asking whether it is a folder.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib listed_file -- --ignored"]
+    async fn listed_file_downloads_without_a_folder_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "LIST -a /" => ("150", vec!["-rw-r--r-- 1 a b 7 Jan 15 10:30 f.txt"]),
+            "PWD" => ("257 \"/\"", vec![]),
+            "SIZE /f.txt" => ("213 7", vec![]),
+            "RETR /f.txt" => ("150", vec!["hello"]),
+            _ => ("550 no", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "listed-download");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+            rest: &StdMutex::default(),
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        // The first download lists the folder (for the mode), so the second one knows the file.
+        for name in ["first", "second"] {
+            download(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                "/f.txt",
+                &dir.path().join(name),
+                FolderPolicy::Overwrite,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join("second")).unwrap(),
+            b"hello\r\n"
+        );
+        drop(session);
+        let seen = server.await.unwrap();
+        let count = |cmd: &str| seen.iter().filter(|c| c.starts_with(cmd)).count();
+        assert_eq!((count("RETR"), count("CWD")), (2, 1), "{seen:?}");
     }
 
     /// A downloaded file gets the source's permission bits, so private and executable files keep their mode.
