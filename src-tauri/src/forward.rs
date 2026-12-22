@@ -604,6 +604,8 @@ async fn run_listener(
         tokio::select! {
             r = listener.accept() => match r {
                 Ok((sock, peer)) => {
+                    // Small replies must not wait for the program's delayed acknowledgement (about 40 ms)
+                    let _ = sock.set_nodelay(true);
                     let (handle, dest) = (handle.clone(), dest.clone());
                     let traffic=traffic.clone();
                     conns.spawn(async move {

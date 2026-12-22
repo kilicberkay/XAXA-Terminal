@@ -124,6 +124,53 @@ async fn local_forward_many_clients() {
     }
 }
 
+/// An answer sent in two small pieces must not wait for the program's delayed acknowledgement (40 ms on Linux).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn local_forward_small_answers_are_not_held_back() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            s.set_nodelay(true).unwrap();
+            tokio::spawn(async move {
+                while s.read_u8().await.is_ok() {
+                    s.write_all(b"head").await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    s.write_all(b"body").await.unwrap();
+                }
+            });
+        }
+    });
+    // sshd sends without delay once the connection has a shell
+    let b = in_process(Opts {
+        nodelay: true,
+        ..Default::default()
+    })
+    .await;
+    let c = connect_ok(&req(&b)).await;
+    let port = free_port();
+    let id = try_forward(&c, local_spec(port, addr)).await.unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.set_nodelay(true).unwrap();
+    let mut took = Vec::new();
+    for _ in 0..61 {
+        let start = std::time::Instant::now();
+        s.write_u8(1).await.unwrap();
+        s.read_exact(&mut [0; 8]).await.unwrap();
+        took.push(start.elapsed());
+    }
+    took.sort();
+    assert!(
+        took[30] < Duration::from_millis(30),
+        "{}: {:?}",
+        b.name,
+        took[30]
+    );
+    stop_forward(&id).await;
+    disconnect(&c).await;
+}
+
 /// Sends a SOCKS5 request; returns the first two bytes of the reply (version, code).
 async fn socks(port: u16, greeting: &[u8], request: &[u8]) -> (TcpStream, Vec<u8>) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
