@@ -37,6 +37,11 @@ use crate::{external_edit, forward, secrets, sftp, stats, vault, x11};
 const CONNECT_TIMEOUT: Duration = crate::net::CONNECT_TIMEOUT;
 #[cfg(test)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// For a shell or SFTP channel once signed in: the first login of a new Windows user took OpenSSH's own client 18 s.
+#[cfg(not(test))]
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(6);
 #[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(30);
 #[cfg(test)]
@@ -3572,7 +3577,7 @@ pub async fn ssh_open_shell(
         (c.target.clone(), c.forward_agent, c.x11.clone())
     };
     // If the server does not answer (forever with keepalive off), the command must not hang.
-    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + CHANNEL_TIMEOUT;
     let mut channel = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
@@ -3670,7 +3675,7 @@ pub async fn ssh_open_shell(
 /// Used by sftp.rs: opens a new session channel on the connection and requests the "sftp" subsystem.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
-    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + CHANNEL_TIMEOUT;
     let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?

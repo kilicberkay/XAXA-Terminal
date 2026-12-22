@@ -33,6 +33,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **The transfer log** keeps the entries of other windows.
 - **Closing a terminal tab** no longer sends Enter to the shell, which could run a half-typed command or answer a waiting question.
 - **Programs that outlive a closed tab** no longer keep its reader running in the background.
+- **First login to a Windows SSH server**: the file pane waits long enough while Windows creates the user's profile.
 - **Telnet**: the last output before the server closes the connection is no longer lost.
 - **SSH config import** understands single quotes, escaped spaces and `%n`, and keeps the quotes of a `ProxyCommand`.
 - **Local tunnels (`-L`)**: small answers no longer wait about 40 ms.
