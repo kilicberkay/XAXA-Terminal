@@ -639,9 +639,19 @@ fn with_homebrew_dirs(path: &std::ffi::OsStr) -> std::ffi::OsString {
     std::env::join_paths(dirs).unwrap_or_else(|_| path.into())
 }
 
+/// `malloc_trim` skips the free top of every arena but the main one, and glibc makes up to eight arenas per CPU:
+/// each closed RDP session left megabytes in the arenas its threads happened to use. Two arenas bound that
+/// without giving up buffer reuse, which lower mmap/trim thresholds would (a page fault per frame page).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_heap_arenas() {
+    // SAFETY: mallopt only sets an allocator parameter.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
 /// Returns free glibc heap pages to the OS after a session's buffers are freed. FreeRDP/FFmpeg and
-/// frame buffers leave pages in arenas, and glibc keeps them mapped until trimmed. Called on
-/// session close instead of tuning the global mmap threshold, so hot transfer buffers stay cheap.
+/// frame buffers leave pages in arenas, and glibc keeps them mapped until trimmed. Called on session close.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(crate) fn trim_heap() {
     // SAFETY: malloc_trim is thread-safe and only releases unused heap pages.
@@ -655,6 +665,8 @@ pub(crate) fn trim_heap() {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    limit_heap_arenas();
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("PATH").filter(|p| !p.is_empty()) {
         // SAFETY: first statement of the program, no other thread exists yet.
@@ -1368,17 +1380,19 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn rss_anon_kb() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("RssAnon:"))
+            .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
+            .unwrap()
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     #[ignore = "measures /proc/self/status RssAnon; run alone with --ignored --test-threads=1"]
     fn trim_heap_returns_freed_arena_pages() {
-        fn rss_anon_kb() -> u64 {
-            let status = std::fs::read_to_string("/proc/self/status").unwrap();
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("RssAnon:"))
-                .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
-                .unwrap()
-        }
         // Interleave live pins with 64 KiB holes: freeing the holes leaves them in the heap
         // (not at the top), so only an explicit trim returns the pages to the OS.
         let mut live = Vec::with_capacity(512);
@@ -1397,6 +1411,34 @@ mod tests {
             before.saturating_sub(after)
         );
         std::hint::black_box(live);
+    }
+
+    /// What session threads free must not stay resident once per thread.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    #[ignore = "measures /proc/self/status RssAnon; run alone with --ignored --test-threads=1"]
+    fn trim_heap_leaves_no_frame_buffer_per_thread() {
+        const FRAME: usize = 1280 * 720 * 4;
+        crate::limit_heap_arenas();
+        // The first freed frame moves later ones from mmap into the arenas
+        drop(std::hint::black_box(vec![1u8; FRAME]));
+        let before = rss_anon_kb();
+        let step = std::sync::Barrier::new(9);
+        let kept = std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    drop(std::hint::black_box(vec![1u8; FRAME]));
+                    step.wait();
+                    step.wait();
+                });
+            }
+            step.wait();
+            crate::trim_heap();
+            let kept = rss_anon_kb().saturating_sub(before);
+            step.wait();
+            kept
+        });
+        assert!(kept < 16 * 1024, "{kept} KiB kept");
     }
 
     #[test]
