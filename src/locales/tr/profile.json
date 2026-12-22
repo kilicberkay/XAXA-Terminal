@@ -29,7 +29,7 @@
   "profile.jumpNone": "Yok",
   "profile.jumpHelp": "Bağlantı önce seçilen sunucu üzerinden kurulur. Atlama sunucusu kullanan oturumlar listelenmez.",
   "profile.auth": "Kimlik doğrulama",
-  "profile.agentHelp": "Çalışan SSH agent'taki anahtarlar kullanılır.",
+  "profile.agentHelp": "Çalışan SSH agent'taki anahtarlar, ardından ~/.ssh içindeki şifrelenmemiş varsayılan anahtarlar kullanılır.",
   "profile.keyFile": "Özel anahtar dosyası",
   "profile.browse": "Gözat",
   "profile.savePassphrase": "Anahtar parolasını kasaya kaydet",

@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Unfinished transfers ({n}). Reconnect saved profiles and restore these transfers paused? Review paths before resuming. Uploads restart from the beginning.",
+  "transferQueue.restore": "Unfinished transfers ({n}). Reconnect saved profiles and restore these transfers paused? Review paths before resuming. SFTP transfers go on from where they stopped. S3 and WebDAV transfers start from the beginning, and FTP transfers may too.",
   "transferQueue.status.paused": "Paused",
   "transferQueue.pause": "Pause",
   "transferQueue.pauseLabel": "Pause transfer of {name}",

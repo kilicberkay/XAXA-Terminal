@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Transfer belum selesai ({n}). Hubungkan profil tersimpan dan pulihkan dalam jeda? Periksa jalur sebelum melanjutkan. Unggahan dimulai dari awal.",
+  "transferQueue.restore": "Transfer belum selesai ({n}). Hubungkan profil tersimpan dan pulihkan dalam jeda? Periksa jalur sebelum melanjutkan. Transfer SFTP dilanjutkan dari titik terakhir. Transfer S3 dan WebDAV dimulai dari awal, dan transfer FTP mungkin juga.",
   "transferQueue.status.paused": "Dijeda",
   "transferQueue.pause": "Jeda",
   "transferQueue.pauseLabel": "Jeda transfer {name}",

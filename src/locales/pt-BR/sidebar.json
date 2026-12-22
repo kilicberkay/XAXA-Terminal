@@ -11,7 +11,7 @@
   "sidebar.searchSessions": "Pesquisar sessões",
   "sidebar.quickPlaceholder": "usuario@host:22",
   "sidebar.quickLabel": "Conexão rápida ([usuario@]host[:porta] ou nome do perfil)",
-  "sidebar.quickHelp": "Conexão rápida: tenta primeiro o agente SSH e depois pede a senha. ssh -p, -i e -l também funcionam",
+  "sidebar.quickHelp": "Conexão rápida: tenta primeiro o agente SSH, depois as chaves padrão em ~/.ssh e por fim pede a senha. ssh -p, -i e -l também funcionam",
   "sidebar.quickFormat": "Formato: [usuario@]host[:porta] ou ssh [-p porta] [-i chave] [-l usuario] host · IPv6: usuario@[::1]:22",
   "sidebar.sessionList": "Lista de sessões",
   "sidebar.ungrouped": "Sem grupo",

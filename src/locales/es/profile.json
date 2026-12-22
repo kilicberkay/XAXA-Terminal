@@ -29,7 +29,7 @@
   "profile.jumpNone": "Ninguno",
   "profile.jumpHelp": "La conexión se realiza primero a través del servidor seleccionado. Las sesiones que usan un host de salto no aparecen en la lista.",
   "profile.auth": "Autenticación",
-  "profile.agentHelp": "Se usan las claves del agente SSH en ejecución.",
+  "profile.agentHelp": "Se usan las claves del agente SSH en ejecución y después las claves predeterminadas sin cifrar de ~/.ssh.",
   "profile.keyFile": "Archivo de clave privada",
   "profile.browse": "Examinar",
   "profile.savePassphrase": "Guardar la frase de contraseña de la clave en la bóveda",

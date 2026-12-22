@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Transferencias pendientes ({n}). ¿Reconectar perfiles y restaurarlas en pausa? Revisa las rutas antes de reanudar. Las subidas empezarán de nuevo.",
+  "transferQueue.restore": "Transferencias pendientes ({n}). ¿Reconectar perfiles y restaurarlas en pausa? Revisa las rutas antes de reanudar. Las transferencias SFTP continúan donde se detuvieron. Las de S3 y WebDAV empiezan de nuevo, y las de FTP también pueden hacerlo.",
   "transferQueue.status.paused": "En pausa",
   "transferQueue.pause": "Pausar",
   "transferQueue.pauseLabel": "Pausar la transferencia de {name}",

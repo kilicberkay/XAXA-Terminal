@@ -11,7 +11,7 @@
   "sidebar.searchSessions": "Sitzungen durchsuchen",
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Schnellverbindung ([user@]host[:port] oder Profilname)",
-  "sidebar.quickHelp": "Schnellverbindung: versucht zuerst den SSH-Agent, fragt dann nach dem Passwort. ssh -p, -i und -l funktionieren ebenfalls",
+  "sidebar.quickHelp": "Schnellverbindung: versucht zuerst den SSH-Agent, dann die Standardschlüssel in ~/.ssh und fragt danach nach dem Passwort. ssh -p, -i und -l funktionieren ebenfalls",
   "sidebar.quickFormat": "Format: [user@]host[:port] oder ssh [-p port] [-i schlüssel] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Sitzungsliste",
   "sidebar.ungrouped": "Ohne Gruppe",

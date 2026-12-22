@@ -29,7 +29,7 @@
   "profile.jumpNone": "None",
   "profile.jumpHelp": "The connection is made through the selected server first. Sessions that use a jump host are not listed.",
   "profile.auth": "Authentication",
-  "profile.agentHelp": "Keys from the running SSH agent are used.",
+  "profile.agentHelp": "Keys from the running SSH agent are used, then unencrypted default keys in ~/.ssh.",
   "profile.keyFile": "Private key file",
   "profile.browse": "Browse",
   "profile.savePassphrase": "Save key passphrase to vault",

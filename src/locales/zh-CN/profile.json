@@ -29,7 +29,7 @@
   "profile.jumpNone": "无",
   "profile.jumpHelp": "将先通过所选服务器进行连接。使用了跳板机的会话不会出现在列表中。",
   "profile.auth": "认证方式",
-  "profile.agentHelp": "将使用正在运行的 SSH 代理中的密钥。",
+  "profile.agentHelp": "将使用正在运行的 SSH 代理中的密钥，然后尝试 ~/.ssh 中未加密的默认密钥。",
   "profile.keyFile": "私钥文件",
   "profile.browse": "浏览",
   "profile.savePassphrase": "将密钥口令保存到保管库",

@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Transferts inachevés ({n}). Reconnecter les profils enregistrés et restaurer les transferts en pause ? Vérifiez les chemins avant de reprendre. Les envois repartent de zéro.",
+  "transferQueue.restore": "Transferts inachevés ({n}). Reconnecter les profils enregistrés et restaurer les transferts en pause ? Vérifiez les chemins avant de reprendre. Les transferts SFTP reprennent là où ils se sont arrêtés. Les transferts S3 et WebDAV repartent de zéro, et les transferts FTP peuvent aussi le faire.",
   "transferQueue.status.paused": "En pause",
   "transferQueue.pause": "Suspendre",
   "transferQueue.pauseLabel": "Suspendre le transfert de {name}",

@@ -11,7 +11,7 @@
   "sidebar.searchSessions": "Cari sesi",
   "sidebar.quickPlaceholder": "user@host:22",
   "sidebar.quickLabel": "Sambung cepat ([user@]host[:port] atau nama profil)",
-  "sidebar.quickHelp": "Sambung cepat: mencoba SSH agent dulu, lalu meminta kata sandi. Opsi ssh -p, -i dan -l juga didukung",
+  "sidebar.quickHelp": "Sambung cepat: mencoba SSH agent dulu, lalu kunci bawaan di ~/.ssh, lalu meminta kata sandi. Opsi ssh -p, -i dan -l juga didukung",
   "sidebar.quickFormat": "Format: [user@]host[:port] atau ssh [-p port] [-i kunci] [-l user] host · IPv6: user@[::1]:22",
   "sidebar.sessionList": "Daftar sesi",
   "sidebar.ungrouped": "Tanpa grup",

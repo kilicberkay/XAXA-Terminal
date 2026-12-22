@@ -309,7 +309,7 @@ describe("SettingsDialog", () => {
       ["external", "External editor"],
       ["ask", "Ask every time"],
     ]);
-    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toContain("SFTP");
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toBe("Used for double-click and Enter.");
     await fireEvent.change(sel, { target: { value: "ask" } });
     expect(settings.remoteOpenWith).toBe("ask");
     await fireEvent.change(sel, { target: { value: "external" } });
@@ -505,7 +505,7 @@ describe("SettingsDialog", () => {
       "st-confirmCloseTab-help",
     ]);
     expect(within(group).getByRole("switch", { name: "Restore tabs" })).toBeTruthy();
-    expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
+    expect(within(group).getByText(/Passwords are not\./)).toBeTruthy();
   });
 
   it("never dims the help text of a disabled setting: it says how to enable it", async () => {
