@@ -666,6 +666,43 @@ pub(crate) fn trim_heap() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub(crate) fn trim_heap() {}
 
+/// WebKitGTK runs the timers of a hidden page once a second. In the tray or minimized, terminal output would then be
+/// drawn at under 1 MB/s, and the programs that print it would wait. The switch exists since WebKitGTK 2.42, so it is
+/// looked up at run time; an older library keeps the slow timers.
+#[cfg(target_os = "linux")]
+fn keep_hidden_timers(webview: &impl gtk::glib::prelude::IsA<gtk::glib::Object>) {
+    use gtk::glib::prelude::*;
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    type Ptr = *mut c_void;
+    let lib = libloading::os::unix::Library::this();
+    // SAFETY: the signatures are those of WebKitWebView.h, WebKitFeature.h and WebKitSettings.h; the web view owns its
+    // settings, the caller the list, and the list its features.
+    unsafe {
+        let (Ok(settings), Ok(all), Ok(length), Ok(get), Ok(name), Ok(enable), Ok(unref)) = (
+            lib.get::<unsafe extern "C" fn(Ptr) -> Ptr>(b"webkit_web_view_get_settings"),
+            lib.get::<unsafe extern "C" fn() -> Ptr>(b"webkit_settings_get_all_features"),
+            lib.get::<unsafe extern "C" fn(Ptr) -> usize>(b"webkit_feature_list_get_length"),
+            lib.get::<unsafe extern "C" fn(Ptr, usize) -> Ptr>(b"webkit_feature_list_get"),
+            lib.get::<unsafe extern "C" fn(Ptr) -> *const c_char>(b"webkit_feature_get_identifier"),
+            lib.get::<unsafe extern "C" fn(Ptr, Ptr, c_int)>(
+                b"webkit_settings_set_feature_enabled",
+            ),
+            lib.get::<unsafe extern "C" fn(Ptr)>(b"webkit_feature_list_unref"),
+        ) else {
+            return;
+        };
+        let settings = settings(webview.as_ref().as_ptr().cast());
+        let features = all();
+        for i in 0..length(features) {
+            let feature = get(features, i);
+            if CStr::from_ptr(name(feature)) == c"HiddenPageDOMTimerThrottling" {
+                enable(settings, feature, 0);
+            }
+        }
+        unref(features);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -710,6 +747,12 @@ pub fn run() {
         ));
         if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
             show_when_loaded(webview.app_handle(), PAGE_LOADED);
+        }
+    });
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_page_load(|webview, payload| {
+        if payload.event() == tauri::webview::PageLoadEvent::Started {
+            let _ = webview.with_webview(|w| keep_hidden_timers(&w.inner()));
         }
     });
     builder

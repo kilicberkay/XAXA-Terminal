@@ -17,13 +17,18 @@ use crate::term::Terminals;
 use crate::types::{CmdResult, civil};
 
 struct LogHandle {
-    tx: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
+    tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    /// Bytes on their way to the writer thread, at most `QUEUE_BYTES`
+    queued: Arc<AtomicUsize>,
     writer: Mutex<Option<JoinHandle<std::io::Result<()>>>>,
     /// Bytes dropped while the queue was full; the writer thread writes a marker line to the file.
     dropped: Arc<AtomicU64>,
     /// Shown in the recording badge's tooltip
     path: PathBuf,
 }
+
+/// Fast local output comes in tens of thousands of small pieces a second, so the queue is limited by its bytes.
+const QUEUE_BYTES: usize = 32 * 1024 * 1024;
 
 type Writer = JoinHandle<std::io::Result<()>>;
 
@@ -107,13 +112,16 @@ pub fn tee(term_id: &str, data: &[u8]) {
     };
     let Some(entry) = entry else { return };
     // Disk writes happen on a separate thread; they never block the tokio task.
-    if let Some(tx) = entry.tx.lock().unwrap().as_ref()
-        && let Err(mpsc::TrySendError::Full(chunk)) = tx.try_send(data.to_vec())
-    {
-        // Dropped so the reader (tokio task) never waits on disk; the loss is marked in the file.
-        entry
-            .dropped
-            .fetch_add(chunk.len() as u64, Ordering::Relaxed);
+    if let Some(tx) = entry.tx.lock().unwrap().as_ref() {
+        if entry.queued.fetch_add(data.len(), Ordering::Relaxed) + data.len() <= QUEUE_BYTES {
+            let _ = tx.send(data.to_vec());
+        } else {
+            // Dropped so the reader (tokio task) never waits on disk; the loss is marked in the file.
+            entry.queued.fetch_sub(data.len(), Ordering::Relaxed);
+            entry
+                .dropped
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
+        }
     }
 }
 
@@ -480,11 +488,13 @@ fn start_with_file(
     stamp: Option<i64>,
 ) -> u64 {
     let log_id = NEXT_LOG_ID.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let dropped = Arc::new(AtomicU64::new(0));
+    let queued = Arc::new(AtomicUsize::new(0));
     let handle = Arc::new(LogHandle {
         tx: Mutex::new(Some(tx)),
         writer: Mutex::new(None),
+        queued: queued.clone(),
         dropped: dropped.clone(),
         path,
     });
@@ -507,6 +517,7 @@ fn start_with_file(
                         Err(_) => break,
                     }
                 }
+                queued.fetch_sub(batch_bytes, Ordering::Relaxed);
                 write_res
                     .and_then(|()| write_dropped(&mut out, &dropped, &mut stamp))
                     .and_then(|()| out.flush())?;
@@ -1061,6 +1072,21 @@ pub(crate) mod tests {
         assert!(DETACHED.lock().unwrap().is_empty());
         // The healthy log still got its tail written within the limit.
         assert_eq!(read(&p), b"tail");
+    }
+
+    #[test]
+    fn a_burst_of_small_pieces_is_kept_whole() {
+        let _g = serial();
+        let t = temp();
+        let p = t.0.join("burst.log");
+        start("t-burst".into(), &p.display().to_string(), false).unwrap();
+        // 16 MiB in pieces of a PTY read, faster than the writer takes them
+        let piece = [b'x'; 1024];
+        for _ in 0..16 * 1024 {
+            tee("t-burst", &piece);
+        }
+        stop("t-burst").unwrap();
+        assert_eq!(read(&p).len(), 16 * 1024 * 1024);
     }
 
     #[test]

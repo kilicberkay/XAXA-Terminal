@@ -1631,6 +1631,23 @@ describe("TerminalPane — clipboard", () => {
     expect(term.markers).toHaveLength(7);
   });
 
+  it("keeps the output marks of the last commands only, and the prompts of 500", async () => {
+    const { container, term, pane } = await mountLocal();
+    for (let i = 0; i < 600; i++) {
+      term.lines.push({ text: `$ cmd ${i}` });
+      term.osc(133, "A");
+      term.lines.push({ text: `out ${i}` });
+      term.osc(133, "C");
+      term.lines.push({ text: "" });
+      term.osc(133, "D;0");
+    }
+    expect(term.markers.filter((m) => !m.isDisposed)).toHaveLength(500 + 2 * 50);
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(true);
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("out 599");
+  });
+
   it("a pane restored where Claude Code ran offers to resume it; the command runs only on that choice", async () => {
     const { ipc, container, pane, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;

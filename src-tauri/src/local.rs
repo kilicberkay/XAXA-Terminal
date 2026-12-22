@@ -1176,7 +1176,7 @@ fn local_open_sync<R: Runtime>(
     let reader_handle = handle.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     // PTY reads are mostly line-sized; they are merged on a separate thread so each one is not a separate IPC message.
-    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+    let (chunk_tx, chunk_rx) = term::output_pipe();
     let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
@@ -1186,7 +1186,7 @@ fn local_open_sync<R: Runtime>(
                 Ok(n) => {
                     // Written once the entry is read: if the process exits while waiting on flow control, finished closes the entry, so the queued tail is not lost.
                     log_output.log(&log_id, &buf[..n]);
-                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
+                    if !chunk_tx.push(&buf[..n]) {
                         break;
                     }
                 }
@@ -1195,7 +1195,7 @@ fn local_open_sync<R: Runtime>(
         let _ = eof_tx.send(());
     });
     std::thread::spawn(move || {
-        term::forward_coalesced(chunk_rx, |chunk| {
+        chunk_rx.forward(|chunk| {
             // If xterm falls behind it waits: the queue fills, the reader stops, the shell slows down on the PTY.
             flow.wait_blocking();
             flow.sent(chunk.len());

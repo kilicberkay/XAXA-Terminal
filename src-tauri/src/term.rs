@@ -2,7 +2,6 @@
 //! register via `Terminals::insert` and call `finished` when the process/channel ends.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -340,49 +339,88 @@ impl Terminals {
 pub const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
 pub const FLUSH_MAX_BYTES: usize = 64 * 1024;
 
-/// Batches the reader thread's chunks and forwards them via `send`: a chunk arriving while idle goes out at once
-/// (no echo latency), while streaming at most one message per `FLUSH_INTERVAL` or `FLUSH_MAX_BYTES`.
-/// Returns when `send` returns false or the channel closes and the remaining data is sent.
-pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
-    let mut buf: Vec<u8> = Vec::new();
-    let mut last: Option<Instant> = None;
-    loop {
-        let next = match last {
-            Some(t) if !buf.is_empty() => {
-                rx.recv_timeout((t + FLUSH_INTERVAL).saturating_duration_since(Instant::now()))
+/// Output between the thread that reads it and the one that sends it on. A program that prints fast is read in tens of
+/// thousands of small pieces a second: they are joined here instead of being queued one by one.
+struct Joined {
+    state: Mutex<(Vec<u8>, bool)>,
+    changed: Condvar,
+}
+
+impl Joined {
+    /// Either side is gone.
+    fn end(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+}
+
+pub struct OutputWriter(Arc<Joined>);
+pub struct OutputReader(Arc<Joined>);
+
+pub fn output_pipe() -> (OutputWriter, OutputReader) {
+    let joined = Arc::new(Joined {
+        state: Mutex::default(),
+        changed: Condvar::new(),
+    });
+    (OutputWriter(joined.clone()), OutputReader(joined))
+}
+
+impl Drop for OutputWriter {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+impl Drop for OutputReader {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+impl OutputWriter {
+    /// Waits while two full messages are pending; `false` once the reader is gone.
+    pub fn push(&self, data: &[u8]) -> bool {
+        let Joined { state, changed } = &*self.0;
+        let full = |s: &mut (Vec<u8>, bool)| !s.1 && s.0.len() >= 2 * FLUSH_MAX_BYTES;
+        let mut state = changed.wait_while(state.lock().unwrap(), full).unwrap();
+        if state.1 {
+            return false;
+        }
+        let before = state.0.len();
+        state.0.extend_from_slice(data);
+        // The reader waits for the first byte or for a full message.
+        if before == 0 || (before < FLUSH_MAX_BYTES && state.0.len() >= FLUSH_MAX_BYTES) {
+            changed.notify_all();
+        }
+        true
+    }
+}
+
+impl OutputReader {
+    /// Forwards the output via `send`: what arrives while idle goes out at once (no echo latency), while streaming at
+    /// most one message per `FLUSH_INTERVAL` or `FLUSH_MAX_BYTES`.
+    /// Returns when `send` returns false or the writer is gone and the remaining data is sent.
+    pub fn forward(self, mut send: impl FnMut(Vec<u8>) -> bool) {
+        let Joined { state, changed } = &*self.0;
+        let mut last: Option<Instant> = None;
+        loop {
+            let idle = |s: &mut (Vec<u8>, bool)| !s.1 && s.0.is_empty();
+            let mut state = changed.wait_while(state.lock().unwrap(), idle).unwrap();
+            if let Some(t) = last {
+                let rest = (t + FLUSH_INTERVAL).saturating_duration_since(Instant::now());
+                let small = |s: &mut (Vec<u8>, bool)| !s.1 && s.0.len() < FLUSH_MAX_BYTES;
+                state = changed.wait_timeout_while(state, rest, small).unwrap().0;
             }
-            _ => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
-        match next {
-            Ok(chunk) => {
-                if buf.is_empty() {
-                    buf = chunk;
-                } else {
-                    buf.extend_from_slice(&chunk);
-                }
-                // While sending is slow (screen lagging), also take the queued chunks so messages are not tiny.
-                while buf.len() < FLUSH_MAX_BYTES {
-                    match rx.try_recv() {
-                        Ok(more) => buf.extend_from_slice(&more),
-                        Err(_) => break,
-                    }
-                }
-                let recent = last.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
-                if recent && buf.len() < FLUSH_MAX_BYTES {
-                    continue;
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                if !buf.is_empty() {
-                    send(buf);
-                }
+            if state.0.is_empty() {
                 return;
             }
-        }
-        last = Some(Instant::now());
-        if !send(std::mem::take(&mut buf)) {
-            return;
+            let message = std::mem::take(&mut state.0);
+            drop(state);
+            changed.notify_all();
+            last = Some(Instant::now());
+            if !send(message) {
+                return;
+            }
         }
     }
 }
@@ -723,18 +761,18 @@ mod tests {
 
     #[test]
     fn coalesces_bursts_without_delaying_idle_output() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+        let (tx, rx) = output_pipe();
         let got = Arc::new(Mutex::new(Vec::<(Instant, Vec<u8>)>::new()));
         let sink = got.clone();
         let fwd = std::thread::spawn(move || {
-            forward_coalesced(rx, |b| {
+            rx.forward(|b| {
                 sink.lock().unwrap().push((Instant::now(), b));
                 true
             })
         });
         // While idle, a single chunk goes out without delay.
         let t0 = Instant::now();
-        tx.send(b"a".to_vec()).unwrap();
+        assert!(tx.push(b"a"));
         while got.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
@@ -744,12 +782,12 @@ mod tests {
         for i in 0..1000u32 {
             let c = i.to_le_bytes().to_vec();
             want.extend_from_slice(&c);
-            tx.send(c).unwrap();
+            assert!(tx.push(&c));
         }
         // A buffer that reaches FLUSH_MAX_BYTES is sent without waiting.
         let big = vec![7u8; FLUSH_MAX_BYTES * 2];
         want.extend_from_slice(&big);
-        tx.send(big).unwrap();
+        assert!(tx.push(&big));
         drop(tx);
         fwd.join().unwrap();
         let got = got.lock().unwrap();
@@ -757,14 +795,15 @@ mod tests {
         assert_eq!(all, want);
         assert!(got.len() < 20, "{} messages", got.len());
         // If sending fails, it returns without reading the remaining chunks.
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
-        tx.send(b"x".to_vec()).unwrap();
+        let (tx, rx) = output_pipe();
+        assert!(tx.push(b"x"));
         let mut calls = 0;
-        forward_coalesced(rx, |_| {
+        rx.forward(|_| {
             calls += 1;
             false
         });
         assert_eq!(calls, 1);
+        assert!(!tx.push(b"y"));
     }
 
     #[test]

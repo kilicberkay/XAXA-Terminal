@@ -26,9 +26,14 @@ All notable changes to XAXA Terminal are documented in this file.
 - **FTP connection limits**: when a server refused more sessions once, the connection tries one more every two minutes instead of keeping the lower number until the app restarts. "Simultaneous transfers" now also limits the extra sessions of folder transfers and deletes.
 - **FTP uploads of folders with many files** no longer slow down with the number of files already there, and a file whose name differs only in upper and lower case no longer lends its permissions to another.
 - **FTP previews** no longer block browsing while a large file loads.
+- **Terminals in the tray or a minimized window on Linux**: programs with a lot of output no longer slow to a crawl until the window is shown again (WebKitGTK 2.42 or later).
+- **Session logs of local terminals** no longer lose parts of very fast output.
+- **Telnet**: the NUL that servers send after a carriage return no longer ends up in session logs.
 
 ### Changed
 
+- **Terminals** use less processor time while a local program or a serial line prints fast, and scroll faster in shells that mark their commands. The jump between prompts covers the last 500 commands (2000 before), and "Copy last command output" looks through the last 50.
+- **Telnet** output is no longer held at about 7 MB/s, and ZMODEM checks its data faster.
 - **RDP over several monitors**: the main window only receives the picture of its own monitor.
 - **RDP** needs less processor time: small changes far apart (a clock and a text cursor) are sent as they are instead of as one large picture, H.264 4:4:4 frames are no longer drawn twice, and an idle session reports nothing. Without FreeRDP (Windows, macOS), pictures are decoded faster with ironrdp 0.19, which also brings its security fixes.
 - **FTP folders** are scanned, created and deleted over several sessions, and files up to 16 MB (1 MB before) are shared between them. With 20 ms of delay and 4 sessions: deleting 1000 files took 23 s before and 6 s now, 20 files of 4 MiB upload in 0.4 s instead of 1.5 s and download in 0.4 s instead of 1.1 s. A session that drops on the way is replaced.
