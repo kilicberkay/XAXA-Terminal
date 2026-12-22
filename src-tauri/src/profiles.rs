@@ -1266,6 +1266,40 @@ pub fn profile_save(mut profile: ProfileInput, embedded_key: Option<String>) -> 
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportItem {
+    profile: ProfileInput,
+    secret: Option<String>,
+    /// Index of the earlier item that is its jump host
+    jump_item: Option<usize>,
+}
+
+/// Saves imported sessions with one vault write. Per item, in order: the new profile's id, or why it was not saved (the
+/// others still are).
+#[tauri::command(async)]
+pub fn profiles_import(items: Vec<ImportItem>) -> CmdResult<Vec<CmdResult<String>>> {
+    vault::update(|d| Ok(import(d, items)))
+}
+
+fn import(d: &mut vault::Payload, items: Vec<ImportItem>) -> Vec<CmdResult<String>> {
+    let mut results: Vec<CmdResult<String>> = Vec::with_capacity(items.len());
+    for mut item in items {
+        let secret = item.secret.map(Zeroizing::new);
+        if let Some(Ok(id)) = item.jump_item.and_then(|i| results.get(i)) {
+            item.profile.jump_profile_id = Some(id.clone());
+        }
+        let saved = validate(&mut item.profile).and_then(|()| save(d, item.profile));
+        results.push(saved.and_then(|saved| {
+            if let Some(secret) = secret {
+                secrets::insert(d, &saved.profile.id, &secret)?;
+            }
+            Ok(saved.profile.id)
+        }));
+    }
+    results
+}
+
 /// Moves the profile and its saved secrets to the vault trash (see profile_restore).
 #[tauri::command(async)]
 pub fn profile_delete(id: String) -> CmdResult<()> {
@@ -1932,6 +1966,50 @@ mod tests {
         assert_eq!(d.profiles.len(), 2);
         delete(&mut d, "missing").unwrap();
         assert_eq!(d.profiles.len(), 2);
+    }
+
+    #[test]
+    fn import_links_jump_hosts_saves_passwords_and_skips_only_invalid_sessions() {
+        let item = |name: &str,
+                    host: &str,
+                    secret: Option<&str>,
+                    jump: Option<usize>|
+         -> ImportItem {
+            serde_json::from_value(serde_json::json!({
+                "profile": { "id": "", "name": name, "group": null, "host": host, "port": 22, "username": "u",
+                    "auth": "password", "keyPath": null },
+                "secret": secret, "jumpItem": jump
+            }))
+            .unwrap()
+        };
+        let mut d = vault::Payload::empty();
+        let results = import(
+            &mut d,
+            vec![
+                item("bastion", "b.example.com", Some("pw-1"), None),
+                item("bad", "", Some("pw-2"), None),
+                item("app", "192.0.2.9", None, Some(0)),
+                // Its jump host was not saved: imported without the link
+                item("db", "192.0.2.10", None, Some(1)),
+            ],
+        );
+        assert!(results[1].is_err());
+        let ids: Vec<&str> = [0, 2, 3].map(|i| results[i].as_deref().unwrap()).into();
+        let saved: Vec<_> = d
+            .profiles
+            .iter()
+            .map(|p| (p.id.as_str(), p.name.as_str(), p.jump_profile_id.as_deref()))
+            .collect();
+        assert_eq!(
+            saved,
+            [
+                (ids[0], "bastion", None),
+                (ids[1], "app", Some(ids[0])),
+                (ids[2], "db", None)
+            ]
+        );
+        assert_eq!(d.secrets.len(), 1);
+        assert_eq!(d.secrets[ids[0]].0, "pw-1");
     }
 
     #[test]

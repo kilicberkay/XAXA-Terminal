@@ -890,6 +890,7 @@ pub fn run() {
             vault::set_content_protection,
             profiles::profiles_list,
             profiles::profile_save,
+            profiles::profiles_import,
             profiles::credentials_list,
             profiles::identity_save,
             profiles::identity_delete,

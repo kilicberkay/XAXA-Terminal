@@ -911,6 +911,13 @@ export interface SshConfigHost {
 }
 export type SshConfigSkip = "proxyCommand" | "forwardUnsupported" | "forwardInvalid";
 
+export interface ProfileImportItem {
+  profile: ProfileInput;
+  secret?: string | null;
+  /** Index of the earlier item that is its jump host */
+  jumpItem?: number;
+}
+
 /** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {
   name: string;
@@ -1150,6 +1157,8 @@ export const api = {
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput, embeddedKey?: string | null) =>
     invoke<Profile>("profile_save", embeddedKey ? { profile, embeddedKey } : { profile }),
+  /** One vault write for all; per item the new profile's id or why it was not saved */
+  profilesImport: (items: ProfileImportItem[]) => invoke<({ Ok: string } | { Err: string })[]>("profiles_import", { items }),
   /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */

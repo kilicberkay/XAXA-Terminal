@@ -53,12 +53,6 @@
   "sshImport.mobaNoPasswords": "Nenhuma senha pôde ser descriptografada (senha mestra incorreta ou nenhuma senha salva). As sessões podem ser importadas sem senhas.",
   "sshImport.jumpNotImported": "ProxyJump ({jump}) não importado: nenhuma sessão correspondente",
   "sshImport.jumpFirstHop": "ProxyJump com vários saltos não é suportado: apenas o primeiro ({jump}) é usado",
-  "sshImport.secretFailed": "Sessão salva, mas a senha não pôde ser salva: {error}",
-  "sshImport.secretsFailed": {
-    "one": "Não foi possível salvar a senha de {count} sessão. Informe-a no editor de sessões.",
-    "many": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões.",
-    "other": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões."
-  },
   "sshImport.importStartupCommands": "Importar comandos de inicialização (executados automaticamente após cada conexão)",
   "sshImport.startupCommandRow": "Comando de inicialização:",
   "sshImport.skippedSummary": {

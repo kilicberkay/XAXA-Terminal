@@ -33,12 +33,16 @@ const importBtn = () => within(dialog()).getByRole("button", { name: /^Import\b/
 const rowOf = (alias: string) => box(alias).closest("tr") as HTMLElement;
 const toastList = () => toasts.map((t) => [t.kind, t.message]);
 
+type Item = { profile: Profile; secret?: string; jumpItem?: number };
+/** Sessions sent to the vault, in order */
+const imported = (m: ReturnType<typeof mockApi>): Item[] => m.argsOf("profiles_import").flatMap((a) => a.items as Item[]);
+
 async function setup(handlers: Record<string, Handler> = {}) {
   const onImported = vi.fn();
   const m = mockApi({
     ssh_config_hosts: () => hosts,
     profiles_list: () => [existing],
-    profile_save: (a) => ({ ...(a.profile as object), id: "new", hasSecret: false }),
+    profiles_import: (a) => (a.items as Item[]).map((x) => ({ Ok: `id-${x.profile.name}` })),
     ...handlers,
   });
   const r = render(SshConfigImport, { open: true, onImported });
@@ -117,7 +121,7 @@ describe("SshConfigImport", () => {
     await fireEvent.click(importBtn());
     await flush();
 
-    expect(m.argsOf("profile_save")).toEqual([
+    expect(imported(m)).toEqual([
       {
         profile: {
           id: "",
@@ -161,14 +165,14 @@ describe("SshConfigImport", () => {
     await fireEvent.input(screen.getByLabelText("Group"), { target: { value: "   " } });
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual([null]);
+    expect(imported(m).map((a) => a.profile.group)).toEqual([null]);
   });
 
   it("saves nothing and shows an error when a selected entry has no username", async () => {
     const { m, onImported } = await setup();
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.called("profile_save")).toBe(false);
+    expect(m.called("profiles_import")).toBe(false);
     const user = screen.getByRole("textbox", { name: "db username" });
     expect(within(rowOf("db")).getByText("Username is required")).toBeTruthy();
     expect(user.getAttribute("aria-invalid")).toBe("true");
@@ -183,7 +187,7 @@ describe("SshConfigImport", () => {
     await fireEvent.click(box("db"));
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web"]);
+    expect(imported(m).map((a) => a.profile.name)).toEqual(["web"]);
   });
 
   it("clears the filter and shows the error when a filtered-out row has no username", async () => {
@@ -192,7 +196,7 @@ describe("SshConfigImport", () => {
     await fireEvent.input(search, { target: { value: "web" } });
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.called("profile_save")).toBe(false);
+    expect(m.called("profiles_import")).toBe(false);
     expect(search.value).toBe("");
     expect(within(rowOf("db")).getByText("Username is required")).toBeTruthy();
   });
@@ -211,21 +215,17 @@ describe("SshConfigImport", () => {
   it("partial failure: successful ones are not resent; the error shows in the row and a toast", async () => {
     let failDb = true;
     const { m, onImported } = await setup({
-      profile_save: (a) => {
-        const p = a.profile as Profile;
-        if (p.name === "db" && failDb) throw "Vault is locked";
-        return { ...p, id: "new", hasSecret: false };
-      },
+      profiles_import: (a) => (a.items as Item[]).map((x) => (x.profile.name === "db" && failDb ? { Err: "Bad host" } : { Ok: "new" })),
     });
     await fireEvent.input(screen.getByRole("textbox", { name: "db username" }), { target: { value: "admin" } });
     await fireEvent.click(importBtn());
     await flush();
 
-    expect(m.argsOf("profile_save")).toHaveLength(2);
+    expect(imported(m)).toHaveLength(2);
     expect(toastList()).toEqual([["error", "1 session imported, 1 failed"]]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(true);
-    expect(within(rowOf("db")).getByText("Vault is locked")).toBeTruthy();
+    expect(within(rowOf("db")).getByText("Bad host")).toBeTruthy();
     expect(box("web").checked).toBe(false);
     expect(within(rowOf("web")).getByText("Already exists")).toBeTruthy();
     expect(box("db").checked).toBe(true);
@@ -233,7 +233,7 @@ describe("SshConfigImport", () => {
     failDb = false;
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web", "db", "db"]);
+    expect(imported(m).map((a) => a.profile.name)).toEqual(["web", "db", "db"]);
     expect(toastList().at(-1)).toEqual(["success", "1 session imported"]);
     expect(onImported).toHaveBeenCalledTimes(2);
     expect(dialog().open).toBe(false);
@@ -241,7 +241,7 @@ describe("SshConfigImport", () => {
 
   it("does not call onImported when all fail", async () => {
     const { onImported } = await setup({
-      profile_save: () => {
+      profiles_import: () => {
         throw "error";
       },
     });
@@ -254,8 +254,8 @@ describe("SshConfigImport", () => {
   });
 
   it("checkboxes and the button are disabled while importing", async () => {
-    let resolve!: () => void;
-    await setup({ profile_save: () => new Promise<void>((r) => (resolve = r)) });
+    let resolve!: (r: { Ok: string }[]) => void;
+    await setup({ profiles_import: () => new Promise((r) => (resolve = r)) });
     await fireEvent.click(box("db"));
     await fireEvent.click(importBtn());
     await flush();
@@ -269,7 +269,7 @@ describe("SshConfigImport", () => {
     expect(tabs.every((tab) => tab.disabled)).toBe(true);
     await fireEvent.click(tabs[1]);
     expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    resolve();
+    resolve([{ Ok: "new" }]);
     await flush();
     expect(dialog().open).toBe(false);
   });
@@ -302,7 +302,7 @@ describe("SshConfigImport", () => {
     const { m, rerender, onImported } = await setup();
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     expect(dialog().open).toBe(false);
-    expect(m.called("profile_save")).toBe(false);
+    expect(m.called("profiles_import")).toBe(false);
     expect(onImported).not.toHaveBeenCalled();
     await rerender({ open: true });
     await flush();
@@ -347,7 +347,7 @@ describe("SshConfigImport", () => {
     expect(importBtn().form).toBe(form);
     await fireEvent.submit(form);
     await flush();
-    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).username)).toEqual(["ubuntu"]);
+    expect(imported(m).map((a) => a.profile.username)).toEqual(["ubuntu"]);
   });
 
   it("imports a FileZilla session with a password as auth=password and saves the password in the vault", async () => {
@@ -373,12 +373,6 @@ describe("SshConfigImport", () => {
           keyPath: "/home/u/.ssh/id_ed25519",
         },
       ] }),
-      profile_save: (a) => ({
-        ...(a.profile as object),
-        id: (a.profile as Profile).name === "New site" ? "fz-1" : "fz-2",
-        hasSecret: false,
-      }),
-      secret_set: () => undefined,
     });
 
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
@@ -391,8 +385,9 @@ describe("SshConfigImport", () => {
     await fireEvent.click(importBtn());
     await flush();
 
-    expect(m.argsOf("profile_save")).toEqual([
+    expect(imported(m)).toEqual([
       {
+        secret: "test-password",
         profile: {
           id: "",
           name: "New site",
@@ -423,7 +418,6 @@ describe("SshConfigImport", () => {
         },
       },
     ]);
-    expect(m.argsOf("secret_set")).toEqual([{ profileId: "fz-1", secret: "test-password" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });
@@ -443,8 +437,6 @@ describe("SshConfigImport", () => {
           password: "wpass",
         },
       ] }),
-      profile_save: (a) => ({ ...(a.profile as object), id: "ws-1", hasSecret: false }),
-      secret_set: () => undefined,
     });
 
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "WinSCP" }));
@@ -462,8 +454,9 @@ describe("SshConfigImport", () => {
     await fireEvent.input(screen.getByLabelText("Group"), { target: { value: " Imported " } });
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.argsOf("profile_save")).toEqual([
+    expect(imported(m)).toEqual([
       {
+        secret: "wpass",
         profile: {
           id: "",
           name: "WinSCP Box",
@@ -479,12 +472,11 @@ describe("SshConfigImport", () => {
         },
       },
     ]);
-    expect(m.argsOf("secret_set")).toEqual([{ profileId: "ws-1", secret: "wpass" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });
 
-  it("a FileZilla FTP row is saved with protocol='ftp' and active mode; its password goes to secret_set", async () => {
+  it("a FileZilla FTP row is saved with protocol='ftp' and active mode; its password goes with it", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => ({ skipped: [], hosts: [
         {
@@ -500,8 +492,6 @@ describe("SshConfigImport", () => {
           ftpActive: true,
         },
       ] }),
-      profile_save: (a) => ({ ...(a.profile as object), id: "ftp-1", hasSecret: false }),
-      secret_set: () => undefined,
     });
 
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
@@ -510,8 +500,9 @@ describe("SshConfigImport", () => {
     await fireEvent.click(importBtn());
     await flush();
 
-    expect(m.argsOf("profile_save")).toEqual([
+    expect(imported(m)).toEqual([
       {
+        secret: "ftp-secret",
         profile: {
           id: "",
           name: "FTP archive",
@@ -528,7 +519,6 @@ describe("SshConfigImport", () => {
         },
       },
     ]);
-    expect(m.argsOf("secret_set")).toEqual([{ profileId: "ftp-1", secret: "ftp-secret" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });
@@ -591,7 +581,7 @@ describe("SshConfigImport", () => {
       expect(startupOptIn().checked).toBe(false);
       await fireEvent.click(importBtn());
       await flush();
-      expect((m.argsOf("profile_save")[0].profile as Profile).startupCommand).toBeNull();
+      expect(imported(m)[0].profile.startupCommand).toBeNull();
     });
 
     it("saves the startup command after opting in", async () => {
@@ -602,7 +592,7 @@ describe("SshConfigImport", () => {
       await fireEvent.click(startupOptIn());
       await fireEvent.click(importBtn());
       await flush();
-      expect((m.argsOf("profile_save")[0].profile as Profile).startupCommand).toBe("sudo -i");
+      expect(imported(m)[0].profile.startupCommand).toBe("sudo -i");
     });
 
     it("summarizes skipped sessions by reason, also when nothing could be imported", async () => {
@@ -652,28 +642,28 @@ describe("SshConfigImport", () => {
     expect(within(dialog()).queryByText(/skipped/)).toBeNull();
   });
 
-  it("if saving the password fails, a retry does not duplicate the profile; the error is reported separately", async () => {
+  it("a failed vault write saves nothing; a retry sends the session with its password again", async () => {
+    let fail = true;
     const { m, onImported } = await setup({
       import_filezilla: () => ({ skipped: [], hosts: [
         { name: "Site", group: null, host: "s.example", port: 22, username: "u", auth: "password", keyPath: null, password: "pw" },
       ] }),
-      secret_set: () => Promise.reject("Vault is locked"),
+      profiles_import: () => (fail ? Promise.reject("Vault is locked") : [{ Ok: "new" }]),
     });
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
     await flush();
     await fireEvent.click(importBtn());
     await flush();
-    expect(m.argsOf("profile_save")).toHaveLength(1);
-    expect(box("Site").checked).toBe(false);
-    expect(within(rowOf("Site")).getByText("Already exists")).toBeTruthy();
-    expect(within(rowOf("Site")).getByText("Session saved, but its password couldn't be saved: Vault is locked")).toBeTruthy();
-    expect(toastList()).toEqual([
-      ["success", "1 session imported"],
-      ["error", "Password couldn't be saved for 1 session. Enter it in the session editor."],
-    ]);
+    expect(box("Site").checked).toBe(true);
+    expect(within(rowOf("Site")).getByText("Vault is locked")).toBeTruthy();
+    expect(toastList()).toEqual([["error", "0 sessions imported, 1 failed"]]);
+    expect(onImported).not.toHaveBeenCalled();
+    fail = false;
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(imported(m).map((x) => x.secret)).toEqual(["pw", "pw"]);
     expect(onImported).toHaveBeenCalledTimes(1);
-    expect(dialog().open).toBe(true);
-    expect(importBtn().disabled).toBe(true);
+    expect(dialog().open).toBe(false);
   });
 
   describe("ProxyJump", () => {
@@ -684,33 +674,31 @@ describe("SshConfigImport", () => {
       { alias: "chain", host: "192.0.2.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app", tunnels: [], skipped: [] },
       { alias: "orphan", host: "192.0.2.6", port: 22, username: "u", keyPath: null, proxyJump: "unknown", tunnels: [], skipped: [] },
     ];
-    let n = 0;
-    const save = (a: Record<string, unknown>) => ({ ...(a.profile as object), id: `id-${(a.profile as Profile).name}-${++n}`, hasSecret: false });
+    const links = (m: ReturnType<typeof mockApi>) => imported(m).map((x) => [x.profile.name, x.profile.jumpProfileId, x.jumpItem]);
 
     it("saves the jump host first; links to an alias in the same import or to a saved profile", async () => {
-      const { m } = await setup({ ssh_config_hosts: () => jumpHosts, profile_save: save });
+      const { m } = await setup({ ssh_config_hosts: () => jumpHosts });
       expect(within(rowOf("orphan")).getByText("ProxyJump (unknown) not imported: no matching session")).toBeTruthy();
       expect(within(rowOf("chain")).getByText(/only the first hop \(bastion\)/)).toBeTruthy();
       expect(within(rowOf("app")).queryByText(/ProxyJump/)).toBeNull();
       await fireEvent.click(importBtn());
       await flush();
-      const saved = m.argsOf("profile_save").map((a) => [(a.profile as Profile).name, (a.profile as Profile).jumpProfileId]);
-      expect(saved).toEqual([
-        ["bastion", null],
-        ["legacy", "p1"],
-        ["orphan", null],
-        ["app", expect.stringMatching(/^id-bastion-/)],
-        ["chain", expect.stringMatching(/^id-bastion-/)],
+      expect(links(m)).toEqual([
+        ["bastion", null, undefined],
+        ["legacy", "p1", undefined],
+        ["orphan", null, undefined],
+        ["app", null, 0],
+        ["chain", null, 0],
       ]);
     });
 
     it("warns and does not link when the jump row is not selected", async () => {
-      const { m } = await setup({ ssh_config_hosts: () => jumpHosts.slice(0, 2), profile_save: save });
+      const { m } = await setup({ ssh_config_hosts: () => jumpHosts.slice(0, 2) });
       await fireEvent.click(box("bastion"));
       expect(within(rowOf("app")).getByText(/ProxyJump \(bastion\) not imported/)).toBeTruthy();
       await fireEvent.click(importBtn());
       await flush();
-      expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).jumpProfileId)).toEqual([null]);
+      expect(imported(m).map((a) => a.profile.jumpProfileId)).toEqual([null]);
     });
 
     it("links a bracketed IPv6 jump host to the matching row", async () => {
@@ -718,14 +706,13 @@ describe("SshConfigImport", () => {
         { alias: "app6", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "alice@[2001:db8::1]:2222", tunnels: [], skipped: [] },
         { alias: "bastion6", host: "2001:db8::1", port: 2222, username: "alice", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
       ];
-      const { m } = await setup({ ssh_config_hosts: () => v6, profile_save: save });
+      const { m } = await setup({ ssh_config_hosts: () => v6 });
       expect(within(rowOf("app6")).queryByText(/ProxyJump/)).toBeNull();
       await fireEvent.click(importBtn());
       await flush();
-      const saved = m.argsOf("profile_save").map((a) => [(a.profile as Profile).name, (a.profile as Profile).jumpProfileId]);
-      expect(saved).toEqual([
-        ["bastion6", null],
-        ["app6", expect.stringMatching(/^id-bastion6-/)],
+      expect(links(m)).toEqual([
+        ["bastion6", null, undefined],
+        ["app6", null, 0],
       ]);
     });
   });
@@ -764,7 +751,7 @@ describe("SshConfigImport", () => {
       const { m } = await setup({ ssh_config_hosts: () => fwdHosts });
       await fireEvent.click(importBtn());
       await flush();
-      const saved = m.argsOf("profile_save").map((a) => a.profile as Profile);
+      const saved = imported(m).map((a) => a.profile);
       expect(saved.map((p) => [p.name, p.tunnels])).toEqual([
         ["fwd", [local, exposed, socks]],
         ["nc", undefined],
@@ -790,7 +777,7 @@ describe("SshConfigImport", () => {
       await fireEvent.input(screen.getByLabelText("Group"), { target: { value: " Work/ " } });
       await fireEvent.click(importBtn());
       await flush();
-      expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual(["Work/Prod"]);
+      expect(imported(m).map((a) => a.profile.group)).toEqual(["Work/Prod"]);
     });
 
     it("rejects a combined group over 100 characters before saving anything", async () => {
@@ -798,7 +785,7 @@ describe("SshConfigImport", () => {
       await fireEvent.input(screen.getByLabelText("Group"), { target: { value: "g".repeat(96) } });
       await fireEvent.click(importBtn());
       await flush();
-      expect(m.called("profile_save")).toBe(false);
+      expect(m.called("profiles_import")).toBe(false);
       expect(within(rowOf("db")).getByText("Group name must be at most 100 characters")).toBeTruthy();
       expect(toastList()).toEqual([]);
       const groupField = screen.getByLabelText("Group");
@@ -855,7 +842,7 @@ describe("SshConfigImport", () => {
       expect(within(rowOf("plain")).queryByText("Trusted X11 forwarding (-Y)")).toBeNull();
       await fireEvent.click(importBtn());
       await flush();
-      const saved = m.argsOf("profile_save").map((a) => a.profile as Profile);
+      const saved = imported(m).map((a) => a.profile);
       expect(saved.find((q) => q.name === "gui")).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
       const plain = saved.find((q) => q.name === "plain")!;
       expect(plain.forwardX11).toBe(true);
@@ -866,8 +853,8 @@ describe("SshConfigImport", () => {
       const m = await importPutty(putty({}));
       await fireEvent.click(importBtn());
       await flush();
-      expect(m.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: true });
-      expect(m.argsOf("profile_save")[0].profile).not.toHaveProperty("forwardX11Trusted");
+      expect(imported(m)[0].profile).toMatchObject({ forwardX11: true });
+      expect(imported(m)[0].profile).not.toHaveProperty("forwardX11Trusted");
     });
 
     it("PuTTY on Windows: trusted preselected", async () => {
@@ -876,7 +863,7 @@ describe("SshConfigImport", () => {
       expect(within(rowOf("pu")).getByText("Trusted X11 forwarding (-Y)")).toBeTruthy();
       await fireEvent.click(importBtn());
       await flush();
-      expect(m.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
+      expect(imported(m)[0].profile).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
     });
 
     it("a non-SSH imported session never gets X11 fields or a note", async () => {
@@ -885,7 +872,7 @@ describe("SshConfigImport", () => {
       expect(within(rowOf("pu")).queryByText(/X11/)).toBeNull();
       await fireEvent.click(importBtn());
       await flush();
-      const saved = m.argsOf("profile_save")[0].profile as Profile;
+      const saved = imported(m)[0].profile;
       expect(saved).not.toHaveProperty("forwardX11");
       expect(saved).not.toHaveProperty("forwardX11Trusted");
     });

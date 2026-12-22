@@ -130,6 +130,7 @@ const cases: Case[] = [
   ["appShow", [], "app_show", {}],
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
+  ["profilesImport", [[{ profile, secret: "s", jumpItem: 0 }]], "profiles_import", { items: [{ profile, secret: "s", jumpItem: 0 }] }],
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
   ["profileRestore", ["p1"], "profile_restore", { id: "p1" }],
   ["trashEmpty", [], "trash_empty", {}],
