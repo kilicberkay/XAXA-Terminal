@@ -44,6 +44,7 @@
     retryFailed,
     retryFailedItems,
     retryNow,
+    transferCounts,
     transferSummary,
     transfers,
     transferLog,
@@ -62,7 +63,8 @@
 
   // A server-to-server copy shows on both of its connections
   const list = $derived(transfers.filter((x) => x.connId === connId || x.dstConnId === connId));
-  const sum = $derived(transferSummary(connId));
+  const base = $derived(transferCounts(connId));
+  const sum = $derived(transferSummary(connId, base));
   const busy = $derived(sum.active + sum.queued);
   const failedN = $derived(sum.failed + sum.partial);
   const allFailed = $derived(sum.failed > 0 && !sum.partial && !sum.done && !busy && !sum.paused);
@@ -774,7 +776,7 @@
             role="listitem"
             data-id={x.id}
             tabindex={tab}
-            class="px-2 py-1.5 focus-visible:-outline-offset-2 {selected.has(x.id) ? 'bg-accent-soft' : ''}"
+            class="px-2 py-1.5 [contain-intrinsic-size:auto_2.25rem] [content-visibility:auto] focus-visible:-outline-offset-2 {selected.has(x.id) ? 'bg-accent-soft' : ''}"
             onclick={(e) => onRowClick(e, x, i)}
             onkeydown={(e) => onRowKey(e, x, i)}
             oncontextmenu={(e) => {

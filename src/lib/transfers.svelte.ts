@@ -168,6 +168,8 @@ let logGen = 0;
 export function clearTransferLog(): void {
   logGen++;
   transferLog.splice(0);
+  clearTimeout(logTimer);
+  logTimer = undefined;
   writeStore(LOG_KEY, null);
 }
 
@@ -196,12 +198,17 @@ function record(t: Transfer) {
     while (i > 0 && transferLog[i].status !== "done") i--;
     transferLog.splice(i > 0 ? i : 100, 1);
   }
-  try {
-    localStorage.setItem(LOG_KEY, JSON.stringify(transferLog));
-  } catch {
-    // storage full or restricted
-  }
+  logTimer ??= setTimeout(saveTransferLog, 500);
 }
+/** The whole log is written at once: with hundreds of small files that must not happen between two of them */
+let logTimer: ReturnType<typeof setTimeout> | undefined;
+export function saveTransferLog(): void {
+  if (logTimer === undefined) return;
+  clearTimeout(logTimer);
+  logTimer = undefined;
+  writeStore(LOG_KEY, JSON.stringify(transferLog));
+}
+addEventListener("pagehide", saveTransferLog);
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
 /** WebDAV uploads sent in full whose answer was lost: the server may have stored the file, so "already exists" can be ours */
@@ -446,7 +453,7 @@ function pump(): void {
     for (const c of connsOf(t)) running.set(c, (running.get(c) ?? 0) + 1);
     runningDests.add(destKey(t));
   };
-  for (const t of transfers) if (t.status === "running") count(t);
+  for (const t of runningById.values()) if (t.status === "running") count(t);
   for (const t of transfers) {
     if (t.status !== "queued") continue;
     if (connsOf(t).some((c) => connBlocked(c) || (running.get(c) ?? 0) >= limitOf(c))) continue;
@@ -853,37 +860,58 @@ function removeWhere(match: (t: Transfer) => boolean): void {
  * pct/eta count running and queued jobs (also ones waiting for an automatic retry) with a known size, plus jobs done
  * since the queue was last idle so a finished big job doesn't make pct jump back; paused jobs are left out.
  */
-export function transferSummary(connId?: string) {
-  const s = { active: 0, queued: 0, paused: 0, failed: 0, partial: 0, done: 0, pct: 0, rate: 0, eta: null as number | null };
-  let done = 0;
-  let total = 0;
-  let busy = false;
+export function transferSummary(connId?: string, base = connId === undefined ? allTransfers : transferCounts(connId)) {
+  const { running, busy, doneBytes, totalBytes, ...s } = base;
+  let done = doneBytes;
+  let total = totalBytes;
+  let rate = 0;
   let knownRate = 0;
+  for (const t of running) {
+    rate += t.rate;
+    if (t.total <= 0) continue;
+    done += Math.min(Math.max(0, t.done), t.total);
+    total += t.total;
+    knownRate += t.rate;
+  }
+  return {
+    ...s,
+    active: running.length,
+    rate,
+    pct: busy && total ? Math.min(100, (done / total) * 100) : 0,
+    eta: knownRate > 0 ? Math.max(0, total - done) / knownRate : null,
+  };
+}
+
+/** The part of transferSummary that walks the whole queue: it reads no progress, so a derived one reruns only when a
+ * transfer changes state, not with every progress event */
+export function transferCounts(connId?: string) {
+  const s = { running: [] as Transfer[], busy: false, queued: 0, paused: 0, failed: 0, partial: 0, done: 0, doneBytes: 0, totalBytes: 0 };
   for (const t of transfers) {
     if (connId !== undefined && !usesConn(t, connId)) continue;
-    if (t.status === "running") s.active++;
-    else if (t.status === "queued") s.queued++;
-    else if (t.status === "paused") s.paused++;
-    else if (t.status === "done") s.done++;
-    else if (t.status === "error") {
-      // One waiting for its automatic retry counts as queued, not failed
-      if (t.retryAt !== null) s.queued++;
-      else if (classify(t.error ?? "").kind === "partial") s.partial++;
+    const { status } = t;
+    if (status === "running") {
+      s.running.push(t);
+      s.busy = true;
+      continue;
+    }
+    const waiting = status === "queued" || t.retryAt !== null;
+    // One waiting for its automatic retry counts as queued, not failed
+    if (waiting) s.queued++;
+    else if (status === "paused") s.paused++;
+    else if (status === "done") s.done++;
+    else if (status === "error") {
+      if (classify(t.error ?? "").kind === "partial") s.partial++;
       else s.failed++;
     }
-    const active = t.status === "running" || t.status === "queued" || t.retryAt !== null;
-    busy ||= active;
-    if (t.total > 0 && (active || (t.status === "done" && batchDone.get(connId)?.has(t)))) {
-      done += Math.min(Math.max(0, t.done), t.total);
-      total += t.total;
-      if (t.status === "running") knownRate += t.rate;
+    s.busy ||= waiting;
+    if (t.total > 0 && (waiting || (status === "done" && batchDone.get(connId)?.has(t)))) {
+      s.doneBytes += Math.min(Math.max(0, t.done), t.total);
+      s.totalBytes += t.total;
     }
-    if (t.status === "running") s.rate += t.rate;
   }
-  s.pct = busy && total ? Math.min(100, (done / total) * 100) : 0;
-  s.eta = knownRate > 0 ? Math.max(0, total - done) / knownRate : null;
   return s;
 }
+const allTransfers = $derived(transferCounts());
 
 /** On a temporary disconnect, stops non-running transfers without removing them; they can resume after reconnecting. */
 export function pauseConnTransfers(connId: string): void {

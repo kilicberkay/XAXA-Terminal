@@ -59,7 +59,7 @@ import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
 import { flushSettingsSave, settings } from "./settings.svelte";
 import { adoptForwards, dropForwards, rebindForwards, sameForward, startForward, wantedForwards } from "./forwards.svelte";
-import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
+import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, saveTransferLog, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
@@ -523,6 +523,8 @@ async function persistNow(): Promise<void> {
   // Lost scrollback must not keep the vault from locking or the app from quitting
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
   flushSession(); // the debounced save may not have run yet
+  saveQueue();
+  saveTransferLog();
   commitSettingsChange(); // record() drops events once the vault is locked
   await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
@@ -553,6 +555,7 @@ export function dropLockedEditor(): void {
 /** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
+  saveQueue(); // not possible any more once it is locked
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
@@ -4825,12 +4828,27 @@ let restoringQueue = false;
 
 let deferredTransfers: ReturnType<typeof readPending> = [];
 
+/** While true, changes wait: a queue of thousands must not be written again after each of its small files */
+let queueHeld = $state(false);
+let savedQueue = "";
+
+function saveQueue(): boolean {
+  if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return false;
+  const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
+  items.push(...deferredTransfers);
+  const next = items.length ? JSON.stringify(items) : null;
+  if (savedQueue === `${queueKey} ${next}`) return false;
+  savedQueue = `${queueKey} ${next}`;
+  writeStore(queueKey, next);
+  return true;
+}
+addEventListener("pagehide", saveQueue);
+
 $effect.root(() => {
   $effect(() => {
-    if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return;
-    const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
-    items.push(...deferredTransfers);
-    writeStore(queueKey, items.length ? JSON.stringify(items) : null);
+    if (queueHeld || !saveQueue()) return;
+    untrack(() => (queueHeld = true));
+    setTimeout(() => (queueHeld = false), 1_000);
   });
 });
 

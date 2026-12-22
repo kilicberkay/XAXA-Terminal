@@ -10,6 +10,8 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
   sendNotification: notification.send,
 }));
 
+import type { Transfer } from "./transfers.svelte";
+
 type Mod = typeof import("./transfers.svelte");
 let m: Mod;
 let toasts: typeof import("./toast.svelte").toasts;
@@ -36,6 +38,7 @@ beforeEach(async () => {
   await (await import("./i18n.svelte")).ready;
 });
 afterEach(() => {
+  window.dispatchEvent(new Event("pagehide")); // a log write still waiting must not reach the next test
   clearMocks();
   localStorage.clear();
 });
@@ -57,6 +60,37 @@ describe("queue", () => {
     // Each pass over the queue looks up the connection's limit once
     expect(lookups).toBeLessThan(5);
     expect(io.of("sftp_upload").map((x) => x.remotePath)).toEqual(["/remote/f0"]);
+  });
+
+  it("a progress event does not walk the whole queue again", async () => {
+    const t = m.enqueue(up("a"));
+    await settle();
+    let reads = 0;
+    // A class instance: $state would copy a plain object's getter
+    m.transfers.push(new (class { id = "x"; connId = "c1"; total = 100; done = 0; retryAt = null; get status() { reads++; return "queued" as const; } })() as Transfer);
+    progress(t.id, 0, 100);
+    expect(m.transferSummary()).toMatchObject({ active: 1, queued: 1, pct: 0 });
+    const first = reads;
+    progress(t.id, 50, 100);
+    expect(m.transferSummary().pct).toBe(25);
+    expect(reads).toBe(first);
+  });
+
+  it("the log of many small transfers is written once, and at the latest when the page closes", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      for (let i = 0; i < 20; i++) m.enqueue(up(`f${i}`));
+      for (let i = 0; i < 20; i++) {
+        await settle();
+        jobs.get(byName(`f${i}`).id)!.resolve();
+      }
+      await settle();
+      window.dispatchEvent(new Event("pagehide"));
+      expect(set.mock.calls.filter(([k]) => k === "xaxa.transferLog").length).toBeLessThanOrEqual(2);
+      expect(JSON.parse(localStorage.getItem("xaxa.transferLog")!)).toHaveLength(20);
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it("a remote copy that is paused or will be retried on the target connection blocks the mirror delete", () => {
