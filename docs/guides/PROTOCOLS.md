@@ -15,8 +15,8 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 | **VNC** | `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
 | **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
 | **Telnet** | `telnet.rs` | Pure-Rust async RFC 854 | TCP (ECHO, SGA, BINARY, NAWS, TTYPE, NEW-ENVIRON, RFC 2217) |
-| **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*` |
-| **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band binary transfer over local, SSH, or serial terminal |
+| **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*`; a port opens in one tab only; line end, hex view, local echo and reopening are kept in the session |
+| **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band transfer of one file (up to 4 GiB) over local, SSH, or serial terminal; streams with a 1 MiB window and repeats damaged data |
 | **Wake-on-LAN** | `rdp.rs` (`wol_wake`) | `std::net::UdpSocket` | Broadcast UDP magic packet (default port 9) |
 
 > [!NOTE]

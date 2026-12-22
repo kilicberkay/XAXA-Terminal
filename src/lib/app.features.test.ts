@@ -306,7 +306,7 @@ describe("automatic session logs", () => {
     expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
     expect(p.logging).toBe(false);
 
-    a.handleTermExit({ termId: "t2", code: 0 });
+    a.handleTermExit({ termId: "t2", code: 0, reason: null });
     a.setPaneTerm(p, "t2", true);
     expect(p).toMatchObject({ logging: false, exited: true });
   });
@@ -446,13 +446,62 @@ describe("session recording", () => {
   });
 });
 
+describe("a recording the user started", () => {
+  it("goes on in a new file when the shell opens again, until it is stopped", async () => {
+    let n = 0;
+    a.io.handlers.session_log_start = () => ++n;
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    Object.assign(p, { logging: true, logPath: "/logs/my.app.log", logId: 9, manualLog: { path: "/logs/my.app.log", plain: true } });
+    a.handleTermExit({ termId: "t1", code: null, reason: "Connection reset" });
+    expect(p).toMatchObject({ logging: false, exited: true, exitReason: "Connection reset" });
+    a.restartPane(tab(), p);
+    a.setPaneTerm(p, "t2");
+    await settle();
+    const [start] = a.io.of("session_log_start");
+    expect(start).toMatchObject({ termId: "t2", plain: true });
+    expect(start.path).toMatch(/^\/logs\/my\.app-\d{8}-\d{6}\.log$/);
+    expect(p).toMatchObject({ logging: true, logPath: start.path, logId: 1 });
+    expect(lastToast()?.message).toContain(start.path as string);
+
+    a.stopSessionLog(p);
+    a.restartPane(tab(), p);
+    a.setPaneTerm(p, "t3");
+    await settle();
+    expect(a.io.of("session_log_start")).toHaveLength(1);
+  });
+});
+
+describe("serial view", () => {
+  it("Enter becomes the serial tab's line end wherever it comes from, and the profile keeps the choice", async () => {
+    const serial = { baud: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" } as const;
+    const p = prof("s1", { protocol: "serial", host: "/dev/ttyUSB0", serial });
+    a.app.profiles = [p];
+    a.io.handlers.profiles_list = () => [p];
+    a.openLocal(null);
+    const local = tab();
+    void a.openProfile(p);
+    const port = tab();
+    a.setPaneTerm(port.panes[0], "ser");
+    a.setPaneTerm(local.panes[0], "loc");
+    await a.setSerialView(port, { lineEnd: "CRLF" });
+    const view = { reopen: false, hex: false, echo: false, lineEnd: "CRLF" };
+    expect(a.io.of("profile_save")[0].profile).toMatchObject({ id: "s1", serial: { ...serial, view } });
+    a.sendInput(port.panes[0], "a\rb\r");
+    a.sendInput(local.panes[0], "a\r");
+    await settle();
+    expect(a.io.of("term_write")).toEqual([{ termId: "ser", data: "a\r\nb\r\n" }, { termId: "loc", data: "a\r" }]);
+  });
+});
+
 describe("term-exit", () => {
   it("the pane ends; recording is stopped first (before termId is cleared)", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
     p.logging = true;
-    a.handleTermExit({ termId: "t1", code: 2 });
+    a.handleTermExit({ termId: "t1", code: 2, reason: null });
     await settle();
     expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
     expect(p).toMatchObject({ termId: null, exited: true, exitCode: 2, logging: false });
@@ -461,7 +510,7 @@ describe("term-exit", () => {
   it("an unknown terminal is ignored", () => {
     a.openLocal(null);
     a.setPaneTerm(tab().panes[0], "t1");
-    a.handleTermExit({ termId: "t9", code: null });
+    a.handleTermExit({ termId: "t9", code: null, reason: null });
     expect(tab().panes[0].exited).toBe(false);
   });
 });

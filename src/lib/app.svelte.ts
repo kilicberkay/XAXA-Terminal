@@ -33,6 +33,10 @@ import {
   type S3ConnectRequest,
   type SerialSettings,
   type SerialTarget,
+  type SerialView,
+  profileInput,
+  SERIAL_LINE_ENDS,
+  SERIAL_VIEW_DEFAULTS,
   type SessionLogErrorEvent,
   type ShellInfo,
   type Snippet,
@@ -74,6 +78,10 @@ export interface Pane {
   termId: string | null;
   exited: boolean;
   exitCode: number | null;
+  /** The error that ended the session (a dropped line, a device pulled out) */
+  exitReason?: string | null;
+  /** A Telnet connection is being made */
+  opening?: boolean;
   /** Whether it takes part in broadcast input */
   joined: boolean;
   /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
@@ -96,6 +104,8 @@ export interface Pane {
   logPath?: string | null;
   /** The recording's id from session_log_start; null for an automatic one (its id is not sent to the UI) */
   logId?: number | null;
+  /** A recording the user started: it goes on in a new file (named after this one) when the pane's shell opens again */
+  manualLog?: { path: string; plain: boolean } | null;
   /** When incremented, the pane's search bar opens/focuses */
   searchSeq: number;
   /** The pane's own source; otherwise the tab's source (tab shell, tab connection, serial port) */
@@ -1065,6 +1075,7 @@ export function openProfile(
         parity: s.parity,
         stopBits: s.stopBits,
         flowControl: s.flowControl,
+        ...(s.view ? { view: s.view } : {}),
         profileId: p.id,
       },
     });
@@ -2356,8 +2367,10 @@ export function moveActiveTab(dir: 1 | -1): void {
 
 export function tabStatus(tab: Tab): Status | null {
   if (tab.kind === "forwards") return null;
-  if (tab.kind === "local" || tab.kind === "serial" || tab.kind === "telnet")
+  if (tab.kind === "local" || tab.kind === "serial" || tab.kind === "telnet") {
+    if (tab.kind === "telnet" && tab.panes.some((p) => p.opening)) return "connecting";
     return tab.panes.every((p) => p.exited) ? "closed" : "connected";
+  }
   if (tab.connecting) return "connecting";
   return tab.connId && app.connections[tab.connId]?.status === "connected" ? "connected" : "closed";
 }
@@ -2656,7 +2669,7 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   if (tab.panes[next].unread) tab.panes[next].unread = false;
   syncTitle(tab);
 }
-const earlyTermExits = new Map<string, number | null>();
+const earlyTermExits = new Map<string, TermExitEvent>();
 /** Fallback wait (ms) before writing a queued command if the shell sends neither OSC 133;A nor initial output */
 export const COMMAND_READY_FALLBACK_MS = 1200;
 /** Short settle delay (ms) after first non-prompt output so a prompt/OSC 133;A right after a banner can land first */
@@ -2736,6 +2749,7 @@ export function cancelPaneCommand(paneId: string): boolean {
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
+  pane.opening = false;
   const entry = pendingCommands.get(pane.id);
   if (entry) {
     entry.termId = termId;
@@ -2744,11 +2758,14 @@ export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): vo
   }
   if (autoLogging) Object.assign(pane, { logging: true, logPath: null, logId: null });
   if (earlyTermExits.has(termId)) {
-    const code = earlyTermExits.get(termId) ?? null;
+    const { code, reason } = earlyTermExits.get(termId)!;
     earlyTermExits.delete(termId);
-    stopSessionLog(pane);
-    markExited(pane, code);
-  }
+    endSessionLog(pane);
+    markExited(pane, code, reason);
+  } else if (!autoLogging && pane.manualLog) void continueSessionLog(pane, termId, pane.manualLog);
+};
+export const setOpening = (pane: Pane): void => {
+  pane.opening = true;
 };
 export const setJoined = (pane: Pane, joined: boolean): void => {
   pane.joined = joined;
@@ -2807,11 +2824,13 @@ export function cdFocusedPane(tab: Tab, path: string): void {
   api.termWrite(p.termId, cdLine(path)).catch((e) => toast(errorText(e), "error"));
 }
 
-export function markExited(p: Pane, code: number | null): void {
+export function markExited(p: Pane, code: number | null, reason: string | null = null): void {
   cancelPaneCommand(p.id);
   p.termId = null;
   p.exited = true;
+  p.opening = false;
   p.exitCode = code;
+  p.exitReason = reason;
   // A program that ends without clearing its progress must not leave the bar on the tab
   p.progress = null;
   endAgentWork(p);
@@ -2946,10 +2965,12 @@ function resetPane(p: Pane, clearCwd = false): void {
   p.unread = false;
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
+  p.opening = false;
   p.termId = null;
   p.progress = null;
   p.cwd = null;
   if (clearCwd) {
+    p.manualLog = null; // another server or shell: not what the user chose to record
     p.localCwd = null;
     p.cwdState = null;
     p.cwdHost = null;
@@ -2958,6 +2979,7 @@ function resetPane(p: Pane, clearCwd = false): void {
   p.remoteHost = null;
   p.exited = false;
   p.exitCode = null;
+  p.exitReason = null;
   p.key++;
 }
 
@@ -3166,13 +3188,34 @@ export function broadcastScope(): { panes: number; tabs: number; hidden: number 
   return scope;
 }
 
+/** What a line ends with in the pane: a serial tab's own choice, whether typed, pasted or sent from another pane */
+const lineEndOf = (pane: Pane): string =>
+  SERIAL_LINE_ENDS[app.tabs.find((t) => t.kind === "serial" && t.panes.includes(pane))?.serial?.view?.lineEnd ?? "CR"];
+
+export const serialView = (tab: Tab): SerialView => ({ ...SERIAL_VIEW_DEFAULTS, ...tab.serial?.view });
+
+/** Changes the serial tab's view; the tab's profile keeps it for next time */
+export async function setSerialView(tab: Tab, patch: Partial<SerialView>): Promise<void> {
+  if (!tab.serial) return;
+  const view = { ...serialView(tab), ...patch };
+  tab.serial.view = view;
+  const profile = app.profiles.find((p) => p.id === tab.serial?.profileId);
+  if (!profile) return;
+  try {
+    await api.profileSave(profileInput({ ...profile, serial: { baud: 115200, ...SERIAL_DEFAULTS, ...profile.serial, view } }));
+    await loadProfiles();
+  } catch (e) {
+    toast(errorText(e), "error");
+  }
+}
+
 /** seen: the data is the user's input, which answers a finished agent in every pane it reaches */
 function writeAll(targets: Pane[], data: string, seen = false): void {
   for (const p of targets) {
     if (!p.termId || p.connecting) continue;
     if (seen) markAgentSeen(p);
     // A write error usually means the terminal just closed; the term-exit event updates the UI
-    api.termWrite(p.termId, data).catch(() => {});
+    api.termWrite(p.termId, data.replaceAll("\r", lineEndOf(p))).catch(() => {});
   }
 }
 
@@ -4268,12 +4311,12 @@ export function handleTermExit(e: TermExitEvent): void {
   const p = allPanes().find((p) => p.termId === e.termId);
   if (!p) {
     // For shells that close immediately the term-exit event may arrive before the invoke response; setPaneTerm catches it.
-    earlyTermExits.set(e.termId, e.code);
+    earlyTermExits.set(e.termId, e);
     setTimeout(() => earlyTermExits.delete(e.termId), 30_000);
     return;
   }
-  stopSessionLog(p);
-  markExited(p, e.code);
+  endSessionLog(p);
+  markExited(p, e.code, e.reason);
 }
 
 /** Reconnecting pane connections → function that ends the wait early (for restartPane "try now") */
@@ -4693,11 +4736,27 @@ export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
   };
 }
 
-function logFileName(title: string): string {
+function logStamp(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-  return `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${stamp}.log`;
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+const logFileName = (title: string): string => `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${logStamp()}.log`;
+
+/** The recording the user started ended with the shell; the new shell is recorded next to it */
+async function continueSessionLog(pane: Pane, termId: string, { path, plain }: { path: string; plain: boolean }): Promise<void> {
+  const next = path.replace(/(\.[^.\\/]*)?$/, `-${logStamp()}$1`);
+  try {
+    const logId = await api.sessionLogStart(termId, next, plain);
+    if (pane.termId === termId && pane.manualLog) {
+      Object.assign(pane, { logging: true, logPath: next, logId });
+      toast(tr("session.logContinues", { path: next }), "info");
+    } else void api.sessionLogStop(termId).catch(() => {});
+  } catch (e) {
+    pane.manualLog = null;
+    toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
+  }
 }
 
 /**
@@ -4723,7 +4782,7 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
     });
     if (!path || !active()) return;
     const logId = await api.sessionLogStart(termId, path, plain);
-    if (active()) Object.assign(pane, { logging: true, logPath: path, logId });
+    if (active()) Object.assign(pane, { logging: true, logPath: path, logId, manualLog: { path, plain } });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
@@ -4737,6 +4796,12 @@ export function toggleRecording(tab: Tab, pane: Pane): void {
 }
 
 export function stopSessionLog(pane: Pane): void {
+  pane.manualLog = null;
+  endSessionLog(pane);
+}
+
+/** The shell ended: a recording the user started goes on with the next one */
+function endSessionLog(pane: Pane): void {
   if (!pane.logging) return;
   pane.logging = false;
   if (pane.termId) api.sessionLogStop(pane.termId).catch((e) => toast(errorText(e), "error"));
@@ -4745,7 +4810,7 @@ export function stopSessionLog(pane: Pane): void {
 /** The backend could not write a recording (session-log-error); a stopped or replaced one's late error is only
  * reported, the current recording goes on. Without an id (automatic recording) the terminal had no other log yet. */
 export function sessionLogFailed(pane: Pane, { logId, message }: SessionLogErrorEvent): void {
-  if (pane.logging && (pane.logId == null || pane.logId === logId)) pane.logging = false;
+  if (pane.logging && (pane.logId == null || pane.logId === logId)) Object.assign(pane, { logging: false, manualLog: null });
   toast(errorText(message), "error");
 }
 
@@ -5055,13 +5120,23 @@ function loadSession(): SavedSession | null {
 }
 
 /** Missing (older records) or unknown line settings fall back to the defaults (8N1, no flow control) */
-function savedSerialSettings(raw: Partial<SerialSettings> | null | undefined): SerialSettings {
+function savedSerialSettings(raw: Partial<SerialTarget> | null | undefined): SerialSettings & { view?: SerialView } {
   const pick = <T>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
   return {
     dataBits: pick(raw?.dataBits, SERIAL_DATA_BITS, SERIAL_DEFAULTS.dataBits),
     parity: pick(raw?.parity, SERIAL_PARITIES, SERIAL_DEFAULTS.parity),
     stopBits: pick(raw?.stopBits, SERIAL_STOP_BITS, SERIAL_DEFAULTS.stopBits),
     flowControl: pick(raw?.flowControl, SERIAL_FLOW_CONTROLS, SERIAL_DEFAULTS.flowControl),
+    ...(raw?.view
+      ? {
+          view: {
+            reopen: raw.view.reopen === true,
+            hex: raw.view.hex === true,
+            echo: raw.view.echo === true,
+            lineEnd: pick(raw.view.lineEnd, ["CR", "LF", "CRLF"], "CR"),
+          },
+        }
+      : {}),
   };
 }
 
@@ -5104,7 +5179,6 @@ async function openSavedTabs(
   const interrupted = () => owner !== restoreProgress || app.vault !== "unlocked";
   await shellsLoaded;
   if (interrupted()) return true;
-  let ports: string[] | undefined;
   const sshLater: [Pane, Profile][] = [];
   // After unlock, connect only panes that still exist, with the current profiles.
   async function connectPending(): Promise<boolean> {
@@ -5149,12 +5223,6 @@ async function openSavedTabs(
       const baud = Number(s.serial?.baud);
       if (!port || !Number.isInteger(baud) || baud <= 0) continue;
       const profile = app.profiles.find((x) => x.id === s.serial?.profileId && x.protocol === "serial");
-      ports ??= await api.serialPorts().catch(() => []);
-      if (interrupted()) {
-        progress.next = i;
-        return true;
-      }
-      if (!ports.includes(profile?.host ?? port)) continue;
       // The profile also carries automatic logging and the expect rules
       if (profile) pending = openProfile(profile);
       else openSerial(port, baud, savedSerialSettings(s.serial));

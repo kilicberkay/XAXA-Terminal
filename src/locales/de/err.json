@@ -329,5 +329,8 @@
   "err.rdp.endedSignOut": "Von der Remote-Sitzung abgemeldet",
   "err.rdp.endedAdmin": "Ein Administrator hat die Remote-Sitzung beendet",
   "err.rdp.endedTimeLimit": "Der Server hat die Sitzung beendet, weil das Zeitlimit erreicht wurde",
-  "err.rdp.endedOther": "Die Sitzung wurde von einer anderen Verbindung übernommen"
+  "err.rdp.endedOther": "Die Sitzung wurde von einer anderen Verbindung übernommen",
+  "err.serial.denied": "Keine Berechtigung für den seriellen Anschluss. Füge deinen Benutzer der Gruppe dialout oder uucp hinzu und melde dich neu an.",
+  "err.serial.busy": "Der serielle Anschluss wird von einem anderen Tab oder Programm verwendet.",
+  "err.serial.gone": "Das Gerät wurde getrennt."
 }

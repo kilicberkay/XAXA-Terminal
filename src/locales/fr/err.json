@@ -329,5 +329,8 @@
   "err.rdp.endedSignOut": "Session distante fermée",
   "err.rdp.endedAdmin": "Un administrateur a mis fin à la session distante",
   "err.rdp.endedTimeLimit": "Le serveur a mis fin à la session car sa limite de durée est atteinte",
-  "err.rdp.endedOther": "La session a été reprise par une autre connexion"
+  "err.rdp.endedOther": "La session a été reprise par une autre connexion",
+  "err.serial.denied": "Pas d'autorisation pour utiliser le port série. Ajoutez votre utilisateur au groupe dialout ou uucp, puis reconnectez-vous.",
+  "err.serial.busy": "Le port série est utilisé par un autre onglet ou programme.",
+  "err.serial.gone": "L'appareil a été déconnecté."
 }

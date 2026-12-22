@@ -329,5 +329,8 @@
   "err.rdp.endedSignOut": "Signed out of the remote session",
   "err.rdp.endedAdmin": "An administrator ended the remote session",
   "err.rdp.endedTimeLimit": "The server ended the session because its time limit was reached",
-  "err.rdp.endedOther": "The session was taken over by another connection"
+  "err.rdp.endedOther": "The session was taken over by another connection",
+  "err.serial.denied": "No permission to use the serial port. Add your user to the dialout or uucp group, then log out and in.",
+  "err.serial.busy": "The serial port is in use by another tab or program.",
+  "err.serial.gone": "The device was disconnected."
 }

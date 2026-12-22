@@ -16,7 +16,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
+  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
@@ -66,7 +66,10 @@
     setPaneCwd,
     setPaneLogPath,
     notifyPaneReady,
+    setOpening,
     setPaneTerm,
+    serialView,
+    setSerialView,
     setPaneProgress,
     setPaneTitle,
     setCommandResult,
@@ -96,7 +99,7 @@
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { dropPoint } from "../lib/dropPosition";
-  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
+  import { fmtNumber, isRtl, t, t as tr } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { PASSWORD_PROMPT, recordClip, recordPaste } from "../lib/clipboard.svelte";
@@ -164,10 +167,10 @@
   /** The pane uses the tab's source (shell, connection, serial port); with its own source the tab's connection state does not matter */
   const ownSource = $derived(pane.source ?? null);
   const serial = $derived(!ownSource && tab.kind === "serial");
-  let autoReopen = $state(false);
-  let serialHex = $state(false);
-  let localEcho = $state(false);
-  let lineEnd = $state<"CR" | "LF" | "CRLF">("CR");
+  const telnetPane = $derived((pane.source?.kind ?? tab.kind) === "telnet");
+  const line = $derived(serialView(tab));
+  const autoReopen = $derived(line.reopen);
+  let telnetEcho = $state(false);
   // State: turning auto-reopen off while a retry failed must show the "[exited]" line
   let retryingSerial = $state(false);
   $effect(() => {
@@ -873,7 +876,7 @@
       { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
     );
-    const telnet = ownSource ? ownSource.kind === "telnet" : tab.kind === "telnet";
+    const telnet = telnetPane;
     const id = pane.termId;
     const control = (label: string, command: TermControl): MenuItem => ({
       label, icon: "terminal", disabled: !id,
@@ -883,21 +886,21 @@
       const children = [control(telnet ? "BRK" : "BREAK (250 ms)", "break")];
       if (telnet) children.push(control("AYT", "ayt"), control("IP", "ip"));
       const remoteId = ownSource?.kind === "telnet" ? ownSource.profileId : tab.telnet?.profileId;
-      const line = telnet ? app.profiles.find((p) => p.id === remoteId)?.telnet?.rfc2217 : tab.serial;
-      if (serial || (telnet && line)) {
+      const port = telnet ? app.profiles.find((p) => p.id === remoteId)?.telnet?.rfc2217 : tab.serial;
+      if (serial || (telnet && port)) {
         children.push(control("DTR ↑", { dtr: true }), control("DTR ↓", { dtr: false }));
-        if (line?.flowControl !== "hardware")
+        if (port?.flowControl !== "hardware")
           children.push(control("RTS ↑", { rts: true }), control("RTS ↓", { rts: false }));
       }
       if (serial) {
         children.push(
-          { label: t("termMenu.reopen"), icon: autoReopen ? "check" : "refresh", sep: true, run: () => { autoReopen = !autoReopen; retryingSerial = false; } },
-          { label: t("termMenu.hex"), icon: serialHex ? "check" : "terminal", run: () => (serialHex = !serialHex) },
-          { label: t("termMenu.echo"), icon: localEcho ? "check" : "terminal", run: () => (localEcho = !localEcho) },
+          { label: t("termMenu.reopen"), icon: autoReopen ? "check" : "refresh", sep: true, run: () => { retryingSerial = false; void setSerialView(tab, { reopen: !line.reopen }); } },
+          { label: t("termMenu.hex"), icon: line.hex ? "check" : "terminal", run: () => void setSerialView(tab, { hex: !line.hex }) },
+          { label: t("termMenu.echo"), icon: line.echo ? "check" : "terminal", run: () => void setSerialView(tab, { echo: !line.echo }) },
         );
         for (const value of ["CR", "LF", "CRLF"] as const)
-          children.push({ label: `Enter → ${value}`, icon: "terminal", checked: lineEnd === value, run: () => (lineEnd = value) });
-      }
+          children.push({ label: `Enter → ${value}`, icon: "terminal", checked: line.lineEnd === value, run: () => void setSerialView(tab, { lineEnd: value }) });
+      } else children.push({ label: t("termMenu.echo"), icon: telnetEcho ? "check" : "terminal", sep: true, run: () => (telnetEcho = !telnetEcho) });
       items.push({ label: telnet ? "Telnet" : t("termMenu.serial"), icon: "terminal", sep: true, children });
     }
     const liveSsh = paneConnId(tab, pane);
@@ -1076,9 +1079,9 @@
         return true;
       });
       t.onData((data) => {
-        if (serial && userInput) {
-          if (data === "\r") data = lineEnd === "LF" ? "\n" : lineEnd === "CRLF" ? "\r\n" : "\r";
-          if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
+        if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho)) {
+          const end = serial ? SERIAL_LINE_ENDS[line.lineEnd] : "\r\n";
+          t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", end));
         }
         const mouseReport = MOUSE_REPORT.test(data);
         // Wheel cursor keys and mouse reports belong to the pane they happened in, not to broadcast input
@@ -1495,7 +1498,9 @@
 
   let offer = $state<{ id: string; upload: boolean } | null>(null);
   let choosing = $state(false);
-  let transferring = $state<{ id: string; generation: number } | null>(null);
+  let transferring = $state<{ id: string; generation: number; upload: boolean; percent: number } | null>(null);
+  /** Headers the remote program repeats are not a new offer */
+  let ignoredUntil = 0;
   let declineButton: HTMLButtonElement | undefined = $state();
   $effect(() => {
     if (offer && (app.vault !== "unlocked" || app.activeId !== tab.id || !focused || ended || multi)) clearOffer();
@@ -1511,6 +1516,28 @@
     offer = null;
   }
 
+  /** Ends the waiting rz or sz (the backspaces erase what the shell gets of it), or it holds the terminal */
+  function declineTransfer(id: string): void {
+    ignoredUntil = Date.now() + 1000;
+    api.termWrite(id, "\x18".repeat(8) + "\b".repeat(8)).catch(() => {});
+  }
+
+  /** The file `sz` was started for, from its command line on the screen */
+  function offeredName(): string | undefined {
+    const b = term?.buffer.active;
+    if (!b) return undefined;
+    const end = b.baseY + b.cursorY;
+    for (let y = end; y >= Math.max(0, end - 5); y--) {
+      const args = b.getLine(y)?.translateToString(true).match(/(?:^|[\s;&|])l?sz\s+(.+)$/)?.[1];
+      const file = args?.match(/"[^"]+"|'[^']+'|(?:\\.|\S)+/g)?.find((arg) => !arg.startsWith("-"));
+      if (file) {
+        const name = baseName(file.replace(/^["']|["']$/g, "").replace(/\\(.)/g, "$1"));
+        return /[*?$`<>:"|\x00-\x1f]/.test(name) ? undefined : name;
+      }
+    }
+    return undefined;
+  }
+
   async function acceptTransfer() {
     if (!offer || transferring) return;
     const { id, upload } = offer;
@@ -1523,14 +1550,18 @@
     try {
       const path = upload
         ? await openDialog({ multiple: false, directory: false, title: "ZMODEM · " + t("fm.upload") })
-        : await saveDialog({ title: "ZMODEM · " + t("fm.download") });
-      if (!path || typeof path !== "string" || !valid()) return;
-      transferring = { id, generation };
-      await api.termZmodem(id, path, upload, generation);
-      if (valid()) toast(t("history.ev.transfer.done", { name: path.split(/[\\/]/).pop() ?? "" }), "success");
+        : await saveDialog({ title: "ZMODEM · " + t("fm.download"), defaultPath: offeredName() });
+      if (!path || typeof path !== "string" || !valid()) return declineTransfer(id);
+      transferring = { id, generation, upload, percent: 0 };
+      await api.termZmodem(id, path, upload, generation, ([done, total]) => {
+        if (transferring) transferring.percent = total ? Math.floor((done / total) * 100) : 100;
+      });
+      // Said in another tab too: a long transfer is not watched
+      if (!disposed) toast(t("history.ev.transfer.done", { name: baseName(path) }), "success");
     } catch (e) {
-      if (valid()) toast(errorText(e), "error");
+      if (!disposed) toast(errorText(e), "error");
     } finally {
+      ignoredUntil = Date.now() + 1000;
       transferring = null;
       choosing = false;
       if (valid() && focused) term?.focus();
@@ -1591,11 +1622,10 @@
     let processed = 0;
     // Başlık iki okuma arasına bölünebilir. Büyük terminal çıktısını metne çevirmeden tara.
     let prefix = "";
-    let ignoredUntil = 0;
     const detect = (b: Uint8Array) => {
       if (!id || !live() || choosing || offer || Date.now() < ignoredUntil ||
           app.vault !== "unlocked" || app.activeId !== tab.id || !focused || multi ||
-          (!isSsh && (ownSource?.kind ?? tab.kind) !== "local")) {
+          (!isSsh && !serial && (ownSource?.kind ?? tab.kind) !== "local")) {
         prefix = "";
         return;
       }
@@ -1639,7 +1669,7 @@
           api.termWrite(id, reply).catch(() => {});
         }
       }
-      const display = serial && serialHex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
+      const display = serial && line.hex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
       t.write(display, () => {
         processed += b.length;
         if (processed >= ACK_STEP && id && live()) {
@@ -1706,6 +1736,7 @@
       }
       return api.localOpen(shell, null, size.cols, size.rows, out);
     };
+    if (telnet) setOpening(pane);
     try {
       id =
         src?.kind === "local"
@@ -1924,10 +1955,14 @@
     return () => clearTimeout(timer);
   });
 
+  function endedText(): string {
+    if (pane.exitCode !== null) return t("terminal.exited", { code: pane.exitCode });
+    return t("terminal.sessionEnded") + (pane.exitReason ? `: ${errorText(pane.exitReason)}` : "");
+  }
   $effect(() => {
     if (term && pane.exited && !exitShown && !retryingSerial) {
       exitShown = true;
-      term.write(`\r\n\x1b[2m[${serial && autoReopen ? t("terminal.reconnecting") : t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[2m[${serial && autoReopen ? t("terminal.reconnecting") : endedText()}]\x1b[0m\r\n`);
     }
   });
 
@@ -2141,12 +2176,14 @@
   {#if offer && !ended && app.vault === "unlocked" && !multi}
     <div class="absolute inset-x-3 bottom-6 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-raised p-2 text-sm text-fg shadow-lg">
       <span role="status">ZMODEM · {offer.upload ? t("fm.upload") : t("fm.download")} · <bdi>{ownSource?.title ?? tab.title}</bdi></span>
-      <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>
+      <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { if (offer) declineTransfer(offer.id); clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={acceptTransfer}>{offer.upload ? t("fm.upload") : t("fm.download")}…</button>
     </div>
   {:else if transferring && transferring.id === pane.termId && !ended}
     <div class="absolute bottom-6 end-3 z-20 flex items-center gap-2 rounded-lg bg-raised p-2 text-sm text-fg">
-      <span role="status">ZMODEM…</span>
+      <span role="status">ZMODEM · {transferring.upload ? t("fm.upload") : t("fm.download")}</span>
+      <progress class="h-1.5 w-28" max="100" value={transferring.percent} aria-label="ZMODEM"></progress>
+      <span class="w-10 text-end tabular-nums">{fmtNumber(transferring.percent / 100, { style: "percent" })}</span>
       <button type="button" class="btn btn-sm" onclick={stopTransfer}>{t("common.cancel")}</button>
     </div>
   {/if}
@@ -2249,7 +2286,7 @@
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
 
-  {#if pane.connecting}
+  {#if pane.connecting || pane.opening}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
       <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
     </div>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
+import { SERIAL_VIEW_DEFAULTS, api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
@@ -172,7 +172,7 @@ const cases: Case[] = [
   ["termControl", ["t1", { dtr: true }], "term_control", { termId: "t1", control: { dtr: true } }],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
   ["termZmodemCancel", ["t1", 2], "term_zmodem_cancel", { termId: "t1", generation: 2 }],
-  ["termZmodem", ["t1", "/tmp/a", true, 2], "term_zmodem", { termId: "t1", path: "/tmp/a", upload: true, generation: 2 }],
+  ["termZmodem", ["t1", "/tmp/a", true, 2, () => {}], "term_zmodem", { termId: "t1", path: "/tmp/a", upload: true, generation: 2, onProgress: expect.anything() }],
   ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
   ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072, generation: 0 }],
   ["termAck", ["t1", 131072, 2], "term_ack", { termId: "t1", bytes: 131072, generation: 2 }],
@@ -440,7 +440,7 @@ describe("terminal output channel", () => {
     [
       "serialOpen",
       (cb: (b: Uint8Array) => void) =>
-        api.serialOpen({ port: "/dev/ttyUSB0", baud: 115200, dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" }, cb),
+        api.serialOpen({ port: "/dev/ttyUSB0", baud: 115200, dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software", profileId: "p", view: SERIAL_VIEW_DEFAULTS }, cb),
       "serial_open",
       { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
     ],

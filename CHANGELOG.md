@@ -11,7 +11,6 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Time elapsed** in the transfer list, next to the time left. It goes on after a pause instead of starting over.
 - **"Preparing"** is shown while a transfer is still listing, measuring or checking.
 - **Closing terminals from the Projects view**: terminal rows (and projects with a single terminal) close with an × button, a middle click, `Delete` or **Close terminal** in their menu. A toast offers to reopen the closed terminal as a new shell in the same folder.
-
 - **Download to desktop / Download to folder…** in the remote file menu.
 - **Vault conflict copies**: when a sync tool leaves a conflict copy next to `vault.xaxa`, the app says so and offers to merge it. The merged copy is kept as `*.merged`.
 - **VNC clipboard sync** also sends the text copied on this computer, like RDP. Before, it only received.
@@ -20,6 +19,14 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Fixed
 
+- **ZMODEM** (`rz`, `sz`) is many times faster on connections with delay, shows its progress, repeats damaged data instead of stopping, and works on serial ports.
+- **ZMODEM downloads** suggest the file's name and replace an existing file when the save dialog was told to. Cancelling ends `rz` or `sz` too, so the terminal is free at once, and the result is shown in any tab.
+- **zsh history on macOS** is saved to your own history file again, not to a temporary folder.
+- **Serial ports** open in one tab only on Linux and macOS as well; a second one said nothing and took part of the output. A port in use, a missing permission (`dialout`, `uucp`) and a device that was pulled out are named.
+- **Serial settings** (line end, hex view, local echo, reopen on disconnect) are kept in the session. The line end also applies to pasted text, snippets and broadcast input.
+- **Serial tabs** whose device is not plugged in come back after a restart and can be reopened, instead of disappearing.
+- **Telnet** shows that it is connecting and has a local echo option. Telnet and serial tabs say why a session ended, and large outputs are drawn with less work.
+- **Recordings started by hand** go on in a new file after a reconnect instead of ending without a word.
 - **Jump hosts for VNC and RDP** ask for what they need (new host key, password, one-time code) instead of failing.
 - **AltGr characters in VNC from Windows** (`@ # { [ ] } \ |` on Turkish and other layouts) no longer arrive as Ctrl shortcuts.
 - **Dead keys and input methods in VNC** (`^` + `e`, `~`) send the composed character on Windows and Linux.
@@ -47,7 +54,6 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Tunnel errors**: the list shows why connections through a tunnel fail, for example a closed target port.
 - **Server details**: the `-L` button reaches services that listen on one address only, picks another local port when the port is taken, and follows tunnels stopped elsewhere. Docker without permission is shown as an error instead of "no containers".
 - **Dragging remote files out on KDE**: files dropped on the desktop or a Dolphin folder now download straight into that folder. Before, releasing the mouse before the download finished left them in the app's cache. Other Linux desktops cannot report the drop folder; there the drag bar now offers **Save to folder…**.
-
 - **Restoring tabs offline**: tabs whose server cannot be reached stay open with **Reconnect** instead of disappearing from the saved session, and a server that does not answer no longer holds up the others.
 - **Edited sessions**: opening SFTP or a pane after changing a session's server no longer uses the old server's connection, and Reconnect uses the edited settings.
 - **Saved passwords** are dropped when a session's protocol or sign-in method changes, so a key passphrase or SSH password is never sent somewhere else.

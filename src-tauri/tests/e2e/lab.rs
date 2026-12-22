@@ -2,7 +2,7 @@
 //! self-signed certificate), Telnet (busybox telnetd), a serial port (socat pty pair), a second OpenSSH as
 //! ProxyJump host and X11 forwarding through OpenSSH. Each test returns early when its variable is not set:
 //! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_FTPS_DATA + XAXA_E2E_FTPS_BAD_DATA,
-//! XAXA_E2E_TELNET, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
+//! XAXA_E2E_TELNET, XAXA_E2E_LRZSZ, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
 //! `lab.sh env` prints them all.
 
 use super::*;
@@ -224,6 +224,73 @@ async fn lab_telnet_login_and_command() {
     sh.write(&format!("{PASSWORD}\r"));
     sh.write("echo lab-$((6*7))-$(id -un)\r");
     sh.wait_for(b"lab-42-xaxa").await;
+    term::term_close(app().state(), sh.id).unwrap();
+}
+
+/// Files over `rz` and `sz` (lrzsz) in a container's shell, streamed: the same bytes arrive, an existing remote file is
+/// kept, and the shell's prompt works after each transfer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_zmodem_with_lrzsz() {
+    let container = match std::env::var("XAXA_E2E_LRZSZ") {
+        Ok(name) => name,
+        _ if require_lab() => panic!("XAXA_E2E_LRZSZ is required"),
+        _ => return,
+    };
+    let (channel, out) = collected();
+    let shell = Some("/bin/sh".to_string());
+    let id = crate::local::local_open(app().clone(), shell, None, 80, 24, channel)
+        .await
+        .unwrap();
+    let sh = Shell { id, out };
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!("zmodem-{}", uuid::Uuid::new_v4());
+    let local = dir.path().join(&name);
+    let body: Vec<u8> = (0..20_000_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(&local, &body).unwrap();
+    let transfer = |path: std::path::PathBuf, upload| {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = shown.clone();
+        let progress = Channel::new(move |body| {
+            sink.lock().unwrap().push(body);
+            Ok(())
+        });
+        let id = sh.id.clone();
+        async move {
+            let started = std::time::Instant::now();
+            let result =
+                term::zmodem::term_zmodem(app().state(), id, path, upload, 0, progress).await;
+            println!("zmodem upload={upload}: {:?}", started.elapsed());
+            assert!(result.is_err() || shown.lock().unwrap().len() > 1);
+            result
+        }
+    };
+    sh.write(&format!("exec docker exec -it -w /tmp {container} sh\r"));
+    sh.write("rz\r");
+    sh.wait_for(b"**\x18B01").await;
+    transfer(local.clone(), true).await.unwrap();
+    sh.write("echo up-$((6*7))\r");
+    sh.wait_for(b"up-42").await;
+
+    sh.out.lock().unwrap().clear();
+    sh.write("rz\r");
+    sh.wait_for(b"**\x18B01").await;
+    assert_eq!(
+        transfer(local.clone(), true).await.unwrap_err(),
+        "err.fs.exists"
+    );
+    sh.write("echo again-$((6*7))\r");
+    sh.wait_for(b"again-42").await;
+
+    sh.write(&format!("sz {name}\r"));
+    sh.wait_for(b"**\x18B00").await;
+    let back = dir.path().join("back");
+    transfer(back.clone(), false).await.unwrap();
+    assert!(std::fs::read(&back).unwrap() == body);
+    sh.write(&format!("rm {name}; echo down-$((6*7))\r"));
+    sh.wait_for(b"down-42").await;
     term::term_close(app().state(), sh.id).unwrap();
 }
 

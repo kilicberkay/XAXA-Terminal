@@ -671,7 +671,7 @@ describe("restore", () => {
     expect(tab().panes.map((p) => p.source ?? null)).toEqual([null, null]);
   });
 
-  it("a serial port tab is stored with device and baud rate; not restored if the device isn't plugged in", async () => {
+  it("a serial port tab is stored with device and baud rate; comes back ended if the device isn't plugged in", async () => {
     await unlock();
     a.openSerial("/dev/ttyUSB0", 115200);
     await persist();
@@ -679,20 +679,18 @@ describe("restore", () => {
       expect.objectContaining({ kind: "serial", serial: expect.objectContaining({ port: "/dev/ttyUSB0", baud: 115200 }) }),
     ]);
 
-    for (const [ports, expected] of [
-      [["/dev/ttyUSB0"], 1],
-      [[], 0],
-    ] as const) {
-      await disposeApp(a);
-      a = await loadApp();
-      localStorage.setItem(
-        SESSION,
-        JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, orientation: "row", sidePanel: true, serial: { port: "/dev/ttyUSB0", baud: 9600 } }], active: 0 }),
-      );
-      a.io.handlers.serial_ports = () => [...ports];
-      await unlock();
-      expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual(expected ? [["serial", 9600]] : []);
-    }
+    // Whether the device is there is found out by opening it: the pane then says so and offers Restart
+    await disposeApp(a);
+    a = await loadApp();
+    const view = { reopen: true, hex: "x", echo: true, lineEnd: "LF" };
+    localStorage.setItem(
+      SESSION,
+      JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, orientation: "row", sidePanel: true, serial: { port: "/dev/ttyUSB0", baud: 9600, view } }], active: 0 }),
+    );
+    a.io.handlers.serial_ports = () => [];
+    await unlock();
+    expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual([["serial", 9600]]);
+    expect(tab().serial?.view).toEqual({ ...view, hex: false });
   });
 
   it("serial line settings are stored and restored; older or invalid records get 8N1 without flow control", async () => {
@@ -714,7 +712,6 @@ describe("restore", () => {
       a = await loadApp();
       const serial = { port: "/dev/ttyUSB0", baud: 9600, ...record };
       localStorage.setItem(SESSION, JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, sidePanel: true, serial }], active: 0 }));
-      a.io.handlers.serial_ports = () => ["/dev/ttyUSB0"];
       await unlock();
       expect(a.app.tabs.map((t) => t.serial)).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, ...expected }]);
     }
@@ -840,7 +837,6 @@ describe("restore", () => {
   it("a serial tab keeps its profile (automatic logging and expect rules)", async () => {
     const serial = { ...prof("s1"), name: "Console", protocol: "serial" as const, host: "/dev/ttyUSB0", port: 115200, autoLog: true };
     store([{ kind: "serial", profileId: null, panes: 1, serial: { port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" } }]);
-    a.io.handlers.serial_ports = () => ["/dev/ttyUSB0"];
     await unlock([serial as Profile]);
     expect(tab()).toMatchObject({ kind: "serial", title: "Console" });
     expect(tab().serial).toMatchObject({ port: "/dev/ttyUSB0", baud: 115200, profileId: "s1" });

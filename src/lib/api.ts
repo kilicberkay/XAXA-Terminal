@@ -34,9 +34,19 @@ export interface SerialSettings {
   flowControl: SerialFlowControl;
 }
 /** A serial tab's device, speed and line settings */
-export type SerialTarget = { port: string; baud: number; profileId?: string } & SerialSettings;
+export type SerialTarget = { port: string; baud: number; profileId?: string; view?: SerialView } & SerialSettings;
 /** Saved serial profile line configuration */
-export type SerialProfileConfig = { baud: number } & SerialSettings;
+export type SerialProfileConfig = { baud: number; view?: SerialView } & SerialSettings;
+/** How the terminal treats the line: open it again when it drops, show bytes, echo what is typed, what Enter sends */
+export interface SerialView {
+  reopen: boolean;
+  hex: boolean;
+  echo: boolean;
+  lineEnd: SerialLineEnd;
+}
+export type SerialLineEnd = "CR" | "LF" | "CRLF";
+export const SERIAL_LINE_ENDS: Record<SerialLineEnd, string> = { CR: "\r", LF: "\n", CRLF: "\r\n" };
+export const SERIAL_VIEW_DEFAULTS: SerialView = { reopen: false, hex: false, echo: false, lineEnd: "CR" };
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
 export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even", "mark", "space"];
@@ -751,6 +761,8 @@ export interface ActiveForward {
 export interface TermExitEvent {
   termId: string;
   code: number | null;
+  /** The error that ended it (a dropped line, a device pulled out) */
+  reason: string | null;
 }
 export interface SshClosedEvent {
   connId: string;
@@ -1258,8 +1270,9 @@ export const api = {
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
-  termZmodem: (termId: string, path: string, upload: boolean, generation: number) =>
-    invoke<void>("term_zmodem", { termId, path, upload, generation }),
+  /** onProgress: bytes done and the file's size */
+  termZmodem: (termId: string, path: string, upload: boolean, generation: number, onProgress: (p: [number, number]) => void) =>
+    invoke<void>("term_zmodem", { termId, path, upload, generation, onProgress: new Channel(onProgress) }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
@@ -1502,7 +1515,7 @@ export const api = {
 
   // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
-  serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
+  serialOpen: ({ port, baud, profileId: _profileId, view: _view, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog, options?: Profile["telnet"]) =>
     invoke<string>("telnet_open", { host, port, screen: { cols, rows, options }, onData: outputChannel(onOutput), log }),

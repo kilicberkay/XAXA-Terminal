@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} Verbindungen unterbrochen"
   },
-  "session.tunnelsFailed": "Gespeicherte Tunnel auf den Ports {ports} konnten nicht gestartet werden: {error}"
+  "session.tunnelsFailed": "Gespeicherte Tunnel auf den Ports {ports} konnten nicht gestartet werden: {error}",
+  "session.logContinues": "Die Aufzeichnung läuft weiter in {path}"
 }

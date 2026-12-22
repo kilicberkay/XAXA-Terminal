@@ -329,5 +329,8 @@
   "err.rdp.endedSignOut": "Sessão remota encerrada",
   "err.rdp.endedAdmin": "Um administrador encerrou a sessão remota",
   "err.rdp.endedTimeLimit": "O servidor encerrou a sessão porque o limite de tempo foi atingido",
-  "err.rdp.endedOther": "A sessão foi assumida por outra conexão"
+  "err.rdp.endedOther": "A sessão foi assumida por outra conexão",
+  "err.serial.denied": "Sem permissão para usar a porta serial. Adicione seu usuário ao grupo dialout ou uucp e entre de novo na sessão.",
+  "err.serial.busy": "A porta serial está em uso por outra aba ou programa.",
+  "err.serial.gone": "O dispositivo foi desconectado."
 }

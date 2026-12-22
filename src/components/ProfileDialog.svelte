@@ -910,7 +910,7 @@
                 ttype: f.telnetType.trim(), user: f.telnetUser.trim(),
                 ...(f.rfc2217 ? { rfc2217: line } : {}),
               } } : {}),
-          ...(isSerial ? { serial: line } : {}),
+          ...(isSerial ? { serial: { ...line, ...(src?.serial?.view ? { view: src.serial.view } : {}) } } : {}),
           ...(isS3
             ? {
                 s3: {

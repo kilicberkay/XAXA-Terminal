@@ -24,5 +24,6 @@
   "session.connectionsLost": {
     "other": "{count} 个连接已断开"
   },
-  "session.tunnelsFailed": "无法启动端口 {ports} 上已保存的隧道：{error}"
+  "session.tunnelsFailed": "无法启动端口 {ports} 上已保存的隧道：{error}",
+  "session.logContinues": "录制继续保存到 {path}"
 }

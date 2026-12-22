@@ -49,6 +49,27 @@ pub struct SerialProfileConfig {
     pub parity: crate::serial::Parity,
     pub stop_bits: u8,
     pub flow_control: crate::serial::FlowControl,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<SerialView>,
+}
+
+/// How the terminal treats the line: only the UI reads it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SerialView {
+    pub reopen: bool,
+    pub hex: bool,
+    pub echo: bool,
+    pub line_end: LineEnd,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum LineEnd {
+    #[default]
+    Cr,
+    Lf,
+    Crlf,
 }
 
 impl Default for SerialProfileConfig {
@@ -60,6 +81,7 @@ impl Default for SerialProfileConfig {
             parity: d.parity,
             stop_bits: d.stop_bits,
             flow_control: d.flow_control,
+            view: None,
         }
     }
 }

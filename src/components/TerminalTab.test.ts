@@ -94,7 +94,7 @@ describe("TerminalTab — panes", () => {
     expect(btn("Record session…").disabled).toBe(false);
     expect(btn("Split side by side").title).toBe("Split side by side (Ctrl+Shift+D)");
     expect(btn("Split top and bottom").title).toBe("Split top and bottom (Ctrl+Shift+O)");
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     await flush();
     expect(tab.panes[0].exited).toBe(true);
     expect(btn("Record session…").disabled).toBe(true);
@@ -460,7 +460,7 @@ describe("TerminalTab — session recording", () => {
 describe("TerminalTab — session end and reconnect", () => {
   it("Restart reopens an ended pane with a new shell in the same terminal (keeping history)", async () => {
     const { ipc, tab } = await mountLocal();
-    handleTermExit({ termId: "t1", code: 0 });
+    handleTermExit({ termId: "t1", code: 0, reason: null });
     await flush();
     expect(terms[0].text()).toContain("[session ended: code 0]");
 
@@ -477,7 +477,7 @@ describe("TerminalTab — session end and reconnect", () => {
     expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
 
     // On the second exit the exit line is written again; Enter restarts
-    handleTermExit({ termId: "t2", code: 1 });
+    handleTermExit({ termId: "t2", code: 1, reason: null });
     await flush();
     expect(terms[0].text()).toContain("[session ended: code 1]");
     expect(terms[0].key(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", cancelable: true }))).toBe(false);

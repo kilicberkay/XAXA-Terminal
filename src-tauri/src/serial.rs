@@ -236,11 +236,33 @@ fn open_port(port_name: &str, config: PortConfig) -> std::io::Result<(SerialPort
     sp.set_read_timeout(READ_TIMEOUT)?;
     sp.set_write_timeout(WRITE_TIMEOUT)?;
     let reader = sp.try_clone()?;
+    set_exclusive(&sp, true);
     Ok((sp, reader))
 }
 
-/// Windows opens COM ports exclusively, and a session closed a moment ago releases the port only once its reader
-/// notices (within READ_TIMEOUT): "access denied" is retried for a short while so close + reopen does not fail.
+/// Windows opens COM ports exclusively; elsewhere two tabs on one port would each get part of its output.
+#[cfg(unix)]
+fn set_exclusive(port: &SerialPort, on: bool) {
+    use std::os::fd::AsRawFd;
+    let request = if on { libc::TIOCEXCL } else { libc::TIOCNXCL };
+    unsafe { libc::ioctl(port.as_raw_fd(), request as _) };
+}
+
+#[cfg(not(unix))]
+fn set_exclusive(_: &SerialPort, _: bool) {}
+
+/// Says what to do about the two usual reasons a port does not open.
+fn open_error(e: std::io::Error) -> String {
+    match e.kind() {
+        ErrorKind::PermissionDenied if cfg!(target_os = "linux") => "err.serial.denied".into(),
+        ErrorKind::PermissionDenied if cfg!(windows) => "err.serial.busy".into(),
+        ErrorKind::ResourceBusy => "err.serial.busy".into(),
+        _ => crate::err!("err.serial.open", error = e),
+    }
+}
+
+/// Ports open exclusively, and a session closed a moment ago releases the port only once its reader notices
+/// (within READ_TIMEOUT): a port in use is retried for a short while so close + reopen does not fail.
 fn open_port_retrying(
     port_name: &str,
     config: PortConfig,
@@ -249,8 +271,8 @@ fn open_port_retrying(
     loop {
         match open_port(port_name, config) {
             Err(e)
-                if cfg!(windows)
-                    && e.kind() == ErrorKind::PermissionDenied
+                if (e.kind() == ErrorKind::ResourceBusy
+                    || cfg!(windows) && e.kind() == ErrorKind::PermissionDenied)
                     && Instant::now() < deadline =>
             {
                 std::thread::sleep(READ_TIMEOUT / 2);
@@ -262,27 +284,29 @@ fn open_port_retrying(
 
 /// Writes queued data until the queue closes or a write fails. A timeout (no byte accepted for WRITE_TIMEOUT,
 /// e.g. a USB CDC device busy for a while) is retried instead of ending the session; `closed` is checked between tries.
+/// Returns the error that ended it.
 fn write_queued(
     rx: Receiver<Vec<u8>>,
     closed: &AtomicBool,
     mut write: impl FnMut(&[u8]) -> std::io::Result<usize>,
-) {
+) -> Option<std::io::Error> {
     while let Ok(data) = rx.recv() {
         let mut rest = data.as_slice();
         while !rest.is_empty() {
             if closed.load(Ordering::SeqCst) {
-                return;
+                return None;
             }
             match write(rest) {
                 Ok(n) if n > 0 => rest = &rest[n..],
                 Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
-                _ => {
+                result => {
                     closed.store(true, Ordering::SeqCst);
-                    return;
+                    return result.err();
                 }
             }
         }
     }
+    None
 }
 
 #[tauri::command]
@@ -303,7 +327,7 @@ pub async fn serial_open<R: Runtime>(
         tokio::task::spawn_blocking(move || open_port_retrying(&port_name, config))
             .await
             .map_err(|e| crate::err!("err.serial.open", error = e))?
-            .map_err(|e| crate::err!("err.serial.open", error = e))?;
+            .map_err(open_error)?;
     let log = crate::session_log::open_auto(&app, log).await?;
 
     let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
@@ -312,7 +336,12 @@ pub async fn serial_open<R: Runtime>(
         .try_clone()
         .map_err(|e| crate::err!("err.serial.open", error = e))?;
     let writer_closed = closed.clone();
-    std::thread::spawn(move || write_queued(write_rx, &writer_closed, |data| writer.write(data)));
+    let write_error = Arc::new(Mutex::new(None));
+    let failed = write_error.clone();
+    std::thread::spawn(move || {
+        let error = write_queued(write_rx, &writer_closed, |data| writer.write(data));
+        *failed.lock().unwrap() = error.map(|e| e.to_string());
+    });
 
     let id = Terminals::new_id();
     let handle = Arc::new(SerialTerm {
@@ -327,17 +356,30 @@ pub async fn serial_open<R: Runtime>(
     let flow = terms.flow(&id);
     let out = terms.output(&id, on_data);
 
+    // Reads are a few bytes each on a fast line; they are merged so each one is not a separate IPC message.
+    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+    let log_output = out.clone();
+    let forwarder = std::thread::spawn(move || {
+        term::forward_coalesced(chunk_rx, |chunk| {
+            flow.wait_blocking();
+            flow.sent(chunk.len());
+            out.send(chunk)
+        });
+    });
+
     let term_id = id.clone();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 4096];
+        let mut reason = None;
         while !closed.load(Ordering::SeqCst) {
             match reader.read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) => {
+                    reason = Some("err.serial.gone".to_string());
+                    break;
+                }
                 Ok(n) => {
-                    out.log(&term_id, &buf[..n]);
-                    flow.wait_blocking();
-                    flow.sent(n);
-                    if !out.send(buf[..n].to_vec()) {
+                    log_output.log(&term_id, &buf[..n]);
+                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }
@@ -349,12 +391,20 @@ pub async fn serial_open<R: Runtime>(
                 {
                     continue;
                 }
-                Err(_) => break,
+                Err(e) => {
+                    reason = Some(e.to_string());
+                    break;
+                }
             }
         }
         handle.close();
+        set_exclusive(&reader, false);
         drop(reader);
-        term::finished(&app, &term_id, None);
+        drop(chunk_tx);
+        // The exit notice must follow the last output
+        let _ = forwarder.join();
+        let reason = reason.or_else(|| write_error.lock().unwrap().take());
+        term::ended(&app, &term_id, None, reason);
     });
 
     Ok(id)
@@ -385,6 +435,59 @@ mod tests {
             assert_eq!(flags & libc::CMSPAR != 0, parity != Parity::Even);
             assert_eq!(flags & libc::PARODD != 0, parity == Parity::Mark);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_port_opens_once_and_a_lost_device_says_why() {
+        use crate::term::testing::{collect, mock_app, wait_event, wait_until};
+        use std::io::Write;
+        use tauri::Manager;
+        let pty = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize::default())
+            .unwrap();
+        let path = pty.master.tty_name().unwrap();
+        let path = path.to_str().unwrap().to_string();
+        let mut device = pty.master.take_writer().unwrap();
+        let app = mock_app();
+        let exits = collect(&app, "term-exit");
+        let got = Arc::new(Mutex::new((0, Vec::new())));
+        let sink = got.clone();
+        let on_data = Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(bytes) = body {
+                let mut got = sink.lock().unwrap();
+                got.0 += 1;
+                got.1.extend(bytes);
+            }
+            Ok(())
+        });
+        let open = |on_data| {
+            let handle = app.handle().clone();
+            serial_open(
+                handle,
+                app.state(),
+                path.clone(),
+                115_200,
+                DEFAULTS,
+                on_data,
+                None,
+            )
+        };
+        let id = open(on_data).await.unwrap();
+        // Root may open an exclusive terminal
+        if unsafe { libc::geteuid() } != 0 {
+            let second = open(Channel::new(|_| Ok(()))).await;
+            assert_eq!(second.unwrap_err(), "err.serial.busy");
+        }
+        for _ in 0..500 {
+            device.write_all(b"0123456789").unwrap();
+            device.flush().unwrap();
+        }
+        wait_until(&app, "output", || got.lock().unwrap().1.len() == 5000);
+        assert!(got.lock().unwrap().0 < 250, "{}", got.lock().unwrap().0);
+        drop((device, pty));
+        let exit = wait_event(&app, &exits, "termId", &id);
+        assert!(!exit["reason"].is_null(), "{exit}");
     }
 
     #[test]

@@ -556,7 +556,7 @@ async fn telnet_reader<F, S>(
     close_tx: watch::Sender<bool>,
     mut close_rx: watch::Receiver<bool>,
     mut on_chunk: F,
-    on_finished: impl FnOnce(),
+    on_finished: impl FnOnce(Option<String>),
 ) where
     F: FnMut(Vec<u8>) -> S,
     S: Future<Output = bool>,
@@ -564,6 +564,7 @@ async fn telnet_reader<F, S>(
     let mut buf = vec![0u8; READ_BUF_SIZE];
     let mut clean = Vec::with_capacity(READ_BUF_SIZE);
     let mut reply = Vec::new();
+    let mut reason = None;
 
     loop {
         if *close_rx.borrow() {
@@ -577,7 +578,11 @@ async fn telnet_reader<F, S>(
                 }
             }
             res = reader.read(&mut buf) => match res {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) => {
+                    reason = Some(e.to_string());
+                    break;
+                }
                 Ok(n) => {
                     clean.clear();
                     reply.clear();
@@ -605,7 +610,7 @@ async fn telnet_reader<F, S>(
         }
     }
     let _ = close_tx.send(true);
-    on_finished();
+    on_finished(reason);
 }
 
 struct SessionParts {
@@ -648,7 +653,7 @@ impl SessionParts {
         }
     }
 
-    fn spawn<F, S>(self, on_chunk: F, on_finished: impl FnOnce() + Send + 'static)
+    fn spawn<F, S>(self, on_chunk: F, on_finished: impl FnOnce(Option<String>) + Send + 'static)
     where
         F: FnMut(Vec<u8>) -> S + Send + 'static,
         S: Future<Output = bool> + Send + 'static,
@@ -759,21 +764,37 @@ pub async fn telnet_open<R: Runtime>(
         out.send(early);
     }
     let term_id = id.clone();
-    let finish_app = app.clone();
     let finish_id = id.clone();
+    // If xterm falls behind, the queue fills and the reader waits: the socket buffers fill and the host slows down.
+    let (chunk_tx, mut chunk_rx) = mpsc::channel::<Vec<u8>>(16);
+    let (reason_tx, reason_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        while let Some(mut chunk) = chunk_rx.recv().await {
+            // What arrived since the last message goes with it
+            while chunk.len() < term::FLUSH_MAX_BYTES
+                && let Ok(more) = chunk_rx.try_recv()
+            {
+                chunk.extend_from_slice(&more);
+            }
+            flow.wait().await;
+            flow.sent(chunk.len());
+            if !out.send(chunk) {
+                break;
+            }
+            // At most one message per interval while streaming; a chunk after a pause goes out at once
+            tokio::time::sleep(term::FLUSH_INTERVAL).await;
+        }
+        drop(chunk_rx);
+        term::ended(&app, &finish_id, None, reason_rx.await.ok().flatten());
+    });
     parts.spawn(
         move |chunk: Vec<u8>| {
             crate::session_log::tee(&term_id, &chunk);
-            let (flow, out) = (flow.clone(), out.clone());
-            // If xterm falls behind, the reader waits: the socket buffers fill and the host slows down.
-            async move {
-                flow.wait().await;
-                flow.sent(chunk.len());
-                out.send(chunk)
-            }
+            let chunk_tx = chunk_tx.clone();
+            async move { chunk_tx.send(chunk).await.is_ok() }
         },
-        move || {
-            term::finished(&finish_app, &finish_id, None);
+        move |reason| {
+            let _ = reason_tx.send(reason);
         },
     );
 
@@ -1208,7 +1229,7 @@ mod tests {
         let (term, parts) = prepare_session(stream, 80, 24);
         parts.spawn(
             move |chunk| std::future::ready(out_tx.send(chunk).is_ok()),
-            move || {
+            move |_| {
                 if let Some(tx) = done_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
