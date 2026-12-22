@@ -361,6 +361,25 @@ describe("Sidebar — delete with Undo", () => {
     expect(undoToast()).toBeUndefined();
   });
 
+  it("moves focus to the neighbour row, from the Delete key and from the menu", async () => {
+    render(Sidebar);
+    const rows = () => [...nav().querySelectorAll<HTMLElement>("[data-row]")];
+    const [first, second] = rows().map((r) => r.dataset.id);
+    rows()[0].focus();
+    await fireEvent.keyDown(rows()[0], { key: "Delete" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rows().some((r) => r.dataset.id === first)).toBe(false);
+    expect((document.activeElement as HTMLElement).dataset.id).toBe(second);
+    // The last row goes: focus moves up
+    const last = rows().at(-1)!;
+    const above = rows().at(-2)!;
+    last.focus();
+    await fireEvent.keyDown(last, { key: "ContextMenu" });
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(above);
+  });
+
   it("Undo brings the row back and deletes nothing", async () => {
     render(Sidebar);
     await deleteViaMenu("nas");

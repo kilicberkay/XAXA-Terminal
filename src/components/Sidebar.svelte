@@ -964,6 +964,14 @@
     // shortcut: one pending delete at a time; a new delete commits the previous one at once
     void flushDelete();
     const ids = list.map((p) => p.id);
+    // The focused row goes away: focus moves to its neighbour instead of <body>
+    const rows = [...(undoScope?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
+    const gone = (r: HTMLElement) => ids.includes(r.dataset.id ?? "");
+    const at = Math.max(rows.indexOf((menu?.trigger ?? document.activeElement) as HTMLElement), rows.findIndex(gone));
+    const neighbour = rows.slice(at).find((r) => !gone(r)) ?? rows.slice(0, Math.max(at, 0)).findLast((r) => !gone(r));
+    void tick().then(() => {
+      if (document.activeElement === document.body) (neighbour ?? undoScope?.querySelector<HTMLElement>("[data-header]"))?.focus();
+    });
     hiddenIds = [...hiddenIds, ...ids];
     selectedIds = selectedIds.filter((id) => !ids.includes(id));
     const entry: PendingDelete = {
