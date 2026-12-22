@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "有 {n} 项传输未完成。是否重新连接已保存的配置并以暂停状态恢复？继续前请检查路径。SFTP 传输、FTP 下载以及大多数替换现有文件的 FTP 上传会从中断处继续。其他传输将从头开始。",
+  "transferQueue.restore": "有 {n} 项传输未完成。是否重新连接已保存的配置并以暂停状态恢复？继续前请检查路径。SFTP 传输、FTP 下载以及大多数替换现有文件的 FTP 上传会从中断处继续。其他传输将从头开始。如果不恢复，只会删除未完成的临时文件。",
   "transferQueue.status.paused": "已暂停",
   "transferQueue.pause": "暂停",
   "transferQueue.pauseLabel": "暂停 {name} 的传输",

@@ -1,5 +1,5 @@
 {
-  "transferQueue.restore": "Transfer belum selesai ({n}). Hubungkan profil tersimpan dan pulihkan dalam jeda? Periksa jalur sebelum melanjutkan. Transfer SFTP, unduhan FTP, dan sebagian besar unggahan FTP yang mengganti berkas dilanjutkan dari titik terakhir. Yang lainnya dimulai dari awal.",
+  "transferQueue.restore": "Transfer belum selesai ({n}). Hubungkan profil tersimpan dan pulihkan dalam jeda? Periksa jalur sebelum melanjutkan. Transfer SFTP, unduhan FTP, dan sebagian besar unggahan FTP yang mengganti berkas dilanjutkan dari titik terakhir. Yang lainnya dimulai dari awal. Jika tidak dipulihkan, hanya berkas parsialnya yang belum selesai yang dihapus.",
   "transferQueue.status.paused": "Dijeda",
   "transferQueue.pause": "Jeda",
   "transferQueue.pauseLabel": "Jeda transfer {name}",
