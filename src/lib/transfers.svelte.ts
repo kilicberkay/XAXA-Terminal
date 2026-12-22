@@ -92,6 +92,8 @@ type PendingTransfer = Partial<Pick<Transfer, "id">> & Pick<Transfer, "direction
   profile: string;
   target?: string;
   protocol: NonNullable<Transfer["protocol"]>;
+  /** Not restored: its part on the server is deleted at the next connection to the profile */
+  discard?: boolean;
 };
 
 export function pendingTransfers(profileFor: (conn: string) => string | undefined): PendingTransfer[] {
@@ -120,6 +122,7 @@ export function readPending(raw: string | null): PendingTransfer[] {
         || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
       && (x.id === undefined || (typeof x.id === "string" && /^[\w-]{1,64}$/.test(x.id)))
       && (x.policy === undefined || FOLDER_POLICIES.includes(x.policy))
+      && (x.discard === undefined || typeof x.discard === "boolean")
       && (x.preserveLinks === undefined || typeof x.preserveLinks === "boolean")
       && (x.etag === undefined || typeof x.etag === "string"));
   } catch {

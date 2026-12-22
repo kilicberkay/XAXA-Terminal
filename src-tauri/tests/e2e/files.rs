@@ -384,7 +384,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     // Cut off (not stopped) with the size known from SIZE: the part is kept for resuming, until discarded
     if matches!(end, FtpDownloadEnd::Timeout | FtpDownloadEnd::ServerClosed) {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-        sftp::transfer_discard(app().state(), app().state(), app().state(), id.into())
+        sftp::transfer_discard(app().state(), app().state(), app().state(), id.into(), None)
             .await
             .unwrap();
     }
@@ -1346,6 +1346,50 @@ async fn ftp_downloads_go_on_after_a_quit() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+/// A restore that was declined: the remote parts go through the profile's next connection, FTP and SFTP alike. A file
+/// under its real name stays: it may be another one by now.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn declined_uploads_are_discarded_over_a_new_connection() {
+    let discard = |conn: &str| {
+        let st = app().state::<sftp::SftpState>();
+        for (key, path) in [("declined", "/.a.xaxa-1.part"), ("declined#2", "/a")] {
+            let part =
+                json!({ "Remote": { "conn_id": "before-restart", "target": "/a", "path": path } });
+            let part = serde_json::from_value(part).unwrap();
+            st.parts.lock().unwrap().insert(key.into(), part);
+        }
+        sftp::transfer_discard(
+            app().state(),
+            app().state(),
+            app().state(),
+            "declined".into(),
+            Some(conn.into()),
+        )
+    };
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/a", Some(b"new")),
+        ("/.a.xaxa-1.part", Some(b"half")),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    discard(&conn).await.unwrap();
+    assert_eq!(remote_len(&fs, "/.a.xaxa-1.part"), None);
+    assert_eq!(remote_len(&fs, "/a"), Some(3));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("a"), b"new").unwrap();
+    std::fs::write(root.join(".a.xaxa-1.part"), b"half").unwrap();
+    let c = connect_ok(&req(&b)).await;
+    discard(&c).await.unwrap();
+    assert!(!root.join(".a.xaxa-1.part").exists() && root.join("a").exists());
+    assert!(!kept("declined") && !kept("declined#2"));
+    disconnect(&c).await;
+}
+
 /// A part fake-kept for the same local target by the other protocol.
 fn foreign_part(id: &str, target: &Path, src_size: Option<u64>) -> PathBuf {
     let path = target.with_file_name(format!(".xaxa-{id}.part"));
@@ -1402,7 +1446,7 @@ async fn ftp_and_sftp_resume_leave_each_others_parts() {
 
     for id in ["sftp-paused", "ftp-paused"] {
         let discard =
-            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into());
+            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into(), None);
         discard.await.unwrap();
     }
     assert!(!sftp_part.exists() && !ftp_part.exists());
@@ -4148,6 +4192,7 @@ async fn transfer_rebind_and_discard() {
         app().state(),
         app().state(),
         "e2e-discard".into(),
+        None,
     )
     .await
     .unwrap();
@@ -4158,6 +4203,7 @@ async fn transfer_rebind_and_discard() {
         app().state(),
         app().state(),
         "missing".into(),
+        None,
     )
     .await
     .unwrap();

@@ -64,6 +64,7 @@ import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
 import { clearPendingSecrets, clipboardLocked, flushClipboard } from "./clipboard.svelte";
+import { canPause } from "../components/fm/capabilities";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 import { applyReport, idleRecords, recordsAgent, type AgentState, type PaneAgent, type StatusRecords, type StatusReport } from "./agentStatus";
@@ -4823,7 +4824,7 @@ export function openSearch(pane: Pane): void {
 let queueKey = $state<string | null>(null);
 let restoringQueue = false;
 
-let deferredTransfers: ReturnType<typeof readPending> = [];
+let deferredTransfers = $state.raw<ReturnType<typeof readPending>>([]);
 
 $effect.root(() => {
   $effect(() => {
@@ -4834,16 +4835,44 @@ $effect.root(() => {
   });
 });
 
+/** The profile whose server holds the part of an upload or a copy between servers */
+const partProfile = (item: (typeof deferredTransfers)[number]) => (item.direction === "remote" ? item.target : item.profile) ?? "";
+
+$effect.root(() => {
+  $effect(() => {
+    if (!queueKey || app.vault !== "unlocked") return;
+    for (const item of deferredTransfers) {
+      const conn = item.discard && item.id && liveConn(partProfile(item));
+      if (!conn) continue;
+      deferredTransfers = deferredTransfers.filter((x) => x !== item);
+      void api.transferDiscard(item.id!, conn).catch((e) => console.error("transfer_discard", e));
+    }
+  });
+});
+
+/** The restore was declined: parts on this computer go now, those on a server at the next connection to its profile */
+function discardSaved(items: typeof deferredTransfers): void {
+  // Still in the queue: restored before a lock
+  const gone = items.filter((item) => item.id && !transfers.some((t) => t.id === item.id));
+  for (const { id, direction } of gone) {
+    if (direction === "download") void api.transferDiscard(id!).catch((e) => console.error("transfer_discard", e));
+  }
+  deferredTransfers = [...deferredTransfers, ...gone.filter((x) => x.direction !== "download" && canPause(x.protocol)).map((x) => ({ ...x, discard: true }))];
+}
+
 async function restoreQueue(vault: string, gen: number) {
   const key = "xaxa.pending." + vault;
   if (queueKey === key || restoringQueue) return;
   restoringQueue = true;
   try {
-    const saved = readPending(readStore(key));
-    deferredTransfers = [];
+    const pending = readPending(readStore(key));
+    const saved = pending.filter((item) => !item.discard);
+    deferredTransfers = pending.filter((item) => item.discard);
     const active = () => gen === vaultGen && app.vault === "unlocked";
     if (!saved.length || !await askDialog(tr("transferQueue.restore", { n: saved.length }), { kind: "warning" })) {
-      if (active()) queueKey = key;
+      if (!active()) return;
+      discardSaved(saved);
+      queueKey = key;
       return;
     }
     const tried = new Set<string>();
@@ -4866,12 +4895,12 @@ async function restoreQueue(vault: string, gen: number) {
       if (!active()) return stop(i);
       const id = await connection(item.profile, item.protocol);
       if (!id) {
-        deferredTransfers.push(item);
+        deferredTransfers = [...deferredTransfers, item];
         continue;
       }
       const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
       if (!active()) return stop(i);
-      if (item.direction === "remote" && !dst) deferredTransfers.push(item);
+      if (item.direction === "remote" && !dst) deferredTransfers = [...deferredTransfers, item];
       else await restoreTransfer(item, id, dst ?? undefined);
     }
     if (active()) queueKey = key;

@@ -1399,8 +1399,8 @@ export const api = {
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
-  /** Deletes the kept partial file of a paused/failed transfer */
-  transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
+  /** Deletes the kept partial file of a paused/failed transfer; connId: reaches the remote one of a transfer from before a restart */
+  transferDiscard: (transferId: string, connId?: string) => invoke<void>("transfer_discard", { transferId, connId }),
   /** Moves remote partial files to the new connId when the connection is renewed */
   /** After a restart: the server-side parts of transfer `transferId` are reached through this connection */
   transferAdopt: (transferId: string, connId: string) => invoke<void>("transfer_adopt", { transferId, connId }),

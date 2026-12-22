@@ -4435,13 +4435,16 @@ pub fn transfer_adopt(st: State<'_, SftpState>, transfer_id: String, conn_id: St
     st.persist_parts();
 }
 
-/// Deletes the kept part of a paused or failed transfer (when removed from the queue).
+/// Deletes the kept part of a paused or failed transfer (when removed from the queue). `conn_id`: the transfer is from
+/// before a restart and was not restored; its remote parts are reached through this connection. A file under its real
+/// name stays then: someone may have replaced it meanwhile.
 #[tauri::command]
 pub async fn transfer_discard(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     ftp: State<'_, crate::ftp::FtpState>,
     transfer_id: String,
+    conn_id: Option<String>,
 ) -> CmdResult<()> {
     ftp.forget(&transfer_id);
     let mine = |key: &str| part_owner(key) == Some(&transfer_id);
@@ -4456,7 +4459,22 @@ pub async fn transfer_discard(
         return Ok(());
     }
     st.persist_parts();
-    for part in parts {
+    for mut part in parts {
+        if let (
+            Some(new),
+            Part::Remote {
+                conn_id: old,
+                target,
+                path,
+                ..
+            },
+        ) = (&conn_id, &mut part)
+        {
+            if path == target {
+                continue;
+            }
+            old.clone_from(new);
+        }
         // An FTP upload's part is deleted over its FTP connection.
         if let Part::Remote { conn_id, path, .. } = &part
             && ftp.remove_part(conn_id, path).await
