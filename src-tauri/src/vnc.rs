@@ -178,6 +178,7 @@ struct VncSessionHandle {
     dims: Arc<StdMutex<(u16, u16)>>,
     clip: Arc<StdMutex<ClipState>>,
     on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    frames: Arc<FrameFlow>,
     view_only: bool,
     /// Quality the user fixed for this session; `None` follows the link speed.
     quality_lock: Arc<StdMutex<Option<VncQuality>>>,
@@ -1107,34 +1108,39 @@ impl LinkMeter {
     }
 }
 
-/// Paces decoded frames into the Tauri channel, which has no backpressure: bodies wait in an unbounded
-/// queue until the webview fetches them, so a server sending cheap fills could queue gigabytes. Past the
-/// burst the reader sleeps, which stops reading the socket and so slows the server through TCP.
-/// shortcut: a fixed rate stands in for the webview's real fetch rate; an acked transport (the
-/// desktop_ws path RDP uses) would bound the queue exactly.
-struct FrameBudget {
-    tokens: f64,
-    at: std::time::Instant,
+/// Bytes in the Tauri channel that the frontend has not received yet (`vnc_ack`). The channel's own queue is
+/// unbounded, so past the limit the reader waits, which stops reading the socket and slows the server through TCP.
+#[derive(Default)]
+struct FrameFlow {
+    unacked: StdMutex<usize>,
+    acked: Notify,
 }
 
-impl FrameBudget {
-    /// Holds a full-size frame (`MAX_FRAME_BYTES`) plus headroom.
-    const BURST: f64 = 96.0 * 1024.0 * 1024.0;
-    const BYTES_PER_SEC: f64 = 512.0 * 1024.0 * 1024.0;
+impl FrameFlow {
+    /// Holds a full-size frame (`MAX_FRAME_BYTES`) plus what the frontend acknowledges late.
+    const LIMIT: usize = 96 * 1024 * 1024;
 
-    fn new(now: std::time::Instant) -> Self {
-        Self {
-            tokens: Self::BURST,
-            at: now,
+    /// Waits until a frame of `bytes` fits; a frame over the limit goes alone.
+    async fn room(&self, bytes: usize) {
+        loop {
+            // Created before the check, so an ack in between still wakes it.
+            let acked = self.acked.notified();
+            let unacked = *self.unacked.lock().unwrap();
+            if unacked == 0 || unacked + bytes <= Self::LIMIT {
+                return;
+            }
+            acked.await;
         }
     }
 
-    /// Charges `bytes`; returns how long to wait before handing them to the channel.
-    fn charge(&mut self, bytes: usize, now: std::time::Instant) -> Duration {
-        let refill = now.saturating_duration_since(self.at).as_secs_f64() * Self::BYTES_PER_SEC;
-        self.tokens = (self.tokens + refill).min(Self::BURST) - bytes as f64;
-        self.at = now;
-        Duration::from_secs_f64((-self.tokens).max(0.0) / Self::BYTES_PER_SEC)
+    fn sent(&self, bytes: usize) {
+        *self.unacked.lock().unwrap() += bytes;
+    }
+
+    fn ack(&self, bytes: usize) {
+        let mut unacked = self.unacked.lock().unwrap();
+        *unacked = unacked.saturating_sub(bytes);
+        self.acked.notify_one();
     }
 }
 
@@ -1449,6 +1455,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     let dims = Arc::new(StdMutex::new((initial_width, initial_height)));
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
+    let frames: Arc<FrameFlow> = Arc::default();
+    let reader_frames = frames.clone();
 
     // Enqueue initial full-screen FramebufferUpdateRequest
     let _ = write_tx.try_send(encode_fb_update_request(
@@ -1488,7 +1496,6 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let mut quality = INITIAL_QUALITY;
         let mut meter = LinkMeter::default();
         let mut refresh = LosslessRefresh::default();
-        let mut budget = FrameBudget::new(std::time::Instant::now());
         let mut stats_at = std::time::Instant::now();
         let (mut stats_bytes, mut stats_updates) = (0u64, 0u32);
         let mut stats_tick = tokio::time::interval(Duration::from_secs(1));
@@ -1636,24 +1643,20 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         let mut batch = Vec::new();
                         let mut count = 0u16;
                         let mut area = 0u64;
-                        let send = |frame| {
-                            !crate::vault::is_unlocked()
-                                || reader_on_frame
-                                    .lock()
-                                    .unwrap()
-                                    .send(InvokeResponseBody::Raw(frame))
-                                    .is_ok()
+                        let send = |frame: Vec<u8>| {
+                            if !crate::vault::is_unlocked() {
+                                return true;
+                            }
+                            let channel = reader_on_frame.lock().unwrap();
+                            reader_frames.sent(frame.len());
+                            channel.send(InvokeResponseBody::Raw(frame)).is_ok()
                         };
                         for _ in 0..num_rects {
                             let fb = *reader_dims.lock().unwrap();
                             match read_framebuffer_rect(&mut reader, &mut decoders, fb).await {
                                 Ok(DecodedRect::Last) => break,
                                 Ok(DecodedRect::Frame(frame)) => {
-                                    let wait =
-                                        budget.charge(frame.len(), std::time::Instant::now());
-                                    if !wait.is_zero() {
-                                        tokio::time::sleep(wait).await;
-                                    }
+                                    reader_frames.room(frame.len()).await;
                                     area = area.saturating_add(changed_area(&frame));
                                     if frame[0] == OP_RECT && frame.len() < 64 * 1024 {
                                         if count == 0 {
@@ -1677,11 +1680,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                         break 'messages Some("err.vnc.closed".into());
                                     }
                                     for frame in fill_strips(rect, px) {
-                                        let wait =
-                                            budget.charge(frame.len(), std::time::Instant::now());
-                                        if !wait.is_zero() {
-                                            tokio::time::sleep(wait).await;
-                                        }
+                                        reader_frames.room(frame.len()).await;
                                         area = area.saturating_add(changed_area(&frame));
                                         if !send(frame) {
                                             break 'messages Some("err.vnc.closed".into());
@@ -1924,6 +1923,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         dims,
         clip,
         on_frame: on_frame_shared,
+        frames,
         view_only,
         quality_lock,
         flow,
@@ -2228,6 +2228,14 @@ pub fn vnc_set_quality(
     state.set_quality(&conn_id, quality)
 }
 
+/// The frontend received `bytes` of frames.
+#[tauri::command]
+pub fn vnc_ack(state: State<'_, VncManager>, conn_id: String, bytes: usize) {
+    if let Some(s) = state.sessions.lock().unwrap().get(&conn_id) {
+        s.frames.ack(bytes);
+    }
+}
+
 #[tauri::command]
 pub fn vnc_attach(
     state: State<'_, VncManager>,
@@ -2241,7 +2249,11 @@ pub fn vnc_attach(
         on_frame
             .send(InvokeResponseBody::Raw(encode_resize_frame(w, h)))
             .map_err(|_| "err.vnc.closed")?;
-        *s.on_frame.lock().unwrap() = on_frame;
+        let mut current = s.on_frame.lock().unwrap();
+        *current = on_frame;
+        // What the previous window did not receive is never acknowledged.
+        s.frames.ack(usize::MAX);
+        drop(current);
         (s.write_tx.clone(), w, h)
     };
     tx.try_send(encode_fb_update_request(false, 0, 0, w, h))
@@ -2408,21 +2420,40 @@ mod tests {
         assert_eq!(next, h);
     }
 
-    #[test]
-    fn frame_budget_paces_past_the_burst() {
+    /// A blocked webview acknowledges nothing: the queue stays bounded however long it is blocked.
+    #[tokio::test(start_paused = true)]
+    async fn frames_wait_until_the_frontend_received_earlier_ones() {
         const MB: usize = 1024 * 1024;
-        let t0 = std::time::Instant::now();
-        let mut budget = FrameBudget::new(t0);
-        assert!(budget.charge(64 * MB, t0).is_zero());
-        assert!(budget.charge(32 * MB, t0).is_zero());
-        // 64 MB over the burst at 512 MB/s: wait 125 ms.
-        let wait = budget.charge(64 * MB, t0);
-        assert!((wait.as_secs_f64() - 0.125).abs() < 1e-6, "{wait:?}");
-        // After the wait the debt is paid; refill never exceeds the burst.
-        assert!(budget.charge(0, t0 + wait).is_zero());
-        let later = t0 + Duration::from_secs(60);
-        assert!(budget.charge(96 * MB, later).is_zero());
-        assert!(!budget.charge(MB, later).is_zero());
+        let flow = Arc::new(FrameFlow::default());
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (task_flow, task_sent) = (flow.clone(), sent.clone());
+        let task = tokio::spawn(async move {
+            for _ in 0..64 {
+                task_flow.room(8 * MB).await;
+                task_flow.sent(8 * MB);
+                task_sent.fetch_add(8, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let queued = || sent.load(std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(queued(), 96);
+        flow.ack(16 * MB);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(queued(), 112);
+        // Another window took over: the old one's frames no longer count.
+        flow.ack(usize::MAX);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(queued(), 208);
+        task.abort();
+        // A frame larger than the limit still goes out, alone.
+        let flow = FrameFlow::default();
+        flow.room(200 * MB).await;
+        flow.sent(200 * MB);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), flow.room(1))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2863,6 +2894,7 @@ mod tests {
                 dims: Arc::new(StdMutex::new((800, 600))),
                 clip: clip.clone(),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                frames: Arc::default(),
                 view_only: false,
                 quality_lock: Arc::default(),
                 flow: Arc::default(),
@@ -2924,6 +2956,7 @@ mod tests {
                 dims: Arc::new(StdMutex::new((800, 600))),
                 clip: Arc::new(StdMutex::new(ClipState::default())),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                frames: Arc::default(),
                 view_only: true,
                 quality_lock: lock.clone(),
                 flow: Arc::default(),
@@ -2973,6 +3006,7 @@ mod tests {
                 dims: Arc::new(StdMutex::new((800, 600))),
                 clip: clip.clone(),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                frames: Arc::default(),
                 view_only: false,
                 quality_lock: Arc::default(),
                 flow: flow.clone(),
@@ -3075,6 +3109,7 @@ mod tests {
                 dims: Arc::new(StdMutex::new((800, 600))),
                 clip: Arc::new(StdMutex::new(ClipState::default())),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                frames: Arc::default(),
                 view_only: false,
                 quality_lock: Arc::default(),
                 flow: Arc::default(),
