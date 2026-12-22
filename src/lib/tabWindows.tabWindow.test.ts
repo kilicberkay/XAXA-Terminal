@@ -58,6 +58,28 @@ describe("tab window state", () => {
     expect(states().at(-1)).toEqual(["main", 1]);
   });
 
+  it("a waiting agent is reported at once; steps that change only the saved tabs are sent together", async () => {
+    a.openLocal(null);
+    a.splitPane(a.app.tabs[0]);
+    a.flushSync();
+    await vi.advanceTimersByTimeAsync(200);
+    const states = () => sent.filter((c) => c.event === "tab-window-state");
+    const before = states().length;
+    for (let i = 0; i < 5; i++) {
+      a.resizePanes(a.app.tabs[0], "cols", 0, 0.02);
+      a.flushSync();
+      await vi.advanceTimersByTimeAsync(16);
+    }
+    expect(states().length).toBe(before);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(states().length).toBe(before + 1);
+    expect(JSON.stringify(states().at(-1)?.payload.tabs)).toContain("0.6");
+    a.applyStatusReport(a.app.tabs[0].panes[0], { id: "", state: "blocked", app: "claude" });
+    a.flushSync();
+    await settle();
+    expect(states().length).toBe(before + 2);
+  });
+
   it("reports its open projects, one per folder, so the main window can list them", async () => {
     a.io.handlers.git_head = () => null;
     a.openLocal(null);

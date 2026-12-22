@@ -430,6 +430,23 @@ describe("TerminalPane — input and output", () => {
     expect(received(ipc, "t2")).toBe("\x1b[A");
   });
 
+  it("broadcast input reaches another pane in the encoding its own program asked for", async () => {
+    const { ipc, term } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    paneActions.set(peer.id, { ...paneActions.get(sourceTab.panes[0].id)!, modes: () => ({ bracketedPaste: true, appCursor: true }) });
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+    term.type("\x1b[A");
+    await flush();
+    expect(received(ipc, "t1")).toBe("\x1b[A");
+    expect(received(ipc, "t2")).toBe("\x1bOA");
+    paneActions.delete(peer.id);
+  });
+
   it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
@@ -638,14 +655,14 @@ describe("TerminalPane — search", () => {
     expect(screen.getByRole("search", { name: "Search in terminal" })).toBeTruthy();
   });
 
-  it("searches incrementally while typing; Enter finds the next match, Shift+Enter the previous", async () => {
+  it("while typing the newest match is found; Enter finds the next match, Shift+Enter the previous", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
 
     await fireEvent.input(input, { target: { value: "error" } });
-    const base = { caseSensitive: false, wholeWord: false, regex: false, decorations: expect.any(Object) };
-    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: true } });
+    const base = { caseSensitive: false, regex: false, decorations: expect.any(Object) };
+    expect(search.calls.at(-1)).toEqual({ dir: "prev", query: "error", opts: { ...base, incremental: true } });
 
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: false } });
@@ -687,7 +704,8 @@ describe("TerminalPane — search", () => {
 
     const toggles = [
       ["Match case", "caseSensitive"],
-      ["Whole word", "wholeWord"],
+      // Searched as a regular expression with word edges
+      ["Whole word", "regex"],
       ["Regular expression", "regex"],
     ] as const;
     for (const [name, opt] of toggles) {
@@ -700,10 +718,48 @@ describe("TerminalPane — search", () => {
       expect(search.clears).toBe(clears + 1);
       expect(search.calls.at(-1)?.opts[opt]).toBe(true);
     }
-    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: true });
+    expect(search.calls.at(-1)).toMatchObject({ query: expect.stringContaining("(?:word)"), opts: { caseSensitive: true, regex: true, incremental: true } });
 
     await fireEvent.keyDown(input, { key: "Enter" });
-    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: false });
+    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, regex: true, incremental: false });
+  });
+
+  it("a press in the terminal ends the highlighting, so later output does not move the user's selection; matches are not copied", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    settings.copyOnSelect = true;
+    const { term, container } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "word" } });
+    vi.useFakeTimers();
+    try {
+      term.select("word"); // the addon selecting its match
+      await vi.advanceTimersByTimeAsync(200);
+      expect(writeText).not.toHaveBeenCalled();
+      const clears = term.search!.clears;
+      await fireEvent.pointerDown(container.querySelector('[role="presentation"]')!);
+      expect(term.search!.clears).toBe(clears + 1);
+      term.select("mine");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(writeText).toHaveBeenCalledWith("mine");
+    } finally {
+      vi.useRealTimers();
+      settings.copyOnSelect = false;
+    }
+  });
+
+  it("a search left open does not work in a hidden tab and is there again when the tab is shown", async () => {
+    const { tab, term } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "word" } });
+    const search = term.search!;
+    const [clears, calls] = [search.clears, search.calls.length];
+    app.activeId = "other";
+    await flush();
+    expect([search.clears, search.calls.length]).toEqual([clears + 1, calls]);
+    app.activeId = tab.id;
+    await flush();
+    expect(search.calls.length).toBe(calls + 1);
   });
 
   it("an invalid regex shows an error state and clears highlights; fixing it clears the error", async () => {
@@ -1538,6 +1594,13 @@ describe("TerminalPane — clipboard", () => {
     await flush();
     expect(pane.name).toBe("monitor");
     expect(screen.getByText("monitor")).toBeTruthy();
+    // Clicking elsewhere saves without taking the focus from what was clicked
+    await fireEvent.dblClick(screen.getByText("monitor"));
+    await flush();
+    const focused = term.focusCount;
+    await fireEvent.blur(screen.getByRole("textbox", { name: "Rename pane" }));
+    await flush();
+    expect(term.focusCount).toBe(focused);
     // Escape keeps the old name
     await fireEvent.dblClick(screen.getByText("monitor"));
     await flush();
@@ -2802,7 +2865,15 @@ describe("TerminalPane — moving between windows", () => {
 
     // Its text for the next move: wrapped lines join, the cursor column comes back (the prompt's space included)
     term.lines = [{ text: "$ echo a" }, { text: "bbbb" }, { text: "cc", wrapped: true }, { text: "$ " }];
-    const text = paneActions.get(tab.panes[0].id)!.text();
+    let done = false;
+    const text = paneActions.get(tab.panes[0].id)!.text().finally(() => (done = true));
+    await flush();
+    term.flushWrites();
+    await flush();
+    // Another window took the terminal over; its last output here may still be on its way
+    expect(done).toBe(false);
+    (attach.onData as { cleanupCallback: () => void }).cleanupCallback();
+    await flush();
     term.flushWrites();
     expect(await text).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
 

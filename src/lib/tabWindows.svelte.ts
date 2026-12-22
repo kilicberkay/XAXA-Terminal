@@ -130,6 +130,8 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
   try {
     let target = to;
     if (!target) {
+      // Labels are used again: one that announced itself to another window's move is not this new window
+      if (movingTabs.size === 1) readyLabels.clear();
       const opened = await api.tabWindowOpen(settings.contentProtection);
       if (!readyLabels.has(opened))
         await waitFor(`ready:${opened}`).catch((e: unknown) => {
@@ -390,13 +392,25 @@ export function linkWindows(): () => void {
     subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));
     stopRoot = $effect.root(() => {
       let sent = "";
+      let sentRest = "";
+      let timer: ReturnType<typeof setTimeout> | undefined;
       $effect(() => {
         const state = report();
         const key = JSON.stringify(state);
+        clearTimeout(timer);
         if (key === sent) return;
-        sent = key;
-        emitTo(MAIN_WINDOW, STATE, state).catch(() => {});
+        const send = () => {
+          sent = key;
+          emitTo(MAIN_WINDOW, STATE, state).catch(() => {});
+        };
+        // What the quit question depends on goes at once; the saved tabs change with every step of a divider drag
+        const rest = JSON.stringify({ ...state, tabs: undefined });
+        if (rest !== sentRest) {
+          sentRest = rest;
+          send();
+        } else timer = setTimeout(send, 100);
       });
+      $effect(() => () => clearTimeout(timer));
       // The last tab closed or moved away: the window goes too
       $effect(() => {
         if (link.received && app.tabs.length === 0) void closeTabWindow();

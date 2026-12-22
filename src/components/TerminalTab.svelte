@@ -195,11 +195,12 @@
     const total = row ? panesEl.clientWidth : panesEl.clientHeight;
     // In RTL, columns run right to left
     const dir = row && isRtl() ? -1 : 1;
-    let last = row ? e.clientX : e.clientY;
+    // From where the drag began: steps would add up wrong once a pane is at its smallest
+    const start = row ? e.clientX : e.clientY;
+    const size = trackSizes(tab, axis)[index];
     capturePointer(e, (ev) => {
-      const pos = row ? ev.clientX : ev.clientY;
-      if (total > 0) resizePanes(tab, axis, index, (dir * (pos - last)) / total);
-      last = pos;
+      const wanted = size + (dir * ((row ? ev.clientX : ev.clientY) - start)) / total;
+      if (total > 0) resizePanes(tab, axis, index, wanted - trackSizes(tab, axis)[index]);
     });
   }
 

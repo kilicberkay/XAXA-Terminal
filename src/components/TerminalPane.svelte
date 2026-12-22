@@ -18,11 +18,12 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
+  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
   import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, playBell, watchCommandMark, watchOutput } from "../lib/notify";
+  import { programState, searchPattern } from "../lib/terminalState";
   import StatusDot from "./StatusDot.svelte";
   import { agentName, parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
   import { enqueue, transfers } from "../lib/transfers.svelte";
@@ -297,18 +298,28 @@
           : `${results.index + 1}/${results.count}`,
   );
 
+  /** The user pressed in the terminal since the last search: the selection is theirs, not a match */
+  let pressedSinceFind = false;
+  function pressInTerminal(): void {
+    pressedSinceFind = true;
+    // Otherwise the addon selects a match again after the next output
+    if (searchOpen) search?.clearDecorations();
+  }
+
   function find(dir: 1 | -1, incremental = false): void {
     if (!search) return;
+    pressedSinceFind = false;
     invalid = false;
     if (!query) {
       search.clearDecorations();
       results = null;
       return;
     }
-    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS };
+    const term = searchPattern(query, regex, wholeWord);
+    const opts: ISearchOptions = { caseSensitive, regex: regex || wholeWord, incremental, decorations: DECORATIONS };
     try {
-      if (dir === 1) search.findNext(query, opts);
-      else search.findPrevious(query, opts);
+      if (dir === 1) search.findNext(term, opts);
+      else search.findPrevious(term, opts);
     } catch {
       // Invalid regex
       invalid = true;
@@ -334,6 +345,16 @@
     searchInput?.select();
     if (sel && query) find(1, true);
   }
+
+  // A search left open in a hidden tab would go over the whole scrollback after each burst of output
+  const tabShown = $derived(app.activeId === tab.id);
+  $effect(() => {
+    if (tabShown || !untrack(() => searchOpen && query)) return;
+    search?.clearDecorations();
+    return () => {
+      if (!disposed && searchOpen && !pressedSinceFind) find(1, true);
+    };
+  });
 
   function closeSearch(): void {
     searchOpen = false;
@@ -576,6 +597,7 @@
 
   /** Set while pasting text meant for this pane only (xterm emits the paste synchronously through onData) */
   let pasteHereOnly = false;
+  let pasting = false;
 
   // xterm does not filter pasted text: a pasted "\x1b[201~" would end bracketed paste early and the rest would run
   // as typed commands. Removing a marker can join its neighbours into a new one, so repeat until none is left.
@@ -587,10 +609,11 @@
       text = text.replace(/\x1b\[20[01]~/g, "");
     } while (text !== prev);
     pasteHereOnly = !broadcast;
+    pasting = true;
     try {
       term?.paste(text);
     } finally {
-      pasteHereOnly = false;
+      pasteHereOnly = pasting = false;
     }
   }
 
@@ -638,7 +661,8 @@
     }
     const held = holdMultiline(text);
     if (!held && text) notePaste(text);
-    if (!held && !text.includes("\x1b")) return;
+    // xterm pastes it itself, except where markers must go or other panes get it in their own encoding
+    if (!held && !text.includes("\x1b") && !(app.multiExec && pane.joined)) return;
     e.preventDefault();
     e.stopPropagation();
     if (!held) pasteText(text);
@@ -784,11 +808,12 @@
     await tick();
     nameInput?.focus();
   }
-  function endPaneRename(save: boolean): void {
+  /** byKey false: ended by a click elsewhere, which keeps its focus */
+  function endPaneRename(save: boolean, byKey = true): void {
     if (!editingName) return;
     editingName = false;
     if (save) renamePane(pane, nameDraft);
-    term?.focus();
+    if (byKey) term?.focus();
   }
 
   // ---- Size badge: columns × rows for a moment after a resize ----
@@ -1099,7 +1124,7 @@
           }
         }
         userInput = false;
-        if (!disposed) sendInput(pane, data, broadcast, seen);
+        if (!disposed) sendInput(pane, data, broadcast, seen, pasting);
       });
       t.onBinary((data) => {
         if (!disposed && pane.termId && !pane.connecting) {
@@ -1278,7 +1303,7 @@
         return true;
       });
       t.onSelectionChange(() => {
-        if (!settings.copyOnSelect) return;
+        if (!settings.copyOnSelect || (searchOpen && !pressedSinceFind)) return;
         clearTimeout(copyTimer);
         if (!t.hasSelection()) return;
         copyTimer = setTimeout(() => {
@@ -1324,7 +1349,11 @@
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
-        text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
+        text: async () => {
+          if (output) await outputDrained(output);
+          return new Promise((resolve) => t.write("", () => resolve(bufferText(t) + programState(t))));
+        },
+        modes: () => ({ bracketedPaste: t.modes.bracketedPasteMode, appCursor: t.modes.applicationCursorKeysMode }),
         reattach: async () => {
           if (!openedId || !output) return;
           const g = await api.termAttach(openedId, output);
@@ -1371,7 +1400,7 @@
 
   /**
    * Plain text of the normal screen buffer up to the cursor, with the cursor column restored, so the shell prompt
-   * continues where it was. A full-screen program (alternate screen) redraws itself on the next resize or key.
+   * continues where it was. A full-screen program's screen is in `programState`.
    */
   function bufferText(t: Terminal, limit?: number): string {
     const b = t.buffer.normal;
@@ -1706,6 +1735,7 @@
       ackGen = () => moved.gen;
       // The sender's text comes first, then the output that arrived here since the attach
       moved.attach((text) => t.write(text), out);
+      output = moved.push;
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
       submitted = true; // a running shell is past its first prompt
@@ -2044,7 +2074,7 @@
           type="text"
           class="field h-5 min-w-0 flex-1 px-1 font-mono text-xs"
           aria-label={t("terminal.renamePane")}
-          onblur={() => endPaneRename(true)}
+          onblur={() => endPaneRename(true, false)}
           onkeydown={(e) => {
             if (e.isComposing) return;
             if (e.key === "Enter" || e.key === "Escape") {
@@ -2127,6 +2157,7 @@
     dir="ltr"
     role="presentation"
     onpastecapture={onNativePaste}
+    onpointerdowncapture={pressInTerminal}
     onmousedown={(e) => e.button === 1 && !isLinux && e.preventDefault()}
     onauxclick={(e) => {
       // Middle click pastes (mouse-tracking programs take the middle click themselves)
@@ -2172,7 +2203,7 @@
         spellcheck="false"
         autocomplete="off"
         oninput={(e) => {
-          if (!("isComposing" in e) || !e.isComposing) find(1, true);
+          if (!("isComposing" in e) || !e.isComposing) find(-1, true); // the newest match first
         }}
         onkeydown={(e) => {
           if (e.isComposing || e.key !== "Enter") return;

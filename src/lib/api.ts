@@ -1076,11 +1076,32 @@ export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<Unli
 /** Terminal output arrives as raw bytes (Channel<&[u8]> → ArrayBuffer) */
 export type TermOutput = (bytes: Uint8Array) => void;
 
+const channelEnds = new WeakMap<TermOutput, Promise<void>>();
+
 function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   const ch = new Channel<ArrayBuffer>();
   ch.onmessage = (buf) => onOutput(new Uint8Array(buf));
+  // Called by Tauri once every message of a dropped channel was delivered (not in its public types)
+  const end = ch as unknown as { cleanupCallback?: () => void };
+  const cleanup = end.cleanupCallback;
+  channelEnds.set(
+    onOutput,
+    new Promise((resolve) => {
+      end.cleanupCallback = () => {
+        cleanup?.call(ch);
+        resolve();
+      };
+    }),
+  );
   return ch;
 }
+
+/**
+ * After another channel took the terminal over: resolves when the last output sent to this one has arrived. Large
+ * messages are fetched by the page and can come later than the reply of `termAttach`. At most 500 ms.
+ */
+export const outputDrained = (onOutput: TermOutput): Promise<void> =>
+  Promise.race([channelEnds.get(onOutput), new Promise<void>((resolve) => setTimeout(resolve, 500))]);
 
 /** desktop_ws.rs and vnc.rs count on reports of this size */
 const ACK_BYTES = 4 * 1024 * 1024;

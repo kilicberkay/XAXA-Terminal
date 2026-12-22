@@ -139,6 +139,30 @@ describe("hand-off", () => {
     return reattached;
   }
 
+  it("a window label announced before is not taken for the new window that got it again", async () => {
+    await a.io.emit("tab-window-ready", "tab-2"); // another window's move
+    a.io.handlers.tab_window_open = () => "tab-2";
+    const tab = localTab("t1");
+    const moving = tw.moveTabToWindow(tab);
+    await settle();
+    expect(emitsTo("tab-move")).toEqual([]);
+    await a.io.emit("tab-window-ready", "tab-2");
+    await settle();
+    expect(emitsTo("tab-move")).toHaveLength(1);
+    await a.io.emit("tab-move-claim", { to: "main", from: "tab-2", id: tab.id });
+    await moving;
+  });
+
+  it("a tab that moves here does not join Multi command by itself", async () => {
+    const moved = a.packTab(localTab("t1"));
+    expect(moved.tab.panes[0].joined).toBe(true);
+    a.app.multiExec = true;
+    a.io.handlers.term_attach = () => 1;
+    const finish = await a.adoptTab(moved);
+    expect(a.app.tabs.at(-1)!.panes[0].joined).toBe(false);
+    finish(null);
+  });
+
   it("moves a tab to a new window: the sessions stay open, the text goes once the receiver took the output", async () => {
     const tab = localTab("t1");
     tab.req = { host: "192.0.2.10", port: 22, username: "u", auth: "password", keyPath: null, profileId: null,
