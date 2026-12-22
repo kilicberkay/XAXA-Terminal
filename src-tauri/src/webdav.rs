@@ -90,6 +90,8 @@ struct WebDavConnection {
     origin: Url,
     base_path: String,
     auth_header: Option<Zeroizing<String>>,
+    /// ETags of the files in the last listing: a download whose reply carries the listed one needs no PROPFIND first.
+    listed: StdMutex<HashMap<String, String>>,
 }
 
 fn safe_redirects() -> reqwest::redirect::Policy {
@@ -153,6 +155,7 @@ impl WebDavManager {
             origin: Url::parse(base).unwrap(),
             base_path: String::new(),
             auth_header: None,
+            listed: StdMutex::default(),
         };
         self.sessions
             .lock()
@@ -662,6 +665,7 @@ pub async fn webdav_connect(
         origin,
         base_path,
         auth_header,
+        listed: StdMutex::default(),
     });
 
     // Verify with PROPFIND Depth: 0
@@ -769,7 +773,12 @@ pub async fn webdav_list(
     if !status.is_success() && status != StatusCode::MULTI_STATUS {
         return Err(format_status_error("PROPFIND", status));
     }
-    parse_propfind_xml(&text, &conn.base_path, &path)
+    let listing = parse_propfind_xml(&text, &conn.base_path, &path)?;
+    let files = listing.entries.iter().filter(|e| e.kind == EntryKind::File);
+    *conn.listed.lock().unwrap() = files
+        .filter_map(|e| Some((e.path.clone(), listing.etags.get(&e.path)?.clone())))
+        .collect();
+    Ok(listing)
 }
 
 #[tauri::command]
@@ -985,8 +994,10 @@ pub async fn webdav_download<R: Runtime>(
     let url = conn.url_for(&remote_path, false)?;
     let headers = conn.base_headers()?;
     run_cancellable(&transfers, &transfer_id, async {
-        // A GET on a collection may answer 200 with an HTML index page: it would be saved as the "file"
-        if idle_timeout(conn.is_collection(&remote_path)).await?? {
+        // A GET on a collection may answer 200 with an HTML index page: it would be saved as the "file". Asking first
+        // costs a round trip per file, so a file just listed is only asked about when its ETag is not the listed one.
+        let listed = conn.listed.lock().unwrap().get(&remote_path).cloned();
+        if listed.is_none() && idle_timeout(conn.is_collection(&remote_path)).await?? {
             return Err("err.fs.folderTransfer".into());
         }
         let resp = idle_timeout(
@@ -1000,6 +1011,12 @@ pub async fn webdav_download<R: Runtime>(
         let status = resp.status();
         if !status.is_success() {
             return Err(format_status_error("GET", status));
+        }
+        if listed.is_some()
+            && listed != response_etag(&resp)
+            && idle_timeout(conn.is_collection(&remote_path)).await??
+        {
+            return Err("err.fs.folderTransfer".into());
         }
 
         let total = resp.content_length().unwrap_or(0);
@@ -1281,6 +1298,7 @@ mod tests {
             origin: Url::parse(base).unwrap(),
             base_path: String::new(),
             auth_header: None,
+            listed: StdMutex::default(),
         }
     }
 
@@ -1664,6 +1682,68 @@ mod tests {
         assert!(!local.exists());
         let seen = seen.lock().unwrap();
         assert!(!seen.iter().any(|l| l.starts_with("GET ")), "{seen:?}");
+    }
+
+    /// The listing already said what is a file; a reply with another ETag is checked before it is saved.
+    #[tokio::test]
+    async fn a_listed_file_is_downloaded_without_asking_again_unless_it_changed() {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = raw_http_stub(move |request| {
+            let line = request.lines().next().unwrap().to_owned();
+            let entry = |href: &str, kind: &str| {
+                format!(
+                    r#"<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype><d:getetag>"v1"</d:getetag></d:prop></d:propstat></d:response>"#
+                )
+            };
+            let (status, body) = if line.starts_with("GET ") {
+                ("200 OK", "data".to_owned())
+            } else if line.starts_with("PROPFIND /docs/ ") {
+                ("207 X", entry("/docs/same", "") + &entry("/docs/other", ""))
+            } else {
+                ("207 X", entry("/docs/other/", "<d:collection/>"))
+            };
+            let body = if line.starts_with("PROPFIND ") {
+                format!(r#"<d:multistatus xmlns:d="DAV:">{body}</d:multistatus>"#)
+            } else {
+                body
+            };
+            let tag = if line.contains("/same ") { "v1" } else { "v2" };
+            log.lock().unwrap().push(line);
+            format!(
+                "HTTP/1.1 {status}\r\nETag: \"{tag}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.manage(SftpState::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        webdav_list(app.state(), "w".into(), "/docs".into())
+            .await
+            .unwrap();
+        seen.lock().unwrap().clear();
+        let get = async |name: &str| {
+            let local = root.path().join(name);
+            let result = webdav_download(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                "w".into(),
+                format!("/docs/{name}"),
+                local.to_string_lossy().into_owned(),
+                "t".into(),
+            )
+            .await;
+            (result, local.exists())
+        };
+        assert_eq!(get("same").await, (Ok(()), true));
+        assert_eq!(seen.lock().unwrap().len(), 1, "{seen:?}");
+        let refused = Err("err.fs.folderTransfer".to_string());
+        assert_eq!(get("other").await, (refused, false));
     }
 
     #[tokio::test]
