@@ -10,6 +10,7 @@
     onRdpCursor,
     onRdpMonitorsClosed,
     onRdpStats,
+    rdpDrawn,
     grabDesktopKeyboard,
     onVncClipboard,
     onVncStats,
@@ -990,6 +991,7 @@
     previewRevision += 1;
     bytesInWindow += data.byteLength;
     if (!canvasEl) return;
+    if (frame.op === 2) checkCopySource(frame.srcX, frame.srcY, frame.w, frame.h);
 
     const r = getRenderer();
     if (primarySlice && r && r.mode === "webgl2") {
@@ -1185,6 +1187,7 @@
             if (cancelled || !port || !token) return;
             const sock = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`);
             sock.binaryType = "arraybuffer";
+            const drawn = rdpDrawn(conn);
             sock.onopen = () => {
               if (cancelled || ws !== sock) return;
               if (wsRetries) streamDrops += 1;
@@ -1192,7 +1195,8 @@
             };
             sock.onmessage = (ev) => {
               if (!cancelled && tab.connId === conn && ev.data instanceof ArrayBuffer) {
-                receiveFrame(new Uint8Array(ev.data));
+                const data = new Uint8Array(ev.data);
+                receiveFrame(data, () => drawn(data.byteLength));
               }
             };
             sock.onclose = () => {
@@ -2337,6 +2341,33 @@
     });
   });
 
+  // While the other monitors have their own windows, this one only gets its part of the desktop.
+  $effect(() => {
+    const conn = tab.connId;
+    if (!isRdp || !conn || !primarySlice) return;
+    const { ox, oy, vw, vh } = primarySlice;
+    void api.rdpSetMainRegion(conn, { x: ox, y: oy, w: vw, h: vh }).catch((e) => toast(errorText(e), "error"));
+    return () => {
+      if (sliceRepaint) clearTimeout(sliceRepaint);
+      sliceRepaint = null;
+      void api.rdpSetMainRegion(conn).catch(() => {});
+    };
+  });
+
+  let sliceRepaint: ReturnType<typeof setTimeout> | null = null;
+
+  /** A copy from another monitor reads pixels this window never received: repaint them. */
+  function checkCopySource(srcX: number, srcY: number, w: number, h: number): void {
+    const s = primarySlice;
+    const conn = tab.connId;
+    if (!s || !conn || sliceRepaint) return;
+    if (srcX >= s.ox && srcY >= s.oy && srcX + w <= s.ox + s.vw && srcY + h <= s.oy + s.vh) return;
+    sliceRepaint = setTimeout(() => {
+      sliceRepaint = null;
+      void api.rdpRepaint(conn).catch(() => {});
+    }, 100);
+  }
+
   async function applyMultiMonitor(chosen: MonitorInfo[]): Promise<void> {
     if (!connected || !tab.connId || !isRdp || chosen.length === 0 || applyingMultiMonitor) return;
     const connId = tab.connId;
@@ -2407,7 +2438,6 @@
       if (renderer?.mode === "webgl2") {
         renderer.setCrop(primarySlice.ox, primarySlice.oy, primarySlice.vw, primarySlice.vh);
       }
-      await api.rdpRepaint(connId);
     } catch (e) {
       if (!disposedOutput) {
         if (tab.connId === connId) await exitMultiMonitor();

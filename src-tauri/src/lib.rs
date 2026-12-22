@@ -1073,6 +1073,8 @@ pub fn run() {
             rdp::rdp_add_mirror,
             rdp::rdp_remove_mirror,
             rdp::rdp_repaint_mirror,
+            rdp::rdp_ack,
+            rdp::rdp_set_main_region,
             rdp::desktop_record_open,
             rdp::desktop_record_write,
             rdp::desktop_record_close,

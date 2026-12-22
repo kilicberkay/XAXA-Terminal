@@ -20,10 +20,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::desktop_ws::DesktopWsServer;
 use crate::rdp::{
-    ConnectOpts, HANDSHAKE_TIMEOUT, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent,
-    RdpClosedEvent, RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager,
-    RdpRecorder, RdpSessionHandle, SyncedText, broadcast_frame, close_monitor_windows_for,
-    local_line_ends, os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame, to_crlf,
+    ConnectOpts, FrameRegion, HANDSHAKE_TIMEOUT, INPUT_QUEUE_CAP, RdpCapabilitiesEvent,
+    RdpClipboardEvent, RdpClosedEvent, RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput,
+    RdpManager, RdpRecorder, RdpSessionHandle, SyncedText, broadcast_frame,
+    close_monitor_windows_for, local_line_ends, os_clipboard_write_png, rdp_cert_pin_key,
+    send_primary_frame, to_crlf,
 };
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
@@ -629,43 +630,34 @@ unsafe extern "C" fn cb_on_repaint(
         if !crate::vault::is_unlocked() {
             return;
         }
-        let full = [XaxaRdpDirtyRect {
-            x: 0,
-            y: 0,
-            w: width,
-            h: height,
-        }];
+        let part = |region: Option<FrameRegion>| {
+            let region = region.unwrap_or(FrameRegion::whole(width, height));
+            let rect = region.clipped(width, height)?;
+            let rect = XaxaRdpDirtyRect {
+                x: rect.left,
+                y: rect.top,
+                w: rect.right - rect.left + 1,
+                h: rect.bottom - rect.top + 1,
+            };
+            pack_batch_frame(fb_base, stride as usize, &[rect])
+        };
 
         if let Some(mid) = mirror_id {
             if let Some(sink) = cb
                 .mirrors
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(&mid)
+                .get_mut(&mid)
             {
-                let _ = sink
-                    .ch
-                    .send(InvokeResponseBody::Raw(encode_resize_frame(width, height)));
-                let target = if let Some(region) = sink.region {
-                    let Some(rect) = region.clipped(width, height) else {
-                        return;
-                    };
-                    [XaxaRdpDirtyRect {
-                        x: rect.left,
-                        y: rect.top,
-                        w: rect.right - rect.left + 1,
-                        h: rect.bottom - rect.top + 1,
-                    }]
-                } else {
-                    full
-                };
-                if let Some(frame) = pack_batch_frame(fb_base, stride as usize, &target) {
-                    let _ = sink.ch.send(InvokeResponseBody::Raw(frame));
+                sink.send(encode_resize_frame(width, height));
+                if let Some(frame) = part(sink.region) {
+                    sink.send(frame);
                 }
             }
         } else {
+            let main = cb.mirrors.lock().unwrap_or_else(|e| e.into_inner()).main;
             let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, encode_resize_frame(width, height));
-            if let Some(frame) = pack_batch_frame(fb_base, stride as usize, &full) {
+            if let Some(frame) = part(main) {
                 let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, frame);
             }
             let (dc, cl) = *cb.caps.lock().unwrap_or_else(|e| e.into_inner());
@@ -1337,7 +1329,7 @@ pub(crate) async fn connect_embedded(
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
     let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
     let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
-    let mirrors_shared: crate::rdp::MirrorMap = Arc::new(StdMutex::new(HashMap::new()));
+    let mirrors_shared = crate::rdp::MirrorMap::default();
 
     let cb_state = Arc::new(CallbackState {
         app: app.clone(),
@@ -2080,7 +2072,8 @@ mod tests {
         }
         assert!(sh(format!(
             "set -e; dir=$(mktemp -d); trap 'rm -rf \"$dir\"' EXIT; \
-             cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wno-deprecated-declarations $(pkg-config --cflags {LIBS}) \
+             av=$(pkg-config --cflags libavcodec libavutil 2>/dev/null) && av=\"$av -DXAXA_HAS_AVCODEC=1\" || av=; \
+             cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wno-deprecated-declarations $(pkg-config --cflags {LIBS}) $av \
              -o \"$dir/t\" c/clipboard_test.c $(pkg-config --libs {LIBS}) -ldl; \"$dir/t\""
         )));
     }

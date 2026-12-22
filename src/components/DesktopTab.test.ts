@@ -465,6 +465,7 @@ describe("DesktopTab", () => {
       desktop_fullscreen_monitor: () => undefined,
       rdp_repaint: () => undefined,
       rdp_set_monitors: () => undefined,
+      rdp_set_main_region: () => undefined,
       rdp_set_output_visible: () => undefined,
       desktop_close_monitor_windows: () => undefined,
       desktop_open_monitor_window: () => "mon-1",
@@ -472,9 +473,14 @@ describe("DesktopTab", () => {
     app.profiles = [...app.profiles, { id: "win-1", name: "Win", group: null, host: "192.0.2.20", port: 3390, username: "Administrator", auth: "password", keyPath: null, jumpProfileId: null, hasSecret: false, protocol: "rdp", rdpMultiMonitor: true }];
     const tab = makeRdpTab({ rdpConnectMonitors: atConnect, vncMeta: { width: 3200, height: 1080, name: "Win", viewOnly: false } });
     tab.rdpReq!.profileId = "win-1";
-    render(DesktopTab, { tab });
+    const { unmount } = render(DesktopTab, { tab });
     if (opens) {
       await waitFor(() => expect(m.argsOf("desktop_open_monitor_window")).toHaveLength(1));
+      // The main view asks for its own monitor only, and for everything again at the end.
+      const region = { connId: "r1", region: { x: 0, y: 0, w: 1920, h: 1080 } };
+      await waitFor(() => expect(m.argsOf("rdp_set_main_region")).toEqual([region]));
+      unmount();
+      expect(m.argsOf("rdp_set_main_region")).toEqual([region, { connId: "r1" }]);
     } else {
       await new Promise((r) => setTimeout(r, 100));
       expect(m.argsOf("rdp_set_monitors")).toEqual([]);

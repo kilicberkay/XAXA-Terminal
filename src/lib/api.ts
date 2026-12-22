@@ -1080,7 +1080,8 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   return ch;
 }
 
-const VNC_ACK_BYTES = 4 * 1024 * 1024;
+/** desktop_ws.rs and vnc.rs count on reports of this size */
+const ACK_BYTES = 4 * 1024 * 1024;
 const PACK = 10;
 
 /** One frame; `drawn` is called once it is on the canvas or dropped */
@@ -1095,7 +1096,7 @@ function vncChannel(onFrame: VncOutput, id?: string) {
   let connId = id;
   let received = 0;
   const report = () => {
-    if (!connId || received < VNC_ACK_BYTES) return;
+    if (!connId || received < ACK_BYTES) return;
     void invoke<void>("vnc_ack", { connId, bytes: received });
     received = 0;
   };
@@ -1121,6 +1122,20 @@ function vncChannel(onFrame: VncOutput, id?: string) {
     report();
   };
   return { channel, connected };
+}
+
+/** Part of the remote desktop a window shows */
+type ViewRegion = { x: number; y: number; w: number; h: number };
+
+/** Counts the drawn bytes of an RDP view (the monitor window `mirrorId`, or the main one) and reports them. */
+export function rdpDrawn(connId: string, mirrorId?: string): (bytes: number) => void {
+  let drawn = 0;
+  return (bytes) => {
+    drawn += bytes;
+    if (drawn < ACK_BYTES) return;
+    void invoke<void>("rdp_ack", { connId, ...(mirrorId ? { mirrorId } : {}), bytes: drawn }).catch(() => {});
+    drawn = 0;
+  };
 }
 
 export type ClipSource = "app" | "terminal" | "osc52" | "paste" | "editor" | "desktop";
@@ -1784,9 +1799,17 @@ export const api = {
     connId: string,
     mirrorId: string,
     onFrame: (data: Uint8Array) => void,
-    region?: { x: number; y: number; w: number; h: number },
-  ) =>
-    invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: outputChannel(onFrame) }),
+    region?: ViewRegion,
+  ) => {
+    const drawn = rdpDrawn(connId, mirrorId);
+    const channel = outputChannel((data) => {
+      onFrame(data);
+      drawn(data.byteLength);
+    });
+    return invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: channel });
+  },
+  rdpSetMainRegion: (connId: string, region?: ViewRegion) =>
+    invoke<void>("rdp_set_main_region", { connId, ...(region ? { region } : {}) }),
   rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
   rdpRepaintMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_repaint_mirror", { connId, mirrorId }),
   desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),

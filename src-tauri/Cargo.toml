@@ -148,6 +148,10 @@ opt-level = 3
 [profile.release.package.hmac]
 opt-level = 3
 
+# RDP picture decoding (bitmaps take less than half the time)
+[profile.release.package.ironrdp-graphics]
+opt-level = 3
+
 [profile.release.package.ml-kem]
 opt-level = 3
 

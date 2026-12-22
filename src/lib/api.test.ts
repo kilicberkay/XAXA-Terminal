@@ -374,6 +374,7 @@ const cases: Case[] = [
   ["rdpWsAttach", ["r1"], "rdp_ws_attach", { connId: "r1" }],
   ["rdpRemoveMirror", ["r1", "m1"], "rdp_remove_mirror", { connId: "r1", mirrorId: "m1" }],
   ["rdpRepaintMirror", ["r1", "m1"], "rdp_repaint_mirror", { connId: "r1", mirrorId: "m1" }],
+  ["rdpSetMainRegion", ["r1", { x: 0, y: 0, w: 1920, h: 1080 }], "rdp_set_main_region", { connId: "r1", region: { x: 0, y: 0, w: 1920, h: 1080 } }],
   ["desktopListMonitors", [], "desktop_list_monitors", {}],
   ["desktopFullscreenMonitor", [1], "desktop_fullscreen_monitor", { monitorIndex: 1 }],
   ["desktopOpenMonitorWindow", [monitorWinOpts], "desktop_open_monitor_window", monitorWinOpts],
@@ -784,6 +785,17 @@ describe("terminal output channel", () => {
     const id = (onFrame as Channel<ArrayBuffer>).id;
     internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
     expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+  });
+
+  it("rdpAddMirror reports what the window drew every 4 MiB", async () => {
+    io.handlers.rdp_add_mirror = () => undefined;
+    io.handlers.rdp_ack = () => undefined;
+    await api.rdpAddMirror("r1", "m1", () => {});
+    const id = (io.calls[0].args.onFrame as Channel<ArrayBuffer>).id;
+    internals().runCallback(id, { index: 0, message: new ArrayBuffer(3 * 1024 * 1024) });
+    expect(io.calls).toHaveLength(1);
+    internals().runCallback(id, { index: 1, message: new ArrayBuffer(3 * 1024 * 1024) });
+    expect(io.calls.slice(1).map((c) => [c.cmd, c.args])).toEqual([["rdp_ack", { connId: "r1", mirrorId: "m1", bytes: 6 * 1024 * 1024 }]]);
   });
 });
 

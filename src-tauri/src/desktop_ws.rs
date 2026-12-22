@@ -61,10 +61,52 @@ impl Shed {
     }
 }
 
+/// Bytes a window has not drawn yet; it reports what it drew (`rdp_ack`). Past two screens its frames are dropped until
+/// it has caught up, then it needs a repaint: a window that draws slowly shows a recent picture, not a queue, and holds up
+/// neither the session nor other windows.
+pub(crate) struct Backlog {
+    limit: usize,
+    waiting: usize,
+    behind: bool,
+}
+
+impl Backlog {
+    /// The window reports in steps of this size (ACK_BYTES in api.ts), so up to this much can stay unreported.
+    const STEP: usize = 4 * 1024 * 1024;
+
+    pub(crate) fn new(width: u32, height: u32) -> Self {
+        Self {
+            limit: 2 * 4 * width as usize * height as usize + 2 * Self::STEP,
+            waiting: 0,
+            behind: false,
+        }
+    }
+
+    /// Counts a frame that is about to be sent; `false` if it has to be dropped. Only pixels are: sound, sizes and the
+    /// like go on.
+    pub(crate) fn admit(&mut self, frame: &[u8]) -> bool {
+        if matches!(frame.first(), Some(1 | 2 | 5 | 6 | 7)) {
+            self.behind |= self.waiting > 0 && self.waiting + frame.len() > self.limit;
+            if self.behind {
+                return false;
+            }
+        }
+        self.waiting += frame.len();
+        true
+    }
+
+    /// `true`: the window has caught up after frames were dropped and needs a repaint.
+    pub(crate) fn ack(&mut self, bytes: usize) -> bool {
+        self.waiting = self.waiting.saturating_sub(bytes);
+        self.behind && self.waiting <= Self::STEP && std::mem::take(&mut self.behind)
+    }
+}
+
 pub(crate) struct FrameSender {
     tx: mpsc::Sender<Packet>,
     budget: Arc<tokio::sync::Semaphore>,
     shed: Arc<Shed>,
+    backlog: Mutex<Backlog>,
 }
 
 impl FrameSender {
@@ -75,6 +117,8 @@ impl FrameSender {
                 tx,
                 budget: Arc::new(tokio::sync::Semaphore::new(QUEUE_BYTES)),
                 shed: Arc::default(),
+                // Until the first resize frame tells the size.
+                backlog: Mutex::new(Backlog::new(3840, 2160)),
             },
             rx,
         )
@@ -85,10 +129,41 @@ impl FrameSender {
         if self.tx.is_closed() {
             return Err(frame);
         }
-        if self.shed.is_dirty() {
+        // Sound goes on while the picture catches up.
+        if self.shed.is_dirty() && frame.first() != Some(&4) {
             self.shed.drop_frame(frame);
             return Ok(());
         }
+        let bytes = frame.len();
+        {
+            let mut backlog = self.backlog.lock().unwrap();
+            if let [3, w0, w1, h0, h1, ..] = frame[..] {
+                let size = |lo, hi| u32::from(u16::from_le_bytes([lo, hi]));
+                backlog.limit = Backlog::new(size(w0, w1), size(h0, h1)).limit;
+            }
+            if !backlog.admit(&frame) {
+                // Not woken up now: the repaint waits until the window has caught up (see `ack`).
+                self.shed.dirty.store(true, Ordering::Release);
+                return Ok(());
+            }
+        }
+        let result = self.queue(frame);
+        if !matches!(result, Ok(true)) {
+            // Never sent, so never reported.
+            self.backlog.lock().unwrap().ack(bytes);
+        }
+        result.map(drop)
+    }
+
+    /// The window drew `bytes`.
+    pub(crate) fn ack(&self, bytes: usize) {
+        if self.backlog.lock().unwrap().ack(bytes) {
+            self.shed.wakeup.notify_one();
+        }
+    }
+
+    /// `Ok(false)`: dropped.
+    fn queue(&self, frame: Vec<u8>) -> Result<bool, Vec<u8>> {
         // A large refresh goes through alone. The resize message before it must not use up the budget.
         let charge = match frame.first() {
             Some(3) if frame.capacity() <= 16 => 0,
@@ -96,18 +171,18 @@ impl FrameSender {
             _ if frame.capacity() <= QUEUE_BYTES => frame.capacity(),
             _ => {
                 self.shed.drop_frame(frame);
-                return Ok(());
+                return Ok(false);
             }
         };
         let Ok(permit) = self.budget.clone().try_acquire_many_owned(charge as u32) else {
             self.shed.drop_frame(frame);
-            return Ok(());
+            return Ok(false);
         };
         match self.tx.try_send((frame, permit)) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(true),
             Err(mpsc::error::TrySendError::Full((frame, _))) => {
                 self.shed.drop_frame(frame);
-                Ok(())
+                Ok(false)
             }
             Err(mpsc::error::TrySendError::Closed((frame, _))) => Err(frame),
         }
@@ -514,6 +589,53 @@ async fn run_server(
 mod tests {
     use super::*;
 
+    #[test]
+    fn backlog_drops_pixels_until_the_window_caught_up() {
+        let mut backlog = Backlog::new(1024, 1024);
+        let frame = vec![1u8; Backlog::STEP];
+        // Two screens and two steps.
+        for _ in 0..4 {
+            assert!(backlog.admit(&frame));
+        }
+        assert!(!backlog.admit(&frame));
+        // Sound still goes; a small picture does not, or it would be drawn on an old one.
+        assert!(backlog.admit(&[4]));
+        assert!(!backlog.admit(&[1]));
+        assert!(!backlog.ack(2 * Backlog::STEP));
+        assert!(!backlog.admit(&[1]));
+        assert!(!backlog.ack(Backlog::STEP));
+        assert!(backlog.ack(Backlog::STEP));
+        assert!(!backlog.ack(Backlog::STEP));
+        assert!(backlog.admit(&frame));
+        // A frame over the limit goes alone.
+        let mut small = Backlog::new(1, 1);
+        assert!(small.admit(&vec![1; 3 * Backlog::STEP]));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_does_not_draw_gets_a_repaint_once_it_does() {
+        let (tx, mut rx) = FrameSender::channel(64);
+        tx.try_send(vec![3, 0, 4, 0, 4]).unwrap();
+        let frame = vec![1u8; Backlog::STEP];
+        for _ in 0..10 {
+            tx.try_send(frame.clone()).unwrap();
+        }
+        let mut sent = 0;
+        while rx.try_recv().is_ok() {
+            sent += 1;
+        }
+        assert_eq!(sent, 1 + 3);
+        // The queue is empty, but the window has drawn nothing: no repaint yet.
+        let woken = tokio::time::timeout(Duration::from_millis(20), tx.shed.wakeup.notified());
+        assert!(woken.await.is_err());
+        tx.ack(3 * Backlog::STEP);
+        let woken = tokio::time::timeout(Duration::from_secs(1), tx.shed.wakeup.notified());
+        woken.await.unwrap();
+        assert_eq!(tx.shed.take(), Some(None));
+        tx.try_send(frame).unwrap();
+        assert_eq!(rx.try_recv().unwrap().0[0], 1);
+    }
+
     #[tokio::test]
     async fn oversized_update_wakes_idle_stream_and_repaint_is_not_starved() {
         let (tx, mut rx) = FrameSender::channel(4);
@@ -776,8 +898,15 @@ mod tests {
         tokio::time::pause();
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert!(route.lock().unwrap().is_some(), "stream was dropped");
-        let drain =
-            tokio::spawn(async move { while read_ws_frame(&mut client).await.0 == 0x82 {} });
+        let view = route.clone();
+        let drain = tokio::spawn(async move {
+            // The window reports what it draws.
+            while let (0x82, frame) = read_ws_frame(&mut client).await {
+                if let Some(tx) = view.lock().unwrap().as_ref() {
+                    tx.ack(frame.len());
+                }
+            }
+        });
         repaints.notified().await;
         assert!(route.lock().unwrap().is_some());
         drain.abort();

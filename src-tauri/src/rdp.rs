@@ -32,7 +32,7 @@ use ironrdp::input::{
     Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations, synchronize_event,
 };
 use ironrdp::pdu::gcc::KeyboardType;
-use ironrdp::pdu::geometry::InclusiveRectangle;
+use ironrdp::pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
@@ -955,6 +955,35 @@ pub(crate) fn clamp_desktop_size(width: Option<u16>, height: Option<u16>) -> (u1
 /// Extracts dirty-rectangle RGBA bytes from a full framebuffer (`width * height * 4`)
 /// and encodes them in the same binary frame format as `vnc.rs`:
 /// `[1u8, x: u16le, y: u16le, w: u16le, h: u16le, ...RGBA (w*h*4 bytes)]`.
+/// The changed pixels: `region`, the box around all of `changed`, or the parts alone when they fill less than half of it
+/// (a clock in one corner and a cursor in the other).
+fn encode_changes(
+    fb_data: &[u8],
+    fb_width: u16,
+    fb_height: u16,
+    region: &InclusiveRectangle,
+    changed: &[InclusiveRectangle],
+) -> Option<Vec<u8>> {
+    const MAX_PARTS: usize = 64;
+    let area = |r: &InclusiveRectangle| usize::from(r.width()) * usize::from(r.height());
+    let apart = (2..=MAX_PARTS).contains(&changed.len())
+        && changed.iter().map(area).sum::<usize>() * 2 < area(region)
+        && changed
+            .iter()
+            .skip(1)
+            .fold(changed[0].clone(), |a, b| a.union(b))
+            == *region;
+    if !apart {
+        return encode_dirty_rect_frame(fb_data, fb_width, fb_height, region);
+    }
+    let mut batch = vec![5, changed.len() as u8, 0];
+    for part in changed {
+        let frame = encode_dirty_rect_frame(fb_data, fb_width, fb_height, part)?;
+        batch.extend_from_slice(&frame[1..]);
+    }
+    Some(batch)
+}
+
 pub(crate) fn encode_dirty_rect_frame(
     fb_data: &[u8],
     fb_width: u16,
@@ -1527,6 +1556,30 @@ pub(crate) struct FrameRegion {
 }
 
 impl FrameRegion {
+    pub(crate) fn whole(width: u16, height: u16) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            w: width.into(),
+            h: height.into(),
+        }
+    }
+
+    /// Whether a frame of one rectangle lies inside: it needs no cropping.
+    fn holds(&self, frame: &[u8]) -> bool {
+        let rect = || {
+            let (x, y) = (le16(frame, 1)?, le16(frame, 3)?);
+            Some((x, y, x + le16(frame, 5)?, y + le16(frame, 7)?))
+        };
+        matches!(frame.first(), Some(1 | 6 | 7))
+            && rect().is_some_and(|(x, y, right, bottom)| {
+                x >= self.x
+                    && y >= self.y
+                    && right <= self.x.saturating_add(self.w)
+                    && bottom <= self.y.saturating_add(self.h)
+            })
+    }
+
     pub(crate) fn clipped(self, width: u16, height: u16) -> Option<InclusiveRectangle> {
         let right = self.x.saturating_add(self.w).min(u32::from(width));
         let bottom = self.y.saturating_add(self.h).min(u32::from(height));
@@ -1626,9 +1679,54 @@ pub(crate) struct MirrorSink {
     pub(crate) region: Option<FrameRegion>,
     /// Label of the window that shows it: a closed window cannot unregister its mirror itself.
     pub(crate) window: Option<String>,
+    backlog: crate::desktop_ws::Backlog,
 }
 
-pub(crate) type MirrorMap = Arc<StdMutex<HashMap<String, MirrorSink>>>;
+impl MirrorSink {
+    pub(crate) fn new(
+        ch: Channel<InvokeResponseBody>,
+        region: Option<FrameRegion>,
+        window: Option<String>,
+    ) -> Self {
+        let (w, h) = region.map_or((3840, 2160), |r| (r.w.min(16384), r.h.min(16384)));
+        Self {
+            ch,
+            region,
+            window,
+            backlog: crate::desktop_ws::Backlog::new(w, h),
+        }
+    }
+
+    /// Sends the frame, or drops it if the window is too far behind.
+    pub(crate) fn send(&mut self, frame: Vec<u8>) {
+        if self.backlog.admit(&frame) {
+            let _ = self.ch.send(InvokeResponseBody::Raw(frame));
+        }
+    }
+}
+
+/// The windows that show a part of the desktop.
+#[derive(Default)]
+pub(crate) struct Mirrors {
+    windows: HashMap<String, MirrorSink>,
+    /// The part the main view shows while the other monitors have windows of their own; `None`: all of it.
+    pub(crate) main: Option<FrameRegion>,
+}
+
+impl std::ops::Deref for Mirrors {
+    type Target = HashMap<String, MirrorSink>;
+    fn deref(&self) -> &Self::Target {
+        &self.windows
+    }
+}
+
+impl std::ops::DerefMut for Mirrors {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.windows
+    }
+}
+
+pub(crate) type MirrorMap = Arc<StdMutex<Mirrors>>;
 
 fn le16(frame: &[u8], at: usize) -> Option<u32> {
     frame
@@ -1679,58 +1777,53 @@ pub(crate) fn broadcast_frame(
     if !crate::vault::desktop_visible() {
         return true;
     }
-    {
-        let mirror_map = mirrors.lock().unwrap();
-        // Each window only gets the frames that touch its region: no needless copies or GPU uploads.
-        for sink in mirror_map.values() {
+    // Each window only gets the frames that touch its region: no needless copies or GPU uploads.
+    let main = {
+        let mut mirrors = mirrors.lock().unwrap();
+        for sink in mirrors.values_mut() {
             if let Some(packet) = sink
                 .region
                 .map_or_else(|| Some(frame.clone()), |r| r.frame(&frame))
             {
-                let _ = sink.ch.send(InvokeResponseBody::Raw(packet));
+                sink.send(packet);
             }
         }
+        mirrors.main
+    };
+    match main {
+        Some(region) if !region.holds(&frame) => match region.frame(&frame) {
+            Some(part) => send_primary_frame(ws_tx, on_frame, part),
+            None => true,
+        },
+        _ => send_primary_frame(ws_tx, on_frame, frame),
     }
-    send_primary_frame(ws_tx, on_frame, frame)
 }
 
 fn repaint_primary(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    main: Option<FrameRegion>,
     image: &DecodedImage,
 ) {
     let w = image.width();
     let h = image.height();
     let _ = send_primary_frame(ws_tx, on_frame, encode_resize_frame(w, h));
-    if w > 0 && h > 0 {
-        let full = InclusiveRectangle {
-            left: 0,
-            top: 0,
-            right: w - 1,
-            bottom: h - 1,
-        };
-        if let Some(frame) = encode_dirty_rect_frame(image.data(), w, h, &full) {
-            let _ = send_primary_frame(ws_tx, on_frame, frame);
-        }
+    if let Some(rect) = main.unwrap_or(FrameRegion::whole(w, h)).clipped(w, h)
+        && let Some(frame) = encode_dirty_rect_frame(image.data(), w, h, &rect)
+    {
+        let _ = send_primary_frame(ws_tx, on_frame, frame);
     }
 }
 
-fn repaint_channel(sink: &MirrorSink, image: &DecodedImage) {
+fn repaint_channel(sink: &mut MirrorSink, image: &DecodedImage) {
     let w = image.width();
     let h = image.height();
-    let _ = sink
-        .ch
-        .send(InvokeResponseBody::Raw(encode_resize_frame(w, h)));
-    let region = sink.region.unwrap_or(FrameRegion {
-        x: 0,
-        y: 0,
-        w: w.into(),
-        h: h.into(),
-    });
+    sink.send(encode_resize_frame(w, h));
+    let region = sink.region.unwrap_or(FrameRegion::whole(w, h));
     if let Some(rect) = region.clipped(w, h)
         && let Some(frame) = encode_dirty_rect_frame(image.data(), w, h, &rect)
     {
-        let _ = sink.ch.send(InvokeResponseBody::Raw(frame));
+        sink.send(frame);
     }
 }
 
@@ -1873,6 +1966,7 @@ async fn handle_stage_outputs<S>(
     framed: &mut TokioFramed<S>,
     active_stage: &mut ActiveStage,
     image: &mut DecodedImage,
+    changed: &[InclusiveRectangle],
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
     mirrors: &MirrorMap,
@@ -1893,9 +1987,13 @@ where
             }
             ActiveStageOutput::GraphicsUpdate(region) => {
                 *record_dirty = true;
-                if let Some(frame) =
-                    encode_dirty_rect_frame(image.data(), image.width(), image.height(), &region)
-                    && !broadcast_frame(ws_tx, on_frame, mirrors, frame)
+                if let Some(frame) = encode_changes(
+                    image.data(),
+                    image.width(),
+                    image.height(),
+                    &region,
+                    changed,
+                ) && !broadcast_frame(ws_tx, on_frame, mirrors, frame)
                 {
                     return Ok(Some("frame channel closed".to_string()));
                 }
@@ -2176,7 +2274,7 @@ where
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
     let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
     let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
-    let mirrors_shared: MirrorMap = Arc::new(StdMutex::new(HashMap::new()));
+    let mirrors_shared: MirrorMap = Arc::default();
 
     let task_conn_id = conn_id.clone();
     let task_app = app.clone();
@@ -2240,6 +2338,7 @@ where
                         &mut framed,
                         &mut active_stage,
                         &mut image,
+                        &guard.changed,
                         &task_ws_tx,
                         &task_on_frame,
                         &task_mirrors,
@@ -2290,6 +2389,7 @@ where
                             &mut framed,
                             &mut active_stage,
                             &mut image,
+                            &[],
                             &task_ws_tx,
                             &task_on_frame,
                             &task_mirrors,
@@ -2526,11 +2626,12 @@ where
                         RdpControl::RepaintFull { mirror_id } => {
                             if !crate::vault::is_unlocked() { continue; }
                             if let Some(mid) = mirror_id {
-                                if let Some(sink) = task_mirrors.lock().unwrap().get(&mid) {
+                                if let Some(sink) = task_mirrors.lock().unwrap().get_mut(&mid) {
                                     repaint_channel(sink, &image);
                                 }
                             } else {
-                                repaint_primary(&task_ws_tx, &task_on_frame, &image);
+                                let main = task_mirrors.lock().unwrap().main;
+                                repaint_primary(&task_ws_tx, &task_on_frame, main, &image);
                                 let _ = task_app.emit(
                                     "rdp-capabilities",
                                     RdpCapabilitiesEvent {
@@ -2939,6 +3040,7 @@ pub async fn rdp_connect(
                     Err(_) => return Err("err.rdp.timeout".into()),
                 };
             let _ = tcp.set_nodelay(true);
+            crate::net::widen_receive_window(&tcp);
             let client_addr = tcp.local_addr().unwrap_or(fallback_addr);
             finish_connect(&app, &state, tcp, client_addr, opts, on_frame).await
         }
@@ -3226,6 +3328,8 @@ pub fn rdp_attach(
             .try_reserve_owned()
             .map_err(|e| queue_error(e, "err.rdp.closed"))?;
         *s.on_frame.lock().unwrap() = on_frame;
+        // A new view starts with the whole desktop.
+        s.mirrors.lock().unwrap().main = None;
         slot
     };
     tx.send(RdpControl::RepaintFull { mirror_id: None });
@@ -3329,11 +3433,7 @@ pub fn rdp_add_mirror(
             .map_err(|e| queue_error(e, "err.rdp.closed"))?;
         s.mirrors.lock().unwrap().insert(
             mirror_id.clone(),
-            MirrorSink {
-                ch: on_frame,
-                region,
-                window: Some(window.label().to_string()),
-            },
+            MirrorSink::new(on_frame, region, Some(window.label().to_string())),
         );
         slot
     };
@@ -3341,6 +3441,48 @@ pub fn rdp_add_mirror(
         mirror_id: Some(mirror_id),
     });
     Ok(())
+}
+
+/// A window drew `bytes` of its frames: the main view, or the monitor window `mirror_id` (see `Backlog`).
+#[tauri::command]
+pub async fn rdp_ack(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    mirror_id: Option<String>,
+    bytes: usize,
+) -> CmdResult<()> {
+    let control_tx = {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
+        let Some(id) = &mirror_id else {
+            if let Some(tx) = s.ws_tx.lock().unwrap().as_ref() {
+                tx.ack(bytes);
+            }
+            return Ok(());
+        };
+        let mut mirrors = s.mirrors.lock().unwrap();
+        if !mirrors.get_mut(id).is_some_and(|m| m.backlog.ack(bytes)) {
+            return Ok(());
+        }
+        s.control_tx.clone()
+    };
+    let _ = control_tx.send(RdpControl::RepaintFull { mirror_id }).await;
+    Ok(())
+}
+
+/// The part of the desktop the main view shows (`None`: all of it), which it then gets repainted.
+#[tauri::command]
+pub fn rdp_set_main_region(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    region: Option<FrameRegion>,
+) -> CmdResult<()> {
+    {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
+        s.mirrors.lock().unwrap().main = region.filter(|r| r.w > 0 && r.h > 0);
+    }
+    state.send_control(&conn_id, RdpControl::RepaintFull { mirror_id: None })
 }
 
 /// Repaints one monitor window, e.g. after a copy whose source it never received.
@@ -3637,11 +3779,14 @@ fn wait_child_bounded(
     timeout: std::time::Duration,
 ) -> Option<std::process::ExitStatus> {
     let deadline = std::time::Instant::now() + timeout;
+    // Most helpers are done within a few milliseconds.
+    let mut pause = std::time::Duration::from_millis(1);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status),
             Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(std::time::Duration::from_millis(20));
             }
             _ => {
                 let _ = child.kill();
@@ -5044,7 +5189,7 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 ws_tx: Arc::new(StdMutex::new(None)),
                 ws_server: Arc::new(StdMutex::new(None)),
-                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
@@ -5073,7 +5218,7 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 ws_tx: Arc::new(StdMutex::new(None)),
                 ws_server: Arc::new(StdMutex::new(None)),
-                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
@@ -5122,7 +5267,7 @@ mod tests {
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 ws_tx: Arc::new(StdMutex::new(None)),
                 ws_server: Arc::new(StdMutex::new(None)),
-                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
@@ -6074,15 +6219,13 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         let mgr = RdpManager::default();
         let (input_tx, mut rx) = mpsc::channel(8);
         let (control_tx, _ctrl_rx) = mpsc::channel(32);
-        let sink = |window: &str| MirrorSink {
-            ch: Channel::new(|_| Ok(())),
-            region: None,
-            window: Some(window.into()),
-        };
-        let mirrors: MirrorMap = Arc::new(StdMutex::new(HashMap::from([
+        let sink =
+            |window: &str| MirrorSink::new(Channel::new(|_| Ok(())), None, Some(window.into()));
+        let mirrors = MirrorMap::default();
+        mirrors.lock().unwrap().extend([
             ("a".to_string(), sink("rdp-mon-r1-0")),
             ("b".to_string(), sink("rdp-mon-r1-1")),
-        ])));
+        ]);
         mgr.sessions.lock().unwrap().insert(
             "r1".into(),
             RdpSessionHandle {
@@ -6131,7 +6274,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 ws_tx: Arc::new(StdMutex::new(None)),
                 ws_server: Arc::new(StdMutex::new(None)),
-                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
@@ -6244,6 +6387,36 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     }
 
     #[test]
+    fn distant_changes_are_sent_apart() {
+        let fb = vec![9u8; 100 * 100 * 4];
+        let rect = |left, top, right, bottom| InclusiveRectangle {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let (clock, cursor) = (rect(90, 90, 99, 99), rect(0, 0, 1, 1));
+        let all = rect(0, 0, 99, 99);
+        let encode =
+            |changed: &[InclusiveRectangle]| encode_changes(&fb, 100, 100, &all, changed).unwrap();
+        let parts = encode(&[clock.clone(), cursor.clone()]);
+        assert_eq!(parts[..3], [5, 2, 0]);
+        assert_eq!(parts.len(), 3 + 8 + 400 + 8 + 16);
+        // The batch is one the window crops as usual.
+        let corner = FrameRegion {
+            x: 0,
+            y: 0,
+            w: 50,
+            h: 50,
+        };
+        assert_eq!(corner.frame(&parts).unwrap().len(), 3 + 8 + 16);
+        // Parts that fill most of the box, or do not explain it, go as the box.
+        assert_eq!(encode(&[all.clone(), cursor.clone()])[0], 1);
+        assert_eq!(encode(&[rect(5, 5, 6, 6), cursor])[0], 1);
+        assert_eq!(encode(&[])[0], 1);
+    }
+
+    #[test]
     fn broadcast_frame_routes_to_ws_tx_and_falls_back_when_closed() {
         let primary_frames = Arc::new(StdMutex::new(Vec::<Vec<u8>>::new()));
         let primary_clone = primary_frames.clone();
@@ -6256,21 +6429,15 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
 
         let mirror_frames = Arc::new(StdMutex::new(Vec::<Vec<u8>>::new()));
         let mirror_clone = mirror_frames.clone();
-        let mut mirror_map = HashMap::new();
-        mirror_map.insert(
-            "m1".to_string(),
-            MirrorSink {
-                ch: Channel::new(move |body| {
-                    if let InvokeResponseBody::Raw(bytes) = body {
-                        mirror_clone.lock().unwrap().push(bytes);
-                    }
-                    Ok(())
-                }),
-                region: None,
-                window: None,
-            },
-        );
-        let mirrors = Arc::new(StdMutex::new(mirror_map));
+        let window = Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(bytes) = body {
+                mirror_clone.lock().unwrap().push(bytes);
+            }
+            Ok(())
+        });
+        let mirrors = MirrorMap::default();
+        let sink = MirrorSink::new(window, None, None);
+        mirrors.lock().unwrap().insert("m1".to_string(), sink);
 
         let (tx, mut rx) = crate::desktop_ws::FrameSender::channel(4);
         let ws_tx = Arc::new(StdMutex::new(Some(tx)));
@@ -6308,5 +6475,30 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             *mirror_frames.lock().unwrap(),
             vec![vec![1, 2, 3], vec![4, 5]]
         );
+
+        // The main view shows one monitor: it gets nothing of the others, and only its part of what crosses over.
+        primary_frames.lock().unwrap().clear();
+        mirrors.lock().unwrap().main = Some(FrameRegion {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 2,
+        });
+        let rect = |x: u16, w: u16| {
+            let mut frame = vec![1];
+            for v in [x, 0, w, 1] {
+                frame.extend_from_slice(&v.to_le_bytes());
+            }
+            frame.resize(9 + usize::from(w) * 4, 7);
+            frame
+        };
+        for frame in [rect(0, 2), rect(2, 2), rect(1, 3)] {
+            assert!(broadcast_frame(&ws_tx, &on_frame, &mirrors, frame));
+        }
+        assert_eq!(
+            *primary_frames.lock().unwrap(),
+            vec![rect(0, 2), rect(1, 1)]
+        );
+        assert_eq!(mirror_frames.lock().unwrap().len(), 5);
     }
 }

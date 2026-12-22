@@ -7,8 +7,9 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Fixed
 
 - **Tunnels**: a program that stops reading its tunnel (a paused download, a suspended process) no longer freezes the terminals and file transfers on the same connection, and the check after switching back to the window no longer closes that connection.
-- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections. So does a direct VNC connection.
+- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections. So do direct VNC and RDP connections.
 - **VNC on a busy window** shows a recent picture instead of working through up to 96 MB of old frames.
+- **RDP on a busy window**, and the windows of other monitors in RDP, do the same. A monitor window that draws slowly no longer grows the memory of the app without a limit.
 - **VNC picture quality** no longer drops because the window was busy.
 - **Text copied on a VNC server that sends Windows line ends** is no longer sent back to it.
 - **Large remote cursors** (over 128 pixels) are shown smaller instead of as the default arrow, in VNC and RDP.
@@ -28,6 +29,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Changed
 
+- **RDP over several monitors**: the main window only receives the picture of its own monitor.
+- **RDP** needs less processor time: small changes far apart (a clock and a text cursor) are sent as they are instead of as one large picture, H.264 4:4:4 frames are no longer drawn twice, and an idle session reports nothing. Without FreeRDP, pictures are decoded faster.
 - **FTP folders** are scanned, created and deleted over several sessions, and files up to 16 MB (1 MB before) are shared between them. With 20 ms of delay and 4 sessions: deleting 1000 files took 23 s before and 6 s now, 20 files of 4 MiB upload in 0.4 s instead of 1.5 s and download in 0.4 s instead of 1.1 s. A session that drops on the way is replaced.
 - **Single FTP files** need fewer round trips: a session just used is not checked again, size and time come from the listing (MLSD), and replacing a small file that everyone may read opens one data connection instead of two.
 - **Small files**: over SFTP, S3 and WebDAV, up to 8 files of 1 MB or less transfer at once. A limit set in the profile holds as before, and so does "Simultaneous transfers" set to 1.

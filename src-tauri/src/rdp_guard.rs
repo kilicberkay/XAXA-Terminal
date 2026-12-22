@@ -12,7 +12,7 @@ use ironrdp::pdu::codecs::rfx::{Block, CodecChannel, RfxRectangle};
 use ironrdp::pdu::fast_path::{
     FastPathHeader, FastPathUpdate, FastPathUpdatePdu, Fragmentation, UpdateCode,
 };
-use ironrdp::pdu::geometry::Rectangle as _;
+use ironrdp::pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp::pdu::pointer::PointerUpdateData;
 use ironrdp::pdu::surface_commands::{SurfaceBitsPdu, SurfaceCommand};
 
@@ -31,6 +31,8 @@ pub(crate) struct ServerGuard {
     /// Size of the RemoteFX channel, kept between frames as the decoder does.
     rfx: (u16, u16),
     drdynvc: Option<u16>,
+    /// What the last message draws; the decoder only reports the box around all of it.
+    pub(crate) changed: Vec<InclusiveRectangle>,
 }
 
 impl ServerGuard {
@@ -40,6 +42,7 @@ impl ServerGuard {
             channels: HashMap::new(),
             rfx: (0, 0),
             drdynvc,
+            changed: Vec::new(),
         }
     }
 
@@ -50,6 +53,7 @@ impl ServerGuard {
         action: Action,
         payload: &[u8],
     ) -> Result<bool, &'static str> {
+        self.changed.clear();
         match action {
             Action::FastPath => self.check_fast_path(desktop, payload),
             Action::X224 => self.check_channel(payload).map(|()| true),
@@ -127,9 +131,11 @@ impl ServerGuard {
     ) -> Result<bool, &'static str> {
         match FastPathUpdate::decode_with_code(data, code) {
             Ok(FastPathUpdate::Pointer(pointer)) => Ok(pointer_ok(&pointer)),
-            Ok(FastPathUpdate::Bitmap(update)) => {
-                Ok(update.rectangles.iter().all(|b| bitmap_ok(desktop, b)))
-            }
+            Ok(FastPathUpdate::Bitmap(update)) => Ok(update.rectangles.iter().all(|b| {
+                let drawn = bitmap_ok(desktop, b);
+                self.changed.extend(drawn.clone());
+                drawn.is_some()
+            })),
             // Never skipped: the frame marker in the same message has to be acknowledged.
             Ok(FastPathUpdate::SurfaceCommands(commands)) => {
                 let ok = commands.iter().all(|command| match command {
@@ -152,6 +158,12 @@ impl ServerGuard {
         match ext.codec_id {
             CODEC_NONE if ext.bpp == 32 => {
                 let width = usize::from(dst.right - dst.left);
+                self.changed.push(InclusiveRectangle {
+                    left: dst.left,
+                    top: dst.top,
+                    right: dst.right - 1,
+                    bottom: dst.bottom - 1,
+                });
                 rows_fit(desktop, dst.right, dst.top, ext.data.len() / (width * 4))
             }
             CODEC_REMOTEFX => self.rfx_ok(desktop, (dst.left, dst.top), ext.data),
@@ -189,8 +201,18 @@ impl ServerGuard {
                         &region.rectangles
                     };
                     rects.iter().all(|r| {
-                        span_ok(origin.0, r.x, r.width, self.rfx.0, desktop.0)
-                            && span_ok(origin.1, r.y, r.height, self.rfx.1, desktop.1)
+                        let ok = span_ok(origin.0, r.x, r.width, self.rfx.0, desktop.0)
+                            && span_ok(origin.1, r.y, r.height, self.rfx.1, desktop.1);
+                        if ok {
+                            // Not clipped to the channel: where the decoder clips, the box does not match.
+                            self.changed.push(InclusiveRectangle {
+                                left: origin.0 + r.x,
+                                top: origin.1 + r.y,
+                                right: origin.0 + r.x + (r.width - 1),
+                                bottom: origin.1 + r.y + (r.height - 1),
+                            });
+                        }
+                        ok
                     })
                 }
                 Block::CodecChannel(CodecChannel::TileSet(set)) => set.tiles.iter().all(|t| {
@@ -223,11 +245,12 @@ fn rows_fit(desktop: (u16, u16), right: u16, top: u16, rows: usize) -> bool {
     right <= desktop.0 && usize::from(top) + rows <= usize::from(desktop.1)
 }
 
-fn bitmap_ok(desktop: (u16, u16), bitmap: &BitmapData<'_>) -> bool {
+/// The pixels the bitmap draws, `None` if some are outside the desktop.
+fn bitmap_ok(desktop: (u16, u16), bitmap: &BitmapData<'_>) -> Option<InclusiveRectangle> {
     use ironrdp::pdu::bitmap::Compression;
     let rect = &bitmap.rectangle;
     if rect.right < rect.left || rect.bottom < rect.top || rect.right >= desktop.0 {
-        return false;
+        return None;
     }
     let width = usize::from(rect.width());
     // The decoder writes as many rows as the pixels fill, whatever the rectangle's height is.
@@ -236,13 +259,17 @@ fn bitmap_ok(desktop: (u16, u16), bitmap: &BitmapData<'_>) -> bool {
         .contains(Compression::BITMAP_COMPRESSION)
     {
         if bitmap.width == 0 || bitmap.height == 0 {
-            return false;
+            return None;
         }
         usize::from(bitmap.width) * usize::from(bitmap.height)
     } else {
         bitmap.bitmap_data.len() / 2
     };
-    rows_fit(desktop, rect.right + 1, rect.top, pixels / width)
+    let rows = pixels / width;
+    rows_fit(desktop, rect.right + 1, rect.top, rows).then(|| InclusiveRectangle {
+        bottom: rect.bottom.max(rect.top + (rows as u16).saturating_sub(1)),
+        ..rect.clone()
+    })
 }
 
 fn pointer_ok(pointer: &PointerUpdateData<'_>) -> bool {
@@ -507,6 +534,27 @@ mod tests {
         assert!(rfx_check(&rfx((200, 96), (64, 0, 136, 64), (1, 0))).is_err());
         assert!(rfx_check(&rfx((0, 96), (64, 0, 64, 64), (1, 0))).is_err());
         assert!(rfx_check(&rfx((128, 96), (64, 0, 64, 64), (1023, 0))).is_err());
+    }
+
+    #[test]
+    fn remembers_what_a_message_draws() {
+        let mut guard = ServerGuard::new(None);
+        let mut changed = |code, data: &[u8]| {
+            let packet = packet(code, Fragmentation::Single, data);
+            guard.check(DESKTOP, Action::FastPath, &packet).unwrap();
+            let edges = |r: &InclusiveRectangle| (r.left, r.top, r.right, r.bottom);
+            guard.changed.iter().map(edges).collect::<Vec<_>>()
+        };
+        let bitmap = bitmap(96, 80, 32, 16, 1024);
+        assert_eq!(changed(UpdateCode::Bitmap, &bitmap), [(96, 80, 127, 95)]);
+        let code = UpdateCode::SurfaceCommands;
+        let raw = surface(CODEC_NONE, (8, 9, 40, 25), &[0; 32 * 16 * 4]);
+        assert_eq!(changed(code, &raw), [(8, 9, 39, 24)]);
+        let data = rfx((128, 96), (64, 0, 64, 64), (1, 0));
+        let data = surface(CODEC_REMOTEFX, (0, 0, 128, 96), &data);
+        assert_eq!(changed(code, &data), [(64, 0, 127, 63)]);
+        // Nothing is left over for a message that draws nothing.
+        assert_eq!(changed(UpdateCode::HiddenPointer, &[]), []);
     }
 
     #[test]
