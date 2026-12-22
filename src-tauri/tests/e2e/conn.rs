@@ -142,8 +142,9 @@ async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
             b.name,
             expected.len() - got.len()
         );
+        // A chunk is joined from SSH packets (up to 32 KiB) until it reaches `FLUSH_MAX_BYTES`
         assert!(
-            peak <= term::FLOW_HIGH + term::FLUSH_MAX_BYTES,
+            peak <= term::FLOW_HIGH + term::FLUSH_MAX_BYTES + 32 * 1024,
             "{}: {peak} bytes in flight",
             b.name
         );
