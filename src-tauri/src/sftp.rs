@@ -4519,6 +4519,8 @@ pub async fn sftp_drag_prepare(
 ) -> CmdResult<String> {
     validate_drag_names(&names)?;
     let id = Uuid::parse_str(&id).map_err(|_| "err.fs.invalidPath".to_string())?;
+    // Also while the app stays open for days, not only when it starts
+    clean_drag_cache(&app);
     let root = drag_root(&app)?;
     let mut dirs = tokio::fs::DirBuilder::new();
     #[cfg(unix)]
