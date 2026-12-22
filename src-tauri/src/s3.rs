@@ -1301,6 +1301,13 @@ impl S3Connection {
         let head = self
             .send_bytes(Method::HEAD, Some(bucket), key, &[], &[], vec![])
             .await?;
+        // 404: a new object; S3 answers 403 for it without the permission to list. After any other failure the upload
+        // would replace the object without its metadata.
+        if !head.status().is_success()
+            && !matches!(head.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN)
+        {
+            return Err(format_http_error(head.status(), ""));
+        }
         let mut metadata: Vec<(String, String)> = Vec::new();
         if head.status().is_success() {
             let kept = object_metadata(head.headers()).into_iter();
@@ -4011,5 +4018,19 @@ mod tests {
         let (url, host, _) = build_request_target(&conn.cfg, Some("bucket"), "a b", &[]).unwrap();
         assert_eq!(url.as_str(), "http://[::1]:9000/bucket/a%20b");
         assert_eq!(host, "[::1]:9000");
+    }
+
+    /// Without its metadata known, an upload would silently drop the type and caching of the object it replaces.
+    #[tokio::test]
+    async fn an_upload_stops_when_the_old_metadata_cannot_be_read() {
+        let (base, _) =
+            raw_stub(|_| "HTTP/1.1 500 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+                .await;
+        let conn = stub_connection(&base);
+        let err = conn
+            .upload_metadata("bucket", "old.html", Path::new("/nonexistent"))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("err.ftp.serverError|"), "{err}");
     }
 }
