@@ -95,4 +95,4 @@ src-tauri/tests/docker/lab.sh down
 - **Architecture diagrams**: `scripts/diagrams/render-diagrams.py`.
 - **Live screenshots & demos**: `scripts/capture/capture-screenshots.mjs` and `scripts/capture/record-demos.mjs` drive the real app via `tauri-driver` + Docker protocol lab.
 
-For CI matrices, self-hosted Windows VM setup, and the 6-point release gate, see [docs/PLATFORM_TESTING.md](../PLATFORM_TESTING.md).
+For CI matrices, the Windows UI runner, and the 6-point release gate, see [docs/PLATFORM_TESTING.md](../PLATFORM_TESTING.md).

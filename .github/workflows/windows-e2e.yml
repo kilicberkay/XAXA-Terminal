@@ -1,8 +1,8 @@
 name: Windows e2e
 
-# Runs on a self-hosted Windows 11 VM (labels: self-hosted, windows, x64, xaxa-vm).
-# The VM must reach the Linux protocol lab (see docs/PLATFORM_TESTING.md); set the repository
-# variable XAXA_WIN_LAB_HOST if it is not 192.168.122.1.
+# The real app on a throwaway GitHub-hosted runner: the Tauri and WebView2 data dirs cannot be isolated by env on Windows.
+# windows-2022, not windows-latest: msedgedriver is reported to fail with the WebView2 runtime of the 2025 image
+# (actions/runner-images#14738).
 on:
   schedule:
     - cron: "0 4 * * *"
@@ -17,12 +17,9 @@ concurrency:
 
 jobs:
   windows-ui:
-    name: Windows VM UI + resources
-    runs-on: [self-hosted, windows, x64, xaxa-vm]
-    timeout-minutes: 90
-    env:
-      CI: "true"
-      XAXA_LAB_HOST: ${{ vars.XAXA_WIN_LAB_HOST || '192.168.122.1' }}
+    name: Windows UI + resources
+    runs-on: windows-2022
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -34,12 +31,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: x86_64-pc-windows-msvc
-
-      - name: Exclude Cargo dirs from Windows Defender
-        shell: powershell
-        run: |
-          Add-MpPreference -ExclusionPath "$PWD\src-tauri\target" -ErrorAction SilentlyContinue
-          if ($env:CARGO_HOME) { Add-MpPreference -ExclusionPath $env:CARGO_HOME -ErrorAction SilentlyContinue }
 
       - run: npm ci
 
@@ -64,48 +55,23 @@ jobs:
         shell: powershell
         run: npm run tauri build -- --debug --no-bundle
 
-      - name: Reset app data (throwaway VM)
+      # The suite needs one server: OpenSSH with a POSIX shell. A local one replaces the Docker lab, which needs Linux.
+      - name: Start an SSH server
         shell: powershell
         run: |
-          foreach ($dir in @((Join-Path $env:APPDATA 'com.xaxa.terminal'), (Join-Path $env:LOCALAPPDATA 'com.xaxa.terminal'))) {
-            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
           }
-
-      - name: Configure protocol lab endpoints
-        shell: powershell
-        run: |
-          $lab = $env:XAXA_LAB_HOST
-          if (-not $lab) { throw 'XAXA_LAB_HOST is empty' }
-          $ports = 2222, 2121, 2990, 2323, 3390, 5900, 9000, 8080
-          foreach ($port in $ports) {
-            if (-not (Test-NetConnection -ComputerName $lab -Port $port -InformationLevel Quiet -WarningAction SilentlyContinue)) {
-              throw "Protocol lab is not reachable at $($lab):$port. Start the lab on the Linux host and run packaging/linux/lab-relay.sh (see docs/PLATFORM_TESTING.md)."
-            }
-          }
-          $vars = @{
-            XAXA_E2E_SSH = "$($lab):2222"
-            XAXA_E2E_USER = 'xaxa'
-            XAXA_E2E_PASSWORD = 'test-password'
-            XAXA_E2E_FTP = "$($lab):2121"
-            XAXA_E2E_FTPS = "$($lab):2990"
-            XAXA_E2E_TELNET = "$($lab):2323"
-            XAXA_E2E_RDP = "$($lab):3390"
-            XAXA_E2E_RDP_USER = 'xaxa'
-            XAXA_E2E_RDP_PASSWORD = 'test-password'
-            XAXA_E2E_VNC = "$($lab):5900"
-            XAXA_E2E_VNC_PASSWORD = 'test-password'
-            XAXA_E2E_S3 = "http://$($lab):9000"
-            XAXA_E2E_S3_ACCESS = 'xaxa-e2e'
-            XAXA_E2E_S3_SECRET = 'xaxa-e2e-secret'
-            XAXA_E2E_WEBDAV = "http://$($lab):8080"
-            XAXA_E2E_WEBDAV_USER = 'xaxa'
-            XAXA_E2E_WEBDAV_PASSWORD = 'test-password'
-            XAXA_E2E_REQUIRE = '1'
-          }
-          $utf8 = New-Object System.Text.UTF8Encoding($false)
-          foreach ($key in $vars.Keys) {
-            [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$key=$($vars[$key])`n", $utf8)
-          }
+          $key = 'HKLM:\SOFTWARE\OpenSSH'
+          if (-not (Test-Path $key)) { New-Item -Path $key | Out-Null }
+          New-ItemProperty -Path $key -Name DefaultShell -Value "$env:ProgramFiles\Git\bin\bash.exe" -Force | Out-Null
+          $password = 'Aa1!' + [Guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$password"
+          New-LocalUser -Name xaxa -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -Group Users -Member xaxa
+          Start-Service sshd
+          $vars = "XAXA_E2E_SSH=127.0.0.1:22`nXAXA_E2E_USER=xaxa`nXAXA_E2E_PASSWORD=$password`nXAXA_E2E_REQUIRE=1`n"
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, $vars, (New-Object System.Text.UTF8Encoding($false)))
 
       - name: UI flows + resource measurement
         timeout-minutes: 40
@@ -138,4 +104,5 @@ jobs:
           name: windows-resources
           path: |
             ${{ runner.temp }}/windows-*-resources.json
+            e2e-ui/screenshots
           if-no-files-found: ignore
