@@ -2112,10 +2112,10 @@ impl Hop {
             ]);
         }
         let config = Arc::new(client::Config {
-            // Also bounds what 64 SFTP reads (sftp::read_depth) leave queued in the server. 100 MiB down from OpenSSH at
-            // 1 Gbit, median (range) in s: with 32 MiB sshd slows down at times (20 ms RTT: 0.97 (0.97-2.53), 16 MiB: 0.97
-            // (0.97-1.14)), and less than 16 MiB cannot fill a longer link (80 ms RTT: 6 MiB 3.07, 16 MiB 1.49, 32 MiB 1.33).
-            window_size: if conservative_sftp { 2 } else { 16 } * 1024 * 1024,
+            // Room for 64 SFTP reads on long links (sftp::read_depth). Smaller windows were slower (100 MiB down from OpenSSH
+            // at 1 Gbit and 80 ms RTT: 6 MiB 3.07 s, 16 MiB 1.49 s, 32 MiB 1.33 s), and with 6 and 12 MiB the russh test
+            // server lost connections in folder downloads. At 20 ms RTT sshd was sometimes slower with 32 MiB (0.97-2.53 s).
+            window_size: if conservative_sftp { 2 } else { 32 } * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.
