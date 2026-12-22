@@ -1415,6 +1415,99 @@ fn external_changes_merged_or_never_overwritten() {
 }
 
 #[test]
+fn a_file_synced_in_during_unlock_is_merged_not_overwritten() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let key = a.key().unwrap();
+    let a = std::cell::RefCell::new(a);
+    let mut b = vault_in(&t);
+    // Another device's file arrives while the key is derived, after the old one was read
+    b.open_with(
+        |_, _| {
+            std::thread::sleep(Duration::from_millis(20));
+            add_snippet(&mut a.borrow_mut(), "theirs");
+            Ok(key.clone())
+        },
+        WRONG_PASSWORD,
+    )
+    .unwrap();
+    add_snippet(&mut b, "ours");
+    let mut ids = snippet_ids(&b);
+    ids.sort();
+    assert_eq!(ids, ["ours", "theirs"]);
+}
+
+#[test]
+fn a_file_synced_in_during_a_password_change_is_merged_not_overwritten() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    // A stored file version is sealed again before the vault is written
+    let version = serde_json::from_value(serde_json::json!({
+        "sessionId": "s1", "protocol": "ssh", "host": "root@example.com:22", "path": "/etc/motd",
+        "before": "a", "after": "b", "eol": "lf"
+    }))
+    .unwrap();
+    b.versions_put(version, now_ms()).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    BEFORE_WRITE.set(Some(Box::new(move || add_snippet(&mut a, "theirs"))));
+    b.change_password(PW, "new-password-456").unwrap();
+    assert_eq!(snippet_ids(&b), ["theirs"]);
+    b.lock();
+    b.unlock("new-password-456").unwrap();
+    assert_eq!(snippet_ids(&b), ["theirs"]);
+}
+
+#[test]
+fn moving_the_folder_keeps_changes_not_merged_yet() {
+    let t = temp();
+    let target = t.0.join("synced");
+    fs::create_dir_all(&target).unwrap();
+    let dir = Some(target.display().to_string());
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    add_snippet(&mut a, "theirs");
+    b.set_location(dir, false).unwrap();
+    add_snippet(&mut b, "ours");
+    let mut ids = snippet_ids(&b);
+    ids.sort();
+    assert_eq!(ids, ["ours", "theirs"]);
+
+    // Password changed on another device: that vault is neither moved nor overwritten
+    std::thread::sleep(Duration::from_millis(20));
+    let mut c = vault_in(&t);
+    c.unlock(PW).unwrap();
+    c.change_password(PW, "new-password-456").unwrap();
+    let on_disk = fs::read(b.path()).unwrap();
+    assert_eq!(b.set_location(None, false).unwrap_err(), EXTERNAL_CHANGED);
+    assert_eq!(fs::read(b.path()).unwrap(), on_disk);
+}
+
+#[test]
+fn changes_merged_by_a_write_are_announced_once() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    add_snippet(&mut a, "theirs");
+    // Between two polls a change here takes the other device's in: the windows have not seen that one
+    add_snippet(&mut b, "ours");
+    assert!(b.sync_from_disk().unwrap());
+    assert!(!b.sync_from_disk().unwrap());
+    // A change of its own is nothing new to them
+    add_snippet(&mut b, "more");
+    assert!(!b.sync_from_disk().unwrap());
+}
+
+#[test]
 fn conflict_copies_are_found_merged_and_kept() {
     let t = temp();
     let mut a = vault_in(&t);
