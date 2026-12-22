@@ -2601,8 +2601,8 @@ pub(crate) fn range_tag(resp: &reqwest::Response, limit: &Limiter) -> Option<Str
 /// The body of `first` (a reply to a plain GET that has a `range_tag`) read over several connections. The bytes come
 /// in order: a file being dragged out is read while it is written. `get` builds the GET for the given Range header.
 /// A dropped connection or a busy server costs the rest of one range, not the whole download. The plain GET goes on
-/// past its range for as long as no other connection got the next one, and every refusal halves the connections: a
-/// server that allows one, or ignores Range, still gives the whole file.
+/// past its range for as long as no other connection got the next one, and after a refusal only one connection is used:
+/// a server that allows few, or ignores Range, still gives the whole file and has room for a second download.
 pub(crate) fn ranged_body(
     first: reqwest::Response,
     get: impl Fn(&str) -> CmdResult<reqwest::RequestBuilder> + Send + Sync + 'static,
@@ -2613,7 +2613,7 @@ pub(crate) fn ranged_body(
     // The plain GET between two ranges: its position, and what it already read from there.
     let plain = Arc::new(StdMutex::new(Some((0, first, None))));
     // The start of the range that is written now, and how many ranges from there may be read.
-    // shortcut: the number never rises again, raise it after some good ranges if long downloads turn out slow.
+    // shortcut: one refusal leaves one connection until the end, raise it again if long downloads turn out slow.
     let queue = Arc::new(tokio::sync::watch::channel((0, RANGE_CONNECTIONS)).0);
     let (source, shared, get) = (plain.clone(), queue.clone(), Arc::new(get));
     let read_range = Arc::new(
@@ -2697,7 +2697,7 @@ pub(crate) fn ranged_body(
                     };
                     let Err(e) = result else { return };
                     if refused && e != CHANGED {
-                        queue.send_modify(|q| q.1 = (q.1 / 2).max(1));
+                        queue.send_modify(|q| q.1 = 1);
                     }
                     let first = turn.borrow().0 == start;
                     if e != CHANGED && !first {
@@ -4249,13 +4249,12 @@ mod tests {
 
     /// A slow server with `large_object` that answers `refusal` to more than `connections` requests at a time; `range`
     /// may answer a range request itself (its last argument: how many other requests are being answered).
-    async fn ranged_download(
+    async fn ranged_server(
         connections: usize,
         refusal: &'static str,
         range: impl Fn(u64, u64, usize) -> Option<String> + Send + Sync + 'static,
-    ) -> (CmdResult<()>, bool, Vec<String>) {
-        let data = large_object();
-        let object = data.clone();
+    ) -> (String, Arc<StdMutex<Vec<String>>>) {
+        let object = large_object();
         let reply = Arc::new(move |request: &str, others: usize| {
             let header = |name: &str| request.lines().find_map(|l| l.strip_prefix(name));
             let Some((from, to)) = header("range: bytes=").and_then(|r| r.split_once('-')) else {
@@ -4309,20 +4308,28 @@ mod tests {
                     } else {
                         3
                     };
-                    for piece in text.as_bytes().chunks(64 * 1024) {
+                    for (i, piece) in text.as_bytes().chunks(64 * 1024).enumerate() {
+                        // A short reply gives its slot back at once.
+                        if i > 0 {
+                            tokio::time::sleep(Duration::from_millis(pace)).await;
+                        }
                         if sock.write_all(piece).await.is_err() {
                             return;
                         }
-                        tokio::time::sleep(Duration::from_millis(pace)).await;
                     }
                 });
             }
         });
+        (base, seen)
+    }
+
+    /// Downloads the object of a `ranged_server`; also tells if the file is the whole object.
+    async fn download_large(base: &str) -> (CmdResult<()>, bool) {
         let dir = tempfile::tempdir().unwrap();
         let app = crate::term::testing::mock_app_at(dir.path());
         app.manage(S3Manager::default());
         app.manage(SftpState::default());
-        let conn = Arc::new(stub_connection(&base));
+        let conn = Arc::new(stub_connection(base));
         let manager = app.state::<S3Manager>();
         manager.sessions.lock().unwrap().insert("s".into(), conn);
         let local = dir.path().join("big");
@@ -4340,12 +4347,22 @@ mod tests {
         assert!(part_files(dir.path()).is_empty());
         let stored = std::fs::read(&local).unwrap();
         assert!(result.is_ok() || stored == b"old");
+        (result, stored == large_object().as_bytes())
+    }
+
+    async fn ranged_download(
+        connections: usize,
+        refusal: &'static str,
+        range: impl Fn(u64, u64, usize) -> Option<String> + Send + Sync + 'static,
+    ) -> (CmdResult<()>, bool, Vec<String>) {
+        let (base, seen) = ranged_server(connections, refusal, range).await;
+        let (result, whole) = download_large(&base).await;
         let range = |r: &String| {
             let line = r.lines().find_map(|l| l.strip_prefix("range: bytes="))?;
             Some(line.to_owned())
         };
         let ranges = seen.lock().unwrap().iter().filter_map(range).collect();
-        (result, stored == data.as_bytes(), ranges)
+        (result, whole, ranges)
     }
 
     /// The third range is cut half-way the first time: only its rest is asked for again.
@@ -4412,6 +4429,38 @@ mod tests {
             assert_eq!(result, Ok(()), "{connections} connections, {refusal}");
             assert!(whole, "{connections} connections, {refusal}");
         }
+    }
+
+    /// One download must not keep all the connections the server allows: the other one needs its own.
+    #[tokio::test]
+    async fn two_large_downloads_share_a_server_that_limits_connections() {
+        let pause = || tokio::time::sleep(Duration::from_millis(100));
+        let (base, _) = ranged_server(2, "503 X", |_, _, _| None).await;
+        let together = async || {
+            let first = download_large(&base).await;
+            if first.0.is_ok() {
+                return first;
+            }
+            // The other one may have been trying its connections just then: the queue starts a refused download again
+            // after 2 s, here sooner, while the other one is still running.
+            pause().await;
+            download_large(&base).await
+        };
+        let (a, b) = tokio::join!(together(), together());
+        assert_eq!((a, b), ((Ok(()), true), (Ok(()), true)));
+
+        // One refused range is enough: the first one goes on with one connection, and a later one needs no retry.
+        let (base, _) = ranged_server(4, "503 X", |from, _, others| {
+            (from == 4 * RANGE_SIZE && others > 0)
+                .then(|| "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+        })
+        .await;
+        let later = async {
+            pause().await;
+            download_large(&base).await
+        };
+        let (a, b) = tokio::join!(download_large(&base), later);
+        assert_eq!((a, b), ((Ok(()), true), (Ok(()), true)));
     }
 
     #[tokio::test]
