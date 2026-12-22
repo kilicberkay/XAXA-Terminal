@@ -2123,6 +2123,11 @@ where
             connection_result.desktop_size.width,
             connection_result.desktop_size.height,
         );
+        let mut guard = crate::rdp_guard::ServerGuard::new(
+            connection_result
+                .static_channels
+                .get_channel_id_by_type::<DrdynvcClient>(),
+        );
         let mut active_stage = ActiveStage::new(connection_result);
         let mut input_db = Database::new();
         let mut display_control_ready = false;
@@ -2152,6 +2157,11 @@ where
                         }
                         Err(e) => break Some(e.to_string()),
                     };
+                    match guard.check((image.width(), image.height()), action, &payload) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(e) => break Some(e.into()),
+                    }
                     let outputs = match active_stage.process(&mut image, action, &payload) {
                         Ok(o) => o,
                         Err(e) => break Some(e.to_string()),

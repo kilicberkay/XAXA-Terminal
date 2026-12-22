@@ -19,6 +19,7 @@ mod rdp;
 mod rdp_audio;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod rdp_freerdp;
+mod rdp_guard;
 mod rdp_native;
 mod s3;
 mod scp;
