@@ -200,7 +200,7 @@
     {
       "id": "rdp",
       "name": "RDP",
-      "engine": "ironrdp 0.13 (all OS) + libfreerdp3 bridge (Linux/macOS)",
+      "engine": "ironrdp 0.19 (all OS) + libfreerdp3 bridge (Linux/macOS)",
       "features": [
         "NLA/TLS only",
         "Multi-monitor & dynamic resize",
@@ -305,41 +305,41 @@
       {
         "id": "overview",
         "path": "docs/demos/overview.gif",
-        "durationSec": 20.9,
+        "durationSec": 20.1,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Complete Product Walkthrough"
       },
       {
         "id": "ssh-sftp-transfer",
         "path": "docs/demos/ssh-sftp-transfer.gif",
-        "durationSec": 17.6,
+        "durationSec": 19.1,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "SSH + SFTP Session"
       },
       {
         "id": "split-multi-exec",
         "path": "docs/demos/split-multi-exec.gif",
-        "durationSec": 11.7,
+        "durationSec": 10.1,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Split Panes & Multi-Exec Broadcast"
       },
       {
         "id": "command-palette-themes",
         "path": "docs/demos/command-palette-themes.gif",
-        "durationSec": 11.1,
+        "durationSec": 8.6,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Command Palette & Theme Switching"
       },
       {
         "id": "remote-desktop",
         "path": "docs/demos/remote-desktop.gif",
-        "durationSec": 10.1,
+        "durationSec": 8.1,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Embedded RDP & Session Stats"
       }
     ],
@@ -351,7 +351,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "SSH Terminal + SFTP Side Panel (Dark)"
       },
       {
@@ -361,7 +361,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "SSH Terminal + SFTP Side Panel (Light)"
       },
       {
@@ -371,7 +371,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Projects Workspace & CLI Agent Cockpit"
       },
       {
@@ -381,7 +381,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Interactive Git Changes & Diff Review"
       },
       {
@@ -391,7 +391,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Dual-Pane SFTP File Manager (Dark)"
       },
       {
@@ -401,7 +401,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Dual-Pane SFTP File Manager (Light)"
       },
       {
@@ -411,7 +411,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Dual-Pane S3 Object Storage Browser"
       },
       {
@@ -421,7 +421,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Local Terminal & Resource Monitor Popover"
       },
       {
@@ -431,7 +431,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "4-Pane Split Terminal with Multi-Exec"
       },
       {
@@ -441,7 +441,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Port Forwarding (-L, -R, SOCKS5 -D)"
       },
       {
@@ -451,7 +451,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "VNC Desktop with Session Stats"
       },
       {
@@ -461,7 +461,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "RDP Desktop with Session Stats"
       },
       {
@@ -471,7 +471,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Home Screen & Quick Actions"
       },
       {
@@ -481,7 +481,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Connection Manager Profile Dialog"
       },
       {
@@ -491,7 +491,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Command Palette"
       },
       {
@@ -501,7 +501,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Keyboard Shortcuts Cheat Sheet"
       },
       {
@@ -511,7 +511,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Terminal Appearance & Theme Settings"
       },
       {
@@ -521,7 +521,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Files & Transfers Settings"
       },
       {
@@ -531,7 +531,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Remote File Version History"
       },
       {
@@ -541,7 +541,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "File Restore Diff Dialog"
       },
       {
@@ -551,7 +551,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "External Editor Conflict Review"
       },
       {
@@ -561,7 +561,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Encrypted Clipboard History Drawer"
       },
       {
@@ -571,7 +571,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Encrypted Vault Lock Screen"
       },
       {
@@ -581,7 +581,7 @@
         "width": 2560,
         "height": 1600,
         "platform": "linux",
-        "version": "0.9.36",
+        "version": "0.9.37",
         "title": "Arabic Right-to-Left (RTL) Localization"
       }
     ]

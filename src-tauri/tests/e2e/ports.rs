@@ -124,6 +124,78 @@ async fn local_forward_many_clients() {
     }
 }
 
+/// Sends `total` bytes to every client and keeps the connection open.
+async fn bulk_server(total: usize) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let chunk = vec![7u8; 64 * 1024];
+                for _ in 0..total / chunk.len() {
+                    if s.write_all(&chunk).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = s.read_u8().await;
+            });
+        }
+    });
+    addr
+}
+
+/// A program that stops reading its tunnel must not stop the other channels of the connection.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn stalled_tunnel_client_leaves_the_shell_usable() {
+    // Fits the buffer also with the in-process server's 8 KiB packets (OpenSSH sends 32 KiB).
+    let bulk = bulk_server(8 * 1024 * 1024).await;
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let shell = Shell::open(&c, 80, 24).await;
+        let port = free_port();
+        let id = try_forward(&c, local_spec(port, bulk)).await.unwrap();
+        let stalled = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        shell.write("echo still-responsive\n");
+        shell.wait_for(b"\r\nstill-responsive\r\n").await;
+        drop(stalled);
+        stop_forward(&id).await;
+        disconnect(&c).await;
+    }
+}
+
+/// Past the buffer a stalled tunnel holds back the reply to a probe: the link is alive, so the connection stays open and
+/// goes on once the program reads again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn probe_keeps_a_connection_with_a_stalled_tunnel() {
+    let bulk = bulk_server(256 * 1024 * 1024).await;
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let shell = Shell::open(&c, 80, 24).await;
+        let port = free_port();
+        let id = try_forward(&c, local_spec(port, bulk)).await.unwrap();
+        let mut stalled = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        ssh_probe(app().clone(), c.clone()).await.unwrap();
+        assert!(
+            app().state::<SshState>().handle(&c).is_ok(),
+            "{}: the probe closed a live connection",
+            b.name
+        );
+        let drain = tokio::spawn(async move {
+            let mut buf = vec![0u8; 256 * 1024];
+            while stalled.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+        });
+        shell.write("echo still-responsive\n");
+        shell.wait_for(b"\r\nstill-responsive\r\n").await;
+        drain.abort();
+        stop_forward(&id).await;
+        disconnect(&c).await;
+    }
+}
+
 /// An answer sent in two small pieces must not wait for the program's delayed acknowledgement (40 ms on Linux).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]

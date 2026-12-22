@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Transferências",
   "settingsTransfer.parallel": "Transferências simultâneas",
-  "settingsTransfer.parallelHelp": "Por conexão, entre {min} e {max}",
+  "settingsTransfer.parallelHelp": "Por conexão, entre {min} e {max}. A partir de 2, até 8 arquivos de 1 MB ou menos são transferidos ao mesmo tempo (exceto por FTP).",
   "settingsTransfer.limitDown": "Limite de download (KiB/s)",
   "settingsTransfer.limitUp": "Limite de upload (KiB/s)",
   "settingsTransfer.limitHelp": "0 = ilimitado. O limite é compartilhado por todas as transferências e aplicado na hora.",

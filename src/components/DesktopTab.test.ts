@@ -465,6 +465,7 @@ describe("DesktopTab", () => {
       desktop_fullscreen_monitor: () => undefined,
       rdp_repaint: () => undefined,
       rdp_set_monitors: () => undefined,
+      rdp_set_main_region: () => undefined,
       rdp_set_output_visible: () => undefined,
       desktop_close_monitor_windows: () => undefined,
       desktop_open_monitor_window: () => "mon-1",
@@ -472,9 +473,14 @@ describe("DesktopTab", () => {
     app.profiles = [...app.profiles, { id: "win-1", name: "Win", group: null, host: "192.0.2.20", port: 3390, username: "Administrator", auth: "password", keyPath: null, jumpProfileId: null, hasSecret: false, protocol: "rdp", rdpMultiMonitor: true }];
     const tab = makeRdpTab({ rdpConnectMonitors: atConnect, vncMeta: { width: 3200, height: 1080, name: "Win", viewOnly: false } });
     tab.rdpReq!.profileId = "win-1";
-    render(DesktopTab, { tab });
+    const { unmount } = render(DesktopTab, { tab });
     if (opens) {
       await waitFor(() => expect(m.argsOf("desktop_open_monitor_window")).toHaveLength(1));
+      // The main view asks for its own monitor only, and for everything again at the end.
+      const region = { connId: "r1", region: { x: 0, y: 0, w: 1920, h: 1080 } };
+      await waitFor(() => expect(m.argsOf("rdp_set_main_region")).toEqual([region]));
+      unmount();
+      expect(m.argsOf("rdp_set_main_region")).toEqual([region, { connId: "r1" }]);
     } else {
       await new Promise((r) => setTimeout(r, 100));
       expect(m.argsOf("rdp_set_monitors")).toEqual([]);
@@ -1661,17 +1667,14 @@ describe("DesktopTab", () => {
   it("stops typing the VNC clipboard when the tab changes and releases the key", async () => {
     const tab = makeVncTab();
     const m = mockApi({
-      desktop_clipboard_read: () => "ab",
-      vnc_key: () => { app.activeId = "other"; },
+      desktop_clipboard_read: () => "a".repeat(40),
+      vnc_type_keys: () => { app.activeId = "other"; },
       vnc_set_view_only: () => undefined,
     });
     render(DesktopTab, { tab });
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
-    await waitFor(() => expect(m.argsOf("vnc_key")).toEqual([
-      { connId: "v1", keysym: 97, down: true },
-      { connId: "v1", keysym: 97, down: false },
-    ]));
+    await waitFor(() => expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: Array(16).fill(97) }]));
   });
 
   it("normalizes CRLF in VNC typeClipboard to a single Enter keysym (0xff0d)", async () => {
@@ -1681,7 +1684,7 @@ describe("DesktopTab", () => {
       configurable: true,
     });
     const m = mockApi({
-      vnc_key: () => undefined,
+      vnc_type_keys: () => undefined,
       vnc_set_view_only: () => undefined,
     });
     const tab = makeVncTab();
@@ -1691,14 +1694,7 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
 
     await waitFor(() => {
-      expect(m.argsOf("vnc_key")).toEqual([
-        { connId: "v1", keysym: 0x61, down: true },
-        { connId: "v1", keysym: 0x61, down: false },
-        { connId: "v1", keysym: 0xff0d, down: true },
-        { connId: "v1", keysym: 0xff0d, down: false },
-        { connId: "v1", keysym: 0x62, down: true },
-        { connId: "v1", keysym: 0x62, down: false },
-      ]);
+      expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: [0x61, 0xff0d, 0x62] }]);
     });
   });
 

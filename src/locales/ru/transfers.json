@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "Не удалось отменить: {error}",
+  "transfers.queueNotSaved": "Не удалось сохранить очередь передач: после перезапуска может быть предложена более старая",
   "transfers.failedMany": {
     "other": "Неудачных передач: {count}"
   },

@@ -1401,7 +1401,10 @@
   type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker; startX?: number; endX?: number; disposing?: boolean };
   /** Commands in the normal buffer, oldest first; a mark trimmed out of the scrollback drops its command */
   let commands: CommandMarks[] = [];
-  const MAX_COMMANDS = 2000;
+  // xterm goes over every marker for each line that leaves the scrollback
+  const MAX_COMMANDS = 500;
+  /** Only "copy last output" needs the marks of an output */
+  const MAX_OUTPUTS = 50;
 
   function disposeCommandMarkers(cmd: CommandMarks, includePrompt: boolean): void {
     cmd.disposing = true;
@@ -1435,6 +1438,12 @@
       if (commands.length > MAX_COMMANDS) {
         const oldest = commands.shift();
         if (oldest) disposeCommandMarkers(oldest, true);
+      }
+      const old = commands.at(-1 - MAX_OUTPUTS);
+      if (old) {
+        if (old.output !== old.prompt) old.output?.dispose();
+        if (old.end !== old.prompt) old.end?.dispose();
+        old.output = old.end = undefined;
       }
       if (kind === "A") return;
     }
@@ -1878,6 +1887,9 @@
         gl?.dispose();
         webglFailed = true;
       }
+    } else if (active && webgl) {
+      // WebKitGTK can lose the picture of a hidden canvas; a pane without the focus would stay blank until a click
+      t.refresh(0, t.rows - 1);
     }
     if (webgl) {
       webglPanes.delete(webglPane);

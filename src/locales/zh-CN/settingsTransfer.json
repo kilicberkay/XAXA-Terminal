@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "传输",
   "settingsTransfer.parallel": "同时传输数",
-  "settingsTransfer.parallelHelp": "每个连接，{min} 到 {max} 之间",
+  "settingsTransfer.parallelHelp": "每个连接，{min} 到 {max} 之间。设为 2 或以上时，最多同时传输 8 个不超过 1 MB 的文件（FTP 除外）。",
   "settingsTransfer.limitDown": "下载限速 (KiB/s)",
   "settingsTransfer.limitUp": "上传限速 (KiB/s)",
   "settingsTransfer.limitHelp": "0 = 不限速。限速由所有传输共享，并立即生效。",

@@ -58,7 +58,7 @@ export class Terminal {
   }
   /** A marker on the cursor line (the last line) */
   registerMarker(offset = 0) {
-    const marker = { line: this.lines.length - 1 + offset, isDisposed: false, onDispose: () => disposable };
+    const marker = { line: this.lines.length - 1 + offset, isDisposed: false, onDispose: () => disposable, dispose: () => void (marker.isDisposed = true) };
     this.markers.push(marker);
     return marker;
   }

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::mpsc::{Sender, channel};
 
 const BAD: &str = "err.term.zmodem";
@@ -71,19 +72,26 @@ struct Session {
 /// Called with the bytes done and the file's size.
 type Progress<'a> = &'a dyn Fn(u32, u32);
 
-fn crc(bytes: &[u8]) -> [u8; 2] {
-    let mut sum = 0u16;
-    for &b in bytes {
-        sum ^= u16::from(b) << 8;
-        for _ in 0..8 {
-            sum = if sum & 0x8000 != 0 {
-                (sum << 1) ^ 0x1021
-            } else {
-                sum << 1
-            };
+/// CRC-16/XMODEM of every single byte
+const CRC_TABLE: [u16; 256] = {
+    let mut table = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut sum = (i as u16) << 8;
+        let mut bit = 0;
+        while bit < 8 {
+            sum = (sum << 1) ^ (if sum & 0x8000 != 0 { 0x1021 } else { 0 });
+            bit += 1;
         }
+        table[i] = sum;
+        i += 1;
     }
-    sum.to_be_bytes()
+    table
+};
+
+fn crc(bytes: &[u8]) -> [u8; 2] {
+    let next = |sum: u16, b: &u8| sum << 8 ^ CRC_TABLE[usize::from((sum >> 8) as u8 ^ b)];
+    bytes.iter().fold(0, next).to_be_bytes()
 }
 
 fn escaped(out: &mut Vec<u8>, bytes: &[u8]) {

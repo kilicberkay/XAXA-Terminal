@@ -2,6 +2,65 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+## [0.9.37]
+
+### Fixed
+
+- **Tunnels**: a program that stops reading its tunnel (a paused download, a suspended process) no longer freezes the terminals and file transfers on the same connection, and the check after switching back to the window no longer closes that connection.
+- **Large downloads through a tunnel on Windows**, and VNC and RDP through a jump host, use the full speed of fast distant connections. So do direct VNC and RDP connections.
+- **VNC on a busy window** shows a recent picture instead of working through up to 96 MB of old frames.
+- **RDP on a busy window**, and the windows of other monitors in RDP, do the same. A monitor window that draws slowly no longer grows the memory of the app without a limit.
+- **VNC picture quality** no longer drops because the window was busy.
+- **Text copied on a VNC server that sends Windows line ends** is no longer sent back to it.
+- **Large remote cursors** (over 128 pixels) are shown smaller instead of as the default arrow, in VNC and RDP.
+- **Resumed SFTP uploads over 2 or 4 channels** no longer keep a gap of zeros: when the connection broke while one channel was behind the others, the resumed upload could end as done with a damaged file. Files of 64 MiB and more, only with parallel upload channels turned on.
+- **SFTP compatibility mode** also transfers, lists and deletes folders one request at a time.
+- **SCP downloads** are written to the disk before they replace the target, so a power loss cannot leave an empty file.
+- **Transfer queue**: a queue that could not be saved is reported. Before, a restart could offer an older one without a word.
+- **Large S3 uploads** no longer start over when only the last request fails or its answer is lost, and a connection that drops repeats pieces of 16 MB instead of 64 MB.
+- **Large Nextcloud uploads** wait for the server to join the pieces when a proxy gives up first (504). Before, the pieces were deleted while the server still read them, and the file was sent again. A retry first looks whether the file is already there.
+- **Replacing a large file on Nextcloud** goes in pieces too, so a dropped connection no longer costs the whole upload. A file that changed there in the meantime is still not replaced.
+- **S3 and WebDAV downloads with a speed limit** go on after a dropped connection instead of starting over.
+- **Renaming S3 folders** survives a busy server: each copy is tried again before everything is undone.
+- **FTP servers that allow one login**: after a cancelled or cut-off transfer the old session is closed before the next login, so the server no longer refuses it, and measuring the faster data mode no longer blocks browsing.
+- **FTP connection limits**: when a server refused more sessions once, the connection tries one more every two minutes instead of keeping the lower number until the app restarts. "Simultaneous transfers" now also limits the extra sessions of folder transfers and deletes.
+- **FTP uploads of folders with many files** no longer slow down with the number of files already there, and a file whose name differs only in upper and lower case no longer lends its permissions to another.
+- **FTP previews** no longer block browsing while a large file loads.
+- **Terminals in the tray or a minimized window on Linux**: programs with a lot of output no longer slow to a crawl until the window is shown again (WebKitGTK 2.42 or later).
+- **Split tabs on Linux**: a pane without the focus is no longer blank after switching to another tab and back.
+- **Session logs of local terminals** no longer lose parts of very fast output.
+- **Telnet**: the NUL that servers send after a carriage return no longer ends up in session logs.
+
+### Changed
+
+- **Terminals** use less processor time while a local program or a serial line prints fast, and scroll faster in shells that mark their commands. The jump between prompts covers the last 500 commands (2000 before), and "Copy last command output" looks through the last 50.
+- **Telnet** output is no longer held at about 7 MB/s, and ZMODEM checks its data faster.
+- **RDP over several monitors**: the main window only receives the picture of its own monitor.
+- **RDP** needs less processor time: small changes far apart (a clock and a text cursor) are sent as they are instead of as one large picture, H.264 4:4:4 frames are no longer drawn twice, and an idle session reports nothing. Without FreeRDP (Windows, macOS), pictures are decoded faster with ironrdp 0.19, which also brings its security fixes.
+- **FTP folders** are scanned, created and deleted over several sessions, and files up to 16 MB (1 MB before) are shared between them. With 20 ms of delay and 4 sessions: deleting 1000 files took 23 s before and 6 s now, 20 files of 4 MiB upload in 0.4 s instead of 1.5 s and download in 0.4 s instead of 1.1 s. A session that drops on the way is replaced.
+- **Single FTP files** need fewer round trips: a session just used is not checked again, size and time come from the listing (MLSD), and replacing a small file that everyone may read opens one data connection instead of two.
+- **Small files**: over SFTP, S3 and WebDAV, up to 8 files of 1 MB or less transfer at once. A limit set in the profile holds as before, and so does "Simultaneous transfers" set to 1.
+- **Long transfer queues** no longer make the window stutter. With 2000 finished transfers in the list (measured in a test environment), adding 2000 more took 11 s before and 0.03 s now, clearing them 8 s before and 0.04 s now.
+- **SFTP uploads into large folders** start sooner: only the names being uploaded are checked, not the whole folder.
+- **S3**: uploading a new file and renaming a folder take one request less per file, deleting large folders sends 3 batches at once, and servers without batch delete get 8 single requests at once.
+- **WebDAV folders** are listed without asking for the quota of every subfolder, and compressed where the server supports it.
+- **Deleting or moving many selected files** over SFTP, S3 and WebDAV handles 8 at a time.
+- **Folder comparison (sync preview)** reads up to 8 folders at once over SFTP, S3 and WebDAV, and both sides at the same time.
+- **SFTP uploads to distant servers** are faster (OpenSSH with 20 ms of delay): 40 files of 4 MiB 2.7 s before, 1.7 s now; 1000 small files 9.5 s before, 7.6 s now; one file of 100 MiB 1.58 s before, 1.35 s now.
+- **Copying files on one SFTP server** is done by the server itself where it can (OpenSSH 9.0 and later), so the data no longer goes through this computer.
+- **Deleting, changing permissions of and moving SFTP folders** with many entries, and opening folders full of links, take fewer round trips.
+- **Saving a file edited over SFTP** sends it in larger pieces (50 MiB with 20 ms of delay in a test client: 2.4 s before, 0.7 s now).
+- **Opening an SSH terminal and signing in with a key file** take fewer round trips to the server.
+- **Old SSH servers**: signing in with several RSA keys no longer waits a second for each key.
+- **Server status** reads the list of listening ports only while its panel is open, which takes most of the load off the server.
+- **VNC over distant connections**: servers without continuous updates (x11vnc and others) are asked for the next picture while one still arrives, instead of a round trip later.
+- **VNC sharpening after a pause** asks only for the part of the screen that was compressed with losses, and for nothing when there is none.
+- **VNC decoding**: compressed screens unpack 1.4 to 2.2 times faster (measured on test screens), and one screen reaches the window in a few messages instead of 30 to 130.
+- **Type clipboard in VNC** sends 16 characters at a time instead of one key event per request.
+- **Compression with a jump host** no longer compresses the same data twice.
+
 ## [0.9.36]
 
 ### Added

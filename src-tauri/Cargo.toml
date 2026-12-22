@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.9.36"
+version = "0.9.37"
 description = "Local-only SSH, SFTP, FTP, S3, WebDAV, VNC, RDP and terminal client. No account. No cloud. No telemetry."
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -58,9 +58,10 @@ uuid = { version = "1.29.3", features = ["v4"] }
 zeroize = "1.9.2"
 aes = { version = "0.9", features = ["zeroize"] }
 des = "0.9"
-flate2 = "1"
-ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics", "displaycontrol", "dvc", "svc", "cliprdr", "rdpsnd"] }
-ironrdp-tokio = "0.7"
+# zlib-rs inflates VNC screens 1.4-2.2x faster than the default backend; pure Rust too
+flate2 = { version = "1", features = ["zlib-rs"] }
+ironrdp = { version = "0.19", features = ["connector", "session", "input", "graphics", "displaycontrol", "dvc", "svc", "cliprdr", "rdpsnd"] }
+ironrdp-tokio = "0.14"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.11"
 md-5 = "0.11"
@@ -145,6 +146,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.hmac]
+opt-level = 3
+
+# RDP picture decoding (bitmaps take less than half the time)
+[profile.release.package.ironrdp-graphics]
 opt-level = 3
 
 [profile.release.package.ml-kem]

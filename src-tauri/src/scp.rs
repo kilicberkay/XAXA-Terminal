@@ -515,7 +515,8 @@ async fn receive_file<M: Meter>(
             remaining -= take as u64;
             meter.moved(take).await?;
         }
-        file.flush()
+        // Also flushes: the finished file must not be empty after a power loss.
+        file.sync_all()
             .await
             .map_err(|e| crate::err!("err.fs.write", error = e))?;
         r.read_ack().await?;

@@ -18,7 +18,7 @@ const WRITE_QUEUE_CAP: usize = 1024;
 const CTRL_QUEUE_CAP: usize = 256;
 /// After a failed write the rest of the output is still read, until the server is silent for this long.
 const DRAIN_IDLE: Duration = Duration::from_secs(2);
-const READ_BUF_SIZE: usize = 4096;
+const READ_BUF_SIZE: usize = 64 * 1024;
 const MAX_SUBNEG_LEN: usize = 4096;
 
 const IAC: u8 = 255;
@@ -166,6 +166,8 @@ struct TelnetParser {
     rejected: bool,
     confirmed: u8,
     state: ParseState,
+    /// The last data byte was a CR
+    after_cr: bool,
     subneg: Vec<u8>,
     size: Arc<Mutex<(u16, u16)>>,
     naws_enabled: Arc<AtomicBool>,
@@ -186,6 +188,7 @@ impl TelnetParser {
             rejected: false,
             confirmed: 0,
             state: ParseState::Data,
+            after_cr: false,
             subneg: Vec::new(),
             size,
             naws_enabled,
@@ -204,9 +207,13 @@ impl TelnetParser {
                 ParseState::Data => {
                     if b == IAC {
                         self.state = ParseState::Iac;
-                    } else {
+                        continue;
+                    }
+                    // RFC 854: a CR that no LF follows comes as CR NUL. In binary mode a NUL is data.
+                    if b != 0 || !self.after_cr || self.binary_in {
                         out_data.push(b);
                     }
+                    self.after_cr = b == b'\r';
                 }
                 ParseState::Iac => match b {
                     IAC => {
@@ -566,7 +573,7 @@ async fn telnet_reader<F, S>(
     S: Future<Output = bool>,
 {
     let mut buf = vec![0u8; READ_BUF_SIZE];
-    let mut clean = Vec::with_capacity(READ_BUF_SIZE);
+    let mut clean = Vec::new();
     let mut reply = Vec::new();
     let mut reason = None;
 
@@ -602,7 +609,7 @@ async fn telnet_reader<F, S>(
                         }
                     }
                     if !clean.is_empty() {
-                        let chunk = std::mem::replace(&mut clean, Vec::with_capacity(READ_BUF_SIZE));
+                        let chunk = std::mem::take(&mut clean);
                         if !on_chunk(chunk).await {
                             break;
                         }
@@ -784,12 +791,15 @@ pub async fn telnet_open<R: Runtime>(
                 chunk.extend_from_slice(&more);
             }
             flow.wait().await;
+            let full = chunk.len() >= term::FLUSH_MAX_BYTES;
             flow.sent(chunk.len());
             if !out.send(chunk) {
                 break;
             }
-            // At most one message per interval while streaming; a chunk after a pause goes out at once
-            tokio::time::sleep(term::FLUSH_INTERVAL).await;
+            // At most one small message per interval while streaming; a chunk after a pause goes out at once
+            if !full {
+                tokio::time::sleep(term::FLUSH_INTERVAL).await;
+            }
         }
         drop(chunk_rx);
         term::ended(&app, &finish_id, None, reason_rx.await.ok().flatten());
@@ -847,6 +857,21 @@ mod tests {
         assert_eq!(reply, b"\xff\xfa\x18\x00VT100\xff\xf0");
         parser.options.user.push('\r');
         assert!(parser.options.validate().is_err());
+    }
+
+    #[test]
+    fn the_nul_after_a_carriage_return_is_dropped() {
+        let (mut parser, _) = make_parser(80, 24);
+        let mut data = vec![];
+        // Also when it comes with the next read, or after a command
+        for part in [&b"a\r"[..], b"\0b\r\0\0\r\n\0\r", &[IAC, 241, 0]] {
+            parser.feed(part, &mut data, &mut vec![]);
+        }
+        assert_eq!(data, b"a\rb\r\0\r\n\0\r");
+        parser.binary_in = true;
+        data.clear();
+        parser.feed(b"\r\0", &mut data, &mut vec![]);
+        assert_eq!(data, b"\r\0");
     }
 
     #[test]

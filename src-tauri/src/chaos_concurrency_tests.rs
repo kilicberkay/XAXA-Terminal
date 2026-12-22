@@ -25,9 +25,8 @@ use crate::session_log;
 use crate::telnet::{TelnetScreen, telnet_open};
 use crate::term::testing::{mock_app, mock_app_at};
 use crate::term::{
-    FLOW_HIGH, FLUSH_MAX_BYTES, Flow, TermControl, TermHandle, Terminals, finished,
-    forward_coalesced, term_ack, term_attach, term_close, term_control, term_resize, term_write,
-    term_write_raw,
+    FLOW_HIGH, FLUSH_MAX_BYTES, Flow, TermControl, TermHandle, Terminals, finished, output_pipe,
+    term_ack, term_attach, term_close, term_control, term_resize, term_write, term_write_raw,
 };
 use crate::types::{CmdResult, read_bytes_capped};
 use crate::vault::{self, Payload, Secret, TRASH_MAX, TRASH_MAX_AGE_MS, TrashedProfile, versions};
@@ -491,9 +490,9 @@ fn term_open_close_200x_resource_leak_soak() {
 }
 
 #[test]
-fn term_forward_coalesced_burst_and_abrupt_cancel() {
+fn term_output_pipe_burst_and_abrupt_cancel() {
     // 1. Burst producer + slow-ish consumer preserves exact byte stream without loss.
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(32);
+    let (tx, rx) = output_pipe();
     let mut expected = Vec::new();
     let mut chunks = Vec::new();
     for i in 0..1000u32 {
@@ -508,13 +507,13 @@ fn term_forward_coalesced_burst_and_abrupt_cancel() {
 
     let producer = std::thread::spawn(move || {
         for c in chunks {
-            tx.send(c).unwrap();
+            assert!(tx.push(&c));
         }
     });
 
     let mut received = Vec::new();
     let mut calls = 0usize;
-    forward_coalesced(rx, |batch| {
+    rx.forward(|batch| {
         calls += 1;
         received.extend_from_slice(&batch);
         true
@@ -527,11 +526,11 @@ fn term_forward_coalesced_burst_and_abrupt_cancel() {
     );
 
     // 2. Abrupt consumer disconnect (`send` returns false) stops immediately and disconnects producer without deadlock.
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    let (tx, rx) = output_pipe();
     let producer = std::thread::spawn(move || {
         let mut disconnected = false;
         for i in 0..10_000u32 {
-            if tx.send(vec![(i & 0xff) as u8; 1024]).is_err() {
+            if !tx.push(&[(i & 0xff) as u8; 1024]) {
                 disconnected = true;
                 break;
             }
@@ -539,7 +538,7 @@ fn term_forward_coalesced_burst_and_abrupt_cancel() {
         disconnected
     });
     let mut seen = 0usize;
-    forward_coalesced(rx, |_| {
+    rx.forward(|_| {
         seen += 1;
         seen < 3
     });

@@ -244,12 +244,14 @@ export function readStore(key: string): string | null {
     return null;
   }
 }
-export function writeStore(key: string, value: string | null): void {
+/** False if it could not be stored (storage full or restricted) */
+export function writeStore(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    return true;
   } catch {
-    // storage full or restricted
+    return false;
   }
 }
 const FOLLOW_KEY = "xaxa.follow";
@@ -903,6 +905,7 @@ function ftpProfileReq(p: Profile): FtpConnectRequest {
     saveSecret: false,
     ...(p.ftpActive ? { ftpActive: true } : {}),
     ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
+    ...(p.maxTransfers ? { maxTransfers: p.maxTransfers } : {}),
   };
 }
 
@@ -3873,19 +3876,20 @@ function ensureRdpCapsListener(): Promise<unknown> {
   return rdpCapsListening;
 }
 
-type VncFrameHandler = (data: Uint8Array) => void;
+/** `drawn` (VNC): call it once the frame is on the canvas or dropped; the server is held back until then */
+type VncFrameHandler = (data: Uint8Array, drawn?: () => void) => void;
 const vncFrameSinks = new Map<string, { token?: symbol; sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
 
 function desktopChannel(tabId: string): VncFrameHandler {
   const token = Symbol();
   vncFrameSinks.set(tabId, { token, sink: vncFrameSinks.get(tabId)?.sink ?? null, queue: [], bytes: 0, refresh: false });
-  return (data) => {
+  return (data, drawn) => {
     // Late packets of the old connection must not reach the new canvas.
     const entry = vncFrameSinks.get(tabId);
     if (entry?.token !== token) return;
-    if (entry.sink) {
-      entry.sink(data);
-    } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
+    if (entry.sink) return entry.sink(data, drawn);
+    drawn?.();
+    if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
       entry.bytes += data.byteLength;
       entry.queue.push(data);
     } else {
@@ -4832,6 +4836,7 @@ let deferredTransfers = $state.raw<ReturnType<typeof readPending>>([]);
 /** While true, changes wait: a queue of thousands must not be written again after each of its small files */
 let queueHeld = $state(false);
 let savedQueue = "";
+let queueLost = false;
 
 function saveQueue(): boolean {
   if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return false;
@@ -4840,7 +4845,10 @@ function saveQueue(): boolean {
   const next = items.length ? JSON.stringify(items) : null;
   if (savedQueue === `${queueKey} ${next}`) return false;
   savedQueue = `${queueKey} ${next}`;
-  writeStore(queueKey, next);
+  const lost = !writeStore(queueKey, next);
+  // The older queue is still stored: after a restart it would offer what is long done
+  if (lost && !queueLost) toast(tr("transfers.queueNotSaved"), "error");
+  queueLost = lost;
   return true;
 }
 addEventListener("pagehide", saveQueue);
@@ -4849,7 +4857,8 @@ $effect.root(() => {
   $effect(() => {
     if (queueHeld || !saveQueue()) return;
     untrack(() => (queueHeld = true));
-    setTimeout(() => (queueHeld = false), 1_000);
+    // Writing a long queue takes longer; closing the window saves it at once
+    setTimeout(() => (queueHeld = false), untrack(() => transfers.length) > 1_000 ? 5_000 : 1_000);
   });
 });
 

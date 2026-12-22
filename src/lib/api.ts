@@ -284,6 +284,8 @@ export interface FtpConnectRequest {
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
   ftpLatin1?: boolean;
+  /** The profile's own limit of simultaneous transfers */
+  maxTransfers?: number;
 }
 
 export interface S3ConnectRequest {
@@ -1078,21 +1080,41 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   return ch;
 }
 
-const VNC_ACK_BYTES = 4 * 1024 * 1024;
+/** desktop_ws.rs and vnc.rs count on reports of this size */
+const ACK_BYTES = 4 * 1024 * 1024;
+const PACK = 10;
 
-/** Frame channel that reports what arrived, so the backend never queues more than the webview takes. */
-function vncChannel(onFrame: TermOutput, id?: string) {
+/** One frame; `drawn` is called once it is on the canvas or dropped */
+export type VncOutput = (frame: Uint8Array, drawn: () => void) => void;
+
+/** What a frame counts in the backend's limit (vnc.rs frame_cost): a JPEG tile by its decoded pixels */
+const frameCost = (frame: Uint8Array): number =>
+  frame[0] === 8 ? (frame[5] | (frame[6] << 8)) * (frame[7] | (frame[8] << 8)) * 4 : frame.byteLength;
+
+/** Frame channel that reports what was drawn, so the backend never queues more than about two screens. */
+function vncChannel(onFrame: VncOutput, id?: string) {
   let connId = id;
   let received = 0;
   const report = () => {
-    if (!connId || received < VNC_ACK_BYTES) return;
+    if (!connId || received < ACK_BYTES) return;
     void invoke<void>("vnc_ack", { connId, bytes: received });
     received = 0;
   };
+  const deliver = (frame: Uint8Array) => {
+    const cost = frameCost(frame);
+    onFrame(frame, () => {
+      received += cost;
+      report();
+    });
+  };
   const channel = outputChannel((data) => {
-    received += data.byteLength;
-    report();
-    onFrame(data);
+    if (data[0] !== PACK) return deliver(data);
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (let at = 1; at < data.byteLength; ) {
+      const end = at + 4 + view.getUint32(at, true);
+      deliver(data.subarray(at + 4, end));
+      at = end;
+    }
   });
   /** Frames can arrive before the connection id: they are reported once it is known, as no later one may come. */
   const connected = (id: string) => {
@@ -1100,6 +1122,20 @@ function vncChannel(onFrame: TermOutput, id?: string) {
     report();
   };
   return { channel, connected };
+}
+
+/** Part of the remote desktop a window shows */
+type ViewRegion = { x: number; y: number; w: number; h: number };
+
+/** Counts the drawn bytes of an RDP view (the monitor window `mirrorId`, or the main one) and reports them. */
+export function rdpDrawn(connId: string, mirrorId?: string): (bytes: number) => void {
+  let drawn = 0;
+  return (bytes) => {
+    drawn += bytes;
+    if (drawn < ACK_BYTES) return;
+    void invoke<void>("rdp_ack", { connId, ...(mirrorId ? { mirrorId } : {}), bytes: drawn }).catch(() => {});
+    drawn = 0;
+  };
 }
 
 export type ClipSource = "app" | "terminal" | "osc52" | "paste" | "editor" | "desktop";
@@ -1499,7 +1535,8 @@ export const api = {
     invoke<void>("sftp_chown", { connId, path, uid, gid, recursive, opId }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   /** Metadata of these paths; paths that cannot be read are left out */
-  sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
+  /** Paths that cannot be read are left out; strict: only those that do not exist, any other failure is an error */
+  sftpStat: (connId: string, paths: string[], strict?: true) => invoke<FileEntry[]>("sftp_stat", { connId, paths, strict }),
   /** At most 5 MiB; error if larger */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
   sftpWriteText: (connId: string, path: string, content: string, expectedBaseline?: string) =>
@@ -1631,14 +1668,16 @@ export const api = {
   s3WriteText: (connId: string, path: string, content: string) => invoke<void>("s3_write_text", { connId, path, content }),
   s3Download: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("s3_download", { connId, remotePath, localPath, transferId }),
-  s3Upload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("s3_upload", { connId, localPath, remotePath, transferId }),
+  /** isNew: the folder was just listed without it, so the server is not asked for the metadata to keep */
+  s3Upload: (connId: string, localPath: string, remotePath: string, transferId: string, isNew?: boolean) =>
+    invoke<void>("s3_upload", { connId, localPath, remotePath, transferId, isNew }),
 
   // WebDAV / WebDAVS file manager
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavQuota: (connId: string, path: string) => invoke<{ available: number | null; used: number | null }>("webdav_quota", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
   webdavRename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("webdav_rename", { connId, from, to, isDir }),
@@ -1688,12 +1727,13 @@ export const api = {
 
   // Server status (/proc read over an exec channel)
   localStats: (termIds: string[]) => invoke<LocalStats | null>("local_stats", { termIds }),
-  sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
+  /** ports: also the listening ports, which cost the server more than the rest */
+  sshStats: (connId: string, ports: boolean) => invoke<ServerStats>("ssh_stats", { connId, ports }),
   sshListContainers: (connId: string) => invoke<ContainerInfo[]>("ssh_list_containers", { connId }),
   sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),
 
   // VNC remote desktop
-  vncConnect: async (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) => {
+  vncConnect: async (req: VncConnectRequest, onFrame: VncOutput) => {
     const { channel, connected } = vncChannel(onFrame);
     const res = await invoke<VncConnectResult>("vnc_connect", { req, onFrame: channel });
     if (res.status === "connected") connected(res.connId);
@@ -1703,6 +1743,8 @@ export const api = {
   vncPointer: (connId: string, x: number, y: number, buttons: number) =>
     pointerInOrder(connId, "vnc_pointer", { x, y, buttons }),
   vncKey: (connId: string, keysym: number, down: boolean) => sendInOrder(connId, "vnc_key", { connId, keysym, down }),
+  /** Presses and releases each key in turn */
+  vncTypeKeys: (connId: string, keysyms: number[]) => sendInOrder(connId, "vnc_type_keys", { connId, keysyms }),
   vncSetClipboard: (connId: string, enabled: boolean) => invoke<void>("vnc_set_clipboard", { connId, enabled }),
   vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
@@ -1717,7 +1759,7 @@ export const api = {
   /** Fixes the VNC image quality; null follows the link speed again */
   vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
     invoke<void>("vnc_set_quality", { connId, quality }),
-  vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+  vncAttach: (connId: string, onFrame: VncOutput) =>
     invoke<void>("vnc_attach", { connId, onFrame: vncChannel(onFrame, connId).channel }),
 
   // RDP remote desktop
@@ -1757,9 +1799,17 @@ export const api = {
     connId: string,
     mirrorId: string,
     onFrame: (data: Uint8Array) => void,
-    region?: { x: number; y: number; w: number; h: number },
-  ) =>
-    invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: outputChannel(onFrame) }),
+    region?: ViewRegion,
+  ) => {
+    const drawn = rdpDrawn(connId, mirrorId);
+    const channel = outputChannel((data) => {
+      onFrame(data);
+      drawn(data.byteLength);
+    });
+    return invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: channel });
+  },
+  rdpSetMainRegion: (connId: string, region?: ViewRegion) =>
+    invoke<void>("rdp_set_main_region", { connId, ...(region ? { region } : {}) }),
   rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
   rdpRepaintMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_repaint_mirror", { connId, mirrorId }),
   desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),

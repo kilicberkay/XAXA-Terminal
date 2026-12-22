@@ -84,7 +84,7 @@ export const canServerCopy = (protocol: FileProtocol): boolean => CAPABILITIES[p
 
 export interface RemoteFsAdapter {
   home(): Promise<string>;
-  list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
+  list(path: string, onEtags?: (byName: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
   /** `opId` (see ops.svelte.ts) makes it cancellable and reports its progress; WebDAV deletes and renames in one request */
   remove(path: string, isDir: boolean, opId?: string): Promise<void>;
@@ -124,9 +124,9 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     let lastRead: { path: string; content: string; etag: string | null } | undefined;
     return {
       home: () => api.webdavHome(connId),
-      async list(path, metadata) {
-        const { entries, available, used, etags } = await api.webdavList(connId, path);
-        metadata?.(available, used, etags);
+      async list(path, onEtags) {
+        const { entries, etags } = await api.webdavList(connId, path);
+        onEtags?.(etags);
         return entries;
       },
       mkdir: (path) => api.webdavMkdir(connId, path),

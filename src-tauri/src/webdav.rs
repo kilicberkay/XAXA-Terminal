@@ -1,6 +1,6 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine as _;
@@ -22,7 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
-    SMALL_BODY, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
+    SMALL_BODY, Sent, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, last_modified, net_err, open_upload_file, parse_iso8601_mtime,
     progress_body, progress_range, push_xml_ref, range_tag, ranged_body, read_capped_bytes,
     read_capped_text, read_listing, send_timed, status_err, upload_retries,
@@ -38,10 +38,17 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <d:prop>
     <d:resourcetype/>
     <d:getcontentlength/>
-    <d:quota-available-bytes/>
-    <d:quota-used-bytes/>
     <d:getetag/>
     <d:getlastmodified/>
+  </d:prop>
+</d:propfind>"#;
+
+/// Asked for the folder alone: a server works the quota out for every subfolder of a listing.
+const QUOTA_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop>
+    <d:quota-available-bytes/>
+    <d:quota-used-bytes/>
   </d:prop>
 </d:propfind>"#;
 
@@ -92,8 +99,9 @@ struct WebDavConnection {
     origin: Url,
     base_path: String,
     auth_header: Option<Zeroizing<String>>,
-    /// ETags of the files in the last listing: a download whose reply carries the listed one needs no PROPFIND first.
-    listed: StdMutex<HashMap<String, String>>,
+    /// ETags of the files in the listed folders, by folder and name: a download whose reply carries the listed one needs
+    /// no PROPFIND first.
+    listed: StdMutex<HashMap<String, HashMap<String, String>>>,
 }
 
 fn safe_redirects() -> reqwest::redirect::Policy {
@@ -296,11 +304,18 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     }
 }
 
+#[derive(Default, Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct DavQuota {
+    available: Option<u64>,
+    used: Option<u64>,
+}
+
 #[derive(Default, Serialize)]
 pub struct DavListing {
     entries: Vec<FileEntry>,
-    available: Option<u64>,
-    used: Option<u64>,
+    #[serde(skip)]
+    quota: DavQuota,
+    /// By name
     etags: HashMap<String, String>,
 }
 
@@ -416,8 +431,8 @@ pub(crate) fn parse_propfind_xml(
                     {
                         if vpath == req_norm {
                             own = true;
-                            result.available = available.trim().parse().ok();
-                            result.used = used.trim().parse().ok();
+                            result.quota.available = available.trim().parse().ok();
+                            result.quota.used = used.trim().parse().ok();
                             continue;
                         }
                         let name = vpath
@@ -428,7 +443,7 @@ pub(crate) fn parse_propfind_xml(
                             .to_string();
                         if !name.is_empty() {
                             if !etag.trim().is_empty() {
-                                result.etags.insert(vpath.clone(), etag.trim().to_string());
+                                result.etags.insert(name.clone(), etag.trim().to_string());
                             }
                             result.entries.push(FileEntry {
                                 name,
@@ -515,15 +530,43 @@ impl WebDavConnection {
         join_webdav_url(&self.origin, &self.base_path, rel_path, trailing_slash)
     }
 
-    /// Size of a file on the server; None if it does not exist or the server does not say.
-    /// Whether the file at `path` can be the one uploaded: its size and, if given, its time match.
-    async fn holds(&self, path: &str, size: u64, mtime: Option<i64>) -> CmdResult<bool> {
-        let request = self.client.head(self.url_for(path, false)?);
+    /// Whether the file at `url` can be the one uploaded: its size and, if given, its time match, and it is not the
+    /// version `replaced`.
+    async fn holds(
+        &self,
+        url: Url,
+        size: u64,
+        mtime: Option<i64>,
+        replaced: Option<&str>,
+    ) -> CmdResult<bool> {
+        let request = self.client.head(url);
         let resp = send_timed(request.headers(self.base_headers()?), false).await?;
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
         Ok(resp.status().is_success()
             && header("content-length").and_then(|v| v.parse().ok()) == Some(size)
-            && (mtime.is_none() || header("last-modified").and_then(parse_http_date) == mtime))
+            && (mtime.is_none() || header("last-modified").and_then(parse_http_date) == mtime)
+            && (replaced.is_none() || header("etag") != replaced))
+    }
+
+    async fn propfind(
+        &self,
+        url: Url,
+        depth: &'static str,
+        props: &'static str,
+    ) -> CmdResult<reqwest::Response> {
+        let request = self
+            .client
+            .request(
+                Method::from_bytes(b"PROPFIND").expect("valid HTTP method"),
+                url,
+            )
+            .headers(self.base_headers()?)
+            .header("depth", depth)
+            .header(CONTENT_TYPE, "application/xml; charset=utf-8")
+            // A long listing shrinks to about a tenth; `read_listing` unpacks it.
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+            .body(props);
+        send_timed(request, false).await
     }
 
     /// Whether `path` is a collection (PROPFIND Depth: 0)
@@ -532,24 +575,9 @@ impl WebDavConnection {
         if path.is_empty() {
             return Ok(true);
         }
-        let mut headers = self.base_headers()?;
-        headers.insert(
-            HeaderName::from_static("depth"),
-            HeaderValue::from_static("0"),
-        );
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/xml; charset=utf-8"),
-        );
-        let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
-        let resp = send_timed(
-            self.client
-                .request(propfind, self.url_for(path, false)?)
-                .headers(headers)
-                .body(PROPFIND_BODY),
-            false,
-        )
-        .await?;
+        let resp = self
+            .propfind(self.url_for(path, false)?, "0", PROPFIND_BODY)
+            .await?;
         // A redirect to "dir/" (which the client follows as a GET) marks a collection too
         if resp.url().path().ends_with('/') {
             return Ok(true);
@@ -749,26 +777,9 @@ pub async fn webdav_list(
     path: String,
 ) -> CmdResult<DavListing> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, true)?;
-    let mut headers = conn.base_headers()?;
-    headers.insert(
-        HeaderName::from_static("depth"),
-        HeaderValue::from_static("1"),
-    );
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/xml; charset=utf-8"),
-    );
-
-    let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
-    let resp = send_timed(
-        conn.client
-            .request(propfind, url)
-            .headers(headers)
-            .body(PROPFIND_BODY),
-        false,
-    )
-    .await?;
+    let resp = conn
+        .propfind(conn.url_for(&path, true)?, "1", PROPFIND_BODY)
+        .await?;
 
     let status = resp.status();
     let text = read_listing(resp, "WebDAV").await?;
@@ -777,10 +788,39 @@ pub async fn webdav_list(
     }
     let listing = parse_propfind_xml(&text, &conn.base_path, &path)?;
     let files = listing.entries.iter().filter(|e| e.kind == EntryKind::File);
-    *conn.listed.lock().unwrap() = files
-        .filter_map(|e| Some((e.path.clone(), listing.etags.get(&e.path)?.clone())))
+    let tags: HashMap<String, String> = files
+        .filter_map(|e| Some((e.name.clone(), listing.etags.get(&e.name)?.clone())))
         .collect();
+    let mut listed = conn.listed.lock().unwrap();
+    // A folder comparison lists thousands of folders.
+    if listed.values().map(HashMap::len).sum::<usize>() + tags.len() > LISTED_MAX {
+        listed.clear();
+    }
+    listed.insert(normalize_virtual_path(&path)?, tags);
+    drop(listed);
     Ok(listing)
+}
+
+/// ETags kept of listed files; past it the older listings are forgotten and their files asked about again.
+const LISTED_MAX: usize = 50_000;
+
+/// Free and used space of a folder, as far as the server tells.
+#[tauri::command]
+pub async fn webdav_quota(
+    state: State<'_, WebDavManager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<DavQuota> {
+    let conn = state.get(&conn_id)?;
+    let resp = conn
+        .propfind(conn.url_for(&path, true)?, "0", QUOTA_BODY)
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format_status_error("PROPFIND", status));
+    }
+    let text = read_listing(resp, "WebDAV").await?;
+    Ok(parse_propfind_xml(&text, &conn.base_path, &path)?.quota)
 }
 
 #[tauri::command]
@@ -998,7 +1038,10 @@ pub async fn webdav_download<R: Runtime>(
     run_cancellable(&transfers, &transfer_id, async {
         // A GET on a collection may answer 200 with an HTML index page: it would be saved as the "file". Asking first
         // costs a round trip per file, so a file just listed is only asked about when its ETag is not the listed one.
-        let listed = conn.listed.lock().unwrap().get(&remote_path).cloned();
+        let listed = remote_path.rsplit_once('/').and_then(|(dir, name)| {
+            let dir = normalize_virtual_path(dir).ok()?;
+            conn.listed.lock().unwrap().get(&dir)?.get(name).cloned()
+        });
         if listed.is_none() && idle_timeout(conn.is_collection(&remote_path)).await?? {
             return Err("err.fs.folderTransfer".into());
         }
@@ -1026,11 +1069,11 @@ pub async fn webdav_download<R: Runtime>(
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         let limit = &transfers.down_limit;
         let progress = |done, total| emit_progress(&app, &transfer_id, done, total, current);
-        let Some(tag) = range_tag(&resp, limit) else {
+        let Some(tag) = range_tag(&resp) else {
             return download_to_file(resp.bytes_stream(), total, mtime, &local, limit, progress)
                 .await;
         };
-        let body = ranged_body(resp, move |range| {
+        let body = ranged_body(resp, limit, move |range| {
             let request = conn.client.get(url.clone()).headers(headers.clone());
             Ok(request.header(RANGE, range).header(IF_MATCH, tag.as_str()))
         });
@@ -1092,15 +1135,17 @@ struct ChunkSource<'a, R: Runtime> {
     transfer_id: &'a str,
     current: &'a str,
     /// Bytes sent so far by all chunks
-    sent: &'a Arc<AtomicU64>,
+    sent: &'a Arc<Sent>,
+    /// Size of each chunk but the last
+    size: u64,
 }
 
 impl<R: Runtime> ChunkSource<'_, R> {
     async fn put(&self, index: u64) -> CmdResult<()> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let total = self.source.len();
-        let offset = index * DAV_CHUNK;
-        let size = (total - offset).min(DAV_CHUNK);
+        let offset = index * self.size;
+        let size = (total - offset).min(self.size);
         // A dropped connection or a server error costs this chunk, not the whole upload.
         let mut waits = upload_retries().into_iter();
         let response = loop {
@@ -1127,7 +1172,7 @@ impl<R: Runtime> ChunkSource<'_, R> {
                     self.current,
                     file.take(size),
                     total,
-                    [self.sent.clone(), part.clone()],
+                    (self.sent.clone(), part.clone()),
                     &dog,
                 ));
             let result = match dog.watch(request.send()).await {
@@ -1143,8 +1188,7 @@ impl<R: Runtime> ChunkSource<'_, R> {
                 break result?;
             };
             drop(result);
-            self.sent
-                .fetch_sub(part.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.sent.undo(&part);
             tokio::time::sleep(wait).await;
         };
         if !response.status().is_success() {
@@ -1155,6 +1199,7 @@ impl<R: Runtime> ChunkSource<'_, R> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `etag` as in `webdav_upload`: `""` never replaces a file, a tag only that version, None whatever is there.
 async fn chunk_upload<R: Runtime>(
     conn: Arc<WebDavConnection>,
     collection: Url,
@@ -1162,6 +1207,7 @@ async fn chunk_upload<R: Runtime>(
     local: &std::path::Path,
     source: &std::fs::Metadata,
     mtime: Option<&HeaderValue>,
+    etag: Option<&str>,
     app: &AppHandle<R>,
     transfer_id: &str,
     current: &str,
@@ -1187,7 +1233,9 @@ async fn chunk_upload<R: Runtime>(
         conn: conn.clone(),
         collection: Some(collection.clone()),
     };
-    let sent = Arc::new(AtomicU64::new(0));
+    let sent = Arc::new(Sent::default());
+    // Nextcloud takes chunk numbers up to 10,000.
+    let size = DAV_CHUNK.max(total.div_ceil(10_000));
     let chunk = ChunkSource {
         conn: &conn,
         collection: &collection,
@@ -1198,15 +1246,27 @@ async fn chunk_upload<R: Runtime>(
         transfer_id,
         current,
         sent: &sent,
+        size,
     };
-    let chunks: Vec<_> = (0..total.div_ceil(DAV_CHUNK))
+    let chunks: Vec<_> = (0..total.div_ceil(size))
         .map(|index| chunk.put(index))
         .collect();
     futures_util::TryStreamExt::try_collect::<()>(
         futures_util::stream::iter(chunks).buffer_unordered(PARALLEL_CHUNKS),
     )
     .await?;
-    headers.insert("overwrite", HeaderValue::from_static("F"));
+    let overwrite = if etag == Some("") { "F" } else { "T" };
+    headers.insert("overwrite", HeaderValue::from_static(overwrite));
+    // If-Match would name the source of the MOVE; a tagged list names the file that is replaced. A weak tag never
+    // matches (see `condition`).
+    let replaced = etag.filter(|tag| tag.starts_with('"'));
+    if let Some(tag) = replaced {
+        let list = format!("<{destination}> ([{tag}])");
+        headers.insert(
+            "if",
+            HeaderValue::from_str(&list).map_err(|_| "err.editor.conflict")?,
+        );
+    }
     if let Some(time) = mtime {
         headers.insert("x-oc-mtime", time.clone());
     }
@@ -1219,8 +1279,24 @@ async fn chunk_upload<R: Runtime>(
             .headers(headers),
         true,
     )
-    .await?;
-    match response.status() {
+    .await;
+    // Joining the chunks of a large file outlasts the patience of a proxy in between, and goes on behind its answer.
+    // The chunks stay until then: they are what the server reads.
+    let lost = response
+        .as_ref()
+        .map_or(true, |r| matches!(r.status().as_u16(), 502..=504));
+    let time = mtime.and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
+    if lost && time.is_some() {
+        let waits = upload_retries();
+        for wait in waits.into_iter().chain(std::iter::repeat_n(waits[4], 10)) {
+            tokio::time::sleep(wait).await;
+            if let Ok(true) = conn.holds(destination.clone(), total, time, replaced).await {
+                pending.collection = None;
+                return Ok(());
+            }
+        }
+    }
+    match response?.status() {
         StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
         StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
             pending.collection = None;
@@ -1278,12 +1354,17 @@ pub async fn webdav_upload(
             .and_then(|v| v.to_str().ok()?.parse().ok());
         let stored = async || {
             retry.unwrap_or(false)
-                && matches!(conn.holds(&remote_path, total, sent_time).await, Ok(true))
+                && matches!(
+                    conn.holds(url.clone(), total, sent_time, None).await,
+                    Ok(true)
+                )
         };
-        // MOVE preconditions apply to the source: an ETag check of the existing target needs a plain PUT.
-        if etag.as_deref() == Some("")
-            && total > DAV_CHUNK
-            && total.div_ceil(DAV_CHUNK) <= 10000
+        // The target did not exist before the first try: if it has this file now, nothing needs to be sent again.
+        if etag.as_deref() == Some("") && stored().await {
+            emit_progress(&app, &transfer_id, total, total, &current);
+            return Ok(());
+        }
+        if total > DAV_CHUNK
             && let Some(collection) = upload_collection(&url)
         {
             let result = chunk_upload(
@@ -1293,6 +1374,7 @@ pub async fn webdav_upload(
                 &local,
                 &meta,
                 headers.get("x-oc-mtime"),
+                etag.as_deref(),
                 &app,
                 &transfer_id,
                 &current,
@@ -1310,7 +1392,7 @@ pub async fn webdav_upload(
         let dog = Watchdog::new();
         let request = conn
             .write_client
-            .request(Method::PUT, url)
+            .request(Method::PUT, url.clone())
             .headers(headers)
             .body(progress_body(
                 &app,
@@ -1434,6 +1516,7 @@ mod tests {
             &path,
             &std::fs::metadata(&path).unwrap(),
             None,
+            Some(""),
             app.handle(),
             "t",
             "test",
@@ -1492,6 +1575,7 @@ mod tests {
             &path,
             &std::fs::metadata(&path).unwrap(),
             None,
+            Some(""),
             app.handle(),
             "t",
             "big",
@@ -1577,6 +1661,7 @@ mod tests {
                 &path,
                 &meta,
                 None,
+                Some(""),
                 app.handle(),
                 "t",
                 "big",
@@ -1869,6 +1954,108 @@ mod tests {
         assert!(move_against(418).await.0.unwrap_err().contains("HTTP 418"));
     }
 
+    /// Runs `chunk_upload` of `data` (time 1000) against `reply` (method, request number of that method -> reply).
+    async fn chunked(
+        etag: Option<&str>,
+        reply: impl Fn(&str, usize) -> String + Send + Sync + 'static,
+    ) -> (CmdResult<()>, Vec<String>) {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        let base = raw_http_stub(move |request| {
+            let method = request.split(' ').next().unwrap();
+            let mut seen = log.lock().unwrap();
+            let nth = seen.iter().filter(|r| r.starts_with(method)).count();
+            seen.push(request.to_owned());
+            reply(method, nth)
+        })
+        .await;
+        let conn = Arc::new(test_connection(&base));
+        let dest = conn.url_for("/remote.php/dav/files/a/big", false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big");
+        std::fs::write(&path, b"data").unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
+        let result = chunk_upload(
+            conn,
+            upload_collection(&dest).unwrap(),
+            &dest,
+            &path,
+            &std::fs::metadata(&path).unwrap(),
+            Some(&HeaderValue::from_static("1000")),
+            etag,
+            app.handle(),
+            "t",
+            "big",
+        )
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    const CREATED: &str = "HTTP/1.1 201 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    /// A proxy gives up while the server still joins the chunks: they stay, and the finished file is waited for.
+    #[tokio::test]
+    async fn an_upload_waits_for_a_file_that_is_still_joined() {
+        let stored = |etag: &str| {
+            format!(
+                "HTTP/1.1 200 OK\r\nETag: {etag}\r\nLast-Modified: Thu, 01 Jan 1970 00:16:40 GMT\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+            )
+        };
+        let gateway = CREATED.replace("201", "504");
+        let (result, seen) = chunked(Some("\"old\""), {
+            let gateway = gateway.clone();
+            move |method, nth| match (method, nth) {
+                ("MOVE", _) => gateway.clone(),
+                // The old version, which has the same size and time here
+                ("HEAD", 0..=2) => stored("\"old\""),
+                ("HEAD", _) => stored("\"new\""),
+                _ => CREATED.into(),
+            }
+        })
+        .await;
+        result.unwrap();
+        assert_eq!(seen.iter().filter(|r| r.starts_with("HEAD ")).count(), 4);
+        assert!(!seen.iter().any(|r| r.starts_with("DELETE ")), "{seen:?}");
+        // It never appears
+        let (result, _) = chunked(Some(""), move |method, _| match method {
+            "MOVE" => gateway.clone(),
+            "HEAD" => CREATED.replace("201", "404"),
+            _ => CREATED.into(),
+        })
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_chunked_upload_replaces_only_the_version_it_was_told() {
+        for (etag, overwrite, tagged) in [
+            (Some(""), "overwrite: f\r\n", false),
+            (Some("\"v1\""), "overwrite: t\r\n", true),
+            (Some("W/\"v1\""), "overwrite: t\r\n", false),
+            (None, "overwrite: t\r\n", false),
+        ] {
+            let (result, seen) = chunked(etag, |_, _| CREATED.into()).await;
+            result.unwrap();
+            let last = seen.last().unwrap().to_ascii_lowercase();
+            assert!(
+                last.starts_with("move ") && last.contains(overwrite),
+                "{last}"
+            );
+            let list = "/remote.php/dav/files/a/big> ([\"v1\"])\r\n";
+            assert_eq!(last.contains("\r\nif: <http://"), tagged, "{last}");
+            assert_eq!(last.contains(list), tagged, "{last}");
+        }
+        let changed = |method: &str, _: usize| match method {
+            "MOVE" => CREATED.replace("201", "412"),
+            _ => CREATED.into(),
+        };
+        let (result, _) = chunked(Some("\"v1\""), changed).await;
+        assert_eq!(result, Err("err.fs.exists".into()));
+    }
+
     #[test]
     fn dav_write_preconditions() {
         let mut headers = HeaderMap::new();
@@ -1927,9 +2114,9 @@ mod tests {
         <response><href>/a</href><getetag>&quot;abc&quot;</getetag><quota-available-bytes>9999</quota-available-bytes></response>
         </multistatus>"#;
         let result = parse_propfind_xml(xml, "", "/").unwrap();
-        assert_eq!(result.available, Some(0));
-        assert_eq!(result.used, Some(1024));
-        assert_eq!(result.etags["/a"], "\"abc\"");
+        assert_eq!(result.quota.available, Some(0));
+        assert_eq!(result.quota.used, Some(1024));
+        assert_eq!(result.etags["a"], "\"abc\"");
     }
 
     #[test]

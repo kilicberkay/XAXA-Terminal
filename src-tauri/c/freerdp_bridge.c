@@ -364,6 +364,8 @@ typedef struct {
     uint64_t stats_last_tick_ms;
     uint64_t stats_wire_bytes;
     uint32_t stats_frames;
+    /* The last report was that nothing happens: not repeated every second. */
+    uint8_t stats_idle_sent;
     char stats_codec[16];
     uint8_t stats_hw_decode;
 
@@ -568,7 +570,10 @@ static void maybe_emit_stats(XaxaRdpContext* xctx) {
     uint32_t fps = (uint32_t)((xctx->stats_frames * 1000ULL) / elapsed);
     uint64_t bps = (xctx->stats_wire_bytes * 1000ULL) / elapsed;
     const char* codec = xctx->stats_codec[0] != '\0' ? xctx->stats_codec : xctx->gfx_gdi_active ? "GFX" : "GDI";
-    xctx->callbacks.on_stats(xctx->callbacks.userdata, fps, bps, codec, xctx->stats_hw_decode);
+    uint8_t idle = fps == 0 && bps == 0;
+    if (!idle || !xctx->stats_idle_sent)
+        xctx->callbacks.on_stats(xctx->callbacks.userdata, fps, bps, codec, xctx->stats_hw_decode);
+    xctx->stats_idle_sent = idle;
     xctx->stats_last_tick_ms = now;
     xctx->stats_frames = 0;
     xctx->stats_wire_bytes = 0;
@@ -1839,11 +1844,23 @@ static void emit_yuv420_exact_rects(
     }
 }
 
+/* Whether one of the rectangles in meta covers all of r. */
+static int meta_covers(const RDPGFX_H264_METABLOCK* meta, const RECTANGLE_16* r) {
+    if (!meta || !meta->regionRects) return 0;
+    for (uint32_t i = 0; i < meta->numRegionRects; ++i) {
+        const RECTANGLE_16* m = &meta->regionRects[i];
+        if (m->left <= r->left && m->top <= r->top && m->right >= r->right && m->bottom >= r->bottom) return 1;
+    }
+    return 0;
+}
+
+/* Rectangles that sent (the rectangles emitted just before from the same planes, or NULL) covers are left out. */
 static void emit_yuv444_rects_for_surface(
     XaxaRdpContext* xctx,
     const gdiGfxSurface* gsurf,
     const XaxaYuvSurface* ys,
-    const RDPGFX_H264_METABLOCK* meta
+    const RDPGFX_H264_METABLOCK* meta,
+    const RDPGFX_H264_METABLOCK* sent
 ) {
     if (!xctx->callbacks.on_yuv444_rect || !gsurf || !ys || !ys->yuv444[0]) return;
     uint32_t max_w = gsurf->mappedWidth < ys->yuv444_w ? gsurf->mappedWidth : ys->yuv444_w;
@@ -1863,7 +1880,7 @@ static void emit_yuv444_rects_for_surface(
         uint32_t y1 = rects[i].bottom;
         if (x1 > max_w) x1 = max_w;
         if (y1 > max_h) y1 = max_h;
-        if (x1 <= x0 || y1 <= y0) continue;
+        if (x1 <= x0 || y1 <= y0 || meta_covers(sent, &rects[i])) continue;
 
         uint16_t w = (uint16_t)(x1 - x0);
         uint16_t h = (uint16_t)(y1 - y0);
@@ -2037,10 +2054,10 @@ static UINT xaxa_gfx_surface_command(
                         /* Crisp 4:4:4 frame: send 3 B/px YUV444 directly to GPU! */
                         if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
                         if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
-                        emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta);
+                        emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta, NULL);
                         if (bs->bitstream[1].meta.numRegionRects > 0) {
                             if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[1].meta)) return ERROR_INTERNAL_ERROR;
-                            emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[1].meta);
+                            emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[1].meta, &bs->bitstream[0].meta);
                         }
                         return CHANNEL_RC_OK;
                     }
@@ -2048,7 +2065,7 @@ static UINT xaxa_gfx_surface_command(
                         /* Chroma refinement pass: sharpen text to 4:4:4 on GPU! */
                         if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
                         if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
-                        emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta);
+                        emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta, NULL);
                         return CHANNEL_RC_OK;
                     }
                 }
@@ -3011,6 +3028,8 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 LeaveCriticalSection(&xctx->clip_lock);
                 break;
             case CMD_REPAINT_FULL:
+                /* A view that was just attached has no report yet. */
+                xctx->stats_idle_sent = 0;
                 lock_framebuffer(xctx);
                 if (xctx->callbacks.on_repaint && xctx->context.gdi &&
                     xctx->context.gdi->primary_buffer &&

@@ -85,6 +85,24 @@ it("a long queue is not written again after each finished transfer, but complete
   }
 });
 
+it("says once that the queue could not be saved", async () => {
+  const queue = await import("./transfers.svelte");
+  const { toasts } = await import("./toast.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  await unlock([prof("p")]);
+  a.app.connections.c1 = { label: "p", profileId: "p", status: "connected" };
+  const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  try {
+    for (const n of ["a", "b"]) {
+      queue.enqueue({ connId: "c1", direction: "upload", from: `/l/${n}`, to: `/r/${n}`, name: n }, undefined, true);
+      await persist(1000);
+    }
+    expect(toasts.filter((x) => x.message.startsWith("The transfer queue could not be saved"))).toHaveLength(1);
+  } finally {
+    set.mockRestore();
+  }
+});
+
 // 2 items: the lock is seen after the loop; 3 items: at the top of the next loop turn
 it.each([2, 3])("a lock in the middle of restoring the transfer queue neither duplicates nor drops transfers after unlock (%i items)", async (n) => {
   const queue = await import("./transfers.svelte");

@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use russh::ChannelMsg;
-use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, Status, StatusCode};
+use russh_sftp::client::{RawSftpSession, SftpSession};
+use russh_sftp::protocol::{
+    FileAttributes, FileType, OpenFlags, Packet, SftpHandle, Status, StatusCode,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window};
 use tokio::io::{
@@ -24,7 +26,9 @@ use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
-const CHUNK: usize = 1024 * 1024;
+/// Four of OpenSSH's largest writes (`limits@openssh.com`): 1 MiB would end in a 4 KiB one that takes a place in the
+/// queue of 8 like the others.
+const CHUNK: usize = 4 * 261_120;
 /// In folder transfers, files below this size are transferred in parallel over the same SFTP session.
 pub(crate) const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 /// Small files cost ~2-7 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
@@ -34,9 +38,20 @@ const FOLDER_WORKERS: usize = 12;
 /// longer than its data. Bigger ones go one by one, so a pause does not leave many half-done files.
 const FOLDER_MID_MAX: u64 = 16 * 1024 * 1024;
 const MID_WORKERS: usize = 4;
-/// End of a part that is compared with the source before it is continued. Covers a whole round of a striped upload
-/// (`striped_upload`), the only place where a lost connection can leave a gap, with some data before it.
+/// Mid-size files of an upload that together have this much are spread over several channels: opening them costs a few
+/// round trips each.
+const SPREAD_MIN: u64 = 16 * 1024 * 1024;
+/// Requests in flight that keep no file open on the server (delete, chmod, stat, readlink, mkdir).
+const META_WORKERS: usize = 64;
+/// End of a part that is compared with the source before it is continued.
 const CHECK_TAIL: u64 = 5 * 1024 * 1024;
+/// Files from this size on may go out over several channels (`striped_upload`).
+const STRIPED_MIN: u64 = 64 * 1024 * 1024;
+/// `CHECK_TAIL` of such a file. A lost connection leaves a gap where one channel was behind the others: by the round
+/// being written and the two still queued on it (8 packets), each of up to four blocks; and some data before it.
+const STRIPED_TAIL: u64 = 3 * 4 * CHUNK as u64 + 1024 * 1024;
+/// Copied by the server in one request (`copy_on_server`): it answers once that is done, and only then can the copy stop.
+const COPY_STEP: u64 = 64 * 1024 * 1024;
 /// End of a finished file (same size and time as the source) that is compared before it is skipped.
 const CHECK_DONE: u64 = 64 * 1024;
 const CANCELLED: &str = "err.sftp.cancelled";
@@ -231,7 +246,7 @@ pub(crate) struct Limiter {
 }
 
 impl Limiter {
-    fn set(&self, rate: u64) {
+    pub(crate) fn set(&self, rate: u64) {
         self.rate.store(rate, Ordering::Relaxed);
         // Future slots reserved at the old speed must not delay switching to the new speed.
         *self.next.lock().unwrap() = None;
@@ -243,6 +258,11 @@ impl Limiter {
             0 => CHUNK,
             r => (r / 10).clamp(1024, CHUNK as u64) as usize,
         }
+    }
+
+    /// Whether the limit, not the connection, decides the speed (below 10 MB/s): reading ahead would only exceed it.
+    pub(crate) fn slow(&self) -> bool {
+        (1..10_000_000).contains(&self.rate.load(Ordering::Relaxed))
     }
 
     /// Waits in short slices so cancel/pause is handled promptly even at low speed.
@@ -405,6 +425,15 @@ pub(crate) async fn session(
     }
     // On an init error, waiting calls retry through the same cell.
     res
+}
+
+/// Requests that may run at once on a connection, see `META_WORKERS`; one in compatibility mode.
+fn meta_width(ssh: &SshState, conn_id: &str) -> usize {
+    if ssh.conservative_sftp(conn_id) {
+        1
+    } else {
+        META_WORKERS
+    }
 }
 
 fn session_config(conservative: bool, elapsed: Duration) -> russh_sftp::client::Config {
@@ -767,6 +796,7 @@ async fn create_remote_dirs<S>(
     s: &Arc<SftpSession>,
     plan: &mut Plan<S, String>,
     state: &Arc<AtomicU8>,
+    width: usize,
 ) -> CmdResult<HashSet<String>> {
     let root = plan.dirs.first().cloned();
     let mut created = HashSet::new();
@@ -797,7 +827,7 @@ async fn create_remote_dirs<S>(
                 CmdResult::Ok((d, r))
             });
         }
-        for (d, r) in run_bounded(jobs).await? {
+        for (d, r) in run_bounded(width, jobs).await? {
             let e = match r {
                 Ok(new) => {
                     if new {
@@ -853,7 +883,7 @@ fn file_entry(name: String, path: String, m: &FileAttributes) -> FileEntry {
 }
 
 /// Fills `target` of symlink entries. Best effort: a failed readlink leaves it empty and never fails the caller.
-async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry]) {
+async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry], width: usize) {
     let jobs = list
         .iter()
         .enumerate()
@@ -863,7 +893,7 @@ async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry]) {
             async move { Ok::<_, ()>((i, s.read_link(path).await.ok())) }
         })
         .collect();
-    for (i, target) in run_bounded(jobs).await.unwrap_or_default() {
+    for (i, target) in run_bounded(width, jobs).await.unwrap_or_default() {
         list[i].target = target;
     }
 }
@@ -899,7 +929,7 @@ pub async fn sftp_list(
         .map_err(|e| session_err(&st, &conn_id, &s, e))?
         .map(|e| file_entry(e.file_name(), join(&path, &e.file_name()), &e.metadata()))
         .collect();
-    fill_link_targets(&s, &mut list).await;
+    fill_link_targets(&s, &mut list, meta_width(&ssh, &conn_id)).await;
     crate::types::sort_entries(&mut list);
     Ok(list)
 }
@@ -915,12 +945,14 @@ fn stat_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
 }
 
 /// Entries of the given paths (links are not followed) in input order; a path that cannot be stat'ed is skipped.
+/// `strict`: only one that does not exist is; any other failure is returned.
 #[tauri::command]
 pub async fn sftp_stat(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     conn_id: String,
     paths: Vec<String>,
+    strict: Option<bool>,
 ) -> CmdResult<Vec<FileEntry>> {
     let paths = stat_paths(paths)?;
     let s = session(&ssh, &st, &conn_id).await?;
@@ -930,14 +962,20 @@ pub async fn sftp_stat(
         .map(|(i, path)| {
             let s = s.clone();
             async move {
-                let m = s.symlink_metadata(path.as_str()).await.ok();
-                Ok::<_, ()>(m.map(|m| (i, path, m)))
+                match s.symlink_metadata(path.as_str()).await {
+                    Ok(m) => Ok(Some((i, path, m))),
+                    Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => {
+                        Ok(None)
+                    }
+                    Err(e) if strict == Some(true) => Err(e),
+                    Err(_) => Ok(None),
+                }
             }
         })
         .collect();
-    let mut found: Vec<_> = run_bounded(jobs)
+    let mut found: Vec<_> = run_bounded(meta_width(&ssh, &conn_id), jobs)
         .await
-        .unwrap_or_default()
+        .map_err(|e| session_err(&st, &conn_id, &s, e))?
         .into_iter()
         .flatten()
         .collect();
@@ -949,7 +987,7 @@ pub async fn sftp_stat(
             file_entry(name, path, &m)
         })
         .collect();
-    fill_link_targets(&s, &mut list).await;
+    fill_link_targets(&s, &mut list, meta_width(&ssh, &conn_id)).await;
     Ok(list)
 }
 
@@ -1005,8 +1043,15 @@ pub async fn sftp_remove(
         }
         return s.remove_dir(path).await.map_err(err);
     }
-    op.until_cancelled(remove_tree(&st, &conn_id, &s, path, &op))
-        .await
+    op.until_cancelled(remove_tree(
+        &st,
+        &conn_id,
+        &s,
+        path,
+        &op,
+        meta_width(&ssh, &conn_id),
+    ))
+    .await
 }
 
 /// Whether every path is `root` or something in it, and `root` itself may be deleted
@@ -1042,18 +1087,29 @@ pub async fn sftp_remove_moved(
             entry_result(f, result)
         }
     });
-    let results = run_bounded(jobs.collect()).await.map_err(err)?;
+    let width = meta_width(&ssh, &conn_id);
+    let results = run_bounded(width, jobs.collect()).await.map_err(err)?;
     let failed: Vec<(String, String)> = results
         .into_iter()
         .filter_map(|(p, r)| Some((p, r.err()?)))
         .collect();
     let mut gone = false;
-    for dir in dirs.iter().rev() {
-        match s.remove_dir(dir.as_str()).await {
-            Ok(()) => gone = *dir == path,
-            // It holds something that was not moved
-            Err(e) if entry_refused(&e) => gone = false,
-            Err(e) => return Err(err(e)),
+    let mut levels = std::collections::BTreeMap::<usize, Vec<String>>::new();
+    for d in dirs {
+        let depth = d.trim_end_matches('/').matches('/').count();
+        levels.entry(depth).or_default().push(d);
+    }
+    for level in levels.into_values().rev() {
+        let jobs = level.into_iter().map(|d| {
+            let s = s.clone();
+            async move {
+                let result = s.remove_dir(d.as_str()).await;
+                entry_result(d, result)
+            }
+        });
+        // One that is refused holds something that was not moved.
+        for (d, result) in run_bounded(width, jobs.collect()).await.map_err(err)? {
+            gone |= d == path && result.is_ok();
         }
     }
     crate::ops::partial("err.fs.removePartial", &failed, &path)?;
@@ -1067,6 +1123,7 @@ async fn remove_tree(
     s: &Arc<SftpSession>,
     path: String,
     op: &Arc<Op>,
+    width: usize,
 ) -> CmdResult<()> {
     let err = |e| session_err(st, conn_id, s, e);
     let root = path.clone();
@@ -1076,7 +1133,7 @@ async fn remove_tree(
     let mut unreadable = 0usize;
     let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let (entries, refused) = list_level(s, levels.last().unwrap(), None)
+        let (entries, refused) = list_level(s, levels.last().unwrap(), None, width)
             .await
             .map_err(err)?;
         failed.extend(refused);
@@ -1105,7 +1162,7 @@ async fn remove_tree(
                 entry_result(p, result)
             }
         });
-        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+        for (p, result) in run_bounded(width, jobs.collect()).await.map_err(err)? {
             match result {
                 Ok(true) => next.push(p),
                 Ok(false) => {}
@@ -1125,7 +1182,7 @@ async fn remove_tree(
                 entry_result(d, result)
             }
         });
-        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+        for (d, result) in run_bounded(width, jobs.collect()).await.map_err(err)? {
             // A folder still holding a failed or unreadable entry cannot be deleted: that entry is what is reported.
             let inside = format!("{}/", d.trim_end_matches('/'));
             if let Err(e) = result
@@ -1167,9 +1224,9 @@ fn unreadable_names(count: usize) -> CmdResult<()> {
     Err(crate::err!("err.fs.unreadableNames", count = count))
 }
 
-/// Runs `jobs` with at most `FOLDER_WORKERS` in flight and returns their results in completion order. The first error
+/// Runs `jobs` with at most `width` in flight and returns their results in completion order. The first error
 /// is returned at once; the jobs still running are aborted when the set is dropped.
-async fn run_bounded<T, E, F>(jobs: Vec<F>) -> Result<Vec<T>, E>
+async fn run_bounded<T, E, F>(width: usize, jobs: Vec<F>) -> Result<Vec<T>, E>
 where
     F: Future<Output = Result<T, E>> + Send + 'static,
     T: Send + 'static,
@@ -1179,7 +1236,7 @@ where
     let mut set = tokio::task::JoinSet::new();
     let mut out = Vec::new();
     loop {
-        while set.len() < FOLDER_WORKERS
+        while set.len() < width
             && let Some(job) = jobs.next()
         {
             set.spawn(job);
@@ -1200,8 +1257,10 @@ async fn list_level(
     s: &Arc<SftpSession>,
     dirs: &[String],
     open: Option<FileAttributes>,
+    width: usize,
 ) -> Result<(LevelEntries, Vec<(String, String)>), SftpError> {
     let listed = run_bounded(
+        width.min(FOLDER_WORKERS),
         dirs.iter()
             .map(|d| {
                 let (s, d, open) = (s.clone(), d.clone(), open.clone());
@@ -1259,6 +1318,7 @@ async fn set_meta(s: &SftpSession, path: String, attrs: FileAttributes) -> Resul
     s.set_metadata(path, attrs).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_metadata_recursive(
     st: &SftpState,
     conn_id: &str,
@@ -1267,6 +1327,7 @@ async fn apply_metadata_recursive(
     attrs: FileAttributes,
     recursive: bool,
     op: &Arc<Op>,
+    width: usize,
 ) -> CmdResult<()> {
     let err = |e| session_err(st, conn_id, s, e);
     if !recursive {
@@ -1297,7 +1358,7 @@ async fn apply_metadata_recursive(
     let mut unreadable = 0usize;
     let mut failed: Vec<(String, String)> = Vec::new();
     loop {
-        let (entries, refused) = list_level(s, levels.last().unwrap(), open.clone())
+        let (entries, refused) = list_level(s, levels.last().unwrap(), open.clone(), width)
             .await
             .map_err(err)?;
         failed.extend(refused);
@@ -1326,7 +1387,7 @@ async fn apply_metadata_recursive(
                 entry_result(p, result)
             }
         });
-        for (p, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+        for (p, result) in run_bounded(width, jobs.collect()).await.map_err(err)? {
             match result {
                 Ok(true) => next.push(p),
                 Ok(false) => {}
@@ -1346,7 +1407,7 @@ async fn apply_metadata_recursive(
                 entry_result(d, result)
             }
         });
-        for (d, result) in run_bounded(jobs.collect()).await.map_err(err)? {
+        for (d, result) in run_bounded(width, jobs.collect()).await.map_err(err)? {
             if let Err(e) = result
                 && !failed.iter().any(|(p, _)| *p == d)
             {
@@ -1377,7 +1438,16 @@ pub async fn sftp_chmod(
     let s = session(&ssh, &st, &conn_id).await?;
     let op = Op::begin(&app, op_id);
     let recursive = recursive.unwrap_or(false);
-    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    let work = apply_metadata_recursive(
+        &st,
+        &conn_id,
+        &s,
+        path,
+        attrs,
+        recursive,
+        &op,
+        meta_width(&ssh, &conn_id),
+    );
     op.until_cancelled(work).await
 }
 
@@ -1405,7 +1475,16 @@ pub async fn sftp_chown(
     let s = session(&ssh, &st, &conn_id).await?;
     let op = Op::begin(&app, op_id);
     let recursive = recursive.unwrap_or(false);
-    let work = apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive, &op);
+    let work = apply_metadata_recursive(
+        &st,
+        &conn_id,
+        &s,
+        path,
+        attrs,
+        recursive,
+        &op,
+        meta_width(&ssh, &conn_id),
+    );
     op.until_cancelled(work).await
 }
 
@@ -2443,7 +2522,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     let result = async {
         // Copy without flushing between reads: tokio::io::copy flushes the SFTP writer whenever the source returns
         // Pending with an empty buffer, which would send an fsync@openssh.com mid-file on a slow source.
-        let mut buf = vec![0u8; 64 * 1024];
+        let mut buf = vec![0u8; CHUNK];
         let mut total = 0u64;
         loop {
             let n = src.read(&mut buf).await.map_err(io_err)?;
@@ -2925,6 +3004,7 @@ async fn plan_download(
     local: &Path,
     policy: Option<FolderPolicy>,
     preserve_links: bool,
+    width: usize,
 ) -> CmdResult<(Plan<String, PathBuf>, bool)> {
     // A selected item that is a symlink is followed; links inside folders are skipped and reported.
     let mut plan: Plan<String, PathBuf> = Plan::default();
@@ -2952,6 +3032,7 @@ async fn plan_download(
             prog.check()?;
             // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
             let listed = run_bounded(
+                width.min(FOLDER_WORKERS),
                 level
                     .drain(..)
                     .map(|(rdir, ldir)| {
@@ -3017,6 +3098,7 @@ async fn plan_download(
                 }
             }
             let typed = run_bounded(
+                width,
                 dirs.into_iter()
                     .map(|(rp, lp, attrs)| {
                         let s = s.clone();
@@ -3066,14 +3148,13 @@ async fn plan_download(
 async fn run_files<F>(
     prog: &Progress,
     width: usize,
-    jobs: Vec<(String, F)>,
+    mut jobs: impl Iterator<Item = (String, F)>,
     folder: bool,
     skipped: &mut Vec<(String, String)>,
 ) -> CmdResult<()>
 where
     F: Future<Output = CmdResult<()>> + Send + 'static,
 {
-    let mut jobs = jobs.into_iter();
     let mut set = tokio::task::JoinSet::new();
     let mut names = HashMap::new();
     let mut first_err = None;
@@ -3455,6 +3536,7 @@ pub async fn sftp_download(
             }
             Err(e) => return Err(e),
         };
+        let width = meta_width(&ssh, conn);
         let (mut plan, folder) = plan_download(
             &s,
             st,
@@ -3464,6 +3546,7 @@ pub async fn sftp_download(
             &local,
             policy,
             preserve_links,
+            width,
         )
         .await?;
         create_local_dirs(&mut plan, &local).await?;
@@ -3489,21 +3572,21 @@ pub async fn sftp_download(
         // The order the files of a drag to Explorer are listed in, which reads them one after another (dropListing).
         plan.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let (small, mid, big) = by_size(&plan.files, |lp| kept.contains(lp));
+        // Lazy: 100,000 small files would hold hundreds of MB of tasks that have not started.
         let jobs = |s: &Arc<SftpSession>, files: Files<String, PathBuf>, save| {
-            let mut jobs = Vec::new();
-            for (rp, lp, size) in files {
+            let (prog, s) = (prog.clone(), s.clone());
+            files.into_iter().map(move |(rp, lp, size)| {
                 let (prog, s) = (prog.clone(), s.clone());
-                jobs.push((
+                (
                     rp.clone(),
                     download_file(prog, s, rp, lp, size, resume, folder, save),
-                ));
-            }
-            jobs
+                )
+            })
         };
         let skipped = &mut plan.skipped;
         run_files(
             &prog,
-            FOLDER_WORKERS,
+            FOLDER_WORKERS.min(width),
             jobs(&s, small, false),
             folder,
             skipped,
@@ -3518,7 +3601,14 @@ pub async fn sftp_download(
             None
         };
         let s = slot.as_ref().map_or(&s, |d| &d.s);
-        run_files(&prog, MID_WORKERS, jobs(s, mid, true), folder, skipped).await?;
+        run_files(
+            &prog,
+            MID_WORKERS.min(width),
+            jobs(s, mid, true),
+            folder,
+            skipped,
+        )
+        .await?;
         run_files(&prog, 1, jobs(s, big, true), folder, skipped).await?;
         drop_stale_parts(&ssh, st, id).await;
         for (target, dst) in &plan.links {
@@ -3682,7 +3772,8 @@ pub async fn sftp_upload(
                 .push((local.clone(), remote_path.clone(), meta.len()));
         }
         let folder = meta.is_dir();
-        let created = create_remote_dirs(&s, &mut plan, &prog.state).await?;
+        let created =
+            create_remote_dirs(&s, &mut plan, &prog.state, meta_width(&ssh, conn)).await?;
         prog.total = plan.total();
         if folder {
             emit_planned(
@@ -3700,7 +3791,7 @@ pub async fn sftp_upload(
             .collect();
         let skipped = &mut plan.skipped;
         put_files(
-            &ssh, conn, &s, &prog, files, &created, resume, folder, skipped,
+            &ssh, conn, &s, &prog, files, &created, None, resume, folder, skipped,
         )
         .await?;
         remote_links(&s, &plan.links, &prog, skipped).await?;
@@ -3770,6 +3861,7 @@ async fn put_files(
     prog: &Progress,
     files: Files<Source, String>,
     created: &HashSet<String>,
+    copier: Option<Arc<RawSftpSession>>,
     resume: bool,
     folder: bool,
     skipped: &mut Vec<(String, String)>,
@@ -3789,30 +3881,36 @@ async fn put_files(
             .collect()
     };
     let (small, mid, big) = by_size(&files, |rp| kept.contains(rp));
-    let jobs =
-        |s: &Arc<SftpSession>, lanes: &[Arc<SftpSession>], files: Files<Source, String>, save| {
-            let mut jobs = Vec::new();
-            for (src, rp, size) in files {
-                let file = Upload {
-                    prog: prog.clone(),
-                    s: s.clone(),
-                    lanes: lanes.to_vec(),
-                    conn: conn.to_string(),
-                    resume,
-                    folder,
-                    fresh: rp
-                        .rsplit_once('/')
-                        .is_some_and(|(dir, _)| created.contains(dir)),
-                    save,
-                };
-                jobs.push((src.name(), file.run(src, rp, size)));
-            }
-            jobs
-        };
+    let width = meta_width(ssh, conn);
+    // Lazy, see `sftp_download`. The files take the `sessions` in turn; `lanes`: more channels for the same file.
+    let jobs = |sessions: Vec<Arc<SftpSession>>,
+                lanes: Vec<Arc<SftpSession>>,
+                files: Files<Source, String>,
+                save| {
+        let sessions = (0..files.len()).map(move |i| sessions[i % sessions.len()].clone());
+        let copier = copier.clone();
+        files.into_iter().zip(sessions).map(move |(file, s)| {
+            let (src, rp, size) = file;
+            let upload = Upload {
+                prog: prog.clone(),
+                s,
+                lanes: lanes.clone(),
+                copier: copier.clone(),
+                conn: conn.to_string(),
+                resume,
+                folder,
+                fresh: rp
+                    .rsplit_once('/')
+                    .is_some_and(|(dir, _)| created.contains(dir)),
+                save,
+            };
+            (src.name(), upload.run(src, rp, size))
+        })
+    };
     run_files(
         prog,
-        FOLDER_WORKERS,
-        jobs(main, &[], small, false),
+        FOLDER_WORKERS.min(width),
+        jobs(vec![main.clone()], Vec::new(), small, false),
         folder,
         skipped,
     )
@@ -3823,25 +3921,40 @@ async fn put_files(
     } else {
         None
     };
-    let mut lanes: Vec<UploadSlot<'_>> = Vec::new();
-    if let Some(primary) = &slot
-        && matches!(&files[..], [(Source::Local(_), _, size)] if *size >= 64 * 1024 * 1024)
-        && !folder
-        && !ssh.conservative_sftp(conn)
-    {
-        for _ in 1..ssh.sftp_lanes(conn) {
-            let lane = upload_session(ssh, st, conn, main).await;
-            if Arc::ptr_eq(&primary.s, &lane.s) || lanes.iter().any(|l| Arc::ptr_eq(&l.s, &lane.s))
-            {
+    let s = slot.as_ref().map_or(main, |u| &u.s).clone();
+    let extra = async |channels: usize| {
+        let mut slots: Vec<UploadSlot<'_>> = Vec::new();
+        let mut sessions = Vec::new();
+        for _ in 1..channels {
+            let slot = upload_session(ssh, st, conn, main).await;
+            if Arc::ptr_eq(&s, &slot.s) || sessions.iter().any(|l| Arc::ptr_eq(l, &slot.s)) {
                 break;
             }
-            lanes.push(lane);
+            sessions.push(slot.s.clone());
+            slots.push(slot);
         }
+        (slots, sessions)
+    };
+    {
+        // Each channel has its own window, so the files do not share one (2 MiB on OpenSSH) on a distant server.
+        let spread =
+            copier.is_none() && width > 1 && mid.iter().map(|f| f.2).sum::<u64>() >= SPREAD_MIN;
+        let channels = if spread {
+            MID_WORKERS.min(mid.len())
+        } else {
+            1
+        };
+        let (_slots, mut sessions) = extra(channels).await;
+        sessions.insert(0, s.clone());
+        let jobs = jobs(sessions, Vec::new(), mid, true);
+        run_files(prog, MID_WORKERS.min(width), jobs, folder, skipped).await?;
     }
-    let s = slot.as_ref().map_or(main, |u| &u.s);
-    let lane_sessions: Vec<_> = lanes.iter().map(|l| l.s.clone()).collect();
-    run_files(prog, MID_WORKERS, jobs(s, &[], mid, true), folder, skipped).await?;
-    run_files(prog, 1, jobs(s, &lane_sessions, big, true), folder, skipped).await?;
+    let striped = matches!(&files[..], [(Source::Local(_), _, size)] if *size >= STRIPED_MIN)
+        && !folder
+        && width > 1;
+    let (_slots, lanes) = extra(if striped { ssh.sftp_lanes(conn) } else { 1 }).await;
+    let jobs = jobs(vec![s.clone()], lanes, big, true);
+    run_files(prog, 1, jobs, folder, skipped).await?;
     drop_stale_parts(ssh, st, &prog.id).await;
     Ok(())
 }
@@ -3906,6 +4019,7 @@ async fn plan_remote_copy(
     src_root: &str,
     dst_root: &str,
     preserve_links: bool,
+    width: usize,
 ) -> CmdResult<Plan<String, String>> {
     let mut plan = Plan::default();
     // A selected root that is a symlink is followed (same as download); links inside folders are skipped.
@@ -3939,6 +4053,7 @@ async fn plan_remote_copy(
         check_state(state)?;
         // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
         let listed = run_bounded(
+            width.min(FOLDER_WORKERS),
             level
                 .drain(..)
                 .map(|(sr, dr)| {
@@ -3997,6 +4112,7 @@ async fn plan_remote_copy(
             }
         }
         let typed = run_bounded(
+            width,
             dirs.into_iter()
                 .map(|(sp, dp, size)| {
                     let s = src_s.clone();
@@ -4022,7 +4138,8 @@ async fn plan_remote_copy(
     Ok(plan)
 }
 
-/// Server-to-server (Remote A -> Remote B) SFTP copy streamed through memory without writing to local disk.
+/// Server-to-server (Remote A -> Remote B) SFTP copy streamed through memory without writing to local disk; on one
+/// server it copies by itself where it can (`copy_on_server`).
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn sftp_remote_copy(
@@ -4063,10 +4180,17 @@ pub async fn sftp_remote_copy(
             &src_path,
             &dst_path,
             preserve_links,
+            meta_width(&ssh, &src_conn_id),
         )
         .await?;
         let folder = !plan.dirs.is_empty();
-        let created = create_remote_dirs(&dst_s, &mut plan, &prog.state).await?;
+        let created = create_remote_dirs(
+            &dst_s,
+            &mut plan,
+            &prog.state,
+            meta_width(&ssh, &dst_conn_id),
+        )
+        .await?;
         prog.total = plan.total();
         if folder {
             emit_planned(
@@ -4078,7 +4202,12 @@ pub async fn sftp_remote_copy(
         }
         let last = plan.files.last().map_or(String::new(), |f| f.1.clone());
         let large = plan.files.iter().any(|f| f.2 > FOLDER_SMALL_MAX);
-        let _wide = large.then(|| ssh.wide_window(&src_conn_id));
+        let copier = if large && src_conn_id == dst_conn_id {
+            open_copier(&ssh, &src_conn_id).await
+        } else {
+            None
+        };
+        let _wide = (large && copier.is_none()).then(|| ssh.wide_window(&src_conn_id));
         let files = plan
             .files
             .into_iter()
@@ -4092,6 +4221,7 @@ pub async fn sftp_remote_copy(
             &prog,
             files,
             &created,
+            copier,
             resume,
             folder,
             skipped,
@@ -4141,7 +4271,8 @@ fn is_same_or_under(src: &str, dst: &str) -> bool {
 }
 
 /// Sends `src` from `offset` on over several channels: rounds of one block per channel, each round complete before the
-/// next. With a speed limit the blocks go out one by one, so the progress does not jump.
+/// next as far as the write queues go (`STRIPED_TAIL`). With a speed limit the blocks go out one by one, so the progress
+/// does not jump.
 async fn striped_upload(
     src: &mut (impl AsyncRead + Unpin),
     primary: &mut russh_sftp::client::fs::File,
@@ -4160,12 +4291,21 @@ async fn striped_upload(
     let mut buffer = vec![0; CHUNK * (1 + extra.len())];
     let copy = async {
         let mut offset = range.start;
+        let mut queued = false;
         while offset < range.end {
             prog.check()?;
             let round = match prog.limit().chunk() {
                 CHUNK => buffer.len(),
                 limited => limited,
             };
+            if round == buffer.len() {
+                queued = true;
+            } else if std::mem::take(&mut queued) {
+                // Only the first channel goes on: it must not leave the others' last blocks far behind.
+                for file in &mut extra {
+                    file.flush().await.map_err(io_err)?;
+                }
+            }
             let n = (range.end - offset).min(round as u64) as usize;
             src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
             prog.limit().take(n, &prog.state).await?;
@@ -4193,12 +4333,92 @@ async fn striped_upload(
     copy
 }
 
+/// fsync@openssh.com sent right behind the writes, without waiting for their replies first as `flush` does: a round trip
+/// per file. A failed write is reported when the file is closed.
+async fn sync(out: &mut russh_sftp::client::fs::File) -> CmdResult<()> {
+    {
+        let mut synced = std::pin::pin!(out.sync_all());
+        if futures_util::poll!(&mut synced).is_pending() {
+            return synced.await.map_err(sftp_err);
+        }
+    }
+    // Ready at once: the server has no such request. The writes are waited for, so that no request passes them.
+    out.flush().await.map_err(io_err)
+}
+
+/// Opens a channel for `copy_on_server`, if the server can do that. A channel of its own: `SftpSession` does not let
+/// other requests through.
+async fn open_copier(ssh: &SshState, conn_id: &str) -> Option<Arc<RawSftpSession>> {
+    if ssh.conservative_sftp(conn_id) {
+        return None;
+    }
+    let ch = ssh::open_sftp_channel(ssh, conn_id).await.ok()?;
+    let s =
+        RawSftpSession::new_with_config(ch.into_stream(), session_config(false, Duration::ZERO));
+    let version = s.init().await.ok()?;
+    (version.extensions.get("copy-data")? == "1").then(|| Arc::new(s))
+}
+
+/// Has the server copy `range` of one of its files into another (`copy-data`), so the data does not cross the link twice
+/// (the speed limit does not apply either). Returns where it stopped: the caller sends the rest, which also shows the reason.
+async fn copy_on_server(
+    s: &RawSftpSession,
+    from: &str,
+    to: &str,
+    range: std::ops::Range<u64>,
+    prog: &Progress,
+) -> CmdResult<u64> {
+    let handle_field = |h: &SftpHandle| {
+        let bytes = h.as_bytes();
+        [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat()
+    };
+    let mut at = range.start;
+    let mut handles = Vec::new();
+    let copied = async {
+        for (path, flags) in [(from, OpenFlags::READ), (to, OpenFlags::WRITE)] {
+            let opened = s.open(path, flags, FileAttributes::empty()).await?;
+            handles.push(opened.handle);
+        }
+        while at < range.end && prog.check().is_ok() {
+            let len = (range.end - at).min(COPY_STEP);
+            let data = [
+                &handle_field(&handles[0])[..],
+                &at.to_be_bytes(),
+                &len.to_be_bytes(),
+                &handle_field(&handles[1]),
+                &at.to_be_bytes(),
+            ]
+            .concat();
+            match s.extended("copy-data", data).await? {
+                Packet::Status(st) if st.status_code != StatusCode::Ok => {
+                    return Err(SftpError::Status(st));
+                }
+                _ => {}
+            }
+            at += len;
+            let _ = prog.add(len, from);
+        }
+        Ok(())
+    }
+    .await;
+    for handle in handles {
+        let _ = s.close(handle).await;
+    }
+    prog.check()?;
+    match copied {
+        Ok(()) | Err(SftpError::Status(_)) => Ok(at),
+        Err(e) => Err(sftp_err(e)),
+    }
+}
+
 /// How the files of one upload or server-to-server copy are written.
 struct Upload {
     prog: Progress,
     s: Arc<SftpSession>,
     /// Extra channels for a single big file
     lanes: Vec<Arc<SftpSession>>,
+    /// Source and target are on one server that copies by itself
+    copier: Option<Arc<RawSftpSession>>,
     conn: String,
     resume: bool,
     folder: bool,
@@ -4285,7 +4505,7 @@ impl Upload {
                     old,
                     &target,
                     m.len()..size,
-                    &current,
+                    &src,
                     (&meta, mtime),
                     &mut false,
                 )
@@ -4305,8 +4525,13 @@ impl Upload {
                 .await
                 .map_err(sftp_err)?;
             if flags.contains(OpenFlags::READ) {
-                offset =
-                    matching_prefix(&mut out, &mut input, len, CHECK_TAIL, prog, &current).await?;
+                // Also with one channel now: the profile's setting may have changed since.
+                let tail = if size >= STRIPED_MIN {
+                    STRIPED_TAIL
+                } else {
+                    CHECK_TAIL
+                };
+                offset = matching_prefix(&mut out, &mut input, len, tail, prog, &current).await?;
                 if offset == 0 {
                     // Nothing of it can be trusted: what a later pause leaves must not end in old data.
                     let _ = out.shutdown().await;
@@ -4341,7 +4566,7 @@ impl Upload {
                 out,
                 &part,
                 offset..size,
-                &current,
+                &src,
                 (&meta, mtime),
                 &mut lost,
             )
@@ -4377,18 +4602,22 @@ impl Upload {
         mut out: russh_sftp::client::fs::File,
         path: &str,
         range: std::ops::Range<u64>,
-        current: &str,
+        src: &Source,
         (meta, mtime): (&TargetMeta, Option<u32>),
         lost: &mut bool,
     ) -> CmdResult<()> {
         let prog = &self.prog;
+        let current = src.name();
+        let current = current.as_str();
         let copy = async {
-            input
-                .seek(SeekFrom::Start(range.start))
-                .await
-                .map_err(io_err)?;
             prog.add(range.start, current)?;
             let mut at = range.start;
+            if let (Some(copier), Source::Remote(_, from)) = (&self.copier, src)
+                && range.end.saturating_sub(at) > FOLDER_SMALL_MAX
+            {
+                at = copy_on_server(copier, from, path, range.clone(), prog).await?;
+            }
+            input.seek(SeekFrom::Start(at)).await.map_err(io_err)?;
             if !self.lanes.is_empty() {
                 at = range.end;
                 striped_upload(
@@ -4409,7 +4638,7 @@ impl Upload {
         // One fsync@openssh.com before the completed part replaces the target, like the local sync_all of a
         // download; a no-op on servers without the extension. A paused or failed copy is not flushed.
         let flushed = match copy {
-            Ok(()) => out.flush().await.map_err(io_err),
+            Ok(()) => sync(&mut out).await,
             Err(_) => Ok(()),
         };
         *lost = flushed.is_err();
@@ -4421,6 +4650,8 @@ impl Upload {
         }
         // The two requests go out together, in this order, to save a round trip per file.
         let (closed, ()) = tokio::join!(out.shutdown(), set_part_attrs(&self.s, path, meta, mtime));
+        // A write the server refused is reported here (`sync`).
+        *lost = closed.is_err();
         closed.map_err(io_err)
     }
 }
@@ -5705,7 +5936,7 @@ mod tests {
             ("/src/sub/b.txt", 0o100644, 1000, 1000),
         ])
         .await;
-        let plan = plan_remote_copy(&Arc::default(), |_| {}, &s, "/src", "/dst", false)
+        let plan = plan_remote_copy(&Arc::default(), |_| {}, &s, "/src", "/dst", false, 4)
             .await
             .unwrap();
         let files: Vec<&str> = plan.files.iter().map(|f| f.0.as_str()).collect();
@@ -5761,6 +5992,7 @@ mod tests {
             uid_only,
             true,
             &Arc::new(Op::silent()),
+            4,
         )
         .await
         .unwrap();

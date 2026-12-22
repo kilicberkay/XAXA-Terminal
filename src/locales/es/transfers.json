@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "No se pudo cancelar: {error}",
+  "transfers.queueNotSaved": "No se pudo guardar la cola de transferencias: tras reiniciar puede ofrecerse una anterior",
   "transfers.failedMany": {
     "other": "Transferencias fallidas: {count}"
   },

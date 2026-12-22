@@ -65,7 +65,7 @@ function serverFor(p: Proto, initial: string | null) {
     [`${p.protocol}_read_text`]: read,
     [`${p.protocol}_list`]: () => {
       const entries = file.text === null ? [] : [{ name: "app.conf", kind: "file" }];
-      return p.protocol === "webdav" ? { entries, available: null, used: null, etags: {} } : entries;
+      return p.protocol === "webdav" ? { entries, etags: {} } : entries;
     },
   };
   if (p.protocol === "sftp" && p.sudo) {

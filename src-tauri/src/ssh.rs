@@ -258,7 +258,7 @@ const NARROW_WINDOW: usize = 256 * 1024;
 pub(crate) struct WideWindow(Arc<AtomicUsize>);
 
 impl WideWindow {
-    fn new(downloads: &Arc<AtomicUsize>) -> Self {
+    pub(crate) fn new(downloads: &Arc<AtomicUsize>) -> Self {
         downloads.fetch_add(1, Ordering::Relaxed);
         Self(downloads.clone())
     }
@@ -375,8 +375,11 @@ impl SshState {
 
     /// Hold the result for as long as a large download runs on the connection.
     pub(crate) fn wide_window(&self, id: &str) -> Option<WideWindow> {
-        let conns = self.conns.lock().unwrap();
-        Some(WideWindow::new(&conns.get(id)?.downloads))
+        self.downloads(id).as_ref().map(WideWindow::new)
+    }
+
+    pub(crate) fn downloads(&self, id: &str) -> Option<Arc<AtomicUsize>> {
+        Some(self.conns.lock().unwrap().get(id)?.downloads.clone())
     }
 
     pub(crate) fn handle(&self, conn_id: &str) -> CmdResult<Arc<SshHandle>> {
@@ -2129,6 +2132,10 @@ impl Hop {
             } else {
                 32 * 1024
             },
+            // russh reads nothing more from the connection while one channel's queue is full. The default of 100 packets
+            // (3 MiB) froze every terminal when the program behind one tunnel stopped reading.
+            // shortcut: past 1024 packets (32 MiB) it still freezes, until russh ties the window to what was read.
+            channel_buffer_size: 1024,
             keepalive_interval,
             keepalive_max: 3,
             nodelay: true,
@@ -2548,7 +2555,8 @@ async fn connect(
                 false,
                 None,
                 keepalive_secs,
-                compression,
+                // It carries the next hop's packets: they are encrypted and do not compress.
+                false,
                 false,
                 &downloads,
                 asker,
@@ -2665,11 +2673,19 @@ fn host_key_order(
     ordered
 }
 
-async fn rsa_hash<H: client::Handler>(h: &client::Handle<H>, key: &PublicKey) -> Option<HashAlg> {
+/// Asked once per login (`known`): a server that does not say which hashes it takes costs a second each time.
+async fn rsa_hash<H: client::Handler>(
+    h: &client::Handle<H>,
+    key: &PublicKey,
+    known: &mut Option<Option<HashAlg>>,
+) -> Option<HashAlg> {
     if !key.algorithm().is_rsa() {
         return None;
     }
-    h.best_supported_rsa_hash().await.ok().flatten().flatten()
+    if known.is_none() {
+        *known = Some(h.best_supported_rsa_hash().await.ok().flatten().flatten());
+    }
+    known.flatten()
 }
 
 /// Nothing was accepted (or could be tried) yet.
@@ -2691,6 +2707,7 @@ async fn authenticate_agent<H, S>(
     user: &str,
     agent: &mut S,
     ids: Vec<AgentIdentity>,
+    known_hash: &mut Option<Option<HashAlg>>,
 ) -> Result<AuthResult, Stop>
 where
     H: client::Handler,
@@ -2706,7 +2723,7 @@ where
                 Some(certificate),
             ),
         };
-        let hash = rsa_hash(h, &key).await;
+        let hash = rsa_hash(h, &key, known_hash).await;
         // Agent signing may wait for user confirmation/a hardware key touch: timeout is AUTH_TIMEOUT.
         let signed = match cert {
             Some(cert) => {
@@ -2768,6 +2785,7 @@ async fn authenticate(
     totp: Option<Zeroizing<String>>,
     asker: &mut Asker,
 ) -> Result<Option<String>, Stop> {
+    let mut known_hash = None;
     let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
             let r = auth_reply(h.authenticate_password(user, pass.as_str())).await?;
@@ -2780,7 +2798,7 @@ async fn authenticate(
             }) = cert
             {
                 // For RSA the hash picks both the certificate algorithm name and the signature.
-                let hash = rsa_hash(h, key.public_key()).await;
+                let hash = rsa_hash(h, key.public_key(), &mut known_hash).await;
                 let cert_key = PrivateKeyWithHashAlg::new(key.clone(), hash);
                 let cert_res =
                     auth_reply(h.authenticate_openssh_cert(user, cert_key, *cert)).await?;
@@ -2794,14 +2812,15 @@ async fn authenticate(
                     )
                 {
                     let key = PrivateKeyWithHashAlg::new(key, hash);
-                    auth_reply(h.authenticate_publickey(user, key)).await?
+                    auth_reply(h.authenticate_publickey_direct(user, key)).await?
                 } else {
                     cert_res
                 }
             } else {
-                let hash = rsa_hash(h, key.public_key()).await;
+                let hash = rsa_hash(h, key.public_key(), &mut known_hash).await;
                 let key = PrivateKeyWithHashAlg::new(key, hash);
-                auth_reply(h.authenticate_publickey(user, key)).await?
+                // The key is chosen and unlocked: signing at once saves asking whether the server would take it.
+                auth_reply(h.authenticate_publickey_direct(user, key)).await?
             };
             (None, r, "err.ssh.keyRejected".to_string())
         }
@@ -2829,7 +2848,7 @@ async fn authenticate(
                 Ok(Ok((mut agent, ids))) => {
                     let ids = ids?;
                     let offered = ids.iter().map(|id| id.public_key().into_owned()).collect();
-                    let r = authenticate_agent(h, user, &mut agent, ids).await?;
+                    let r = authenticate_agent(h, user, &mut agent, ids, &mut known_hash).await?;
                     (offered, r, "err.ssh.agentRejected".to_string())
                 }
             };
@@ -2837,7 +2856,7 @@ async fn authenticate(
                 AuthResult::Failure {
                     partial_success: false,
                     ..
-                } => authenticate_default_keys(h, user, home.as_deref(), &offered)
+                } => authenticate_default_keys(h, user, home.as_deref(), &offered, &mut known_hash)
                     .await?
                     .unwrap_or(r),
                 r => r,
@@ -2919,6 +2938,7 @@ async fn authenticate_default_keys(
     user: &str,
     home: Option<&Path>,
     offered: &[PublicKey],
+    known_hash: &mut Option<Option<HashAlg>>,
 ) -> Result<Option<AuthResult>, Stop> {
     let Some(dir) = home.map(|home| home.join(".ssh")) else {
         return Ok(None);
@@ -2943,7 +2963,7 @@ async fn authenticate_default_keys(
         {
             continue;
         }
-        let hash = rsa_hash(h, key.public_key()).await;
+        let hash = rsa_hash(h, key.public_key(), known_hash).await;
         let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
         // The server may hang up at its limit of tries: what it said before counts, so a password can still be asked for
         let Ok(r) = auth_reply(h.authenticate_publickey(user, key)).await else {
@@ -3258,7 +3278,13 @@ pub(crate) async fn open_direct_tcpip_via_jump(
     )
     .await;
     let error = match open {
-        Ok(Ok(ch)) => return Ok((ch.into_stream(), conn_id)),
+        Ok(Ok(ch)) => {
+            // The connection carries nothing but this desktop: its window stays wide until it closes.
+            if let Some(downloads) = ssh_state.downloads(&conn_id) {
+                downloads.fetch_add(1, Ordering::Relaxed);
+            }
+            return Ok((ch.into_stream(), conn_id));
+        }
         Ok(Err(e)) => crate::err!("err.ssh.jumpConnect", error = e),
         Err(_) => "err.ssh.timeout".into(),
     };
@@ -3272,9 +3298,16 @@ pub(crate) async fn open_direct_tcpip_via_jump(
 #[tauri::command]
 pub async fn ssh_probe(app: AppHandle, conn_id: String) -> CmdResult<()> {
     let handle = app.state::<SshState>().handle(&conn_id)?;
+    let forwards = app.state::<crate::forward::ForwardState>();
+    let (before, _) = forwards.received(&conn_id);
     let ping = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await;
     // russh's send_ping also returns Ok when the session loop ended without answering (dropped reply channel).
     if matches!(ping, Ok(Ok(()))) && !handle.is_closed() {
+        return Ok(());
+    }
+    // A busy or stalled tunnel holds the answer back. If the link is dead, TCP finds out (net::keepalive).
+    let (after, waiting) = forwards.received(&conn_id);
+    if ping.is_err() && (waiting || after > before) && !handle.is_closed() {
         return Ok(());
     }
     if let Some(conn) = close_conn(&app, &conn_id, Some("err.ssh.lost".into())) {
@@ -3596,22 +3629,13 @@ pub async fn ssh_open_shell(
             )
             .await
             .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
-        wait_channel_reply(&mut channel, Some(&mut early))
-            .await
-            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
-        if let Some(x) = &x11 {
-            // Like `ssh -X`: a refusal (X11Forwarding no, no xauth on the server) is shown once; the shell still opens.
-            let ok = channel
+        let x11_asked = match &x11 {
+            Some(x) => channel
                 .request_x11(true, false, x11::PROTO, x.fake_hex(), x.screen)
                 .await
-                .is_ok()
-                && wait_channel_reply(&mut channel, Some(&mut early))
-                    .await
-                    .is_ok();
-            if !ok {
-                x.warn(&app, &conn_id, "err.x11.refused".into());
-            }
-        }
+                .is_ok(),
+            None => false,
+        };
         if forward_agent {
             // Optional agent forwarding does not delay opening the shell.
             let _ = channel.agent_forward(false).await;
@@ -3620,6 +3644,20 @@ pub async fn ssh_open_shell(
             .request_shell(true)
             .await
             .map_err(|e| crate::err!("err.term.shell", error = e))?;
+        // Sent together, as `ssh` does, and answered in order: waiting for each would add a round trip per request.
+        wait_channel_reply(&mut channel, Some(&mut early))
+            .await
+            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
+        if let Some(x) = &x11 {
+            // Like `ssh -X`: a refusal (X11Forwarding no, no xauth on the server) is shown once; the shell still opens.
+            let ok = x11_asked
+                && wait_channel_reply(&mut channel, Some(&mut early))
+                    .await
+                    .is_ok();
+            if !ok {
+                x.warn(&app, &conn_id, "err.x11.refused".into());
+            }
+        }
         wait_channel_reply(&mut channel, Some(&mut early))
             .await
             .map_err(|e| crate::err!("err.term.shell", error = e))
@@ -4581,7 +4619,7 @@ mod tests {
             certificate: cert,
             comment: String::new(),
         }];
-        let r = match authenticate_agent(&mut handle, "tester", &mut signer, ids).await {
+        let r = match authenticate_agent(&mut handle, "tester", &mut signer, ids, &mut None).await {
             Ok(r) => r,
             Err(Stop::Fail(e)) => panic!("agent certificate authentication failed: {e}"),
             Err(Stop::Result(_)) => panic!("agent certificate authentication returned a result"),

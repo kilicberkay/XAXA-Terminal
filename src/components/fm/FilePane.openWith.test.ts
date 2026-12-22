@@ -43,7 +43,7 @@ function handlers(protocol: FileProtocol): Record<string, Handler> {
     case "webdav":
       return {
         webdav_home: () => DIR,
-        webdav_list: () => ({ entries: list(), available: null, used: null, etags: {} }),
+        webdav_list: () => ({ entries: list(), etags: {} }),
         webdav_read_text: (a) => [read(a.path), null],
         webdav_read_bytes: () => "iVBORw0KGgo=",
       };

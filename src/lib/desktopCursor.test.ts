@@ -36,6 +36,7 @@ describe("desktopCursor", () => {
       .mockImplementation(() => ({
         createImageData: createImageDataMock,
         putImageData: putImageDataMock,
+        drawImage: vi.fn(),
       }) as unknown as CanvasRenderingContext2D);
 
     toDataURLSpy = vi
@@ -88,8 +89,15 @@ describe("desktopCursor", () => {
 
     const valid1x1 = bytesToBase64(new Uint8Array(4));
     expect(rgbaBase64ToCssCursor(0, 1, 0, 0, valid1x1)).toBeNull();
-    expect(rgbaBase64ToCssCursor(129, 1, 0, 0, valid1x1)).toBeNull();
+    expect(rgbaBase64ToCssCursor(513, 1, 0, 0, valid1x1)).toBeNull();
     expect(rgbaBase64ToCssCursor(1, 1, 0, 0, "!!!not-base64!!!")).toBeNull();
+  });
+
+  it("shrinks cursors over the browsers' 128 px limit with their hotspot", () => {
+    const rgba = new Uint8Array(256 * 192 * 4);
+    expect(rgbaToCssCursor(256, 192, 200, 100, rgba)).toBe("url(data:image/png;base64,MOCKPNG) 100 50, auto");
+    const shown = toDataURLSpy.mock.contexts.at(-1) as HTMLCanvasElement;
+    expect([shown.width, shown.height]).toEqual([128, 96]);
   });
 
   it("serves repeated identical cursors from the LRU cache without re-rendering", () => {

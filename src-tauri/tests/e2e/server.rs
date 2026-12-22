@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
@@ -57,6 +57,8 @@ pub struct Opts {
     pub reject_combined_setstat: bool,
     /// fsync@openssh.com is advertised/requested but answered with a failure.
     pub reject_fsync: bool,
+    /// `copy-data` is advertised and done, counted in `COPIES`.
+    pub copy_data: bool,
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
@@ -163,6 +165,10 @@ pub enum GateAt {
     Offset(u64),
     /// Directory listing (transfer planning phase).
     ReadDir,
+    /// The first write at or after this offset is never done; everything else goes on.
+    LostWrite(u64, AtomicBool),
+    /// Writes at or after this offset fail (full disk).
+    RefusedWrite(u64),
 }
 
 impl Gate {
@@ -619,6 +625,7 @@ impl server::Handler for Conn {
                     gate: self.opts.gate.clone(),
                     reject_combined_setstat: self.opts.reject_combined_setstat,
                     reject_fsync: self.opts.reject_fsync,
+                    copy_data: self.opts.copy_data,
                     files: HashMap::new(),
                     dirs: HashMap::new(),
                     next: 0,
@@ -800,12 +807,14 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
 pub(crate) static FSYNCS: AtomicU64 = AtomicU64::new(0);
 /// Most files one SFTP session of the in-process server had open at the same time.
 pub(crate) static OPEN_PEAK: AtomicU64 = AtomicU64::new(0);
+pub(crate) static COPIES: AtomicU64 = AtomicU64::new(0);
 
 struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
     gate: Option<Arc<Gate>>,
     reject_combined_setstat: bool,
+    copy_data: bool,
     reject_fsync: bool,
     files: HashMap<String, fs::File>,
     dirs: HashMap<String, Option<Vec<File>>>,
@@ -898,6 +907,13 @@ impl SftpFs {
         let hit = match (&g.at, at_offset) {
             (GateAt::Offset(after), Some(o)) => o >= *after,
             (GateAt::ReadDir, None) => true,
+            (GateAt::LostWrite(after, lost), Some(o)) => {
+                if o >= *after && !lost.swap(true, Ordering::SeqCst) {
+                    g.stalled.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                false
+            }
             _ => false,
         };
         if hit {
@@ -925,6 +941,9 @@ impl russh_sftp::server::Handler for SftpFs {
         version
             .extensions
             .insert(russh_sftp::extensions::STATVFS.into(), "2".into());
+        if self.copy_data {
+            version.extensions.insert("copy-data".into(), "1".into());
+        }
         Ok(version)
     }
 
@@ -932,7 +951,7 @@ impl russh_sftp::server::Handler for SftpFs {
         &mut self,
         id: u32,
         request: String,
-        _data: Vec<u8>,
+        data: Vec<u8>,
     ) -> Result<russh_sftp::protocol::Packet, Self::Error> {
         if request == russh_sftp::extensions::STATVFS {
             use russh_sftp::protocol::{ExtendedReply, Packet};
@@ -941,6 +960,27 @@ impl russh_sftp::server::Handler for SftpFs {
                 .flat_map(u64::to_be_bytes)
                 .collect();
             return Ok(Packet::ExtendedReply(ExtendedReply { id, data }));
+        }
+        if request == "copy-data" && self.copy_data {
+            let field = |at: usize| u64::from_be_bytes(data[at..at + 8].try_into().unwrap());
+            let handle = |at: usize| {
+                let len = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+                let name = String::from_utf8(data[at + 4..at + 4 + len].to_vec()).unwrap();
+                (self.files.get(&name).unwrap(), at + 4 + len)
+            };
+            let (from, at) = handle(0);
+            let (offset, len) = (field(at), field(at + 8));
+            let (to, at) = handle(at + 16);
+            let mut bytes = Vec::new();
+            {
+                use std::io::{Read as _, Seek as _};
+                let mut from = from;
+                from.seek(std::io::SeekFrom::Start(offset)).unwrap();
+                from.take(len).read_to_end(&mut bytes).unwrap();
+            }
+            write_at(to, &bytes, field(at)).map_err(io)?;
+            COPIES.fetch_add(1, Ordering::SeqCst);
+            return Ok(russh_sftp::protocol::Packet::Status(ok(id)));
         }
         if request != russh_sftp::extensions::FSYNC {
             return Err(StatusCode::OpUnsupported);
@@ -1021,6 +1061,11 @@ impl russh_sftp::server::Handler for SftpFs {
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
         self.gate(Some(offset)).await;
+        if let Some(GateAt::RefusedWrite(after)) = self.gate.as_ref().map(|g| &g.at)
+            && offset >= *after
+        {
+            return Err(StatusCode::Failure);
+        }
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         write_at(file, &data, offset).map_err(io)?;
         if let Some(gate) = &self.gate {

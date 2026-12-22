@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "无法取消：{error}",
+  "transfers.queueNotSaved": "无法保存传输队列：重启后可能会提供较旧的队列",
   "transfers.failedMany": {
     "other": "{count} 个传输失败"
   },

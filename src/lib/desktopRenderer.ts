@@ -776,7 +776,7 @@ export function orderedFrames(
   maxPending = MAX_PENDING_FRAMES,
   maxBytes = 64 * 1024 * 1024,
 ) {
-  type Entry = { data: Uint8Array; started?: boolean; draw?: Draw | null };
+  type Entry = { data: Uint8Array; drawn?: () => void; started?: boolean; draw?: Draw | null };
   const queue: Entry[] = [];
   let bytes = 0;
   let running = 0;
@@ -785,7 +785,7 @@ export function orderedFrames(
   let dropped = 0;
   let disposed = false;
 
-  function paint(data: Uint8Array, draw?: Draw | null): void {
+  function paint(data: Uint8Array, drawn?: () => void, draw?: Draw | null): void {
     try {
       if (draw) draw();
       else if (draw === null) {
@@ -799,6 +799,7 @@ export function orderedFrames(
       recover("draw");
     } finally {
       draw?.close?.();
+      drawn?.();
     }
   }
 
@@ -808,7 +809,7 @@ export function orderedFrames(
       if (head.data[0] === 8 && head.draw === undefined) break;
       queue.shift();
       bytes -= head.data.byteLength;
-      paint(head.data, head.draw);
+      paint(head.data, head.drawn, head.draw);
     }
     // Decoded frames waiting their turn count toward the memory limit too.
     let slots = 4;
@@ -838,16 +839,20 @@ export function orderedFrames(
   }
 
   function clear(): void {
-    for (const entry of queue) entry.draw?.close?.();
+    for (const entry of queue) {
+      entry.draw?.close?.();
+      entry.drawn?.();
+    }
     queue.length = 0;
     bytes = 0;
   }
 
-  function receive(data: Uint8Array): void {
-    if (disposed) return;
+  /** `drawn` is called once the frame is painted or given up */
+  function receive(data: Uint8Array, drawn?: () => void): void {
+    if (disposed) return drawn?.();
     received++;
-    if (!queue.length && data[0] !== 8) return paint(data);
-    queue.push({ data });
+    if (!queue.length && data[0] !== 8) return paint(data, drawn);
+    queue.push({ data, drawn });
     bytes += data.byteLength;
     if (queue.length > maxPending || bytes > maxBytes) {
       const resize = queue.reverse().find(entry => entry.data[0] === 3);

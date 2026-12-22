@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "Tidak dapat membatalkan: {error}",
+  "transfers.queueNotSaved": "Antrean transfer tidak dapat disimpan: setelah dimulai ulang, antrean lama mungkin ditawarkan",
   "transfers.failedMany": {
     "other": "{count} transfer gagal"
   },

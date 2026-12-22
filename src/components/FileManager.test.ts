@@ -63,6 +63,11 @@ async function setup(props: Record<string, unknown> = {}, handlers: Record<strin
     fs_list: lister(local),
     sftp_home: () => "/srv",
     sftp_list: lister(remote),
+    sftp_stat: ({ paths }) => (paths as string[]).flatMap((p) => {
+      if (remote[p]) return [ent(p, "dir")];
+      const cut = p.lastIndexOf("/");
+      return (remote[p.slice(0, cut) || "/"] ?? []).filter((e) => e.path === p);
+    }),
     ...handlers,
   });
   // Getters are kept: the follow tests change followPath reactively
@@ -508,9 +513,11 @@ describe("FileManager: dual panel", () => {
       { connId: "c1", localPath: "/home/me/c.txt", remotePath: "/srv/c.txt" },
     ]);
     expect(ipc.called("sftp_download")).toBe(false);
-    // conflict check + a reload at once after the first transfer + a trailing one for the second
-    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv"]);
-    await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]));
+    // The conflict check asks for the names only, without listing the folder again
+    expect(ipc.argsOf("sftp_stat")).toEqual([{ connId: "c1", paths: ["/srv", "/srv/a.txt", "/srv/c.txt"], strict: true }]);
+    // mount + a reload at once after the first transfer + a trailing one for the second
+    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv"]);
+    await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv"]));
     const list = screen.getByRole("region", { name: "Transfers" });
     expect(within(list).getByText("a.txt")).toBeTruthy();
     expect(within(list).getAllByText(/^Completed/, { selector: "[role=listitem] *" })).toHaveLength(2);
@@ -528,17 +535,17 @@ describe("FileManager: dual panel", () => {
     await dragTo("Local", ["a.txt", "c.txt", "e.txt", "f.txt"], "Remote");
     const lists = () => ipc.argsOf("sftp_list").length;
     expect(ipc.argsOf("sftp_upload")).toHaveLength(4);
-    // mount + conflict check + one prompt reload; the other three finished transfers (one failed) share one trailing reload
-    expect(lists()).toBe(3);
-    await vi.waitFor(() => expect(lists()).toBe(4));
+    // mount + one prompt reload; the other three finished transfers (one failed) share one trailing reload
+    expect(lists()).toBe(2);
+    await vi.waitFor(() => expect(lists()).toBe(3));
     await new Promise((r) => setTimeout(r, 600));
-    expect(lists()).toBe(4);
+    expect(lists()).toBe(3);
 
     // A lone transfer (here a retry) long after the batch reloads at once
     failF = false;
     await fireEvent.click(screen.getByRole("button", { name: "Retry transfer of f.txt" }));
     await flush();
-    expect(lists()).toBe(5);
+    expect(lists()).toBe(4);
   });
 
   it("remote-to-local drag-and-drop calls sftp_download with the right paths", async () => {
@@ -803,6 +810,13 @@ describe("FileManager: overwrite prompt", () => {
     remote["/srv"].push(ent("/srv/a.txt"), ent("/srv/c.txt"));
   });
   const ow = () => screen.getByRole("dialog", { name: "File already exists" });
+
+  it("a conflict check that fails does not count as no conflict", async () => {
+    const { ipc } = await setup({}, { sftp_stat: () => { throw "err.sftp.error"; } });
+    await dragTo("Local", ["a.txt"], "Remote");
+    expect(ow()).toBeTruthy();
+    expect(ipc.called("sftp_upload")).toBe(false);
+  });
 
   it("asks on conflict; Skip does not transfer, Overwrite does", async () => {
     const { ipc } = await setup();
@@ -1778,6 +1792,25 @@ describe("Sync preview", () => {
       async () => [{ ...item("x"), path: "/outside" }], () => false);
     expect([row.from, row.to]).toEqual(["/r/x", "/l/x"]);
   });
+  it("lists several folders at once, keeps the order of the names and stops at the first error", async () => {
+    let open = 0, most = 0, reads = 0;
+    const read = (fail = "") => async (path: string) => {
+      reads++;
+      most = Math.max(most, ++open);
+      // The first folders answer last
+      await new Promise((r) => setTimeout(r, path.endsWith("d0") ? 15 : 1));
+      open--;
+      if (path === fail) throw "err.fs.denied";
+      return path === "/l" ? Array.from({ length: 9 }, (_, i) => item(`d${i}`, "dir")) : [item("f")];
+    };
+    const plan = await mirrorPlan("/l", "/r", true, "size", read(), async () => [], () => false, "", 4);
+    expect(plan.filter((row) => row.action === "copy").map((row) => row.to)).toEqual(Array.from({ length: 9 }, (_, i) => `/r/d${i}/f`));
+    expect(most).toBe(4);
+    reads = 0;
+    await expect(mirrorPlan("/l", "/r", true, "size", read("/l/d1"), async () => [], () => false, "", 2)).rejects.toBe("err.fs.denied");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reads).toBeLessThan(6);
+  });
   it("excluded names are neither copied nor deleted, and an excluded folder is not entered", async () => {
     const read = vi.fn(async (path: string) => path === "/l" ? [item("keep"), item("app.log"), item("cache", "dir")] : [item("x")]);
     const plan = await mirrorPlan("/l", "/r", true, "size", read,
@@ -1805,7 +1838,7 @@ describe("FileManager: S3/WebDAV", () => {
     const list = lister(remote);
     const { ipc } = await setup({ protocol: "webdav" }, {
       webdav_home: () => "/srv",
-      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_list: (a) => ({ entries: list(a), etags: {} }),
       webdav_download: () => undefined,
       webdav_delete: () => undefined,
     });
@@ -1823,7 +1856,7 @@ describe("FileManager: S3/WebDAV", () => {
     let fail = true;
     const { ipc } = await setup({ protocol: "webdav" }, {
       webdav_home: () => "/srv",
-      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_list: (a) => ({ entries: list(a), etags: {} }),
       webdav_download: () => (fail ? Promise.reject("err.sftp.error") : undefined),
       webdav_delete: () => undefined,
     });

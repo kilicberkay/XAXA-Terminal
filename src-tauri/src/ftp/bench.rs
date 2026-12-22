@@ -97,6 +97,10 @@ async fn session(socket: TcpStream, mock: Arc<Mock>) -> std::io::Result<()> {
                 Ok(()) => "250 deleted".into(),
                 Err(_) => "550 cannot delete".into(),
             },
+            "RMD" => match std::fs::remove_dir(&path) {
+                Ok(()) => "250 removed".into(),
+                Err(_) => "550 cannot remove".into(),
+            },
             "REST" => {
                 rest = arg.parse().unwrap_or(0);
                 "350 restarting".into()
@@ -501,6 +505,12 @@ async fn transfer_throughput() {
             "10M" => write_random(&src.join(case), mib(10), 10),
             "100M" => write_random(&src.join(case), mib(100), 100),
             "small1000" => write_small_tree(&src.join(case)),
+            "medium20" => {
+                std::fs::create_dir(src.join(case)).unwrap();
+                for f in 0..20 {
+                    write_random(&src.join(case).join(format!("f{f}")), mib(4), f + 1);
+                }
+            }
             other => panic!("unknown case {other}"),
         }
         // Download sources: the same data on the server side.
@@ -585,6 +595,7 @@ async fn transfer_throughput() {
                     save_secret: false,
                     ftp_active: false,
                     ftp_latin1: false,
+                    max_transfers: None,
                 },
             )
             .await
@@ -615,9 +626,22 @@ async fn transfer_throughput() {
                         while time_wait() > 5000 {
                             tokio::time::sleep(Duration::from_secs(1)).await;
                         }
+                        if dir == "del" {
+                            let status = std::process::Command::new("cp")
+                                .arg("-r")
+                                .args([src.join(case), srv.join("up")])
+                                .status();
+                            assert!(status.unwrap().success());
+                        }
                         reset_peak();
                         let (cpu0, t0) = (cpu_secs(), Instant::now());
-                        if dir == "up" {
+                        if dir == "del" {
+                            target = srv.join("up").join(case);
+                            let path = format!("/up/{case}");
+                            let (app, state) = (app.clone(), app.state());
+                            result =
+                                super::ftp_remove(app, state, conn.clone(), path, true, None).await;
+                        } else if dir == "up" {
                             target = srv.join("up").join(case);
                             remove(&target);
                             let local = src.join(case).to_string_lossy().into_owned();
@@ -630,7 +654,7 @@ async fn transfer_throughput() {
                                 id,
                                 false,
                                 Some(FolderPolicy::Overwrite),
-                                None,
+                                Some(parallel),
                             )
                             .await;
                         } else {
@@ -653,7 +677,9 @@ async fn transfer_throughput() {
                         let elapsed = t0.elapsed().as_secs_f64();
                         let cpu = cpu_secs() - cpu0;
                         let rss = peak_kib();
-                        let sha_ok = result.is_ok() && tree_hash(&target).as_ref() == Some(hash);
+                        let hashed = tree_hash(&target);
+                        let wanted = (dir != "del").then_some(hash);
+                        let sha_ok = result.is_ok() && hashed.as_ref() == wanted;
                         if sha_ok {
                             secs.push(elapsed);
                         } else {

@@ -443,10 +443,12 @@
         used = consumed;
       };
       quota(null, null);
-      const result = remote ? await rfs.list(p, quota) : await api.fsList(p);
+      const result = remote ? await rfs.list(p) : await api.fsList(p);
       if (seq !== reqSeq) return false;
       if (remote && protocol === "sftp") {
         void api.sftpAvailable(connId, p).then((free) => quota(free, null)).catch(() => {});
+      } else if (remote && protocol === "webdav") {
+        void api.webdavQuota(connId, p).then((q) => quota(q.available, q.used)).catch(() => {});
       }
       const changed = p !== path;
       if (changed && path && !opts.history) {
@@ -1553,6 +1555,21 @@
       if (ops[kind].running === id) ops[kind].running = null;
     }
   }
+  /** Works through the items until Stop; on servers that answer several requests at once, files that need no order go
+   * 8 at a time before the others, which go one by one */
+  async function eachItem<T>(kind: OpKind, items: T[], free: (item: T) => boolean, work: (item: T) => Promise<void>): Promise<void> {
+    async function run(queue: T[]) {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+        if (destroyed || ops[kind].cancelled) opFinished(kind, queue.splice(0).length + 1);
+        else await work(item);
+      }
+    }
+    const apart = (item: T) => remote && protocol !== "ftp" && free(item);
+    const together = items.filter(apart);
+    const rest = items.filter((item) => !apart(item));
+    await Promise.all(Array.from({ length: 8 }, () => run(together)));
+    await run(rest);
+  }
   function stopOp(kind: OpKind) {
     ops[kind].cancelled = true;
     const id = ops[kind].running;
@@ -1595,11 +1612,7 @@
     }
     const failed: string[] = [];
     let removed = 0;
-    for (const [i, en] of targets.entries()) {
-      if (ops.delete.cancelled || destroyed) {
-        opFinished("delete", targets.length - i);
-        break;
-      }
+    await eachItem("delete", targets, (en) => en.kind !== "dir", async (en) => {
       try {
         // A symlink is not deleted recursively: only the link is removed
         if (remote) await runOp("delete", (id) => rfs.remove(en.path, en.kind === "dir", id));
@@ -1610,7 +1623,7 @@
       } finally {
         opFinished("delete", 1);
       }
-    }
+    });
     toastFailures(failed, targets.length);
     // A single item needs no toast: the refreshed list shows it is gone
     if (!failed.length && removed > 1) toast(t("fm.deletedCount", { count: removed }), "success");
@@ -1832,17 +1845,13 @@
     const plan = await planNames(items, existing, fold, failed);
     opStarted("move", plan.length);
     let moved = 0;
-    for (const [i, { it, name, replace }] of plan.entries()) {
-      if (destroyed || ops.move.cancelled) {
-        opFinished("move", plan.length - i);
-        break;
-      }
+    await eachItem("move", plan, ({ it, replace }) => it.kind !== "dir" && !replace, async ({ it, name, replace }) => {
       const to = joinPath(dir, name);
       try {
         // The link may point to the file it would replace
         if (replace && it.kind === "symlink" && replace.kind !== "symlink") {
           failed.push(t("dnd.moveExists", { name }));
-          continue;
+          return;
         }
         const move = () =>
           remote ? runOp("move", (id) => rfs.rename(it.path, to, it.kind === "dir", id)) : renameOne(it.path, to, it.kind === "dir");
@@ -1854,7 +1863,7 @@
       } finally {
         opFinished("move", 1);
       }
-    }
+    });
     if (destroyed) return;
     toastFailures(failed, items.length);
     if (moved) announce = t("fm.movedCount", { count: moved, dir });

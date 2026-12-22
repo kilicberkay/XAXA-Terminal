@@ -357,10 +357,10 @@ pub async fn serial_open<R: Runtime>(
     let out = terms.output(&id, on_data);
 
     // Reads are a few bytes each on a fast line; they are merged so each one is not a separate IPC message.
-    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+    let (chunk_tx, chunk_rx) = term::output_pipe();
     let log_output = out.clone();
     let forwarder = std::thread::spawn(move || {
-        term::forward_coalesced(chunk_rx, |chunk| {
+        chunk_rx.forward(|chunk| {
             flow.wait_blocking();
             flow.sent(chunk.len());
             out.send(chunk)
@@ -379,7 +379,7 @@ pub async fn serial_open<R: Runtime>(
                 }
                 Ok(n) => {
                     log_output.log(&term_id, &buf[..n]);
-                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
+                    if !chunk_tx.push(&buf[..n]) {
                         break;
                     }
                 }

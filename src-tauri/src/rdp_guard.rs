@@ -1,18 +1,17 @@
-//! Checks server messages before `ironrdp-session` 0.7 sees them. That decoder panics on malformed pointers
-//! and on pixels outside the desktop, and a panic ends the whole app (`panic = "abort"`). It also joins
-//! fragments without a limit.
+//! Checks server messages before `ironrdp-session` sees them: it joins fragments without a limit and keeps a pointer
+//! bitmap for every index the server names. It also notes what a message draws, as the decoder only reports the box
+//! around all of it.
 use std::collections::HashMap;
 
-use ironrdp::connector::legacy::decode_send_data_indication;
 use ironrdp::core::{ReadCursor, decode_cursor};
-use ironrdp::graphics::pointer::{DecodedPointer, PointerBitmapTarget, PointerError};
 use ironrdp::pdu::Action;
 use ironrdp::pdu::bitmap::BitmapData;
-use ironrdp::pdu::codecs::rfx::{Block, CodecChannel, RfxRectangle};
+use ironrdp::pdu::codecs::rfx::{Block, CodecChannel};
 use ironrdp::pdu::fast_path::{
     FastPathHeader, FastPathUpdate, FastPathUpdatePdu, Fragmentation, UpdateCode,
 };
-use ironrdp::pdu::geometry::Rectangle as _;
+use ironrdp::pdu::geometry::InclusiveRectangle;
+use ironrdp::pdu::mcs::decode_send_data_indication;
 use ironrdp::pdu::pointer::PointerUpdateData;
 use ironrdp::pdu::surface_commands::{SurfaceBitsPdu, SurfaceCommand};
 
@@ -20,29 +19,18 @@ use ironrdp::pdu::surface_commands::{SurfaceBitsPdu, SurfaceCommand};
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 /// The client offers 32 cache slots; the decoder keeps a bitmap for every index the server names.
 const MAX_CACHED_POINTERS: u16 = 256;
-const CODEC_NONE: u8 = 0;
 const CODEC_REMOTEFX: u8 = 3;
-const RFX_TILE: u32 = 64;
 
+#[derive(Default)]
 pub(crate) struct ServerGuard {
     fragments: Option<Vec<u8>>,
     /// Bytes of the unfinished message on each static channel.
     channels: HashMap<u16, usize>,
-    /// Size of the RemoteFX channel, kept between frames as the decoder does.
-    rfx: (u16, u16),
-    drdynvc: Option<u16>,
+    /// Covers what the last message draws.
+    pub(crate) changed: Vec<InclusiveRectangle>,
 }
 
 impl ServerGuard {
-    pub(crate) fn new(drdynvc: Option<u16>) -> Self {
-        Self {
-            fragments: None,
-            channels: HashMap::new(),
-            rfx: (0, 0),
-            drdynvc,
-        }
-    }
-
     /// `Ok(true)`: hand the message to the decoder. `Ok(false)`: skip it. `Err`: end the session.
     pub(crate) fn check(
         &mut self,
@@ -50,6 +38,7 @@ impl ServerGuard {
         action: Action,
         payload: &[u8],
     ) -> Result<bool, &'static str> {
+        self.changed.clear();
         match action {
             Action::FastPath => self.check_fast_path(desktop, payload),
             Action::X224 => self.check_channel(payload).map(|()| true),
@@ -73,9 +62,6 @@ impl ServerGuard {
         }
         if flags & FLAG_LAST != 0 {
             *pending = 0;
-        }
-        if self.drdynvc == Some(ctx.channel_id) && dvc_total(data) > MAX_MESSAGE {
-            return Err("server message is too large");
         }
         Ok(())
     }
@@ -116,171 +102,86 @@ impl ServerGuard {
                 &joined
             }
         };
-        self.check_update(desktop, update.update_code, data)
+        Ok(self.check_update(desktop, update.update_code, data))
     }
 
-    fn check_update(
-        &mut self,
-        desktop: (u16, u16),
-        code: UpdateCode,
-        data: &[u8],
-    ) -> Result<bool, &'static str> {
+    fn check_update(&mut self, desktop: (u16, u16), code: UpdateCode, data: &[u8]) -> bool {
+        // Undecodable messages are left to the decoder, which reports them.
         match FastPathUpdate::decode_with_code(data, code) {
-            Ok(FastPathUpdate::Pointer(pointer)) => Ok(pointer_ok(&pointer)),
+            Ok(FastPathUpdate::Pointer(pointer)) => pointer_ok(&pointer),
             Ok(FastPathUpdate::Bitmap(update)) => {
-                Ok(update.rectangles.iter().all(|b| bitmap_ok(desktop, b)))
+                let rects = update.rectangles.iter().map(|b| b.rectangle.clone());
+                self.changed.extend(rects);
+                update.rectangles.iter().all(|b| bitmap_ok(desktop, b))
             }
-            // Never skipped: the frame marker in the same message has to be acknowledged.
             Ok(FastPathUpdate::SurfaceCommands(commands)) => {
-                let ok = commands.iter().all(|command| match command {
-                    SurfaceCommand::SetSurfaceBits(bits)
-                    | SurfaceCommand::StreamSurfaceBits(bits) => self.surface_ok(desktop, bits),
-                    SurfaceCommand::FrameMarker(_) => true,
-                });
-                ok.then_some(true).ok_or("invalid server graphics")
+                for command in &commands {
+                    if let SurfaceCommand::SetSurfaceBits(bits)
+                    | SurfaceCommand::StreamSurfaceBits(bits) = command
+                    {
+                        self.note_surface(bits);
+                    }
+                }
+                true
             }
-            Err(_) => Ok(true),
-        }
-    }
-
-    fn surface_ok(&mut self, desktop: (u16, u16), bits: &SurfaceBitsPdu<'_>) -> bool {
-        let dst = &bits.destination;
-        let ext = &bits.extended_bitmap_data;
-        if dst.right <= dst.left || dst.bottom <= dst.top {
-            return false;
-        }
-        match ext.codec_id {
-            CODEC_NONE if ext.bpp == 32 => {
-                let width = usize::from(dst.right - dst.left);
-                rows_fit(desktop, dst.right, dst.top, ext.data.len() / (width * 4))
-            }
-            CODEC_REMOTEFX => self.rfx_ok(desktop, (dst.left, dst.top), ext.data),
             _ => true,
         }
     }
 
-    fn rfx_ok(&mut self, desktop: (u16, u16), origin: (u16, u16), data: &[u8]) -> bool {
-        let mut src = ReadCursor::new(data);
+    fn note_surface(&mut self, bits: &SurfaceBitsPdu<'_>) {
+        let (left, top) = (bits.destination.left, bits.destination.top);
+        let ext = &bits.extended_bitmap_data;
+        if ext.codec_id != CODEC_REMOTEFX {
+            self.changed.extend(rect(left, top, ext.width, ext.height));
+            return;
+        }
+        let mut src = ReadCursor::new(ext.data);
         while !src.is_empty() {
             // The decoder stops at the same broken block with an error.
             let Ok(block) = decode_cursor::<Block<'_>>(&mut src) else {
-                return true;
+                return;
             };
-            let ok = match block {
-                Block::Channels(channels) => {
-                    self.rfx = channels.0.first().map_or((0, 0), |c| {
-                        (
-                            c.width.try_into().unwrap_or(0),
-                            c.height.try_into().unwrap_or(0),
-                        )
-                    });
-                    self.rfx.0 > 0 && self.rfx.1 > 0
+            if let Block::CodecChannel(CodecChannel::Region(region)) = block {
+                if region.rectangles.is_empty() {
+                    // All of the channel: larger than any box, so the box is sent.
+                    self.changed.extend(rect(0, 0, u16::MAX, u16::MAX));
                 }
-                Block::CodecChannel(CodecChannel::Region(region)) => {
-                    let whole = [RfxRectangle {
-                        x: 0,
-                        y: 0,
-                        width: self.rfx.0,
-                        height: self.rfx.1,
-                    }];
-                    let rects = if region.rectangles.is_empty() {
-                        &whole[..]
-                    } else {
-                        &region.rectangles
-                    };
-                    rects.iter().all(|r| {
-                        span_ok(origin.0, r.x, r.width, self.rfx.0, desktop.0)
-                            && span_ok(origin.1, r.y, r.height, self.rfx.1, desktop.1)
-                    })
-                }
-                Block::CodecChannel(CodecChannel::TileSet(set)) => set.tiles.iter().all(|t| {
-                    let end =
-                        |start: u16, tile: u16| u32::from(start) + (u32::from(tile) + 1) * RFX_TILE;
-                    end(origin.0, t.x) <= u32::from(u16::MAX)
-                        && end(origin.1, t.y) <= u32::from(u16::MAX)
-                        && [t.y_quant_index, t.cb_quant_index, t.cr_quant_index]
-                            .iter()
-                            .all(|&i| usize::from(i) < set.quants.len())
-                }),
-                _ => true,
-            };
-            if !ok {
-                return false;
+                // The decoder clips these to the RemoteFX channel; then its box does not match and is sent whole.
+                let rects = region.rectangles.iter().filter_map(|r| {
+                    rect(
+                        left.checked_add(r.x)?,
+                        top.checked_add(r.y)?,
+                        r.width,
+                        r.height,
+                    )
+                });
+                self.changed.extend(rects);
             }
         }
-        true
     }
 }
 
-/// The decoder clips a region to the RemoteFX channel, not to the desktop.
-fn span_ok(origin: u16, start: u16, len: u16, channel: u16, desktop: u16) -> bool {
-    let end = u32::from(origin) + u32::from(start) + u32::from(len);
-    len > 0 && end <= u32::from(u16::MAX) && end.min(u32::from(channel)) <= u32::from(desktop)
+fn rect(left: u16, top: u16, width: u16, height: u16) -> Option<InclusiveRectangle> {
+    Some(InclusiveRectangle {
+        left,
+        top,
+        right: left.checked_add(width.checked_sub(1)?)?,
+        bottom: top.checked_add(height.checked_sub(1)?)?,
+    })
 }
 
-/// `rows` rows from `top`, ending before the exclusive column `right`, are inside the desktop.
-fn rows_fit(desktop: (u16, u16), right: u16, top: u16, rows: usize) -> bool {
-    right <= desktop.0 && usize::from(top) + rows <= usize::from(desktop.1)
-}
-
+/// The decoder checks the rectangle and the height, but allocates rows of any width. Rows are padded by a few pixels.
 fn bitmap_ok(desktop: (u16, u16), bitmap: &BitmapData<'_>) -> bool {
-    use ironrdp::pdu::bitmap::Compression;
-    let rect = &bitmap.rectangle;
-    if rect.right < rect.left || rect.bottom < rect.top || rect.right >= desktop.0 {
-        return false;
-    }
-    let width = usize::from(rect.width());
-    // The decoder writes as many rows as the pixels fill, whatever the rectangle's height is.
-    let pixels = if bitmap
-        .compression_flags
-        .contains(Compression::BITMAP_COMPRESSION)
-    {
-        if bitmap.width == 0 || bitmap.height == 0 {
-            return false;
-        }
-        usize::from(bitmap.width) * usize::from(bitmap.height)
-    } else {
-        bitmap.bitmap_data.len() / 2
-    };
-    rows_fit(desktop, rect.right + 1, rect.top, pixels / width)
+    bitmap.width <= desktop.0.saturating_add(64)
 }
 
 fn pointer_ok(pointer: &PointerUpdateData<'_>) -> bool {
-    let target = PointerBitmapTarget::Accelerated;
-    let decoded: Result<DecodedPointer, PointerError> = match pointer {
-        PointerUpdateData::Color(p) if p.cache_index < MAX_CACHED_POINTERS => {
-            DecodedPointer::decode_color_pointer_attribute(p, target)
-        }
-        PointerUpdateData::New(p) if p.color_pointer.cache_index < MAX_CACHED_POINTERS => {
-            DecodedPointer::decode_pointer_attribute(p, target)
-        }
-        PointerUpdateData::Large(p) if p.cache_index < MAX_CACHED_POINTERS => {
-            DecodedPointer::decode_large_pointer_attribute(p, target)
-        }
-        PointerUpdateData::Color(_) | PointerUpdateData::New(_) | PointerUpdateData::Large(_) => {
-            return false;
-        }
-        _ => return true,
-    };
-    decoded.is_ok()
-}
-
-/// Announced size of a fragmented dynamic channel message ([MS-RDPEDYC] 2.2.3.1), 0 for other messages.
-fn dvc_total(data: &[u8]) -> usize {
-    const CMD_DATA_FIRST: u8 = 2;
-    let Some(&head) = data.first() else { return 0 };
-    if head >> 4 != CMD_DATA_FIRST {
-        return 0;
+    match pointer {
+        PointerUpdateData::Color(p) => p.cache_index < MAX_CACHED_POINTERS,
+        PointerUpdateData::New(p) => p.color_pointer.cache_index < MAX_CACHED_POINTERS,
+        PointerUpdateData::Large(p) => p.cache_index < MAX_CACHED_POINTERS,
+        _ => true,
     }
-    let int_len = |code: u8| match code & 3 {
-        0 => 1,
-        1 => 2,
-        _ => 4,
-    };
-    let at = 1 + int_len(head);
-    data.get(at..at + int_len(head >> 2)).map_or(0, |b| {
-        b.iter().rev().fold(0, |n, &x| n << 8 | usize::from(x))
-    })
 }
 
 #[cfg(test)]
@@ -290,20 +191,23 @@ mod tests {
     use ironrdp::graphics::image_processing::PixelFormat;
     use ironrdp::graphics::rlgr;
     use ironrdp::pdu::bitmap::{BitmapUpdateData, Compression};
+    use ironrdp::pdu::codecs::rfx::RfxRectangle;
     use ironrdp::pdu::codecs::rfx::{
         ChannelsPdu, CodecVersionsPdu, ContextPdu, EntropyAlgorithm, FrameBeginPdu, FrameEndPdu,
         OperatingMode, Quant, RegionPdu, RfxChannel, SyncPdu, Tile, TileSetPdu,
     };
     use ironrdp::pdu::fast_path::EncryptionFlags;
-    use ironrdp::pdu::geometry::{ExclusiveRectangle, InclusiveRectangle};
+    use ironrdp::pdu::geometry::ExclusiveRectangle;
+    use ironrdp::pdu::geometry::Rectangle as _;
     use ironrdp::pdu::mcs::SendDataIndication;
     use ironrdp::pdu::pointer::{ColorPointerAttribute, Point16, PointerAttribute};
     use ironrdp::pdu::surface_commands::ExtendedBitmapDataPdu;
     use ironrdp::pdu::x224::X224;
-    use ironrdp::session::fast_path::ProcessorBuilder;
+    use ironrdp::session::fast_path::{ProcessorBuilder, UpdateKind};
     use ironrdp::session::image::DecodedImage;
 
     const DESKTOP: (u16, u16) = (128, 96);
+    const CODEC_NONE: u8 = 0;
 
     fn packet(code: UpdateCode, fragmentation: Fragmentation, data: &[u8]) -> Vec<u8> {
         let update = encode_vec(&FastPathUpdatePdu {
@@ -320,27 +224,35 @@ mod tests {
 
     fn check(code: UpdateCode, data: &[u8]) -> Result<bool, &'static str> {
         let packet = packet(code, Fragmentation::Single, data);
-        ServerGuard::new(None).check(DESKTOP, Action::FastPath, &packet)
+        ServerGuard::default().check(DESKTOP, Action::FastPath, &packet)
     }
 
-    /// Runs the real decoder on an accepted message and returns the painted pixels.
+    /// Runs the real decoder and returns the painted pixels.
     fn decode(code: UpdateCode, data: &[u8]) -> Vec<u8> {
-        assert_eq!(check(code, data), Ok(true));
         let mut image = DecodedImage::new(PixelFormat::RgbA32, DESKTOP.0, DESKTOP.1);
+        let _ = decode_into(&mut image, code, data);
+        image.data().to_vec()
+    }
+
+    fn decode_into(
+        image: &mut DecodedImage,
+        code: UpdateCode,
+        data: &[u8],
+    ) -> ironrdp::session::SessionResult<Vec<UpdateKind>> {
         ProcessorBuilder {
             io_channel_id: 1003,
             user_channel_id: 1007,
+            share_id: 0,
             enable_server_pointer: true,
             pointer_software_rendering: false,
         }
         .build()
         .process(
-            &mut image,
+            image,
             &packet(code, Fragmentation::Single, data),
             &mut WriteBuf::new(),
+            &mut None,
         )
-        .unwrap();
-        image.data().to_vec()
     }
 
     fn pointer(bpp: u16, cache_index: u16, xor_len: usize) -> Vec<u8> {
@@ -360,11 +272,9 @@ mod tests {
     }
 
     #[test]
-    fn pointers_the_decoder_panics_on_are_skipped() {
+    fn pointers_beyond_the_cache_are_skipped() {
         let new = UpdateCode::NewPointer;
-        decode(new, &pointer(24, 0, 192));
-        assert_eq!(check(new, &pointer(8, 0, 64)), Ok(false));
-        assert_eq!(check(new, &pointer(24, 0, 176)), Ok(false));
+        assert_eq!(check(new, &pointer(24, 0, 192)), Ok(true));
         // Every index would keep one more bitmap.
         assert_eq!(check(new, &pointer(24, 256, 192)), Ok(false));
     }
@@ -391,19 +301,20 @@ mod tests {
     }
 
     #[test]
-    fn bitmaps_outside_the_desktop_are_skipped() {
+    fn bitmaps_outside_the_desktop_are_not_painted() {
         let code = UpdateCode::Bitmap;
+        let blank = vec![0; 128 * 96 * 4];
         let pixels = decode(code, &bitmap(96, 80, 32, 16, 1024));
         assert_ne!(pixels[pixels.len() - 4..], [0; 4]);
-        assert_eq!(check(code, &bitmap(100, 80, 32, 16, 1024)), Ok(false));
-        assert_eq!(check(code, &bitmap(96, 81, 32, 16, 1024)), Ok(false));
+        assert_eq!(decode(code, &bitmap(100, 80, 32, 16, 1024)), blank);
+        assert_eq!(decode(code, &bitmap(96, 81, 32, 16, 1024)), blank);
         // The rectangle fits, its pixels do not.
-        assert_eq!(check(code, &bitmap(96, 80, 32, 16, 1088)), Ok(false));
-        // 65535 x 65535 compressed pixels: the decoder would allocate gigabytes for them.
-        let mut huge = bitmap(96, 80, 32, 16, 1024);
-        huge[12..16].fill(0xff);
-        huge[18..20].copy_from_slice(&0x0401u16.to_le_bytes());
-        assert_eq!(check(code, &huge), Ok(false));
+        assert_eq!(decode(code, &bitmap(96, 80, 32, 16, 1088)), blank);
+        // 65535 compressed pixels in a row: the decoder would allocate hundreds of megabytes on a large desktop.
+        let mut wide = bitmap(96, 80, 32, 16, 1024);
+        assert_eq!(check(code, &wide), Ok(true));
+        wide[12..14].fill(0xff);
+        assert_eq!(check(code, &wide), Ok(false));
     }
 
     fn surface(codec: u8, rect: (u16, u16, u16, u16), data: &[u8]) -> Vec<u8> {
@@ -489,30 +400,149 @@ mod tests {
     }
 
     #[test]
-    fn surfaces_outside_the_desktop_end_the_session() {
+    fn surfaces_outside_the_desktop_are_not_painted() {
         let code = UpdateCode::SurfaceCommands;
+        let blank = vec![0; 128 * 96 * 4];
         let raw = vec![0xAA; 32 * 16 * 4];
-        decode(code, &surface(CODEC_NONE, (96, 80, 128, 96), &raw));
+        assert_ne!(
+            decode(code, &surface(CODEC_NONE, (96, 80, 128, 96), &raw)),
+            blank
+        );
         for rect in [(97, 80, 129, 96), (96, 81, 128, 97), (0, 0, 0, 0)] {
-            assert!(check(code, &surface(CODEC_NONE, rect, &raw)).is_err());
+            assert_eq!(decode(code, &surface(CODEC_NONE, rect, &raw)), blank);
         }
 
-        let whole = (0, 0, 128, 96);
-        let rfx_check = |data: &[u8]| check(code, &surface(CODEC_REMOTEFX, whole, data));
-        let good = rfx((128, 96), (64, 0, 64, 64), (1, 0));
-        let pixels = decode(code, &surface(CODEC_REMOTEFX, whole, &good));
+        let rfx = |channel, region, tile| {
+            surface(CODEC_REMOTEFX, (0, 0, 128, 96), &rfx(channel, region, tile))
+        };
+        let pixels = decode(code, &rfx((128, 96), (64, 0, 64, 64), (1, 0)));
         assert_eq!(pixels[63 * 4 + 3], 0, "outside the region");
         assert_eq!(pixels[64 * 4 + 3], 255);
-        assert!(rfx_check(&rfx((128, 96), (64, 0, 64, 64), (1, 1))).is_err());
-        assert!(rfx_check(&rfx((200, 96), (64, 0, 136, 64), (1, 0))).is_err());
-        assert!(rfx_check(&rfx((0, 96), (64, 0, 64, 64), (1, 0))).is_err());
-        assert!(rfx_check(&rfx((128, 96), (64, 0, 64, 64), (1023, 0))).is_err());
+        for bad in [
+            rfx((128, 96), (64, 0, 64, 64), (1, 1)),
+            rfx((200, 96), (64, 0, 136, 64), (1, 0)),
+            rfx((0, 96), (64, 0, 64, 64), (1, 0)),
+            rfx((128, 96), (64, 0, 64, 64), (1023, 0)),
+        ] {
+            assert_eq!(decode(code, &bad), blank);
+        }
+    }
+
+    /// A panic ends the whole app, and a drawn pixel that `changed` leaves out would stay old on the screen.
+    #[test]
+    fn broken_messages_neither_panic_nor_draw_unseen() {
+        let whole = (0, 0, 128, 96);
+        let mut compressed = bitmap(32, 16, 32, 16, 300);
+        compressed[18] = 1;
+        let mut deep = compressed.clone();
+        deep[16] = 32;
+        let rfx = rfx((128, 96), (64, 0, 64, 64), (1, 0));
+        let samples = [
+            (UpdateCode::Bitmap, bitmap(96, 80, 32, 16, 1024)),
+            (UpdateCode::Bitmap, compressed),
+            (UpdateCode::Bitmap, deep),
+            (UpdateCode::NewPointer, pointer(24, 0, 192)),
+            (UpdateCode::NewPointer, pointer(8, 0, 64)),
+            (UpdateCode::ColorPointer, pointer(24, 0, 192)[2..].to_vec()),
+            (
+                UpdateCode::SurfaceCommands,
+                surface(CODEC_NONE, (96, 80, 128, 96), &[0xAA; 32 * 16 * 4]),
+            ),
+            (
+                UpdateCode::SurfaceCommands,
+                surface(1, (0, 0, 32, 16), &[9; 700]),
+            ),
+            (
+                UpdateCode::SurfaceCommands,
+                surface(CODEC_REMOTEFX, whole, &rfx),
+            ),
+        ];
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut random = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % below
+        };
+        let rounds = std::env::var("XAXA_FUZZ_ROUNDS").map_or(300, |n| n.parse().unwrap());
+        let mut drawn = 0;
+        for round in 0..rounds * samples.len() {
+            let (code, sample) = &samples[round % samples.len()];
+            let mut data = sample.clone();
+            for _ in 0..random(4) {
+                // Mostly in the headers, where the sizes are.
+                let end = if random(3) > 0 {
+                    data.len().min(130)
+                } else {
+                    data.len()
+                };
+                let at = random(end);
+                data[at] = [0, 1, 0x7f, 0x80, 0xff, random(256) as u8][random(6)];
+            }
+            if random(8) == 0 {
+                data.truncate(random(data.len()));
+            }
+            let mut guard = ServerGuard::default();
+            let message = packet(*code, Fragmentation::Single, &data);
+            if guard.check(DESKTOP, Action::FastPath, &message) != Ok(true) {
+                continue;
+            }
+            let mut image = DecodedImage::new(PixelFormat::RgbA32, DESKTOP.0, DESKTOP.1);
+            let Ok(updates) = decode_into(&mut image, *code, &data) else {
+                continue;
+            };
+            let Some(region) = updates.iter().find_map(|u| match u {
+                UpdateKind::Region(r) => Some(r.clone()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let union = guard.changed.iter().cloned().reduce(|a, b| a.union(&b));
+            let seen = if union.as_ref() == Some(&region) {
+                drawn += 1;
+                &guard.changed[..]
+            } else {
+                std::slice::from_ref(&region)
+            };
+            for (at, pixel) in image.data().as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = ((at % 128) as u16, (at / 128) as u16);
+                let inside = |r: &InclusiveRectangle| {
+                    (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y)
+                };
+                assert!(
+                    *pixel == [0; 4] || seen.iter().any(inside),
+                    "{code:?} {x},{y} {region:?} {seen:?}"
+                );
+            }
+        }
+        assert!(drawn > rounds, "only {drawn} messages were drawn");
+    }
+
+    #[test]
+    fn remembers_what_a_message_draws() {
+        let mut guard = ServerGuard::default();
+        let mut changed = |code, data: &[u8]| {
+            let packet = packet(code, Fragmentation::Single, data);
+            guard.check(DESKTOP, Action::FastPath, &packet).unwrap();
+            let edges = |r: &InclusiveRectangle| (r.left, r.top, r.right, r.bottom);
+            guard.changed.iter().map(edges).collect::<Vec<_>>()
+        };
+        let bitmap = bitmap(96, 80, 32, 16, 1024);
+        assert_eq!(changed(UpdateCode::Bitmap, &bitmap), [(96, 80, 127, 95)]);
+        let code = UpdateCode::SurfaceCommands;
+        let raw = surface(CODEC_NONE, (8, 9, 40, 25), &[0; 32 * 16 * 4]);
+        assert_eq!(changed(code, &raw), [(8, 9, 39, 24)]);
+        let data = rfx((128, 96), (64, 0, 64, 64), (1, 0));
+        let data = surface(CODEC_REMOTEFX, (0, 0, 128, 96), &data);
+        assert_eq!(changed(code, &data), [(64, 0, 127, 63)]);
+        // Nothing is left over for a message that draws nothing.
+        assert_eq!(changed(UpdateCode::HiddenPointer, &[]), []);
     }
 
     #[test]
     fn endless_fragments_end_the_session() {
         let part = vec![0; 16 * 1024];
-        let mut guard = ServerGuard::new(None);
+        let mut guard = ServerGuard::default();
         let mut send = |fragmentation| {
             let packet = packet(UpdateCode::Bitmap, fragmentation, &part);
             guard.check(DESKTOP, Action::FastPath, &packet)
@@ -540,7 +570,7 @@ mod tests {
     #[test]
     fn endless_channel_messages_end_the_session() {
         let part = vec![0; 16 * 1024];
-        let mut guard = ServerGuard::new(Some(1005));
+        let mut guard = ServerGuard::default();
         let parts = MAX_MESSAGE / part.len();
         // Complete messages do not add up.
         let last = channel_data(1004, 2, &part);
@@ -550,13 +580,5 @@ mod tests {
             (0..2 * parts).find(|_| guard.check(DESKTOP, Action::X224, &more).is_err()),
             Some(parts)
         );
-        // A dynamic channel message announces its size: 4-byte length, 1-byte channel id.
-        let mut announce = |channel, len: u32| {
-            let data = [&[0x28, 7][..], &len.to_le_bytes(), &[0; 8]].concat();
-            guard.check(DESKTOP, Action::X224, &channel_data(channel, 3, &data))
-        };
-        assert_eq!(announce(1005, 4096), Ok(true));
-        assert!(announce(1005, u32::MAX).is_err());
-        assert_eq!(announce(1006, u32::MAX), Ok(true));
     }
 }
