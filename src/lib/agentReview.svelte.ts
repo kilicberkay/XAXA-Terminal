@@ -3,7 +3,7 @@
 import type { AgentState } from "./agentStatus";
 import { api, type GitFileStat, type GitSnapshot } from "./api";
 import { app, effectivePaneShell, isLocalPane, onAgentForget, onAgentTransition, onPaneMoved, type Pane } from "./app.svelte";
-import { projectKey, shellDistro } from "./projects.svelte";
+import { noteChanges, refreshHead, shellDistro } from "./projects.svelte";
 import { isPlainWsl } from "./shell";
 
 export interface AgentReviewDelta {
@@ -161,26 +161,32 @@ function captureBaseline(pane: Pane): void {
   pendingBaselines.set(startId, run);
 }
 
-async function finalizeReview(pane: Pane, keepBaseline: boolean): Promise<void> {
+/** true: the repository's changes were read on the way and the Projects badge has them */
+async function finalizeReview(pane: Pane, keepBaseline: boolean): Promise<boolean> {
+  let noted = false;
   const initialGen = seq.get(pane.id);
   // Wait for any in-flight captureBaseline so a fast agent never races ahead of its baseline snapshot
   const pending = pendingBaselines.get(pane.id);
   if (pending) await pending;
   const id = resolvePaneId(pane.id);
   // If cleared or superseded by a newer captureBaseline while waiting, abort without mutating seq
-  if (initialGen !== undefined && seq.get(id) !== initialGen) return;
+  if (initialGen !== undefined && seq.get(id) !== initialGen) return noted;
   const base = baselines.get(id);
-  if (!base) return;
+  if (!base) return noted;
   const gen = nextGen(id);
   try {
     const after = await api.gitSnapshot(base.cwd, base.distro);
+    if (after?.summary) {
+      noteChanges(base.distro, after.summary);
+      noted = true;
+    }
     const liveId = resolvePaneId(id);
-    if (seq.get(liveId) !== gen || !after) return;
+    if (seq.get(liveId) !== gen || !after) return noted;
     let committedDiff: GitFileStat[] | null = null;
     if (after.head && base.snapshot.head !== after.head) {
       const diffBase = base.snapshot.head ?? EMPTY_TREE_SHA;
       committedDiff = await api.gitDiffStat(base.cwd, base.distro, diffBase).catch(() => null);
-      if (seq.get(resolvePaneId(liveId)) !== gen) return;
+      if (seq.get(resolvePaneId(liveId)) !== gen) return noted;
     }
     const finalId = resolvePaneId(liveId);
     const diff = computeReviewDelta(base.snapshot, after, committedDiff);
@@ -205,10 +211,12 @@ async function finalizeReview(pane: Pane, keepBaseline: boolean): Promise<void> 
   } catch {
     if (!keepBaseline) baselines.delete(resolvePaneId(id));
   }
+  return noted;
 }
 
 /** Handles agent state transitions; exported for direct unit testing */
 export function handleAgentStateChange(pane: Pane, prev: AgentState | null, next: AgentState | null): void {
+  let review: Promise<boolean> | undefined;
   if (next === "working" && prev !== "working") {
     // Task-scoped: resuming from an approval pause (`blocked -> working`) keeps the original task baseline
     if (prev === "blocked" && (baselines.has(pane.id) || pendingBaselines.has(pane.id))) return;
@@ -217,35 +225,22 @@ export function handleAgentStateChange(pane: Pane, prev: AgentState | null, next
     (next === "done" || next === "blocked" || next === "error") &&
     (prev === "working" || baselines.has(pane.id) || pendingBaselines.has(pane.id))
   ) {
-    void finalizeReview(pane, next === "blocked");
+    review = finalizeReview(pane, next === "blocked");
   }
+  // An agent that stops working has likely changed files: its folder is refreshed like at a prompt, unless the review
+  // just read them
+  if (prev !== "working") return;
+  const ctx = paneRepoContext(pane);
+  if (!ctx) return;
+  const refresh = (): void => refreshHead(ctx.cwd, ctx.distro);
+  if (review) void review.then((noted) => noted || refresh());
+  else refresh();
 }
 
 /** Reactive getter for the last computed review delta of an agent pane; null if none */
 export function agentReview(paneId: string): AgentReviewDelta | null {
   void version.n;
   return deltas.get(paneId) ?? null;
-}
-
-/** Number of currently active (working/blocked) agent panes sharing the same repository root */
-export function concurrentAgentsInRepo(root: string, distro: string | null): number {
-  const rk = projectKey(root, distro);
-  let count = 0;
-  for (const tab of app.tabs) {
-    for (const p of tab.panes) {
-      if (!p.agent || (p.agent.state !== "working" && p.agent.state !== "blocked")) continue;
-      const base = baselines.get(p.id);
-      if (base && projectKey(base.cwd, base.distro) === rk) {
-        count++;
-        continue;
-      }
-      if (p.localCwd && isLocalPane(tab, p) && !p.remoteHost) {
-        const d = shellDistro(effectivePaneShell(tab, p));
-        if (projectKey(p.localCwd, d) === rk) count++;
-      }
-    }
-  }
-  return count;
 }
 
 /** Clears any stored baseline and review delta for a pane (and frees its seq counter to prevent Map leaks) */

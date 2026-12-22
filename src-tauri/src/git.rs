@@ -12,7 +12,7 @@
 //! object starts a lazy fetch, which runs repo-configured commands (`core.sshCommand`, `remote.*.uploadpack`,
 //! `git-remote-<x>`) even under `-c protocol.allow=never` (a repo's `protocol.<x>.allow` wins). So
 //! `GIT_ALLOW_PROTOCOL` (overrides all config) allows no transport and `GIT_NO_LAZY_FETCH` turns it off.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -467,7 +467,7 @@ fn count_cache() -> std::sync::MutexGuard<'static, CountCache> {
 }
 
 /// Counts for a branch HEAD, cached; the lock is not held while git runs (concurrent misses both run it).
-fn counts(head: &GitHead, distro: Option<&str>, wsl_exe: Option<&str>) -> Counts {
+fn count_upstream(head: &GitHead, distro: Option<&str>, wsl_exe: Option<&str>) -> Counts {
     let branch = head.branch.clone()?;
     let key = (distro.map(String::from), head.root.clone(), branch);
     if let Some(c) = count_cache().get(&key, Instant::now()) {
@@ -489,9 +489,35 @@ pub fn host_path(path: &str, distro: Option<&str>) -> Option<PathBuf> {
     ns.parse(path).map(|l| ns.host(&l))
 }
 
-/// `distro`: the WSL distro the path belongs to; an undetected distro gives None.
+/// The branch a reftable repository's HEAD file names; the real one is in `reftable/`.
+const REFTABLE_HEAD: &str = ".invalid";
+
+/// Sets the branch or short commit of a reftable repository, which only git can read.
+fn read_reftable_head(head: &mut GitHead, wsl: Option<(&str, &str)>) {
+    let run = |args: &[&str]| {
+        let mut cmd = base_command(&head.root, wsl);
+        cmd.args(args);
+        let ran = run_git(cmd, COUNT_TIMEOUT, SMALL_OUT_MAX).ok()?;
+        ran.ok
+            .then(|| String::from_utf8_lossy(&ran.out).trim().to_owned())
+    };
+    let text = match run(&["symbolic-ref", "-q", "HEAD"]) {
+        Some(name) => format!("ref: {name}"),
+        // Detached
+        None => run(&["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default(),
+    };
+    let real = parse_head(String::new(), &text);
+    (head.branch, head.sha) = (real.branch, real.sha);
+}
+
+/// `distro`: the WSL distro the path belongs to; an undetected distro gives None. `counts` false: ahead/behind are
+/// not counted (a process) and stay None.
 #[tauri::command]
-pub async fn git_head(path: String, distro: Option<String>) -> CmdResult<Option<GitHead>> {
+pub async fn git_head(
+    path: String,
+    distro: Option<String>,
+    counts: Option<bool>,
+) -> CmdResult<Option<GitHead>> {
     tokio::task::spawn_blocking(move || {
         let wsl_exe = match &distro {
             Some(d) => Some(crate::local::wsl_exe(d)?),
@@ -502,7 +528,14 @@ pub async fn git_head(path: String, distro: Option<String>) -> CmdResult<Option<
             windows: cfg!(windows),
         }
         .head(&path)?;
-        (head.ahead, head.behind) = counts(&head, distro.as_deref(), wsl_exe.as_deref()).unzip();
+        let wsl = wsl_exe.as_deref().zip(distro.as_deref());
+        if head.branch.as_deref() == Some(REFTABLE_HEAD) {
+            read_reftable_head(&mut head, wsl);
+        }
+        if counts != Some(false) {
+            (head.ahead, head.behind) =
+                count_upstream(&head, distro.as_deref(), wsl_exe.as_deref()).unzip();
+        }
         Some(head)
     })
     .await
@@ -719,6 +752,29 @@ fn run_git(mut cmd: Command, timeout: Duration, max: u64) -> CmdResult<Ran> {
     })
 }
 
+/// `config --show-scope -z --get-regexp` without `--name-only` (`<scope>\0<key>\n<value>\0`, no `\n` for a key without
+/// a value): the output `--name-only` would give, and whether the last `status.showUntrackedFiles` is no.
+fn split_config(out: &[u8]) -> (Vec<u8>, bool) {
+    let mut names = Vec::with_capacity(out.len());
+    let mut hides_untracked = false;
+    for (i, field) in out.split_inclusive(|&b| b == 0).enumerate() {
+        let field = field.strip_suffix(b"\0").unwrap_or(field);
+        let end = match field.iter().position(|&b| b == b'\n') {
+            Some(p) if i % 2 == 1 => p,
+            _ => field.len(),
+        };
+        if i % 2 == 1 && field[..end].eq_ignore_ascii_case(b"status.showuntrackedfiles") {
+            let value = field.get(end + 1..).unwrap_or(b"true");
+            hides_untracked = [&b"no"[..], b"false", b"off", b"0"]
+                .iter()
+                .any(|v| value.eq_ignore_ascii_case(v));
+        }
+        names.extend_from_slice(&field[..end]);
+        names.push(0);
+    }
+    (names, hides_untracked)
+}
+
 /// `-c filter.<x>.<clean|smudge|process>=` and `required=false` for every filter driver configured outside the
 /// user's own global and system config (the repository's config or a file it includes): git runs them on every
 /// working-tree file it reads or writes. The user's git-lfs stays. None when a driver cannot be overridden.
@@ -855,8 +911,8 @@ fn lists_include(out: &[u8]) -> bool {
 /// SHA-256 of each local/worktree config file (None: the file does not exist): not the bytes (up to 3 MiB an entry),
 /// and a hash the repository's author cannot make collide (the config is untrusted).
 type ConfigSnapshot = Vec<Option<[u8; 32]>>;
-/// (distro, root), the config files read when probed, the filter guards
-type GuardEntry = ((Option<String>, String), ConfigSnapshot, Vec<String>);
+/// (distro, root), the config files read when probed, the filter guards, whether untracked files are hidden
+type GuardEntry = ((Option<String>, String), ConfigSnapshot, Vec<String>, bool);
 const GUARD_CACHE_MAX: usize = 64;
 static GUARD_CACHE: Mutex<Vec<GuardEntry>> = Mutex::new(Vec::new());
 
@@ -1246,25 +1302,31 @@ impl Repo {
     /// Reading config runs nothing; exit 1 with no output means no filter is configured. Cached per repository
     /// while its config files read the same and include no other file (that can change on its own).
     fn filter_guards(&self) -> CmdResult<Vec<String>> {
+        Ok(self.read_config()?.0)
+    }
+
+    /// The guards of `filter_guards`, and whether `status.showUntrackedFiles` hides untracked files.
+    fn read_config(&self) -> CmdResult<(Vec<String>, bool)> {
         let key = (self.distro.clone(), self.root.clone());
         let snapshot = self.config_snapshot();
         if let Some(snap) = &snapshot
             && let Some(e) = guard_cache().iter().find(|e| e.0 == key && &e.1 == snap)
         {
-            return Ok(e.2.clone());
+            return Ok((e.2.clone(), e.3));
         }
         let args = [
             "config",
             "--show-scope",
             "-z",
-            "--name-only",
             "--get-regexp",
-            r"^(filter|include|includeif|hook|lfs)\.|^core\.worktree$|^gc\.recentobjectshook$",
+            r"^(filter|include|includeif|hook|lfs)\.|^core\.worktree$|^gc\.recentobjectshook$|^status\.showuntrackedfiles$",
         ];
-        let ran = run_git(self.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
+        let mut ran = run_git(self.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.over || !(ran.ok || ran.out.is_empty()) {
             return Err(ran.error());
         }
+        let (names, hides_untracked) = split_config(&ran.out);
+        ran.out = names;
         if let Some(key) = first_unsafe_config(&ran.out) {
             return Err(crate::err!("err.git.unsafeConfig", key = key));
         }
@@ -1276,9 +1338,9 @@ impl Repo {
             if cache.len() >= GUARD_CACHE_MAX {
                 cache.remove(0);
             }
-            cache.push((key, snap, guards.clone()));
+            cache.push((key, snap, guards.clone(), hides_untracked));
         }
-        Ok(guards)
+        Ok((guards, hides_untracked))
     }
 
     /// Err when a config outside the user's own global and system config sets one of `keys` (a program git would
@@ -1431,12 +1493,16 @@ impl Repo {
         }
     }
 
-    fn status(&self, guards: &[String]) -> CmdResult<Vec<GitChange>> {
+    fn status(&self, guards: &[String], untracked: bool) -> CmdResult<Vec<GitChange>> {
         let args = [
             "status",
             "--porcelain=v2",
             "-z",
-            "--untracked-files=all",
+            if untracked {
+                "--untracked-files=all"
+            } else {
+                "--untracked-files=no"
+            },
             "--ignore-submodules=all",
         ];
         let ran = run_git(self.git(guards, &args), READ_TIMEOUT, LIST_OUT_MAX)?;
@@ -1474,29 +1540,40 @@ pub struct GitChangeSummary {
     pub conflicts: usize,
 }
 
-/// Uncommitted changes of the repository holding `path`; None outside a repository.
+/// Counts of a deduplicated change list and the line counts of its tracked files.
+fn summarize(repo: &Repo, list: &[GitChange], lines: (u64, u64)) -> GitChangeSummary {
+    let count = |kind| list.iter().filter(|c| c.kind == kind).count();
+    let untracked = count(GitChangeKind::Untracked);
+    GitChangeSummary {
+        root: repo.root.clone(),
+        files: list.len() - untracked,
+        untracked,
+        insertions: lines.0,
+        deletions: lines.1,
+        worktree: repo.linked(),
+        conflicts: count(GitChangeKind::Conflict),
+    }
+}
+
+/// Uncommitted changes of the repository holding `path`; None outside a repository. `badge`: for display, untracked
+/// files the user hides (`status.showUntrackedFiles=no`, a dotfiles repository over the home folder) are not looked
+/// for. Without it all are counted: deleting a worktree must not lose a file nobody was told about.
 #[tauri::command]
 pub async fn git_change_summary(
     path: String,
     distro: Option<String>,
+    badge: Option<bool>,
 ) -> CmdResult<Option<GitChangeSummary>> {
     blocking(move || {
         let Some(repo) = Repo::find(&path, distro) else {
             return Ok(None);
         };
-        let guards = repo.filter_guards()?;
-        let list = dedupe_changes(repo.status(&guards)?);
-        let untracked = list
-            .iter()
-            .filter(|c| c.kind == GitChangeKind::Untracked)
-            .count();
-        let conflicts = list
-            .iter()
-            .filter(|c| c.kind == GitChangeKind::Conflict)
-            .count();
-        let tracked = list.len() - untracked;
+        let (guards, hides_untracked) = repo.read_config()?;
+        let untracked = !(hides_untracked && badge == Some(true));
+        let list = dedupe_changes(repo.status(&guards, untracked)?);
+        let tracked = list.iter().any(|c| c.kind != GitChangeKind::Untracked);
         // Skip spawning `git diff --numstat` when no tracked files are dirty (saves an extra process/wsl.exe).
-        let (insertions, deletions) = if tracked > 0 {
+        let lines = if tracked {
             let args = [
                 "diff",
                 "--numstat",
@@ -1518,15 +1595,7 @@ pub async fn git_change_summary(
         } else {
             (0, 0)
         };
-        Ok(Some(GitChangeSummary {
-            files: tracked,
-            untracked,
-            insertions,
-            deletions,
-            worktree: repo.linked(),
-            conflicts,
-            root: repo.root,
-        }))
+        Ok(Some(summarize(&repo, &list, lines)))
     })
     .await
 }
@@ -1554,7 +1623,7 @@ pub async fn git_changed_files(
         }
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
         let guards = repo.filter_guards()?;
-        let mut files = repo.status(&guards)?;
+        let mut files = repo.status(&guards, true)?;
         let rev = base.as_deref().unwrap_or("HEAD");
         if let Some(base_sha) = &base {
             let args = [
@@ -1953,6 +2022,8 @@ pub struct GitSnapshot {
     pub untracked: Vec<String>,
     /// Content fingerprints of changed & untracked files (detects zero-net edits, binary changes, and unborn staged files)
     pub fingerprints: HashMap<String, String>,
+    /// What `git_change_summary` would say for the badge at this moment
+    pub summary: GitChangeSummary,
 }
 
 /// Captures a read-only baseline/current snapshot of the repository holding `path`; None outside a repository.
@@ -1962,7 +2033,7 @@ pub async fn git_snapshot(path: String, distro: Option<String>) -> CmdResult<Opt
         let Some(repo) = Repo::find(&path, distro) else {
             return Ok(None);
         };
-        let guards = repo.filter_guards()?;
+        let (guards, hides_untracked) = repo.read_config()?;
         let rev = run_git(
             repo.git(&[], &["rev-parse", "--verify", "-q", "HEAD"]),
             READ_TIMEOUT,
@@ -1974,14 +2045,14 @@ pub async fn git_snapshot(path: String, distro: Option<String>) -> CmdResult<Opt
         } else {
             None
         };
-        let status = repo.status(&guards)?;
+        let status = repo.status(&guards, true)?;
         let mut untracked: Vec<String> = Vec::new();
         let mut tracked_paths: Vec<String> = Vec::new();
-        for c in status {
+        for c in &status {
             if c.kind == GitChangeKind::Untracked {
-                untracked.push(c.path);
+                untracked.push(c.path.clone());
             } else {
-                tracked_paths.push(c.path);
+                tracked_paths.push(c.path.clone());
             }
         }
         untracked.truncate(FILES_MAX);
@@ -2017,6 +2088,16 @@ pub async fn git_snapshot(path: String, distro: Option<String>) -> CmdResult<Opt
         } else {
             Vec::new()
         };
+        let lines = files.iter().fold((0u64, 0u64), |sum, f| {
+            (
+                sum.0.saturating_add(f.insertions),
+                sum.1.saturating_add(f.deletions),
+            )
+        });
+        let mut summary = summarize(&repo, &dedupe_changes(status), lines);
+        if hides_untracked {
+            summary.untracked = 0;
+        }
         files.truncate(FILES_MAX);
         // Paths come from the index/status output (untrusted): never fingerprint a path outside the repository.
         for p in files
@@ -2043,6 +2124,7 @@ pub async fn git_snapshot(path: String, distro: Option<String>) -> CmdResult<Opt
             files,
             untracked,
             fingerprints,
+            summary,
         }))
     })
     .await
@@ -2400,7 +2482,7 @@ pub async fn git_discard(
                 return Err("err.fs.invalidPath".into());
             }
             // Confirm git actually considers this path untracked so tracked files / metadata are never deleted.
-            let status = repo.status(&guards)?;
+            let status = repo.status(&guards, true)?;
             let is_untracked = status
                 .iter()
                 .any(|c| c.kind == GitChangeKind::Untracked && c.path == file);
@@ -2450,7 +2532,7 @@ pub async fn git_discard(
             return Ok(());
         }
         // Newly staged (`Added`) files do not exist in HEAD yet: remove from index + working tree cleanly.
-        let status = repo.status(&guards)?;
+        let status = repo.status(&guards, true)?;
         // A staged rename: its old path comes back from HEAD first, then the new one goes as an added file would
         if let Some(orig) = orig.as_deref().filter(|o| {
             status.iter().any(|c| {
@@ -2636,11 +2718,13 @@ struct GitChangedEvent {
 }
 
 type WatchEntry = (PathBuf, Option<PathBuf>, u64);
+/// Window label → its repositories
+type WatchedRepos = HashMap<String, HashMap<WatchRepo, WatchEntry>>;
 
 #[derive(Default)]
 pub struct GitWatcher {
     /// Watched repositories keyed by window label so closing a palette or tab window never wipes another window's watches.
-    repos: Arc<Mutex<HashMap<String, HashMap<WatchRepo, WatchEntry>>>>,
+    repos: Arc<Mutex<WatchedRepos>>,
     /// Newest request per window: resolving a list is slow on WSL, so an older list finishing later must not bring
     /// back repositories the window stopped watching, nor re-add a closed window's.
     latest: Mutex<HashMap<String, u64>>,
@@ -2754,6 +2838,10 @@ fn git_meta_stamp(git_dir: &std::path::Path, common_git_dir: Option<&std::path::
                 }
             }
             stat_file(&mut h, &ref_path);
+            if r.ends_with(REFTABLE_HEAD) {
+                stat_file(&mut h, &common.join("reftable/tables.list"));
+                stat_file(&mut h, &git_dir.join("reftable/tables.list"));
+            }
         }
     }
     h
@@ -2805,85 +2893,64 @@ pub async fn git_watch_repos<R: Runtime>(
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(1200));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Repositories being looked at: one on a network folder that stopped answering waits alone
+            let busy: Arc<Mutex<HashSet<WatchRepo>>> = Arc::default();
             loop {
                 interval.tick().await;
-                let snapshot: Vec<(WatchRepo, PathBuf, Option<PathBuf>, u64)> = {
-                    let by_win = repos_arc
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if by_win.is_empty() {
-                        continue;
-                    }
-                    // Deduplicate repos watched by multiple windows so each repo is stat'd once per tick.
-                    let mut unique: HashMap<WatchRepo, (PathBuf, Option<PathBuf>, u64)> =
-                        HashMap::new();
-                    for win_map in by_win.values() {
-                        for (k, (dir, common, s)) in win_map {
-                            unique
-                                .entry(k.clone())
-                                .or_insert_with(|| (dir.clone(), common.clone(), *s));
-                        }
-                    }
-                    unique
-                        .into_iter()
-                        .map(|(k, (dir, common, s))| (k, dir, common, s))
-                        .collect()
-                };
-                if snapshot.is_empty() {
-                    continue;
-                }
-                let changed = tokio::task::spawn_blocking(move || {
-                    let mut updates = Vec::new();
-                    for (w, dir, common, old) in snapshot {
+                for (w, dir, common, old) in due_repos(&repos_arc, &busy) {
+                    let (app, repos, busy) = (app.clone(), repos_arc.clone(), busy.clone());
+                    tokio::task::spawn_blocking(move || {
                         let now = git_meta_stamp(&dir, common.as_deref());
-                        if now != old {
-                            updates.push((w, now));
-                        }
-                    }
-                    updates
-                })
-                .await
-                .unwrap_or_default();
-                if !changed.is_empty() {
-                    let mut to_emit = Vec::new();
-                    {
-                        let mut by_win = repos_arc
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        for (w, now) in changed {
-                            let mut updated_any = false;
-                            for win_map in by_win.values_mut() {
-                                if let Some(entry) = win_map.get_mut(&w) {
-                                    entry.2 = now;
-                                    updated_any = true;
-                                }
-                            }
-                            if updated_any {
-                                to_emit.push(w);
-                            }
-                        }
-                    }
-                    if !to_emit.is_empty() {
-                        let mut cache = count_cache();
-                        for w in &to_emit {
-                            cache.invalidate_repo(w.distro.as_deref(), &w.root);
-                        }
-                        drop(cache);
-                        for w in to_emit {
+                        if now != old && set_stamp(&repos, &w, now) {
+                            count_cache().invalidate_repo(w.distro.as_deref(), &w.root);
                             let _ = app.emit(
                                 "git-changed",
                                 GitChangedEvent {
-                                    root: w.root,
-                                    distro: w.distro,
+                                    root: w.root.clone(),
+                                    distro: w.distro.clone(),
                                 },
                             );
                         }
-                    }
+                        lock_ok(&busy).remove(&w);
+                    });
                 }
             }
         });
     }
     Ok(())
+}
+
+fn lock_ok<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The watched repositories (once each, whatever number of windows show them) that no look is running for; marks
+/// them busy.
+fn due_repos(
+    repos: &Mutex<WatchedRepos>,
+    busy: &Mutex<HashSet<WatchRepo>>,
+) -> Vec<(WatchRepo, PathBuf, Option<PathBuf>, u64)> {
+    let by_win = lock_ok(repos);
+    let mut busy = lock_ok(busy);
+    let mut due = Vec::new();
+    for (w, (dir, common, stamp)) in by_win.values().flatten() {
+        if busy.insert(w.clone()) {
+            due.push((w.clone(), dir.clone(), common.clone(), *stamp));
+        }
+    }
+    due
+}
+
+/// Stores the new stamp in every window showing the repository; false when none does any more.
+fn set_stamp(repos: &Mutex<WatchedRepos>, w: &WatchRepo, now: u64) -> bool {
+    let mut found = false;
+    for win in lock_ok(repos).values_mut() {
+        if let Some(entry) = win.get_mut(w) {
+            entry.2 = now;
+            found = true;
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -2907,6 +2974,101 @@ mod tests {
 
     fn host(ns: &Ns, path: &str) -> Option<String> {
         ns.parse(path).map(|l| ns.host(&l).display().to_string())
+    }
+
+    #[tokio::test]
+    async fn the_badge_leaves_out_untracked_files_the_user_hides() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = |p: &Path| p.display().to_string();
+        let repo = dir.path().join("dotfiles");
+        assert!(git(dir.path(), &["init", "-q", "-b", "main", "dotfiles"]));
+        write(&repo.join("u.txt"), "u\n");
+        let untracked = async |badge| {
+            let sum = git_change_summary(s(&repo), None, badge).await;
+            sum.unwrap().unwrap().untracked
+        };
+        assert_eq!(untracked(Some(true)).await, 1);
+        assert!(git(&repo, &["config", "status.showUntrackedFiles", "no"]));
+        assert_eq!(untracked(Some(true)).await, 0);
+        // Deleting a worktree asks without `badge`: nothing is left out
+        assert_eq!(untracked(None).await, 1);
+        let snap = git_snapshot(s(&repo), None).await.unwrap().unwrap();
+        assert_eq!((snap.untracked.len(), snap.summary.untracked), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_reftable_repository_shows_its_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        if !git(
+            dir.path(),
+            &["init", "-q", "--ref-format=reftable", "-b", "main", "r"],
+        ) {
+            eprintln!("skipped: this git has no reftable");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = dir.path().join("r");
+        let head = async || git_head(s(&repo), None, None).await.unwrap().unwrap();
+        assert_eq!(head().await.branch.as_deref(), Some("main"));
+        write(&repo.join("a.txt"), "a\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "a"]));
+        let before = git_meta_stamp(&repo.join(".git"), None);
+        assert!(git(&repo, &["checkout", "-q", "-b", "next"]));
+        assert_ne!(git_meta_stamp(&repo.join(".git"), None), before);
+        assert_eq!(head().await.branch.as_deref(), Some("next"));
+        assert!(git(&repo, &["checkout", "-q", "--detach"]));
+        let detached = head().await;
+        assert_eq!(
+            (detached.branch, detached.sha.map(|s| s.len())),
+            (None, Some(7))
+        );
+    }
+
+    #[test]
+    fn split_config_gives_names_and_the_untracked_setting() {
+        let out = b"global\0status.showuntrackedfiles\nno\0local\0filter.x.clean\na\nb\0local\0filter.y.required\0";
+        assert_eq!(
+            split_config(out),
+            (
+                b"global\0status.showuntrackedfiles\0local\0filter.x.clean\0local\0filter.y.required\0".to_vec(),
+                true
+            )
+        );
+        let last =
+            b"global\0status.showuntrackedfiles\nno\0local\0status.showuntrackedfiles\nall\0";
+        assert!(!split_config(last).1);
+        assert!(!split_config(b"local\0status.showuntrackedfiles\0").1);
+        assert_eq!(split_config(b""), (Vec::new(), false));
+    }
+
+    #[test]
+    fn a_repository_still_being_looked_at_is_not_looked_at_again() {
+        let repo = |root: &str| WatchRepo {
+            root: root.into(),
+            distro: None,
+        };
+        let entry = || (PathBuf::new(), None, 1u64);
+        let win = |roots: &[&str]| roots.iter().map(|r| (repo(r), entry())).collect();
+        let repos: Mutex<WatchedRepos> = Mutex::new(HashMap::from([
+            ("main".into(), win(&["/a", "/b"])),
+            ("tab-1".into(), win(&["/a"])),
+        ]));
+        let busy = Mutex::new(HashSet::new());
+        assert_eq!(due_repos(&repos, &busy).len(), 2);
+        assert!(due_repos(&repos, &busy).is_empty());
+        busy.lock().unwrap().remove(&repo("/b"));
+        let due = due_repos(&repos, &busy);
+        assert_eq!(due.iter().map(|d| &d.0.root).collect::<Vec<_>>(), ["/b"]);
+        assert!(set_stamp(&repos, &repo("/a"), 7));
+        assert!(
+            repos
+                .lock()
+                .unwrap()
+                .values()
+                .all(|w| w[&repo("/a")].2 == 7)
+        );
+        assert!(!set_stamp(&repos, &repo("/gone"), 7));
     }
 
     #[test]
@@ -3303,7 +3465,7 @@ mod tests {
         assert!(git(&work, &["commit", "-m", "init"]));
         assert!(git(&work, &["push", "-u", "origin", "HEAD"]));
 
-        let h0 = git_head(s(&work), None).await.unwrap().unwrap();
+        let h0 = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!((h0.ahead, h0.behind), (Some(0), Some(0)));
 
         fs::write(work.join("a.txt"), "two\n").unwrap();
@@ -3311,11 +3473,11 @@ mod tests {
             .await
             .unwrap();
         git_commit(s(&work), None, "second".into()).await.unwrap();
-        let h1 = git_head(s(&work), None).await.unwrap().unwrap();
+        let h1 = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!((h1.ahead, h1.behind), (Some(1), Some(0)));
 
         git_sync(s(&work), None, "push".into()).await.unwrap();
-        let h2 = git_head(s(&work), None).await.unwrap().unwrap();
+        let h2 = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!((h2.ahead, h2.behind), (Some(0), Some(0)));
     }
 
@@ -3363,23 +3525,23 @@ mod tests {
         ] {
             assert!(git(dir, &args), "git {args:?}");
         }
-        let head = git_head(s(&work), None).await.unwrap().unwrap();
+        let head = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!(
             (head.root, head.ahead, head.behind),
             (s(&work), Some(1), Some(2))
         );
-        let head = git_head(s(&other), None).await.unwrap().unwrap();
+        let head = git_head(s(&other), None, None).await.unwrap().unwrap();
         assert_eq!((head.ahead, head.behind), (Some(0), Some(0)));
 
         // No upstream, and a detached HEAD: unknown.
         assert!(git(&work, &["checkout", "-q", "local-only"]));
-        let head = git_head(s(&work), None).await.unwrap().unwrap();
+        let head = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!(
             (head.branch.as_deref(), head.ahead, head.behind),
             (Some("local-only"), None, None)
         );
         assert!(git(&other, &["checkout", "-q", "--detach"]));
-        let head = git_head(s(&other), None).await.unwrap().unwrap();
+        let head = git_head(s(&other), None, None).await.unwrap().unwrap();
         assert_eq!((head.branch, head.ahead, head.behind), (None, None, None));
     }
 
@@ -3426,11 +3588,11 @@ mod tests {
     #[tokio::test]
     async fn unknown_distro_and_unc_give_none() {
         assert_eq!(
-            git_head("/home".into(), Some("NoSuchDistro".into())).await,
+            git_head("/home".into(), Some("NoSuchDistro".into()), None).await,
             Ok(None)
         );
-        assert_eq!(git_head(r"\\host\share".into(), None).await, Ok(None));
-        assert_eq!(git_head("//host/share".into(), None).await, Ok(None));
+        assert_eq!(git_head(r"\\host\share".into(), None, None).await, Ok(None));
+        assert_eq!(git_head("//host/share".into(), None, None).await, Ok(None));
     }
 
     #[test]
@@ -3695,7 +3857,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         fs::write(repo.join("bin.dat"), b"x\0y").unwrap();
         assert!(git(&repo, &["add", "."]));
         assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
-        let summary = |p: &Path| git_change_summary(s(p), None);
+        let summary = |p: &Path| git_change_summary(s(p), None, None);
         let clean = summary(&repo.join("not/yet")).await.unwrap().unwrap();
         assert_eq!(
             (clean.root, clean.files, clean.untracked, clean.worktree),
@@ -3721,11 +3883,11 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert_eq!((sum.files, sum.untracked, sum.insertions), (0, 1, 0));
 
         assert_eq!(
-            git_change_summary(r"\\host\share".into(), None).await,
+            git_change_summary(r"\\host\share".into(), None, None).await,
             Ok(None)
         );
         assert_eq!(
-            git_change_summary("/home".into(), Some("NoSuchDistro".into())).await,
+            git_change_summary("/home".into(), Some("NoSuchDistro".into()), None).await,
             Ok(None)
         );
 
@@ -3847,7 +4009,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert_eq!(wt, s(&tmp.join("repo-worktrees").join("feat-x")));
         assert!(Path::new(&wt).join("a.txt").is_file());
         // Its own project: another root, its own branch
-        let head = git_head(wt.clone(), None).await.unwrap().unwrap();
+        let head = git_head(wt.clone(), None, None).await.unwrap().unwrap();
         assert_eq!(
             (head.root.as_str(), head.branch.as_deref()),
             (wt.as_str(), Some("feat/x"))
@@ -3857,7 +4019,10 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert_eq!(list[0].branch.as_deref(), Some("main"));
         assert_eq!(list[1].branch.as_deref(), Some("feat/x"));
         assert!(list[1].path.ends_with("repo-worktrees/feat-x"));
-        let linked = git_change_summary(wt.clone(), None).await.unwrap().unwrap();
+        let linked = git_change_summary(wt.clone(), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(linked.worktree);
 
         // The folder is taken; names git would refuse or read as options
@@ -3977,7 +4142,10 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         }
         write(&repo.join("a.txt"), "one\ntwo\n");
 
-        let sum = git_change_summary(s(&repo), None).await.unwrap().unwrap();
+        let sum = git_change_summary(s(&repo), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!((sum.files, sum.insertions), (1, 1));
         let snap = git_snapshot(s(&repo), None).await.unwrap().unwrap();
         assert_eq!(snap.files.len(), 1);
@@ -4504,7 +4672,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         git_checkout(s(&repo), None, "feat".into(), None)
             .await
             .unwrap();
-        let head = git_head(s(&repo), None).await.unwrap().unwrap();
+        let head = git_head(s(&repo), None, None).await.unwrap().unwrap();
         assert_eq!(head.branch.as_deref(), Some("feat"));
     }
 
@@ -4579,20 +4747,32 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         write(&inc.join(".git/evil.inc"), "");
         assert!(git(&inc, &["config", "include.path", "evil.inc"]));
 
-        git_change_summary(s(&plain), None).await.unwrap().unwrap();
+        git_change_summary(s(&plain), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(cached(&s(&plain)));
-        git_change_summary(s(&inc), None).await.unwrap().unwrap();
+        git_change_summary(s(&inc), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(!cached(&s(&inc)), "an include is not cached");
 
         // A filter added to the repository's config afterwards is still guarded
         let config = fs::read_to_string(plain.join(".git/config")).unwrap();
         write(&plain.join(".git/config"), &(config + &evil("plain")));
-        let sum = git_change_summary(s(&plain), None).await.unwrap().unwrap();
+        let sum = git_change_summary(s(&plain), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sum.files, 1);
         assert!(!marker("plain").exists(), "a stale guard let a filter run");
         // So is one added to an included file, the repository's own config unchanged
         write(&inc.join(".git/evil.inc"), &evil("inc"));
-        git_change_summary(s(&inc), None).await.unwrap().unwrap();
+        git_change_summary(s(&inc), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             !marker("inc").exists(),
             "a stale guard let an included filter run"
@@ -4768,7 +4948,10 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             1,
             "duplicate path crashes Svelte keyed each"
         );
-        let sum = git_change_summary(s(&repo), None).await.unwrap().unwrap();
+        let sum = git_change_summary(s(&repo), None, None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             (sum.files, sum.untracked),
             (1, 0),
@@ -5253,7 +5436,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let stamp_before = git_meta_stamp(&git_dir, None);
         write(&git_dir.join("MERGE_HEAD"), &"a".repeat(40));
         assert_eq!(
-            git_head(s(&repo), None)
+            git_head(s(&repo), None, None)
                 .await
                 .unwrap()
                 .unwrap()
@@ -5265,7 +5448,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let _ = fs::remove_file(git_dir.join("MERGE_HEAD"));
         fs::create_dir(git_dir.join("rebase-merge")).unwrap();
         assert_eq!(
-            git_head(s(&repo), None)
+            git_head(s(&repo), None, None)
                 .await
                 .unwrap()
                 .unwrap()
@@ -5276,7 +5459,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let _ = fs::remove_dir(git_dir.join("rebase-merge"));
         write(&git_dir.join("CHERRY_PICK_HEAD"), &"b".repeat(40));
         assert_eq!(
-            git_head(s(&repo), None)
+            git_head(s(&repo), None, None)
                 .await
                 .unwrap()
                 .unwrap()
@@ -5287,7 +5470,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let _ = fs::remove_file(git_dir.join("CHERRY_PICK_HEAD"));
         write(&git_dir.join("REVERT_HEAD"), &"c".repeat(40));
         assert_eq!(
-            git_head(s(&repo), None)
+            git_head(s(&repo), None, None)
                 .await
                 .unwrap()
                 .unwrap()

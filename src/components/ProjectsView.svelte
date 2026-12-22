@@ -18,7 +18,7 @@
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount, tick, untrack } from "svelte";
-  import { agentReview, clearAgentReview, concurrentAgentsInRepo } from "../lib/agentReview.svelte";
+  import { agentReview, clearAgentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
   import { api, PROFILE_COLORS } from "../lib/api";
@@ -61,7 +61,7 @@
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
   import {
-    folderHead,
+    paneHead,
     groupProjects,
     missingFolders,
     mixedTabs,
@@ -136,7 +136,8 @@
   const hasLiveTimer = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
     const tick = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hasFocus()) return;
+      // Shown without the focus too: agents are often watched on a second screen
+      if (document.visibilityState !== "visible") return;
       now = Date.now();
     }, hasLiveTimer ? 1_000 : 30_000);
     const onFocus = () => (now = Date.now());
@@ -266,25 +267,22 @@
     return list;
   }
 
-  // Automatically record open local projects in the recent projects list once per session appearance
-  // Uses module-level recordedRecent so sidebar unmount/remount does not shuffle recency, and waits for git root resolution.
+  // Remembers where a project whose terminals all closed was in the list (App.svelte records the recent projects).
+  // Module-level recordedRecent outlives a sidebar unmount; waits for git root resolution.
   $effect(() => {
     if (app.vault === "locked") return;
     const open = grouped.projects.filter((g) => {
       if (!g.cwd || !g.rows.some((r) => r.pane.termId)) return false;
       const d = shellDistro(g.shell ?? null);
       // Skip while a fresh subdirectory's git root lookup is still in flight
-      const firstCwd = g.rows[0]?.pane.localCwd;
-      if (firstCwd && folderHead(firstCwd, d) === undefined) return false;
+      const first = g.rows[0]?.pane;
+      if (first?.localCwd && paneHead(first, d) === undefined) return false;
       return true;
     });
     untrack(() => {
       for (const g of open) {
-        if (!g.cwd || recordedRecent.has(g.key)) continue;
-        recordedRecent.set(g.key, []);
-        recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
+        if (!recordedRecent.has(g.key)) recordedRecent.set(g.key, []);
       }
-      // A project whose panes all closed is recorded again when it is reopened (its lastOpened moves up)
       const livePanes = new Set(app.tabs.flatMap((x) => x.panes.map((p) => p.id)));
       const openAll = new Set(grouped.projects.map((g) => g.key));
       const gone = [...recordedRecent].filter(([k]) => !openAll.has(k));
@@ -457,8 +455,8 @@
 
   /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
   function branchInfo(g: Project): { label: string; ahead: number; behind: number } {
-    const cwd = g.rows[0].pane.localCwd;
-    const head = cwd ? folderHead(cwd, shellDistro(g.shell ?? null)) : null;
+    const { pane } = g.rows[0];
+    const head = pane.localCwd ? paneHead(pane, shellDistro(g.shell ?? null)) : null;
     const ahead = head?.ahead ?? 0;
     const behind = head?.behind ?? 0;
     const counts = [
@@ -934,7 +932,8 @@
   {@const gPorts = !expanded && !narrow ? projectPorts(g.rows) : []}
   {@const distro = shellDistro(g.shell ?? null)}
   {@const activeGroup = g.rows.some((r) => app.activeId === r.tab.id && r.tab.focusedPane === r.pane.id)}
-  {@const concurrentCount = g.cwd ? concurrentAgentsInRepo(g.cwd, distro) : 0}
+  {@const active = g.cwd ? countAgents([{ panes: whole(g).rows.map((r) => r.pane) }]) : null}
+  {@const concurrentCount = active ? active.working + active.blocked : 0}
   {@const collapsedCounts = !expanded ? agentCounts(g) : ""}
   {@const hasExtraMeta = !!g.gitState || concurrentCount > 1 || gPorts.length > 0}
   {@const openChanges = () =>

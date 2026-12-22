@@ -641,6 +641,8 @@ export interface GitSnapshot {
   untracked: string[];
   /** Content fingerprints of dirty and untracked files (detects zero-net edits, binary changes, reverts) */
   fingerprints?: Record<string, string>;
+  /** What gitChangeSummary would say for the badge at that moment */
+  summary?: GitChangeSummary;
 }
 
 /** git_change_summary result: uncommitted changes against HEAD */
@@ -1413,10 +1415,14 @@ export const api = {
    * Git repository containing a local folder (absolute path; UNC paths give null).
    * distro: the WSL distro of a Linux path (an undetected one gives null).
    */
-  gitHead: (path: string, distro: string | null) => invoke<GitHead | null>("git_head", { path, distro }),
-  /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
-  gitChangeSummary: (path: string, distro: string | null) =>
-    invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
+  /** counts false: ahead/behind are not counted (no process runs) and come back null */
+  gitHead: (path: string, distro: string | null, counts = true) => invoke<GitHead | null>("git_head", { path, distro, counts }),
+  /**
+   * Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off.
+   * badge: for display, without the untracked files the user's git settings hide
+   */
+  gitChangeSummary: (path: string, distro: string | null, badge = false) =>
+    invoke<GitChangeSummary | null>("git_change_summary", { path, distro, badge }),
   /** base: a full commit hash to compare against instead of HEAD (committed changes included) */
   gitChangedFiles: (path: string, distro: string | null, base: string | null = null) =>
     invoke<GitChangedFiles>("git_changed_files", { path, distro, base }),

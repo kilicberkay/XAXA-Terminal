@@ -854,6 +854,13 @@ html.theme-switching *::after {
   transition: none !important;
 }
 
+/* The locked app and hidden tabs stay in the page: WebKit goes on computing their endless animations otherwise */
+[inert] *,
+[inert] *::before,
+[inert] *::after {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

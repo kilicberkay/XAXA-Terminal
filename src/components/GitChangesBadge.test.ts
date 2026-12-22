@@ -33,7 +33,7 @@ describe("uncommitted changes", () => {
   it("are read for the repository root with its HEAD lookup, one read at a time per repository", async () => {
     folderHead("/r/src", null);
     await settle();
-    expect(read.mock.calls).toEqual([["/r", null]]);
+    expect(read.mock.calls).toEqual([["/r", null, true]]);
     expect(repoChanges("/r", null)).toEqual(summary());
     // A slow repository: another folder's lookup does not start a second read, even after a prompt asked for one
     let finish!: (s: GitChangeSummary) => void;

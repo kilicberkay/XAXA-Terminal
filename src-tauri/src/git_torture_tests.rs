@@ -113,7 +113,7 @@ async fn unborn_repo_full_lifecycle_torture() {
     let root = pstr(&repo);
 
     // Unborn repository: branch exists in HEAD ref, no commit SHA yet
-    let head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert!(same_path(&head.root, &repo));
     assert_eq!(head.branch.as_deref(), Some("main"));
     assert_eq!(head.sha, None);
@@ -142,7 +142,7 @@ async fn unborn_repo_full_lifecycle_torture() {
     .unwrap();
 
     // Summary: 2 staged tracked files, 1 untracked, 0/0 line counts before first commit
-    let sum = git_change_summary(root.clone(), None)
+    let sum = git_change_summary(root.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
@@ -299,7 +299,7 @@ async fn detached_head_and_real_merge_conflict_torture() {
 
     // 1. Detached HEAD checks
     assert!(git_ok(&repo, &["checkout", "-q", "--detach", "HEAD"]));
-    let detached = git_head(root.clone(), None).await.unwrap().unwrap();
+    let detached = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(detached.branch, None);
     assert_eq!(detached.sha.as_deref().map(str::len), Some(7));
     assert_eq!(detached.ahead, None);
@@ -335,11 +335,11 @@ async fn detached_head_and_real_merge_conflict_torture() {
         "expected merge conflict, got success"
     );
 
-    let head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(head.branch.as_deref(), Some("main"));
     assert_eq!(head.state.as_deref(), Some("merging"));
 
-    let sum = git_change_summary(root.clone(), None)
+    let sum = git_change_summary(root.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
@@ -368,9 +368,9 @@ async fn detached_head_and_real_merge_conflict_torture() {
 
     // Abort merge -> repo returns to clean normal state
     assert!(git_ok(&repo, &["merge", "--abort"]));
-    let post = git_head(root.clone(), None).await.unwrap().unwrap();
+    let post = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(post.state, None);
-    let post_sum = git_change_summary(root, None).await.unwrap().unwrap();
+    let post_sum = git_change_summary(root, None, None).await.unwrap().unwrap();
     assert_eq!((post_sum.files, post_sum.conflicts), (0, 0));
 }
 
@@ -407,23 +407,23 @@ async fn real_rebase_cherry_pick_and_revert_state_torture() {
     // 1. Real rebase conflict (`rebase-merge`)
     assert!(git_ok(&repo, &["checkout", "-q", "topic"]));
     assert!(!git_ok(&repo, &["rebase", "main"]));
-    let rebase_head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let rebase_head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(rebase_head.state.as_deref(), Some("rebasing"));
     assert_eq!(rebase_head.branch, None);
     assert!(rebase_head.sha.is_some());
-    let rebase_sum = git_change_summary(root.clone(), None)
+    let rebase_sum = git_change_summary(root.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(rebase_sum.conflicts, 1);
     assert!(git_ok(&repo, &["rebase", "--abort"]));
-    let after_rebase = git_head(root.clone(), None).await.unwrap().unwrap();
+    let after_rebase = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(after_rebase.state, None);
     assert_eq!(after_rebase.branch.as_deref(), Some("topic"));
 
     // 1b. Real rebase --apply conflict (`rebase-apply`)
     if !git_ok(&repo, &["rebase", "--apply", "main"]) {
-        let apply_head = git_head(root.clone(), None).await.unwrap().unwrap();
+        let apply_head = git_head(root.clone(), None, None).await.unwrap().unwrap();
         assert_eq!(apply_head.state.as_deref(), Some("rebasing"));
         assert!(git_ok(&repo, &["rebase", "--abort"]));
     }
@@ -431,32 +431,39 @@ async fn real_rebase_cherry_pick_and_revert_state_torture() {
     // 2. Real cherry-pick conflict (`CHERRY_PICK_HEAD`)
     assert!(git_ok(&repo, &["checkout", "-q", "main"]));
     assert!(!git_ok(&repo, &["cherry-pick", "topic"]));
-    let cp_head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let cp_head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(cp_head.state.as_deref(), Some("cherry-picking"));
     assert_eq!(cp_head.branch.as_deref(), Some("main"));
-    let cp_sum = git_change_summary(root.clone(), None)
+    let cp_sum = git_change_summary(root.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(cp_sum.conflicts, 1);
     assert!(git_ok(&repo, &["cherry-pick", "--abort"]));
     assert_eq!(
-        git_head(root.clone(), None).await.unwrap().unwrap().state,
+        git_head(root.clone(), None, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
         None
     );
 
     // 3. Real revert conflict (`REVERT_HEAD`)
     assert!(!git_ok(&repo, &["revert", "--no-edit", "HEAD~1"]));
-    let rev_head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let rev_head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(rev_head.state.as_deref(), Some("reverting"));
     assert_eq!(rev_head.branch.as_deref(), Some("main"));
-    let rev_sum = git_change_summary(root.clone(), None)
+    let rev_sum = git_change_summary(root.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(rev_sum.conflicts, 1);
     assert!(git_ok(&repo, &["revert", "--abort"]));
-    assert_eq!(git_head(root, None).await.unwrap().unwrap().state, None);
+    assert_eq!(
+        git_head(root, None, None).await.unwrap().unwrap().state,
+        None
+    );
 }
 
 #[tokio::test]
@@ -489,7 +496,10 @@ async fn nested_linked_worktree_branch_attach_and_removal_torture() {
 
     // Reading git_head from a deep subdir inside wt1 resolves wt1 root and main worktree_of
     let wt1_deep = Path::new(&wt1).join("src").join("deep");
-    let wt1_head = git_head(pstr(&wt1_deep), None).await.unwrap().unwrap();
+    let wt1_head = git_head(pstr(&wt1_deep), None, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(same_path(&wt1_head.root, Path::new(&wt1)));
     assert_eq!(wt1_head.branch.as_deref(), Some("wt/one"));
     assert!(same_path(wt1_head.worktree_of.as_deref().unwrap(), &repo));
@@ -508,7 +518,7 @@ async fn nested_linked_worktree_branch_attach_and_removal_torture() {
     assert!(same_path(&wt2, &expected_wt2));
     assert!(!wt2.contains("wt-one-worktrees"));
 
-    let wt2_head = git_head(wt2.clone(), None).await.unwrap().unwrap();
+    let wt2_head = git_head(wt2.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(wt2_head.branch.as_deref(), Some("wt/two"));
     assert!(same_path(wt2_head.worktree_of.as_deref().unwrap(), &repo));
 
@@ -526,7 +536,7 @@ async fn nested_linked_worktree_branch_attach_and_removal_torture() {
         .unwrap();
     write_text(&Path::new(&wt2).join("dirty.tmp"), "untracked\n");
 
-    let wt2_sum = git_change_summary(wt2.clone(), None)
+    let wt2_sum = git_change_summary(wt2.clone(), None, None)
         .await
         .unwrap()
         .unwrap();
@@ -554,7 +564,10 @@ async fn nested_linked_worktree_branch_attach_and_removal_torture() {
         .unwrap();
     let expected_ex = tmp.path().join("alpha-worktrees").join("feat-existing");
     assert!(same_path(&wt_existing, &expected_ex));
-    let ex_head = git_head(wt_existing.clone(), None).await.unwrap().unwrap();
+    let ex_head = git_head(wt_existing.clone(), None, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(ex_head.branch.as_deref(), Some("feat/existing"));
 
     // Duplicate attach refused
@@ -1038,7 +1051,7 @@ async fn concurrent_git_storm_respects_gate_without_corruption() {
                 let r = root.clone();
                 let b = want_branch.clone();
                 tasks.spawn(async move {
-                    let h = git_head(r.clone(), None)
+                    let h = git_head(r.clone(), None, None)
                         .await
                         .unwrap_or_else(|e| panic!("head err r={round} idx={idx}: {e}"))
                         .expect("head some");
@@ -1050,7 +1063,7 @@ async fn concurrent_git_storm_respects_gate_without_corruption() {
             {
                 let r = root.clone();
                 tasks.spawn(async move {
-                    let s = git_change_summary(r, None)
+                    let s = git_change_summary(r, None, None)
                         .await
                         .unwrap_or_else(|e| panic!("summary err r={round} idx={idx}: {e}"))
                         .expect("summary some");
@@ -1172,7 +1185,7 @@ async fn concurrent_git_storm_respects_gate_without_corruption() {
     for _ in 0..16 {
         let r = pstr(&work);
         count_tasks.spawn(async move {
-            let h = git_head(r, None).await.unwrap().unwrap();
+            let h = git_head(r, None, None).await.unwrap().unwrap();
             assert_eq!((h.ahead, h.behind), (Some(2), Some(1)));
         });
     }
@@ -1215,7 +1228,7 @@ async fn bare_repo_worktree_checkout_and_local_sync_torture() {
     git_checkout(root.clone(), None, "feat/checkout-test".into(), Some(true))
         .await
         .unwrap();
-    let head = git_head(root.clone(), None).await.unwrap().unwrap();
+    let head = git_head(root.clone(), None, None).await.unwrap().unwrap();
     assert_eq!(head.branch.as_deref(), Some("feat/checkout-test"));
     git_checkout(root.clone(), None, "main".into(), Some(false))
         .await
@@ -1245,7 +1258,10 @@ async fn bare_repo_worktree_checkout_and_local_sync_torture() {
     git_sync(peer_root.clone(), None, "fetch".into())
         .await
         .unwrap();
-    let peer_head = git_head(peer_root.clone(), None).await.unwrap().unwrap();
+    let peer_head = git_head(peer_root.clone(), None, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!((peer_head.ahead, peer_head.behind), (Some(0), Some(1)));
     git_sync(peer_root.clone(), None, "pull".into())
         .await
@@ -1263,10 +1279,10 @@ async fn bare_repo_worktree_checkout_and_local_sync_torture() {
         &bare,
         &["worktree", "add", "-q", &pstr(&bare_wt), "main"]
     ));
-    let bwt_head = git_head(pstr(&bare_wt), None).await.unwrap().unwrap();
+    let bwt_head = git_head(pstr(&bare_wt), None, None).await.unwrap().unwrap();
     assert_eq!(bwt_head.branch.as_deref(), Some("main"));
     assert_eq!(bwt_head.worktree_of, None);
-    let bwt_sum = git_change_summary(pstr(&bare_wt), None)
+    let bwt_sum = git_change_summary(pstr(&bare_wt), None, None)
         .await
         .unwrap()
         .unwrap();

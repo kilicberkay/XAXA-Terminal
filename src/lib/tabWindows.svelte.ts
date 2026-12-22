@@ -38,7 +38,7 @@ import {
   type Tab,
 } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
-import { folderHead, localHost, paneProject, setLocalHost, shellDistro } from "./projects.svelte";
+import { folderHead, localHost, paneProject, setLocalHost, shellDistro, wslAsleep } from "./projects.svelte";
 import { effectivePaneShell } from "./app.svelte";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
@@ -279,7 +279,7 @@ function openProjects(): { key: string; name: string; path: string; branch?: str
       const p = paneProject(tab, pane);
       if (p && !seen.has(p.key)) {
         const distro = shellDistro(effectivePaneShell(tab, pane));
-        const head = folderHead(p.cwd, distro);
+        const head = folderHead(p.cwd, distro, wslAsleep(pane, distro));
         const branch = head?.branch ?? head?.sha ?? undefined;
         seen.set(p.key, { key: p.key, name: p.name, path: p.cwd, ...(branch ? { branch } : {}) });
       }

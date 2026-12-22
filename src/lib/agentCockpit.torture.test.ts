@@ -27,7 +27,6 @@ import {
   agentReview,
   clearAgentReview,
   computeReviewDelta,
-  concurrentAgentsInRepo,
   formatAgentFeedback,
   handleAgentStateChange,
   migrateAgentReview,
@@ -351,10 +350,6 @@ describe("Multi-agent concurrency, task-scoped review survival & pane moves", ()
     expect(countAgents(app.tabs)).toEqual({ blocked: 1, error: 1, working: 2, done: 1, idle: 0 });
     expect(rollUp(app.tabs.map((t) => tabAgentState(t)))).toBe("blocked");
 
-    // Concurrent active (working + blocked) agents per repo
-    expect(concurrentAgentsInRepo("/repos/api", null)).toBe(2); // p1 (working) + p2 (blocked); p4 is done -> excluded
-    expect(concurrentAgentsInRepo("/repos/web", null)).toBe(1); // p5 (working); p3 is error -> excluded
-
     // Unfocused panes got unread=true; focused p1 did not
     expect(p1.unread).toBeFalsy();
     expect(p2.unread).toBe(true);
@@ -382,7 +377,6 @@ describe("Multi-agent concurrency, task-scoped review survival & pane moves", ()
     // clearAgentStatus resets stuck working pane completely
     clearAgentStatus(p5);
     expect(p5.agent).toBeNull();
-    expect(concurrentAgentsInRepo("/repos/web", null)).toBe(0);
   });
 
   it("preserves task-scoped agentReview baseline across 5 working -> blocked -> working approval loops", async () => {
