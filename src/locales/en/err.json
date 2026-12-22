@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "The session was taken over by another connection",
   "err.serial.denied": "No permission to use the serial port. Add your user to the dialout or uucp group, then log out and in.",
   "err.serial.busy": "The serial port is in use by another tab or program.",
-  "err.serial.gone": "The device was disconnected."
+  "err.serial.gone": "The device was disconnected.",
+  "err.fs.moveKept": "Copied to the other disk, but {count} item(s) changed meanwhile or could not be deleted and are still in the old place: {names}"
 }

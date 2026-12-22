@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "会话已被另一个连接接管",
   "err.serial.denied": "没有使用串口的权限。请将你的用户加入 dialout 或 uucp 组，然后注销并重新登录。",
   "err.serial.busy": "串口正被另一个标签页或程序使用。",
-  "err.serial.gone": "设备已断开连接。"
+  "err.serial.gone": "设备已断开连接。",
+  "err.fs.moveKept": "已复制到另一个磁盘，但有 {count} 个项目在此期间发生更改或无法删除，仍保留在原位置：{names}"
 }

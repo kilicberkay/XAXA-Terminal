@@ -696,6 +696,8 @@ pub(crate) struct Client {
     x11: Option<Arc<x11::X11>>,
     /// Concurrent connection limit for remote port forwarding (-R).
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
+    /// Signatures of the forwarded agent that may wait for the user at a time: a server must not queue up dialogs.
+    sign_sem: Arc<tokio::sync::Semaphore>,
     /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
     /// Name of the negotiated key exchange (shown in the UI with a post-quantum marker).
@@ -839,6 +841,7 @@ impl client::Handler for Client {
         let app = self.app.clone();
         let conn_id = self.conn_id.clone();
         let host = format!("{}:{}", self.host, self.port);
+        let sign = self.sign_sem.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let agent_stream = tokio::time::timeout(Duration::from_secs(5), open_agent_stream())
@@ -851,7 +854,7 @@ impl client::Handler for Client {
             };
             reply.accept().await;
             let mut ch = channel.into_stream();
-            let _ = forward_agent_frames(&app, &conn_id, &host, &mut agent, &mut ch).await;
+            let _ = forward_agent_frames(&app, &conn_id, &host, &sign, &mut agent, &mut ch).await;
         });
         Ok(())
     }
@@ -973,6 +976,7 @@ async fn forward_agent_frames(
     app: &AppHandle,
     conn: &str,
     host: &str,
+    sign: &tokio::sync::Semaphore,
     agent: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
     channel: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
 ) -> std::io::Result<()> {
@@ -981,9 +985,13 @@ async fn forward_agent_frames(
         let mut body = &request[1..];
         let allowed = match request[0] {
             11 => body.is_empty(),
-            13 => match signing_key(body) {
-                Some(key) => approve_signature(app, conn, host, &key).await,
-                None => false,
+            13 => match (signing_key(body), sign.try_acquire()) {
+                (Some(key), Ok(_turn)) => tokio::select! {
+                    allowed = approve_signature(app, conn, host, &key) => allowed,
+                    // Clients wait for the answer before they send more: this is the end of the channel
+                    _ = channel.read_u8() => return Err(std::io::ErrorKind::BrokenPipe.into()),
+                },
+                _ => false,
             },
             27 => agent_string(&mut body).as_deref() == Some(b"session-bind@openssh.com"),
             _ => false,
@@ -1974,6 +1982,7 @@ impl Hop {
             forward_agent: self.label != HOP_JUMP && forward_agent,
             x11: x11.filter(|_| self.label != HOP_JUMP),
             remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
+            sign_sem: Arc::new(tokio::sync::Semaphore::new(4)),
             rejected: rejected.clone(),
             kex: kex.clone(),
         };
@@ -2177,13 +2186,19 @@ impl Hop {
 }
 
 /// A save error does not break the connection; the secret is not logged.
-pub(crate) async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String>>) {
+/// Returns whether it was saved.
+pub(crate) async fn save_secret(
+    profile_id: Option<String>,
+    secret: Option<Zeroizing<String>>,
+) -> bool {
     let (Some(id), Some(s)) = (profile_id, secret) else {
-        return;
+        return false;
     };
-    if let Err(e) = blocking(move || secrets::set(&id, &s)).await {
+    let saved = blocking(move || secrets::set(&id, &s)).await;
+    if let Err(e) = &saved {
         eprintln!("Could not save the secret to the vault: {e}");
     }
+    saved.is_ok()
 }
 
 fn on_jump(s: Stop) -> Stop {
@@ -2828,7 +2843,10 @@ async fn authenticate_default_keys(
         }
         let hash = rsa_hash(h, key.public_key()).await;
         let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-        let r = auth_reply(h.authenticate_publickey(user, key)).await?;
+        // The server may hang up at its limit of tries: what it said before counts, so a password can still be asked for
+        let Ok(r) = auth_reply(h.authenticate_publickey(user, key)).await else {
+            break;
+        };
         let rejected = matches!(
             r,
             AuthResult::Failure {
@@ -3269,6 +3287,15 @@ impl ShellQueue {
         self.ready.notify_one();
     }
 
+    /// While `lossless` holds, waits until there is room, so that nothing has to be dropped.
+    async fn room(&self, lossless: impl Fn() -> bool) {
+        while lossless()
+            && self.inner.lock().unwrap_or_else(|e| e.into_inner()).1 > SHELL_QUEUE_MAX / 2
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// No more pushes: `pop` returns None once the queue is drained.
     fn close(&self) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).2 = true;
@@ -3341,6 +3368,10 @@ async fn shell_reader(
     };
 
     loop {
+        // A file transfer must not lose data: while its disk is behind, the whole connection waits
+        queue
+            .room(|| log_output.capturing() && !sender.is_finished())
+            .await;
         tokio::select! {
             biased;
             msg = async {
@@ -3574,6 +3605,18 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn shell_queue_makes_a_file_transfer_wait_for_room() {
+        let q = ShellQueue::default();
+        q.push(vec![0; SHELL_QUEUE_MAX / 2 + 1]);
+        let wait =
+            |lossless| tokio::time::timeout(Duration::from_secs(1), q.room(move || lossless));
+        assert!(wait(false).await.is_ok(), "the shell itself never waits");
+        assert!(wait(true).await.is_err());
+        q.pop().await;
+        assert!(wait(true).await.is_ok());
+    }
 
     #[tokio::test]
     async fn shell_queue_caps_memory_on_push_and_keeps_the_newest_output() {

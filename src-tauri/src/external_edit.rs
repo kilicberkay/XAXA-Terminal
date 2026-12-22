@@ -197,6 +197,8 @@ struct Auto {
     blocked: AtomicBool,
     /// Hash of a newer server copy written to `local` (`refresh`): the watcher must not send it back
     refreshed: Mutex<Option<u64>>,
+    /// Server texts `refresh` replaced since the last upload (None: not kept): an editor window may still show one
+    superseded: Mutex<Vec<Option<String>>>,
     /// The connection was lost: nothing is uploaded any more and `settle_lost` decides what happens to the edit
     lost: AtomicBool,
 }
@@ -499,7 +501,8 @@ pub async fn external_edit_open(
     };
     if let Some((id, path, auto)) = existing {
         if let Some((info, auto)) = auto {
-            refresh(&app, &info, &auto).await?;
+            // Without the server the copy that is open is still the one to show
+            let _ = refresh(&app, &info, &auto).await;
         }
         launch_async(editor, path).await?;
         return Ok(id);
@@ -796,6 +799,7 @@ pub async fn external_edit_overwrite(
     match r {
         Ok(saved) => {
             auto.blocked.store(false, Ordering::Relaxed);
+            auto.superseded.lock().unwrap().clear();
             info.emit_saved(&app, Status::Uploaded, None, Some(&saved));
             Ok(())
         }
@@ -1122,13 +1126,16 @@ async fn refresh(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<()>
         let (text, _) = read_text(app, info.protocol, &conn_id, path).await?;
         download(text.as_bytes(), &fresh).await
     };
-    let changed = content.as_ref().is_ok_and(|content| *content != *baseline);
+    // A save made while it was downloaded stays
+    let changed = content.as_ref().is_ok_and(|content| *content != *baseline)
+        && hash_file(&auto.local).await == Some(baseline.hash);
     if changed {
         *auto.refreshed.lock().unwrap() = content.as_ref().ok().map(|content| content.hash);
         tokio::fs::rename(&fresh, &auto.local)
             .await
             .map_err(io_err)?;
-        *baseline = content?;
+        let old = std::mem::replace(&mut *baseline, content?);
+        auto.superseded.lock().unwrap().push(old.text);
     } else {
         let _ = tokio::fs::remove_file(&fresh).await;
         content?;
@@ -1136,9 +1143,49 @@ async fn refresh(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<()>
     Ok(())
 }
 
+/// Whether `draft` was made from the text `new` rather than from the older `old`: it has every line `new` added and
+/// none that `new` removed. Texts that differ in no line (only in their order) cannot be told apart: false.
+fn made_from_newer(draft: &str, old: &str, new: &str) -> bool {
+    let mut lines: HashMap<&str, [usize; 3]> = HashMap::new();
+    for (i, text) in [draft, old, new].into_iter().enumerate() {
+        for line in text.lines() {
+            lines.entry(line).or_default()[i] += 1;
+        }
+    }
+    let mut changed = lines.values().filter(|[_, old, new]| old != new).peekable();
+    changed.peek().is_some()
+        && changed.all(|[draft, old, new]| {
+            if new > old {
+                draft >= new
+            } else {
+                draft <= new
+            }
+        })
+}
+
+/// After `refresh` a window that still shows the older text can save it: uploading that would undo the change on the
+/// server. Returns the older text to review the save against, or None if the save is based on what the server holds.
+async fn outdated(auto: &Auto, baseline: &Content) -> Option<Option<String>> {
+    let older = auto.superseded.lock().unwrap().clone();
+    let first = older.first()?.clone();
+    let draft = draft_text(&auto.local).await.ok();
+    let newer = draft
+        .zip(baseline.text.as_deref())
+        .is_some_and(|(draft, new)| {
+            older.iter().all(|old| {
+                old.as_ref()
+                    .is_some_and(|old| made_from_newer(&draft, old, new))
+            })
+        });
+    (!newer).then_some(first)
+}
+
 async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
     let mut baseline = auto.baseline.lock().await;
-    let r = if info.protocol == Protocol::Sftp {
+    let outdated = outdated(auto, &baseline).await;
+    let r = if outdated.is_some() {
+        Ok(Upload::Conflict)
+    } else if info.protocol == Protocol::Sftp {
         let (ssh, st, conn_id) = (
             app.state::<SshState>(),
             app.state::<SftpState>(),
@@ -1169,14 +1216,17 @@ async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Uplo
                 &app.state::<EditState>(),
                 info,
                 &auto.local,
-                baseline.text.clone(),
+                outdated.unwrap_or_else(|| baseline.text.clone()),
             ) =>
         {
             // Binary or too large to diff: no more uploads until the user overwrites or stops (not one error per save).
             auto.blocked.store(true, Ordering::Relaxed);
             Ok(Upload::Blocked)
         }
-        done => Ok(done),
+        done => {
+            auto.superseded.lock().unwrap().clear();
+            Ok(done)
+        }
     }
 }
 
@@ -2592,6 +2642,32 @@ mod tests {
             .unwrap()
             .auto = auto.clone();
         (id, dir, auto)
+    }
+
+    /// A window that still shows the text from before a refresh must not undo the server's change.
+    #[tokio::test]
+    async fn a_save_of_the_text_before_a_refresh_is_outdated() {
+        let (old, new) = ("a\nport=1\nz\n", "a\nport=2\nz\n");
+        assert!(made_from_newer("a\nport=2\nz\nmine\n", old, new));
+        assert!(!made_from_newer("a\nport=1\nz\nmine\n", old, new));
+        assert!(!made_from_newer("a\nz\n", old, new));
+        assert!(!made_from_newer("a\nb\nmine\n", "a\nb\n", "b\na\n"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let auto = Auto {
+            local: dir.path().join("f"),
+            ..Default::default()
+        };
+        let server = content(new, true);
+        std::fs::write(&auto.local, "a\nport=1\nz\nmine\n").unwrap();
+        assert_eq!(outdated(&auto, &server).await, None);
+        *auto.superseded.lock().unwrap() = vec![Some(old.into())];
+        assert_eq!(outdated(&auto, &server).await, Some(Some(old.into())));
+        std::fs::write(&auto.local, "a\nport=2\nz\nmine\n").unwrap();
+        assert_eq!(outdated(&auto, &server).await, None);
+        // Not kept as text: it cannot be told
+        *auto.superseded.lock().unwrap() = vec![None];
+        assert_eq!(outdated(&auto, &server).await, Some(None));
     }
 
     #[tokio::test]

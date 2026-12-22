@@ -62,9 +62,14 @@ pub struct Output(Mutex<Channel>, Mutex<Option<zmodem::Capture>>);
 
 impl Output {
     pub fn log(&self, id: &str, bytes: &[u8]) {
-        if self.1.lock().unwrap().is_none() {
+        if !self.capturing() {
             crate::session_log::tee(id, bytes);
         }
+    }
+
+    /// Whether a ZMODEM transfer takes the output.
+    pub fn capturing(&self) -> bool {
+        self.1.lock().unwrap().is_some()
     }
 
     fn cancel_transfer(&self) {

@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "A sessão foi assumida por outra conexão",
   "err.serial.denied": "Sem permissão para usar a porta serial. Adicione seu usuário ao grupo dialout ou uucp e entre de novo na sessão.",
   "err.serial.busy": "A porta serial está em uso por outra aba ou programa.",
-  "err.serial.gone": "O dispositivo foi desconectado."
+  "err.serial.gone": "O dispositivo foi desconectado.",
+  "err.fs.moveKept": "Copiado para o outro disco, mas {count} item(ns) mudaram nesse meio-tempo ou não puderam ser excluídos e continuam no local antigo: {names}"
 }

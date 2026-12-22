@@ -510,12 +510,14 @@ impl WebDavConnection {
     }
 
     /// Size of a file on the server; None if it does not exist or the server does not say.
-    async fn size_of(&self, path: &str) -> CmdResult<Option<u64>> {
+    /// Whether the file at `path` can be the one uploaded: its size and, if given, its time match.
+    async fn holds(&self, path: &str, size: u64, mtime: Option<i64>) -> CmdResult<bool> {
         let request = self.client.head(self.url_for(path, false)?);
         let resp = send_timed(request.headers(self.base_headers()?), false).await?;
-        let length = resp.headers().get(CONTENT_LENGTH);
-        let length = length.and_then(|v| v.to_str().ok()?.parse().ok());
-        Ok(length.filter(|_| resp.status().is_success()))
+        let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+        Ok(resp.status().is_success()
+            && header("content-length").and_then(|v| v.parse().ok()) == Some(size)
+            && (mtime.is_none() || header("last-modified").and_then(parse_http_date) == mtime))
     }
 
     /// Whether `path` is a collection (PROPFIND Depth: 0)
@@ -1054,14 +1056,15 @@ async fn chunk_upload<R: Runtime>(
     conn: Arc<WebDavConnection>,
     collection: Url,
     destination: &Url,
-    mut file: tokio::fs::File,
-    total: u64,
+    local: &std::path::Path,
+    source: &std::fs::Metadata,
     mtime: Option<&HeaderValue>,
     app: &AppHandle<R>,
     transfer_id: &str,
     current: &str,
 ) -> CmdResult<()> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let total = source.len();
     let mut headers = conn.base_headers()?;
     headers.insert(
         "destination",
@@ -1087,19 +1090,23 @@ async fn chunk_upload<R: Runtime>(
         url.path_segments_mut().expect("HTTP").push(name);
         url
     };
-    let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut done = 0;
     for number in 1..=total.div_ceil(DAV_CHUNK) {
         let size = (total - done).min(DAV_CHUNK);
         // A dropped connection or a server error costs this chunk, not the whole upload.
         let mut waits = upload_retries().into_iter();
         let response = loop {
+            // Opened again for every try: the body of an answered request can still be read, and a cloned handle would
+            // share its position.
+            let (mut file, now) = open_upload_file(local).await?;
+            if (now.len(), now.modified().ok()) != (total, source.modified().ok()) {
+                return Err("err.fs.sourceChanged".into());
+            }
             file.seek(std::io::SeekFrom::Start(done))
                 .await
                 .map_err(crate::sftp::io_err)?;
-            let chunk_file = file.try_clone().await.map_err(crate::sftp::io_err)?;
             let dog = Watchdog::new();
-            sent.store(done, std::sync::atomic::Ordering::Relaxed);
+            let sent = Arc::new(std::sync::atomic::AtomicU64::new(done));
             let request = conn
                 .write_client
                 .put(part(&format!("{number:05}")))
@@ -1109,9 +1116,9 @@ async fn chunk_upload<R: Runtime>(
                     app,
                     transfer_id,
                     current,
-                    chunk_file.take(size),
+                    file.take(size),
                     total,
-                    [sent.clone(), Arc::default()],
+                    [sent, Arc::default()],
                     &dog,
                 ));
             let result = match dog.watch(request.send()).await {
@@ -1196,11 +1203,16 @@ pub async fn webdav_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
-        // MOVE preconditions apply to the source: an ETag check of the existing target needs a plain PUT.
+        // Only ownCloud and Nextcloud keep the time an upload names.
+        let sent_time = headers
+            .get("x-oc-mtime")
+            .filter(|_| upload_collection(&url).is_some())
+            .and_then(|v| v.to_str().ok()?.parse().ok());
         let stored = async || {
             retry.unwrap_or(false)
-                && matches!(conn.size_of(&remote_path).await, Ok(Some(n)) if n == total)
+                && matches!(conn.holds(&remote_path, total, sent_time).await, Ok(true))
         };
+        // MOVE preconditions apply to the source: an ETag check of the existing target needs a plain PUT.
         if etag.as_deref() == Some("")
             && total > DAV_CHUNK
             && total.div_ceil(DAV_CHUNK) <= 10000
@@ -1210,8 +1222,8 @@ pub async fn webdav_upload(
                 conn.clone(),
                 collection,
                 &url,
-                file,
-                total,
+                &local,
+                &meta,
                 headers.get("x-oc-mtime"),
                 &app,
                 &transfer_id,
@@ -1344,15 +1356,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test");
         std::fs::write(&path, b"test").unwrap();
-        let file = tokio::fs::File::open(path).await.unwrap();
         let app = crate::term::testing::mock_app_at(dir.path());
         app.manage(SftpState::default());
         chunk_upload(
             conn,
             collection,
             &dest,
-            file,
-            4,
+            &path,
+            &std::fs::metadata(&path).unwrap(),
             None,
             app.handle(),
             "t",
@@ -1368,6 +1379,87 @@ mod tests {
         assert!(requests.iter().all(
             |r| r.contains(&format!("destination: {dest}")) && r.contains("oc-total-length: 4")
         ));
+    }
+
+    /// A proxy may answer before it has read the chunk: the try after that must not share the first one's file position.
+    #[tokio::test]
+    async fn a_chunk_sent_again_is_whole_and_a_changed_file_is_not_mixed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        install_rustls_provider();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let conn = Arc::new(test_connection(&format!(
+            "http://{}",
+            listener.local_addr().unwrap()
+        )));
+        let stored = Arc::new(StdMutex::new(Vec::new()));
+        let (body_in, puts) = (stored.clone(), Arc::new(StdMutex::new(0)));
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (body_in, puts) = (body_in.clone(), puts.clone());
+                tokio::spawn(async move {
+                    loop {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            match sock.read_u8().await {
+                                Ok(b) => head.push(b),
+                                Err(_) => return,
+                            }
+                        }
+                        let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+                        if head.starts_with("put ") {
+                            let first = {
+                                let mut n = puts.lock().unwrap();
+                                *n += 1;
+                                *n == 1
+                            };
+                            if first {
+                                let busy = b"HTTP/1.1 503 Busy\r\ncontent-length: 0\r\n\r\n";
+                                sock.write_all(busy).await.unwrap();
+                                // Goes on reading slowly, as a proxy that discards the body does
+                                let mut buf = [0; 4096];
+                                while sock.read(&mut buf).await.is_ok_and(|n| n > 0) {
+                                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                                }
+                                return;
+                            }
+                            let length = head.split("content-length: ").nth(1).unwrap();
+                            let length = length.split('\r').next().unwrap().parse().unwrap();
+                            let mut body = vec![0; length];
+                            sock.read_exact(&mut body).await.unwrap();
+                            *body_in.lock().unwrap() = body;
+                        }
+                        let ok = b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n";
+                        sock.write_all(ok).await.unwrap();
+                    }
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big");
+        let data: Vec<u8> = (0..8 * 1024 * 1024u32).map(|i| (i / 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(SftpState::default());
+        let dest = conn.url_for("/remote.php/dav/files/a/big", false).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let upload = || {
+            let collection = upload_collection(&dest).unwrap();
+            chunk_upload(
+                conn.clone(),
+                collection,
+                &dest,
+                &path,
+                &meta,
+                None,
+                app.handle(),
+                "t",
+                "big",
+            )
+        };
+        upload().await.unwrap();
+        assert!(*stored.lock().unwrap() == data);
+        std::fs::write(&path, b"other").unwrap();
+        assert_eq!(upload().await.unwrap_err(), "err.fs.sourceChanged");
     }
 
     /// DELETE and MOVE answer 207 when some members of a folder could not be deleted or moved.

@@ -231,6 +231,17 @@ impl Default for TightStreams {
     }
 }
 
+impl TightStreams {
+    /// The low bits of a rect's control byte name the streams that start over.
+    fn reset(&mut self, ctl: u8) {
+        for (i, dec) in self.0.iter_mut().enumerate() {
+            if ctl & (1 << i) != 0 {
+                *dec = Decompress::new(true);
+            }
+        }
+    }
+}
+
 /// Tight "compact length": 1 to 3 bytes, 7 bits each, low bits first.
 async fn compact_len<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<usize> {
     let b0 = reader.read_u8().await?;
@@ -327,11 +338,7 @@ pub(crate) async fn read_tight<R: AsyncRead + Unpin>(
     let n = rect_pixels(w, h)?;
     let (wu, hu) = (usize::from(w), usize::from(h));
     let ctl = reader.read_u8().await?;
-    for (i, dec) in streams.0.iter_mut().enumerate() {
-        if ctl & (1 << i) != 0 {
-            *dec = Decompress::new(true);
-        }
-    }
+    streams.reset(ctl);
     if ctl >> 4 == 9 {
         let len = compact_len(reader).await?;
         let mut jpeg = new_rect_frame(x, y, w, h, len);
@@ -401,6 +408,21 @@ pub(crate) async fn read_tight<R: AsyncRead + Unpin>(
         _ => return Err(invalid("unsupported Tight compression")),
     }
     Ok(frame)
+}
+
+/// A Tight rect larger than one frame can hold. Servers send only a solid colour like that (a blank or plain screen).
+pub(crate) async fn read_tight_fill<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    streams: &mut TightStreams,
+) -> io::Result<[u8; 4]> {
+    let ctl = reader.read_u8().await?;
+    if ctl >> 4 != 8 {
+        return Err(invalid("rect exceeds maximum frame size"));
+    }
+    streams.reset(ctl);
+    let mut p = [0u8; 3];
+    reader.read_exact(&mut p).await?;
+    Ok([p[0], p[1], p[2], 0xFF])
 }
 
 // ---------- Extended Clipboard ----------

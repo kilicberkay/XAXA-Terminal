@@ -71,8 +71,8 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Extracting an archive on the server** works with links that stay inside it (`node_modules/.bin`) and with big archives. A refused archive names the entry that caused it.
 - **Dragging a folder to Explorer**: the files arrive in the order Explorer reads them, and listing the folder is faster.
 - **Searching on the server** works in folders opened through a link.
-- **Moving local files to another disk** copies and then deletes them instead of failing.
-- **Reopening a file in an external editor** loads the server's current version if you have not changed your copy.
+- **Moving local files to another disk** copies and then deletes them instead of failing. What changed during the copy stays in the old place and is named.
+- **Reopening a file in an external editor** loads the server's current version if you have not changed your copy. A window that still shows the older text cannot overwrite the newer one: its save opens the comparison.
 - **The speed limit** no longer makes uploads over several channels jump in 4 MB steps.
 - **Moving a folder to the other side** deletes only the files that were transferred. A file written to it, or changed, during the transfer stays.
 - **Dropping files on a screen with scaling** (Linux, macOS) reaches the pane and folder under the pointer.

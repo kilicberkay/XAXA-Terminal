@@ -1561,6 +1561,7 @@ describe("queue management", () => {
       const t = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
       const next = m.enqueue({ ...up("w"), protocol: "webdav", etag: "" });
       await vi.advanceTimersByTimeAsync(10);
+      await progress(t.id, 100, 100);
       calls[0].fail("err.http.connection|{}");
       await vi.advanceTimersByTimeAsync(10);
       // The second job for the same file may run now; it finds another file there
@@ -1585,6 +1586,14 @@ describe("queue management", () => {
       calls[4].ok();
       await vi.advanceTimersByTimeAsync(10);
       expect(taken.status).toBe("done");
+
+      // Cut off before everything was sent: the server cannot have stored it
+      const cut = m.enqueue({ ...up("y"), protocol: "webdav", etag: "" });
+      await vi.advanceTimersByTimeAsync(10);
+      await progress(cut.id, 40, 100);
+      calls[5].fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sent().at(-1)).toEqual(["", false]);
     } finally {
       vi.useRealTimers();
     }

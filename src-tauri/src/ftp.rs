@@ -86,6 +86,8 @@ const FTP_LOST: &str = "err.ftp.connectionLost";
 const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 /// The server refused another connection or login: its limit per user or address (see ftp_login_err).
 const FTP_TOO_MANY: &str = "err.ftp.tooManyConnections";
+/// The limit may have been filled by another client for a moment, so a second login is tried again after this.
+const SINGLE_LOGIN_RETRY: Duration = Duration::from_secs(120);
 
 /// The inner error of an `err.ftp.originalMoved` failure, if there is one.
 fn original_moved_cause(error: &str) -> Option<String> {
@@ -504,8 +506,8 @@ struct FtpConnection {
     /// Connection details for opening the transfer connection (password only in memory, zeroed on drop).
     params: FtpParams,
     pool: Pool,
-    /// The server allows no second login: transfers borrow the browsing session.
-    single: AtomicBool,
+    /// When the server last allowed no second login: transfers borrow the browsing session for a while.
+    single: StdMutex<Option<Instant>>,
     /// Cancel signals of running transfers (transfer id → signal).
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
     /// Running transfers stopped by pause (their part is kept for resuming), not by cancel.
@@ -596,11 +598,12 @@ impl FtpConnection {
     /// A transfer session from the pool (see Pool::take). A server that allows a single login has no room for one: a
     /// caller that waits then borrows the browsing session, and browsing waits for it.
     async fn take(&self, stop: &watch::Sender<bool>, wait: bool) -> CmdResult<Option<Lease<'_>>> {
-        if !self.single.load(Ordering::Relaxed) {
+        let single = *self.single.lock().unwrap();
+        if single.is_none_or(|at| at.elapsed() >= SINGLE_LOGIN_RETRY) {
             let mode = &self.params.mode;
             match self.pool.take(stop, wait, mode, || self.reopen()).await {
                 Err(e) if wait && e.split('|').next() == Some(FTP_TOO_MANY) => {
-                    self.single.store(true, Ordering::Relaxed);
+                    *self.single.lock().unwrap() = Some(Instant::now());
                 }
                 result => return result,
             }
@@ -4031,11 +4034,19 @@ async fn upload_one<T: TokioTlsStream + Send>(
     files: &Files<Upload<'_>>,
 ) -> CmdResult<()> {
     // An extra session that dropped may have left this file half-written; it is written again (or continued) now.
-    resume
-        .rest
-        .lock()
-        .unwrap()
-        .retain(|p| !matches!(p, Part::Remote { target, .. } if *target == f.remote));
+    let of_file = |p: &Part| matches!(p, Part::Remote { target, .. } if *target == f.remote);
+    let left = resume.rest.lock().unwrap().iter().find_map(|p| match p {
+        Part::Remote { path, .. } if of_file(p) => Some(path.clone()),
+        _ => None,
+    });
+    // Its temp file would stay on the server: this try writes one with a new name.
+    if let Some(path) = left.filter(|path| !path.is_empty() && *path != f.remote)
+        && let Err(e) = remove_temp_path(stream, closed, &path).await
+        && ends_session(&e)
+    {
+        return Err(e);
+    }
+    resume.rest.lock().unwrap().retain(|p| !of_file(p));
     // A link's listed size is its own, not its target's.
     let old_size = old.filter(|e| e.kind == EntryKind::File).map(|e| e.size);
     let result = upload_to(
@@ -4419,7 +4430,7 @@ pub async fn ftp_connect(
         closed: watch::channel(false).0,
         params,
         pool: Pool::new(size),
-        single: AtomicBool::new(false),
+        single: StdMutex::default(),
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
         closing: AtomicBool::new(false),

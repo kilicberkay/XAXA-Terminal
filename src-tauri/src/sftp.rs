@@ -1255,15 +1255,16 @@ async fn apply_metadata_recursive(
     // must not cut off access to subfolders before the walk finishes. Each level runs in parallel.
     // Temporary owner rwx for the walk (the final pass sets the full mode): OpenSSH silently drops
     // entries from the listing of a folder without x permission.
-    let open = attrs.permissions.map(|m| FileAttributes {
-        permissions: Some(m | 0o700),
-        ..Default::default()
-    });
     // A folder needs x wherever it is readable, or nothing in it can be opened: 0644 for files means 0755 for folders.
     let dir_attrs = FileAttributes {
         permissions: attrs.permissions.map(|m| m | ((m & 0o444) >> 2)),
         ..attrs.clone()
     };
+    // The folder's mode, not the files': it stays if the walk is stopped before the final pass.
+    let open = dir_attrs.permissions.map(|m| FileAttributes {
+        permissions: Some(m | 0o700),
+        ..Default::default()
+    });
     let root = path.clone();
     let mut levels = vec![vec![path]];
     let mut unreadable = 0usize;
@@ -4280,7 +4281,11 @@ impl Upload {
                 .await?;
             prog.check()?;
             set_part_attrs(s, &part, &meta, mtime).await;
-            replace(s, &part, &target).await
+            // In a task of its own: a cancel that gives up on a slow server must not stop it between its two renames
+            let (conn, from, to) = (s.clone(), part.clone(), target.clone());
+            tokio::spawn(async move { replace(&conn, &from, &to).await })
+                .await
+                .map_err(|e| e.to_string())?
         }
         .await;
         match &r {

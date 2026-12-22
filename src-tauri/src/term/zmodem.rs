@@ -270,6 +270,15 @@ impl Session {
                 b'l' => data.push(127),
                 b'm' => data.push(255),
                 v if v & 0x60 == 0x40 => data.push(v ^ 0x40),
+                // Five in a row: the sender gave up. Asking it for the data again would type into the shell.
+                ESC => {
+                    for _ in 0..3 {
+                        if self.raw()? != ESC {
+                            return self.damage();
+                        }
+                    }
+                    return Err(BAD.into());
+                }
                 _ => return self.damage(),
             }
         }
@@ -572,9 +581,14 @@ impl Session {
             // Only the end can be text; a stream that goes on must not pile up
             rest.drain(..rest.len().saturating_sub(4096));
         }
-        let binary = |b: &u8| *b < 7 || *b == ESC || (0x80..0xa0).contains(b);
+        let binary = |b: &u8| *b < 7 || *b == ESC;
         let text = rest.iter().rposition(binary).map_or(0, |i| i + 1);
-        rest.split_off(text)
+        let mut text = rest.split_off(text);
+        // A prompt may hold any character, so only what is not UTF-8 is data
+        while let Err(e) = std::str::from_utf8(&text) {
+            text.drain(..e.valid_up_to() + e.error_len().unwrap_or(text.len() - e.valid_up_to()));
+        }
+        text
     }
 }
 
@@ -813,6 +827,30 @@ mod tests {
             .unwrap();
         assert_eq!(b.abort(), b"\x08\x08\r\n$ ");
         assert_eq!(a.take(Duration::ZERO).unwrap(), CANCEL);
+        a.send(b"\x01data\x9d\xff").unwrap();
+        a.send("\r\n\u{e0b0} ❯ ".as_bytes()).unwrap();
+        assert_eq!(b.abort(), "\r\n\u{e0b0} ❯ ".as_bytes());
+        assert_eq!(a.take(Duration::ZERO).unwrap(), CANCEL);
+    }
+
+    #[test]
+    fn zmodem_sender_that_gives_up_is_not_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, mut b) = pair();
+        let mut raw = header(FILE, 0, true);
+        packet(&mut raw, b"x\x003 0 0\0", WAIT);
+        raw.extend(header(DATA, 0, true));
+        raw.extend(b"ab");
+        raw.extend(CANCEL);
+        a.send(&raw).unwrap();
+        assert!(b.download(&dir.path().join("x"), &|_, _| {}).is_err());
+        assert!(!b.damaged);
+        let mut said = Vec::new();
+        while let Some(bytes) = a.take(Duration::ZERO) {
+            said.extend(bytes);
+        }
+        let asked = header(POSITION, 0, false);
+        assert_eq!(said.windows(asked.len()).filter(|w| *w == asked).count(), 1);
     }
 
     #[test]

@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "Oturumu başka bir bağlantı devraldı",
   "err.serial.denied": "Seri portu kullanma izni yok. Kullanıcını dialout veya uucp grubuna ekle, sonra oturumu kapatıp aç.",
   "err.serial.busy": "Seri port başka bir sekme veya program tarafından kullanılıyor.",
-  "err.serial.gone": "Aygıtın bağlantısı kesildi."
+  "err.serial.gone": "Aygıtın bağlantısı kesildi.",
+  "err.fs.moveKept": "Diğer diske kopyalandı, ancak {count} öğe bu sırada değişti veya silinemedi ve eski yerinde duruyor: {names}"
 }

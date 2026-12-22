@@ -58,7 +58,8 @@ const FENCE_REQUEST: u32 = 1 << 31;
 /// BlockBefore and BlockAfter: messages are handled one by one, in order, so both always hold.
 const FENCE_SUPPORTED: u32 = 0b11;
 const MAX_FENCE_PAYLOAD: usize = 64;
-/// Whole desktop: three 4K monitors or one 8K monitor fit. A single rect stays below `MAX_FRAME_BYTES`.
+/// Whole desktop: three 4K monitors or one 8K monitor fit. A single rect stays below `MAX_FRAME_BYTES`,
+/// or is one colour (`DecodedRect::Fill`).
 const MAX_SCREEN_PIXELS: usize = 64 * 1024 * 1024;
 const OP_RECT_BATCH: u8 = 5;
 /// Until the link is measured: JPEG only where it pays off, text lossless.
@@ -978,6 +979,8 @@ pub(crate) fn decompress_zlib_rect(
 enum DecodedRect {
     Last,
     Frame(Vec<u8>),
+    /// One colour over a rect (x, y, w, h) too large for one frame: drawn in strips.
+    Fill((u16, u16, u16, u16), [u8; 4]),
     ResizeRejected,
     Resize {
         screen: Option<Screen>,
@@ -985,6 +988,24 @@ enum DecodedRect {
         height: u16,
         frame: Vec<u8>,
     },
+}
+
+/// The frames of a `DecodedRect::Fill`, made one at a time.
+fn fill_strips(
+    (x, y, w, h): (u16, u16, u16, u16),
+    px: [u8; 4],
+) -> impl Iterator<Item = Vec<u8>> + Send {
+    let row = usize::from(w.max(1)) * 4;
+    let rows = (MAX_FRAME_BYTES / 4 / row).max(1);
+    (0..usize::from(h)).step_by(rows).map(move |top| {
+        let height = rows.min(usize::from(h) - top);
+        // Both fit: they lie within `h`
+        let mut frame = new_rect_frame(x, y + top as u16, w, height as u16, row * height);
+        for out in frame[RECT_HEADER_LEN..].as_chunks_mut::<4>().0 {
+            *out = px;
+        }
+        frame
+    })
 }
 
 fn flush_tiles(batch: &mut Vec<u8>, count: &mut u16, send: &impl Fn(Vec<u8>) -> bool) -> bool {
@@ -1325,6 +1346,10 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
                 crate::vnc_codec::read_zrle(reader, zrle, (x, y, w, h)).await?,
             ))
         }
+        ENC_TIGHT if usize::from(w) * usize::from(h) * 4 > MAX_FRAME_BYTES => {
+            let px = crate::vnc_codec::read_tight_fill(reader, &mut decoders.tight).await?;
+            Ok(DecodedRect::Fill((x, y, w, h), px))
+        }
         ENC_TIGHT => Ok(DecodedRect::Frame(
             crate::vnc_codec::read_tight(reader, &mut decoders.tight, (x, y, w, h)).await?,
         )),
@@ -1645,6 +1670,22 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                         || !send(frame)
                                     {
                                         break 'messages Some("err.vnc.closed".into());
+                                    }
+                                }
+                                Ok(DecodedRect::Fill(rect, px)) => {
+                                    if !flush_tiles(&mut batch, &mut count, &send) {
+                                        break 'messages Some("err.vnc.closed".into());
+                                    }
+                                    for frame in fill_strips(rect, px) {
+                                        let wait =
+                                            budget.charge(frame.len(), std::time::Instant::now());
+                                        if !wait.is_zero() {
+                                            tokio::time::sleep(wait).await;
+                                        }
+                                        area = area.saturating_add(changed_area(&frame));
+                                        if !send(frame) {
+                                            break 'messages Some("err.vnc.closed".into());
+                                        }
                                     }
                                 }
                                 Ok(DecodedRect::ResizeRejected) => {
@@ -2333,6 +2374,38 @@ mod tests {
                 .is_ok()
             );
         }
+    }
+
+    /// A blank 8K screen comes as one rect larger than a frame may be.
+    #[tokio::test]
+    async fn a_solid_fill_of_a_huge_screen_is_drawn_in_strips() {
+        let (w, h) = (7680u16, 4320u16);
+        let mut wire = Vec::new();
+        for v in [0, 0, w, h] {
+            wire.extend(v.to_be_bytes());
+        }
+        wire.extend(ENC_TIGHT.to_be_bytes());
+        let read = async |body: &[u8]| {
+            let wire = [&wire[..], body].concat();
+            read_framebuffer_rect(&mut wire.as_slice(), &mut RectDecoders::default(), (w, h)).await
+        };
+        assert!(read(&[0x00, 1, 2, 3]).await.is_err());
+        let DecodedRect::Fill(rect, px) = read(&[0x80, 1, 2, 3]).await.unwrap() else {
+            panic!("not a fill");
+        };
+        let mut next = 0;
+        for frame in fill_strips(rect, px) {
+            assert!(frame.len() <= RECT_HEADER_LEN + MAX_FRAME_BYTES);
+            let at = |i: usize| u16::from_le_bytes([frame[i], frame[i + 1]]);
+            assert_eq!((at(1), at(3), at(5)), (0, next, w));
+            assert_eq!(
+                frame.len(),
+                RECT_HEADER_LEN + usize::from(w) * usize::from(at(7)) * 4
+            );
+            assert!(frame.ends_with(&[1, 2, 3, 0xFF]));
+            next += at(7);
+        }
+        assert_eq!(next, h);
     }
 
     #[test]

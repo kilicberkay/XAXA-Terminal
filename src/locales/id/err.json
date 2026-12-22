@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "Sesi diambil alih oleh koneksi lain",
   "err.serial.denied": "Tidak ada izin untuk memakai port serial. Tambahkan pengguna Anda ke grup dialout atau uucp, lalu keluar dan masuk lagi.",
   "err.serial.busy": "Port serial sedang dipakai tab atau program lain.",
-  "err.serial.gone": "Perangkat terputus."
+  "err.serial.gone": "Perangkat terputus.",
+  "err.fs.moveKept": "Disalin ke disk lain, tetapi {count} item berubah sementara itu atau tidak dapat dihapus dan masih di tempat lama: {names}"
 }

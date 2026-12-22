@@ -953,6 +953,8 @@ const PARALLEL_PARTS: usize = 4;
 
 /// Server-side copies of a folder rename running at the same time.
 const PARALLEL_COPIES: usize = 8;
+/// How long a cancelled folder rename waits for the copies the server is making.
+const CANCEL_WAIT: Duration = Duration::from_secs(30);
 
 /// Waits before a part (or a single PUT) is sent again after a dropped connection or a 429/5xx reply.
 pub(crate) fn upload_retries() -> [Duration; 5] {
@@ -1308,8 +1310,10 @@ impl S3Connection {
                 Ok(mut file) => file.read_exact(&mut magic).await.is_ok() && magic == [0x1f, 0x8b],
                 Err(_) => false,
             };
-            metadata
-                .retain(|(name, value)| name != "content-encoding" || (gzip && value == "gzip"));
+            metadata.retain(|(name, value)| match name.as_str() {
+                "content-encoding" => gzip && value == "gzip",
+                name => !OF_CONTENT.contains(&name),
+            });
         }
         let known = metadata.iter().any(|(name, value)| {
             name == "content-type"
@@ -1644,20 +1648,41 @@ impl S3Connection {
                 })
                 .collect();
             let started = StdMutex::new(Vec::new());
+            let failed = StdMutex::new(None);
+            let cancel = op.cancel_signal();
             let mut jobs = Vec::new();
             for (from, to) in copies {
-                let (started, src_bucket, dst_bucket) = (&started, &src_bucket, &dst_bucket);
+                let (started, failed) = (&started, &failed);
+                let (src_bucket, dst_bucket) = (&src_bucket, &dst_bucket);
                 jobs.push(async move {
+                    if *cancel.borrow() || failed.lock().unwrap().is_some() {
+                        return;
+                    }
                     started.lock().unwrap().push(to.clone());
-                    self.copy_object(src_bucket, &from, dst_bucket, &to).await?;
-                    op.add(1);
-                    Ok::<_, String>(())
+                    match self.copy_object(src_bucket, &from, dst_bucket, &to).await {
+                        Ok(()) => op.add(1),
+                        Err(e) => {
+                            failed.lock().unwrap().get_or_insert(e);
+                        }
+                    }
                 });
             }
-            let copying = futures_util::TryStreamExt::try_collect::<()>(
-                futures_util::stream::iter(jobs).buffer_unordered(PARALLEL_COPIES),
-            );
-            if let Err(e) = op.until_cancelled(copying).await {
+            // The server finishes a copy whose request is dropped, so the running ones are waited for: a copy must not
+            // appear after the clean-up.
+            let copying = futures_util::stream::iter(jobs)
+                .buffer_unordered(PARALLEL_COPIES)
+                .collect::<()>();
+            let mut cancelled = cancel.subscribe();
+            tokio::select! {
+                () = copying => {}
+                () = async {
+                    let _ = cancelled.wait_for(|c| *c).await;
+                    tokio::time::sleep(CANCEL_WAIT).await;
+                } => {}
+            }
+            let failed = failed.into_inner().unwrap();
+            let failed = failed.or_else(|| cancel.borrow().then(|| crate::ops::CANCELLED.into()));
+            if let Some(e) = failed {
                 let started = started.into_inner().unwrap();
                 return match self.delete_many(&dst_bucket, &started, &Op::silent()).await {
                     Ok(()) => Err(e),
@@ -1727,6 +1752,13 @@ fn content_type(key: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Checksum and time that rclone, s3fs and s3cmd store with an object: false once its content is replaced.
+const OF_CONTENT: [&str; 3] = [
+    "x-amz-meta-md5chksum",
+    "x-amz-meta-mtime",
+    "x-amz-meta-s3cmd-attrs",
+];
 
 /// The headers of a HEAD reply that are the object's own metadata: a new PUT must send them again or they are gone.
 fn object_metadata(headers: &HeaderMap) -> Vec<(&str, &str)> {
@@ -2371,7 +2403,7 @@ pub async fn s3_write_text(
         object_metadata(head.headers())
     };
     // The text is sent as is, not in the encoding the old object was stored in.
-    metadata.retain(|(name, _)| *name != "content-encoding");
+    metadata.retain(|(name, _)| *name != "content-encoding" && !OF_CONTENT.contains(name));
 
     let resp = conn
         .send_bytes(
@@ -2576,7 +2608,8 @@ pub(crate) fn progress_range<R: tauri::Runtime>(
                 buf.truncate(n);
                 part.fetch_add(n as u64, Ordering::Relaxed);
                 let sent = sent.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-                if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                // The end is always told: a lost answer to a body sent in full may mean that the file is stored
+                if sent >= total || last_emit.elapsed() >= PROGRESS_INTERVAL {
                     emit_progress(&app_c, &tid_c, sent, total, &cur_c);
                     last_emit = Instant::now();
                 }
@@ -3907,6 +3940,41 @@ mod tests {
         let deletes: Vec<_> = seen.iter().filter(|r| r.starts_with("POST ")).collect();
         assert_eq!(deletes.len(), 1, "{seen:?}");
         assert!(deletes[0].contains("<Key>b/1</Key>") && !deletes[0].contains("<Key>a/"));
+    }
+
+    /// Cancelled while the server copies: the copy it still finishes is deleted too, and no other one starts.
+    #[tokio::test]
+    async fn a_cancelled_folder_rename_leaves_no_copies() {
+        let op = Arc::new(Op::silent());
+        let cancel = op.cancel_signal().clone();
+        let (base, seen) = raw_stub(move |request| {
+            let xml = |body: &str| {
+                format!("HTTP/1.1 200 OK\r\nETag: \"e\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+            };
+            if request.starts_with("GET /bucket?") && request.contains("prefix=a%2F") {
+                let keys: String = (10..60).map(|i| format!("<Contents><Key>a/{i}</Key></Contents>")).collect();
+                xml(&format!("<ListBucketResult><IsTruncated>false</IsTruncated>{keys}</ListBucketResult>"))
+            } else if request.starts_with("GET /bucket?") {
+                xml("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>")
+            } else if request.starts_with("HEAD ") {
+                "HTTP/1.1 200 OK\r\nETag: \"e\"\r\nContent-Length: 1\r\nConnection: close\r\n\r\n".into()
+            } else if request.starts_with("PUT ") {
+                cancel.send_replace(true);
+                xml("<CopyObjectResult><ETag>x</ETag></CopyObjectResult>")
+            } else {
+                xml("<DeleteResult/>")
+            }
+        })
+        .await;
+        let conn = Arc::new(stub_connection(&base));
+        let e = conn.rename("/bucket/a", "/bucket/b", true, &op).await;
+        assert_eq!(e.unwrap_err(), crate::ops::CANCELLED);
+        let seen = seen.lock().unwrap();
+        let copies = seen.iter().filter(|r| r.starts_with("PUT ")).count();
+        assert!((1..=PARALLEL_COPIES).contains(&copies), "{copies}");
+        let last = seen.last().unwrap();
+        assert!(last.starts_with("POST ") && !last.contains("<Key>a/"));
+        assert_eq!(last.matches("<Key>b/").count(), copies);
     }
 
     #[test]

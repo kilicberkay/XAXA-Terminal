@@ -204,7 +204,7 @@ function record(t: Transfer) {
 }
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
-/** WebDAV uploads whose last try lost its answer: the server may have stored the file, so "already exists" can be ours */
+/** WebDAV uploads sent in full whose answer was lost: the server may have stored the file, so "already exists" can be ours */
 const maybeStored = new Set<string>();
 const LOST_REPLY = new Set<ErrorKind>(["connection", "server", "closed"]);
 const pauseRequested = new Set<string>();
@@ -540,8 +540,8 @@ async function run(t: Transfer): Promise<void> {
       t.status = "error";
       t.error = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       failedAt.set(t.id, Date.now());
-      if (LOST_REPLY.has(classify(t.error).kind)) maybeStored.add(t.id);
-      else maybeStored.delete(t.id);
+      if (!LOST_REPLY.has(classify(t.error).kind)) maybeStored.delete(t.id);
+      else if (t.done >= t.total) maybeStored.add(t.id);
       const delay = RETRY_DELAYS[classify(t.error).kind]?.[t.attempt];
       if (delay === undefined) reportFailure(t);
       else scheduleRetry(t, delay);

@@ -668,13 +668,29 @@ pub async fn rdp_native_launch(
         return Ok(RdpNativeLaunchResult::Launched { binary, launch_id });
     }
 
-    // FreeRDP does not say when it is signed in: the password is saved once a session has ended normally.
-    let save = profile_id
+    // FreeRDP does not say when it is signed in, but a refused password ends it: it is saved once the session has run for
+    // a while or ended normally. Not only at the end, when the vault may have locked itself.
+    let mut save = profile_id
         .filter(|_| save_secret && typed_secret)
         .map(|pid| (pid, password));
     let event_id = launch_id.clone();
     tokio::spawn(async move {
-        let finished = child.wait().await;
+        let store = async |save: &mut Option<(String, Zeroizing<String>)>| {
+            let Some((pid, password)) = save.clone() else {
+                return;
+            };
+            if ssh::save_secret(Some(pid), Some(password)).await {
+                *save = None;
+                let _ = app.emit_to(window.label(), "rdp-native-saved", ());
+            }
+        };
+        let finished = match tokio::time::timeout(SIGNED_IN_AFTER, child.wait()).await {
+            Ok(finished) => finished,
+            Err(_) => {
+                store(&mut save).await;
+                child.wait().await
+            }
+        };
         drop(jump_tunnel);
         if let Some(id) = jump_conn_id {
             let _ = ssh::ssh_disconnect(app.clone(), id).await;
@@ -682,10 +698,7 @@ pub async fn rdp_native_launch(
         let code = finished.ok().and_then(|status| status.code());
         let exit = native_exit(code);
         if exit == NativeExit::Session {
-            if let Some((pid, password)) = save {
-                ssh::save_secret(Some(pid), Some(password)).await;
-                let _ = app.emit_to(window.label(), "rdp-native-saved", ());
-            }
+            store(&mut save).await;
             return;
         }
         let event = NativeFailedEvent {
@@ -698,6 +711,9 @@ pub async fn rdp_native_launch(
     });
     Ok(RdpNativeLaunchResult::Launched { binary, launch_id })
 }
+
+/// Longer than FreeRDP takes to connect and have a password refused.
+const SIGNED_IN_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

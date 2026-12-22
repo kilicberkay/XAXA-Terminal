@@ -332,5 +332,6 @@
   "err.rdp.endedOther": "La session a été reprise par une autre connexion",
   "err.serial.denied": "Pas d'autorisation pour utiliser le port série. Ajoutez votre utilisateur au groupe dialout ou uucp, puis reconnectez-vous.",
   "err.serial.busy": "Le port série est utilisé par un autre onglet ou programme.",
-  "err.serial.gone": "L'appareil a été déconnecté."
+  "err.serial.gone": "L'appareil a été déconnecté.",
+  "err.fs.moveKept": "Copié sur l'autre disque, mais {count} élément(s) ont changé entre-temps ou n'ont pas pu être supprimés et restent à l'ancien emplacement : {names}"
 }
