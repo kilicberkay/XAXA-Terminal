@@ -508,6 +508,24 @@ describe("SettingsDialog", () => {
     expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
   });
 
+  it("never dims the help text of a disabled setting: it says how to enable it", async () => {
+    settings.restoreTabs = false;
+    settings.closeToTray = false;
+    settings.desktopIdleTimeoutMin = 0;
+    settings.checkUpdates = false;
+    render(SettingsDialog);
+    let disabled = 0;
+    for (const cat of ["General", "Terminal", "Remote Desktop", "About & Updates"]) {
+      await openCat(cat);
+      for (const el of document.querySelectorAll<HTMLElement>("#st-panel :disabled[aria-describedby]")) {
+        disabled++;
+        const help = document.getElementById(el.getAttribute("aria-describedby")!.split(" ")[0])!;
+        expect(help.closest("[class*=opacity-]"), help.id).toBeNull();
+      }
+    }
+    expect(disabled).toBeGreaterThanOrEqual(4);
+  });
+
   it("lists shortcuts in groups", async () => {
     render(SettingsDialog);
     await openCat("Shortcuts");
