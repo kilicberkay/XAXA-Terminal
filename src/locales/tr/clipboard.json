@@ -24,7 +24,7 @@
   "clipboard.copied": "Panoya kopyalandı",
   "clipboard.paste": "Terminale yapıştır",
   "clipboard.pasteFor": "Terminale yapıştır: {text}",
-  "clipboard.noTerminal": "Yapıştırmak için bir terminale odaklanın",
+  "clipboard.noTerminal": "Yapıştırmak için bir terminale odaklan",
   "clipboard.saveSnippet": "Komut olarak kaydet",
   "clipboard.saveSnippetFor": "Komut olarak kaydet: {text}",
   "clipboard.pin": "Sabitle",

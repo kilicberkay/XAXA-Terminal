@@ -74,6 +74,6 @@
   "security.importSettings": "Dosyadaki ayarları da uygula",
   "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir.",
   "security.settingsImportConfirm": "* ile işaretli hassas değişiklikleri onaylıyorum.",
-  "security.settingsImportFailed": "Ayarlar kaydedilemedi. Geçerli ayarları kontrol edip yeniden içe aktarın.",
+  "security.settingsImportFailed": "Ayarlar kaydedilemedi. Geçerli ayarları kontrol edip yeniden içe aktar.",
   "security.settingsImportRulesChanged": "Kuralların içeriği veya sırası değişecek. Hassas bilgiler içerebilecek desenler önizlemede gizlidir."
 }

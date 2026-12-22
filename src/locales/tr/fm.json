@@ -141,7 +141,7 @@
   "fm.remoteFindRun": "Ara",
   "fm.remoteFindHelp": "{path} altında en fazla 5 seviye arar; en çok 100 sonuç.",
   "fm.remoteFindNone": "Eşleşen dosya yok.",
-  "fm.remoteFindTruncated": "Yalnızca ilk {count} eşleşme gösteriliyor. Daha alt bir klasörde ya da daha belirgin bir adla arayın.",
+  "fm.remoteFindTruncated": "Yalnızca ilk {count} eşleşme gösteriliyor. Daha alt bir klasörde ya da daha belirgin bir adla ara.",
   "fm.extractTitle": "Arşivi çıkar",
   "fm.extractConfirm": "{name}, {dir} adlı yeni bir klasöre çıkarılacak.",
   "fm.extractOverwriteWarning": "Geçerli klasöre çıkarmak, aynı adlı mevcut dosyaların üzerine yazar.",
