@@ -1231,6 +1231,121 @@ async fn ftp_disconnect_cleans_up_transfers_and_kept_uploads() {
     assert!(!kept("ftp-close-running-up"));
 }
 
+/// Quitting keeps what a transfer of a saved profile can go on from at the next start: the parts of a running and of a
+/// paused download. A source that changed meanwhile starts over. An upload's truncated file under the real name does not
+/// stay on the server, as the user may decline the restore.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_downloads_go_on_after_a_quit() {
+    let data = pattern(256 * 1024, 7);
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/run-half.bin", Some(&data)),
+        ("/paused-half.bin", Some(&data)),
+        ("/changed-half.bin", Some(&data)),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let connect = || async {
+        let request = serde_json::from_value(json!({
+            "host": "127.0.0.1", "port": server.port, "protocol": "ftp", "profileId": "ftp-quit",
+            "username": "alice", "secret": "test-password", "saveSecret": false
+        }))
+        .unwrap();
+        ftp::ftp_connect(app().clone(), app().state(), request)
+            .await
+            .unwrap()
+    };
+    let half = data.len() as u64 / 2;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let src_dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("up.bin");
+    std::fs::write(&src, &data).unwrap();
+
+    let conn = connect().await;
+    let mut parts = Vec::new();
+    for name in ["paused", "changed"] {
+        parts.push(half);
+        pause_halfway(
+            ftp_get(
+                &conn,
+                &format!("/{name}-half.bin"),
+                &path.join(name),
+                &format!("ftp-quit-{name}"),
+                false,
+            ),
+            &format!("ftp-quit-{name}"),
+            || part_sizes(&path) == parts,
+        )
+        .await;
+    }
+    let remote = fs.clone();
+    pause_halfway(
+        ftp_put(&conn, &src, "/up-half.bin", "ftp-quit-up", false),
+        "ftp-quit-up",
+        || remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD),
+    )
+    .await;
+    let running = tokio::spawn(ftp_get(
+        &conn,
+        "/run-half.bin",
+        &path.join("run"),
+        "ftp-quit-run",
+        false,
+    ));
+    wait_until("download halfway", || part_sizes(&path) == [half; 3]).await;
+
+    ftp::test_quit(&app().state::<ftp::FtpState>(), &conn).await;
+    assert!(
+        tokio::time::timeout(WAIT, running)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(part_sizes(&path), [half; 3]);
+    assert_eq!(remote_len(&fs, "/up-half.bin"), None);
+    assert!(!kept("ftp-quit-up"));
+
+    // The restart: only what the list on disk says about the parts is left.
+    let st = app().state::<sftp::SftpState>();
+    for id in ["ftp-quit-paused", "ftp-quit-changed", "ftp-quit-run"] {
+        let part = st.parts.lock().unwrap().remove(id).expect(id);
+        let saved = serde_json::to_vec(&part).unwrap();
+        let loaded = serde_json::from_slice(&saved).unwrap();
+        st.parts.lock().unwrap().insert(id.into(), loaded);
+    }
+    let other = pattern(200 * 1024, 9);
+    fs.lock()
+        .unwrap()
+        .insert("/changed-half.bin".into(), Some(other.clone()));
+
+    let conn = connect().await;
+    for (name, expected) in [("paused", &data), ("run", &data), ("changed", &other)] {
+        let id = format!("ftp-quit-{name}");
+        let resumed = ftp_get(
+            &conn,
+            &format!("/{name}-half.bin"),
+            &path.join(name),
+            &id,
+            true,
+        );
+        tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+        assert!(
+            &std::fs::read(path.join(name)).unwrap() == expected,
+            "{name} differs"
+        );
+        assert!(!kept(&id));
+    }
+    assert_eq!(
+        server.count(&format!("REST {half}")),
+        2,
+        "not the changed one"
+    );
+    assert_eq!(part_sizes(&path), [0; 0]);
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 /// A part fake-kept for the same local target by the other protocol.
 fn foreign_part(id: &str, target: &Path, src_size: Option<u64>) -> PathBuf {
     let path = target.with_file_name(format!(".xaxa-{id}.part"));

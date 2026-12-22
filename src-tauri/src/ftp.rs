@@ -79,6 +79,8 @@ const FTP_CLOSED: &str = "err.ftp.notFound";
 /// The server's 421 (closing the control connection), with its reply: handled like FTP_CLOSED.
 const FTP_CLOSED_BY_SERVER: &str = "err.ftp.closedByServer";
 const CANCELLED: &str = "err.sftp.cancelled";
+/// The app quits: it offers to restore the transfer at the next start (see keep_part).
+const QUIT: &str = "quit";
 /// A connection dropped by a network error; the detail travels in the `err!` parameter, the session is closed like FTP_CLOSED.
 const FTP_LOST: &str = "err.ftp.connectionLost";
 /// The data connection could not be established (timeout/refused/unreachable); the session is closed like FTP_LOST, but first
@@ -416,6 +418,14 @@ pub(crate) fn test_transfer_idle(state: &FtpState, conn_id: &str) -> bool {
         .is_some_and(|c| !c.pool.idle.lock().unwrap().is_empty())
 }
 
+/// Closes one connection the way a quit closes all of them.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) async fn test_quit(state: &FtpState, conn_id: &str) {
+    let connection = state.sessions.lock().unwrap().get(conn_id).cloned();
+    connection.unwrap().close(conn_id, true).await;
+    state.sessions.lock().unwrap().remove(conn_id);
+}
+
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
@@ -514,6 +524,10 @@ struct FtpConnection {
     pausing: StdMutex<HashSet<String>>,
     /// Closed on purpose (disconnect, quit): interrupted transfers clean up like a cancel instead of keeping parts.
     closing: AtomicBool,
+    /// Closed because the app quits, on a saved profile: its transfers can be restored at the next start.
+    quitting: AtomicBool,
+    /// Opened from a saved profile.
+    saved: bool,
     listing: Arc<StdMutex<Listing>>,
 }
 
@@ -549,8 +563,11 @@ impl FtpConnection {
 
     /// Closes the connection for good (disconnect, quit). Within CLOSE_TIMEOUT, running transfers are cancelled and
     /// clean up their partial files, and kept partial uploads (under their real names) are deleted; then the sessions
-    /// end. A connection that dropped on its own keeps its parts for resuming after a reconnect.
-    async fn close(&self, conn_id: &str) {
+    /// end. A connection that dropped on its own keeps its parts for resuming after a reconnect. With `quit_app` the parts
+    /// a restored transfer can go on from stay (see keep_part).
+    async fn close(&self, conn_id: &str, quit_app: bool) {
+        self.quitting
+            .store(quit_app && self.saved, Ordering::Relaxed);
         self.closing.store(true, Ordering::Relaxed);
         for job in self.jobs.lock().unwrap().values() {
             job.send_replace(true);
@@ -562,7 +579,9 @@ impl FtpConnection {
             }
             let st = self.app.state::<SftpState>();
             let mut kept = Vec::new();
+            let quitting = self.quitting.load(Ordering::Relaxed);
             st.parts.lock().unwrap().retain(|_, part| match part {
+                part if quitting && keep_part(QUIT, part) => true,
                 Part::Remote {
                     conn_id: owner,
                     path,
@@ -1027,8 +1046,19 @@ impl FtpState {
         }
     }
 
-    /// On quit: every connection is closed in parallel (bounded), deleting its transfers' partial uploads.
+    /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
+    pub fn quit(app: &AppHandle) {
+        Self::close_all(app, true);
+        // The process ends right after this: the list of parts must be on disk by then.
+        let _ = tauri::async_runtime::block_on(app.state::<SftpState>().persist_parts());
+    }
+
+    /// Every connection is closed in parallel (bounded), deleting its transfers' partial uploads.
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
+        Self::close_all(app, false);
+    }
+
+    fn close_all<R: tauri::Runtime>(app: &AppHandle<R>, quit_app: bool) {
         let state = app.state::<FtpState>();
         let sessions: Vec<_> = state
             .sessions
@@ -1043,7 +1073,7 @@ impl FtpState {
         tauri::async_runtime::block_on(async {
             let mut all = tokio::task::JoinSet::new();
             for (conn_id, connection) in sessions {
-                all.spawn(async move { connection.close(&conn_id).await });
+                all.spawn(async move { connection.close(&conn_id, quit_app).await });
             }
             all.join_all().await;
         });
@@ -1123,6 +1153,7 @@ impl FtpState {
         };
         // A connection closed on purpose (disconnect, quit) cleans up like a cancel; one that dropped keeps its parts.
         let error = match &result {
+            Err(_) if closing() && connection.quitting.load(Ordering::Relaxed) => Some(QUIT),
             Err(_) if closing() => Some(CANCELLED),
             Err(e) => Some(e.as_str()),
             Ok(_) => None,
@@ -1230,9 +1261,16 @@ impl FtpState {
 /// Whether an interrupted transfer's part is kept for resuming: it was paused or cut off (not cancelled or refused),
 /// and the source's size is known, so resuming can tell whether it is still the same file and complete. The mtime is
 /// compared too when the server reports one (MDTM).
+///
+/// When the app quits, an upload keeps only a temp file. The user may decline the restore, and then nothing would remove
+/// a truncated file under the real name; and by the next start someone may have replaced that file.
 fn keep_part(error: &str, part: &Part) -> bool {
     let (Part::Local { src_size, .. } | Part::Remote { src_size, .. }) = part;
-    (error == PAUSED || interrupted(error)) && src_size.is_some()
+    let is_temp = match part {
+        Part::Local { .. } => true,
+        Part::Remote { path, target, .. } => !path.is_empty() && path != target,
+    };
+    (error == PAUSED || interrupted(error) || (error == QUIT && is_temp)) && src_size.is_some()
 }
 
 /// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
@@ -4451,6 +4489,8 @@ pub async fn ftp_connect(
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
         closing: AtomicBool::new(false),
+        quitting: AtomicBool::new(false),
+        saved: req.profile_id.is_some(),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
     });
@@ -4479,7 +4519,7 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
     let connection = state.sessions.lock().unwrap().get(&conn_id).cloned();
     if let Some(connection) = connection {
         // Stays registered while closing: discarding a kept part looks the connection up.
-        connection.close(&conn_id).await;
+        connection.close(&conn_id, false).await;
         state.sessions.lock().unwrap().remove(&conn_id);
         let app = &connection.app;
         crate::external_edit::drop_conn(app, &app.state(), &conn_id);
@@ -5027,6 +5067,16 @@ mod tests {
         // Without the source's size, resuming could not tell a changed or complete file apart; the size alone
         // (no MDTM) is enough.
         assert!(keep_part(PAUSED, &part(None, Some(2))));
+        // Quitting: a truncated file under the real name, or one overwritten in place, is not left for a restore.
+        let at = |path: &str| {
+            let mut part = part(Some(1), Some(2));
+            if let Part::Remote { path: p, .. } = &mut part {
+                *p = path.into();
+            }
+            part
+        };
+        assert!(keep_part(QUIT, &at("/.a.xaxa-1.part")));
+        assert!(!keep_part(QUIT, &at("/a")) && !keep_part(QUIT, &at("")));
         assert!(!keep_part(PAUSED, &part(Some(1), None)));
     }
 
@@ -7536,8 +7586,6 @@ mod tests {
         let (addr, _server) = fake_server(move |cmd| {
             if cmd == "NOOP" {
                 started.notify_one();
-                std::thread::sleep(Duration::from_millis(200));
-                return ("200 ok", vec![]);
             }
             logged_in(|_| ("500 no", vec![]))(cmd)
         })

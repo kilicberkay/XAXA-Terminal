@@ -106,9 +106,9 @@ pub(crate) enum Part {
 
 impl SftpState {
     /// Saves `parts` on the blocking pool: disk I/O must not stall the async worker running transfers.
-    pub(crate) fn persist_parts(&self) {
+    pub(crate) fn persist_parts(&self) -> tauri::async_runtime::JoinHandle<()> {
         let (file, parts) = (self.parts_file.clone(), self.parts.clone());
-        tauri::async_runtime::spawn_blocking(move || write_parts(&file, &parts));
+        tauri::async_runtime::spawn_blocking(move || write_parts(&file, &parts))
     }
 }
 
