@@ -160,13 +160,14 @@ describe("TerminalTab — panes", () => {
 
   it("dragging the divider past the smallest size and back leaves it under the pointer", async () => {
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
-    HTMLElement.prototype.setPointerCapture ??= () => {};
-    HTMLElement.prototype.releasePointerCapture ??= () => {};
     try {
       const { tab } = await mountLocal();
       await fireEvent.click(btn("Split side by side"));
       await flush();
       const sep = screen.getByRole("separator", { name: "Resize panes" });
+      // The events made here have no real pointer to capture
+      sep.setPointerCapture = () => {};
+      sep.releasePointerCapture = () => {};
       const at = (type: string, clientX: number) => fireEvent(sep, new MouseEvent(type, { clientX, bubbles: true, cancelable: true }));
       await at("pointerdown", 500);
       await at("pointermove", 20);
