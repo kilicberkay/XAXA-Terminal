@@ -1,6 +1,6 @@
 # XAXA Terminal Documentation
 
-Complete technical documentation for **XAXA Terminal v0.9.37** — verified directly against the source code and release artifacts.
+Complete technical documentation for **XAXA Terminal v0.9.38** — verified directly against the source code and release artifacts.
 
 ## User Guides
 
@@ -18,7 +18,7 @@ Complete technical documentation for **XAXA Terminal v0.9.37** — verified dire
 
 | Document | Topics Covered |
 | --- | --- |
-| [System Architecture](architecture/ARCHITECTURE.md) | Tauri 2 + Rust + Svelte 5 architecture, 295 IPC commands, protocol engines, window roles |
+| [System Architecture](architecture/ARCHITECTURE.md) | Tauri 2 + Rust + Svelte 5 architecture, 294 IPC commands, protocol engines, window roles |
 | [Security Model](guides/SECURITY_MODEL.md) | Argon2id + XChaCha20-Poly1305 vault, memory hygiene, `guard_locked`, `known_hosts`, TLS pinning, import & git hardening |
 | [Benchmarks & Performance](benchmarks/BENCHMARKS.md) | Measured v0.9.34 startup, memory/soak, terminal flood, SFTP/FTP throughput, package sizes & raw data |
 | [Code Signing Policy](CODE_SIGNING.md) | SignPath.io Windows signing policy and current release verification steps |
