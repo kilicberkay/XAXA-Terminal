@@ -1115,6 +1115,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
+                ftp::FtpState::quit(app);
                 close_all_sessions(app);
                 external_edit::cleanup(app);
                 vault::lock_all();
