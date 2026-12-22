@@ -2578,7 +2578,7 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: Into<Box<dyn std::error:
 
 /// A large download is read over this many connections. Windows keeps the receive window of a connection near 256 KiB
 /// (about 10 MiB/s at 20 ms), reqwest has no setting for it, and many servers limit each connection.
-const RANGE_CONNECTIONS: usize = 8;
+const RANGE_CONNECTIONS: u64 = 8;
 /// Bytes asked for at once; what is waiting for an earlier range stays in memory (at most all connections' ranges).
 const RANGE_SIZE: u64 = 4 * 1024 * 1024;
 const RANGED_FROM: u64 = 4 * RANGE_SIZE;
@@ -2600,89 +2600,149 @@ pub(crate) fn range_tag(resp: &reqwest::Response, limit: &Limiter) -> Option<Str
 
 /// The body of `first` (a reply to a plain GET that has a `range_tag`) read over several connections. The bytes come
 /// in order: a file being dragged out is read while it is written. `get` builds the GET for the given Range header.
-/// A dropped connection or a busy server costs the rest of one range, not the whole download.
+/// A dropped connection or a busy server costs the rest of one range, not the whole download. The plain GET goes on
+/// past its range for as long as no other connection got the next one, and every refusal halves the connections: a
+/// server that allows one, or ignores Range, still gives the whole file.
 pub(crate) fn ranged_body(
     first: reqwest::Response,
     get: impl Fn(&str) -> CmdResult<reqwest::RequestBuilder> + Send + Sync + 'static,
 ) -> impl futures_util::Stream<Item = Result<impl AsRef<[u8]>, String>> + Send {
+    const CHANGED: &str = "err.fs.sourceChanged";
     let total = first.content_length().unwrap_or(0);
     let tag = first.headers().get(reqwest::header::ETAG).cloned();
-    let get = Arc::new(get);
-    let start = (
-        // Dropped with the stream: a cancel ends the requests.
-        tokio::task::JoinSet::new(),
-        std::collections::VecDeque::new(),
-        Some(first),
-    );
-    let mut next = 0;
-    futures_util::stream::try_unfold(start, move |(mut tasks, mut ranges, mut first)| {
-        while ranges.len() < RANGE_CONNECTIONS && next < total {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            ranges.push_back(rx);
-            let (get, mut from, end) = (get.clone(), next, total.min(next + RANGE_SIZE));
-            next = end;
-            let (tag, mut resp) = (tag.clone(), first.take());
-            tasks.spawn(async move {
+    // The plain GET between two ranges: its position, and what it already read from there.
+    let plain = Arc::new(StdMutex::new(Some((0, first, None))));
+    // The start of the range that is written now, and how many ranges from there may be read.
+    // shortcut: the number never rises again, raise it after some good ranges if long downloads turn out slow.
+    let queue = Arc::new(tokio::sync::watch::channel((0, RANGE_CONNECTIONS)).0);
+    let (source, shared, get) = (plain.clone(), queue.clone(), Arc::new(get));
+    let read_range = Arc::new(
+        move |start: u64, end: u64, tx: tokio::sync::mpsc::UnboundedSender<_>| {
+            let (plain, queue, get, tag) =
+                (source.clone(), shared.clone(), get.clone(), tag.clone());
+            async move {
+                let (mut turn, mut fewer) = (queue.subscribe(), queue.subscribe());
                 let mut waits = upload_retries().into_iter();
+                let mut from = start;
                 loop {
                     let mut refused = false;
                     let read = async {
-                        let resp = match resp.take() {
-                            Some(resp) => resp,
-                            None => {
-                                let resp =
-                                    send_timed(get(&format!("bytes={from}-{}", end - 1))?, false)
-                                        .await?;
-                                let start = format!("bytes {from}-");
-                                let header = |name| resp.headers().get(name);
-                                let range = header(reqwest::header::CONTENT_RANGE);
-                                // Some servers ignore If-Match: the reply must name the same version too.
-                                let same = header(reqwest::header::ETAG)
-                                    .is_none_or(|t| Some(t) == tag.as_ref());
-                                if resp.status() != StatusCode::PARTIAL_CONTENT
-                                    || !range
-                                        .is_some_and(|r| r.as_bytes().starts_with(start.as_bytes()))
-                                    || !same
-                                {
-                                    refused = !resp.status().is_server_error()
-                                        && resp.status() != StatusCode::TOO_MANY_REQUESTS;
-                                    return Err(format!("range refused: {}", resp.status()));
-                                }
-                                resp
+                        let take_over = async {
+                            let _ = turn.wait_for(|q| q.0 == start).await;
+                            let plain = plain.lock().unwrap().take_if(|p| p.0 == start);
+                            match plain {
+                                Some(plain) => plain,
+                                None => std::future::pending().await,
                             }
                         };
-                        let mut body = resp.bytes_stream();
-                        while from < end {
-                            let Some(chunk) = idle_timeout(body.next()).await? else {
-                                return Err("range cut short".to_string());
+                        let ask = async {
+                            let range = format!("bytes={from}-{}", end - 1);
+                            let resp = send_timed(get(&range)?, false).await?;
+                            let header = |name| resp.headers().get(name);
+                            let partial = resp.status() == StatusCode::PARTIAL_CONTENT;
+                            // Some servers ignore If-Match: the reply must name the same version too.
+                            let other = header(reqwest::header::ETAG)
+                                .is_some_and(|t| Some(t) != tag.as_ref());
+                            if resp.status() == StatusCode::PRECONDITION_FAILED || partial && other
+                            {
+                                return Err(CHANGED.to_string());
+                            }
+                            let wanted = format!("bytes {from}-");
+                            if !partial
+                                || !header(reqwest::header::CONTENT_RANGE)
+                                    .is_some_and(|r| r.as_bytes().starts_with(wanted.as_bytes()))
+                            {
+                                return Err(format!("range refused: {}", resp.status()));
+                            }
+                            Ok((from, resp, None))
+                        };
+                        let (mut pos, mut resp, mut unread) = tokio::select! {
+                            biased;
+                            plain = take_over => plain,
+                            reply = ask => {
+                                refused = reply.is_err();
+                                reply?
+                            }
+                        };
+                        let within = |len: usize, max: u64| {
+                            usize::try_from(max).map_or(len, |max| len.min(max))
+                        };
+                        loop {
+                            let mut chunk = match unread.take() {
+                                Some(chunk) => chunk,
+                                None => idle_timeout(resp.chunk())
+                                    .await?
+                                    .map_err(|e| e.to_string())?
+                                    .ok_or("range cut short")?,
                             };
-                            let mut chunk = chunk.map_err(|e| e.to_string())?;
-                            chunk.truncate(usize::try_from(end - from).unwrap_or(usize::MAX));
+                            // The plain GET may repeat what this range already got from a connection of its own.
+                            let known = chunk.split_to(within(chunk.len(), from - pos));
+                            let rest = chunk.split_off(within(chunk.len(), end - from));
                             from += chunk.len() as u64;
-                            if tx.send(Ok(chunk)).is_err() {
-                                break;
+                            pos += (known.len() + chunk.len()) as u64;
+                            if !chunk.is_empty() && tx.send(Ok(chunk)).is_err() {
+                                return Ok(());
+                            }
+                            if from == end {
+                                if resp.status() == StatusCode::OK {
+                                    *plain.lock().unwrap() = Some((end, resp, Some(rest)));
+                                }
+                                return Ok(());
                             }
                         }
-                        Ok(())
                     };
-                    let Err(e) = read.await else { return };
-                    let Some(wait) = waits.next().filter(|_| !refused) else {
+                    let result = tokio::select! {
+                        result = read => result,
+                        _ = fewer.wait_for(|q| start >= q.0 + q.1 * RANGE_SIZE) => Err(String::new()),
+                    };
+                    let Err(e) = result else { return };
+                    if refused && e != CHANGED {
+                        queue.send_modify(|q| q.1 = (q.1 / 2).max(1));
+                    }
+                    let first = turn.borrow().0 == start;
+                    if e != CHANGED && !first {
+                        // Its connection may be what the first range needs, and the retries are for its own turn.
+                        let _ = turn.wait_for(|q| q.0 == start).await;
+                    } else if let Some(wait) = waits.next().filter(|_| e != CHANGED) {
+                        tokio::time::sleep(wait).await;
+                    } else {
                         let _ = tx.send(Err(e));
                         return;
-                    };
-                    tokio::time::sleep(wait).await;
+                    }
                 }
-            });
-        }
+            }
+        },
+    );
+    let state = (
+        // Dropped with the stream: a cancel ends the requests.
+        tokio::task::JoinSet::new(),
+        std::collections::VecDeque::new(),
+        0,
+    );
+    futures_util::stream::try_unfold(state, move |(mut tasks, mut ranges, mut next)| {
+        let (plain, queue, read_range) = (plain.clone(), queue.clone(), read_range.clone());
         async move {
-            while tasks.try_join_next().is_some() {}
-            while let Some(range) = ranges.front_mut() {
+            loop {
+                while tasks.try_join_next().is_some() {}
+                let front = ranges.front().map_or(next, |(start, _)| *start);
+                queue.send_if_modified(|q| std::mem::replace(&mut q.0, front) != front);
+                while next < total && (ranges.len() as u64) < queue.borrow().1 {
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    let end = total.min(next + RANGE_SIZE);
+                    tasks.spawn(read_range(next, end, tx));
+                    ranges.push_back((next, rx));
+                    next = end;
+                }
+                let Some((_, range)) = ranges.front_mut() else {
+                    return Ok(None);
+                };
                 if let Some(chunk) = range.recv().await {
-                    return chunk.map(|chunk| Some((chunk, (tasks, ranges, first))));
+                    return chunk.map(|chunk| Some((chunk, (tasks, ranges, next))));
                 }
                 ranges.pop_front();
+                // This range had a connection of its own: the plain GET is not needed any more.
+                plain.lock().unwrap().take_if(|p| p.0 == front);
             }
-            Ok(None)
         }
     })
 }
@@ -4180,15 +4240,23 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"old");
     }
 
-    /// A server with a 20 MiB object; `range` may answer a range request itself.
-    async fn ranged_download(
-        range: impl Fn(u64, u64) -> Option<String> + Send + Sync + 'static,
-    ) -> (CmdResult<()>, bool, Vec<String>) {
-        let data: String = (0..20 * 1024 * 1024 / 8)
+    /// 20 MiB whose bytes tell their place.
+    fn large_object() -> String {
+        (0..20 * 1024 * 1024 / 8)
             .map(|i| format!("{i:08}"))
-            .collect();
+            .collect()
+    }
+
+    /// A slow server with `large_object` that answers `refusal` to more than `connections` requests at a time; `range`
+    /// may answer a range request itself (its last argument: how many other requests are being answered).
+    async fn ranged_download(
+        connections: usize,
+        refusal: &'static str,
+        range: impl Fn(u64, u64, usize) -> Option<String> + Send + Sync + 'static,
+    ) -> (CmdResult<()>, bool, Vec<String>) {
+        let data = large_object();
         let object = data.clone();
-        let (base, seen) = raw_stub(move |request| {
+        let reply = Arc::new(move |request: &str, others: usize| {
             let header = |name: &str| request.lines().find_map(|l| l.strip_prefix(name));
             let Some((from, to)) = header("range: bytes=").and_then(|r| r.split_once('-')) else {
                 return format!(
@@ -4198,7 +4266,7 @@ mod tests {
             };
             assert_eq!(header("if-match: "), Some("\"v1\""));
             let (from, to): (u64, u64) = (from.parse().unwrap(), to.parse().unwrap());
-            range(from, to).unwrap_or_else(|| {
+            range(from, to, others).unwrap_or_else(|| {
                 format!(
                     "HTTP/1.1 206 X\r\nContent-Range: bytes {from}-{to}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     object.len(),
@@ -4206,8 +4274,50 @@ mod tests {
                     &object[from as usize..=to as usize]
                 )
             })
-        })
-        .await;
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let (log, slots) = (
+            seen.clone(),
+            Arc::new(tokio::sync::Semaphore::new(connections)),
+        );
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (log, slots, reply) = (log.clone(), slots.clone(), reply.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        let Ok(byte) = sock.read_u8().await else {
+                            return;
+                        };
+                        head.push(byte);
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    log.lock().unwrap().push(head.clone());
+                    let slot = slots.try_acquire();
+                    let text = if slot.is_ok() {
+                        reply(&head, connections - 1 - slots.available_permits())
+                    } else {
+                        format!(
+                            "HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    };
+                    // One range takes longer than all retries of `upload_retries` in a test, the fourth even more.
+                    let pace = if head.contains("bytes=12582912-") {
+                        12
+                    } else {
+                        3
+                    };
+                    for piece in text.as_bytes().chunks(64 * 1024) {
+                        if sock.write_all(piece).await.is_err() {
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(pace)).await;
+                    }
+                });
+            }
+        });
         let dir = tempfile::tempdir().unwrap();
         let app = crate::term::testing::mock_app_at(dir.path());
         app.manage(S3Manager::default());
@@ -4238,12 +4348,12 @@ mod tests {
         (result, stored == data.as_bytes(), ranges)
     }
 
-    /// The second range is cut half-way the first time: only its rest is asked for again.
+    /// The third range is cut half-way the first time: only its rest is asked for again.
     #[tokio::test]
     async fn a_large_download_joins_ranges_and_repeats_the_rest_of_a_cut_one() {
         let cut = std::sync::atomic::AtomicBool::new(false);
-        let (result, whole, mut ranges) = ranged_download(move |from, to| {
-            let first = from == RANGE_SIZE && !cut.swap(true, Ordering::Relaxed);
+        let (result, whole, mut ranges) = ranged_download(9, "", move |from, to, _| {
+            let first = from == 2 * RANGE_SIZE && !cut.swap(true, Ordering::Relaxed);
             first.then(|| {
                 let half: String = (from / 8..(from + RANGE_SIZE / 2) / 8)
                     .map(|i| format!("{i:08}"))
@@ -4260,10 +4370,10 @@ mod tests {
         assert_eq!(
             ranges,
             [
+                "10485760-12582911",
                 "12582912-16777215",
                 "16777216-20971519",
                 "4194304-8388607",
-                "6291456-8388607",
                 "8388608-12582911"
             ]
         );
@@ -4273,7 +4383,7 @@ mod tests {
     #[tokio::test]
     async fn ranges_of_a_changed_object_are_never_joined() {
         for status in ["412 X", "206 X"] {
-            let (result, _, ranges) = ranged_download(move |from, to| {
+            let (result, _, ranges) = ranged_download(9, "", move |from, to, _| {
                 (from == 2 * RANGE_SIZE).then(|| {
                     format!(
                         "HTTP/1.1 {status}\r\nETag: \"v2\"\r\nContent-Range: bytes {from}-{to}/20971520\r\nContent-Length: {RANGE_SIZE}\r\nConnection: close\r\n\r\n{}",
@@ -4282,11 +4392,50 @@ mod tests {
                 })
             })
             .await;
-            let err = result.unwrap_err();
-            assert!(err.starts_with("err.http.connection|"), "{err}");
-            assert!(err.contains(&status[..3]), "{err}");
+            assert_eq!(result.unwrap_err(), "err.fs.sourceChanged");
             let asked = ranges.iter().filter(|r| r.starts_with("8388608-"));
             assert_eq!(asked.count(), 1, "a refusal is final");
         }
+    }
+
+    /// What one connection can load must not fail because the server refuses the others.
+    #[tokio::test]
+    async fn a_server_that_refuses_more_connections_still_gives_the_whole_file() {
+        for (connections, refusal) in [
+            (2, "503 X"),
+            (1, "503 X"),
+            (2, "403 X"),
+            (1, "403 X"),
+            (3, "509 X"),
+        ] {
+            let (result, whole, _) = ranged_download(connections, refusal, |_, _, _| None).await;
+            assert_eq!(result, Ok(()), "{connections} connections, {refusal}");
+            assert!(whole, "{connections} connections, {refusal}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_ignores_ranges_still_gives_the_whole_file() {
+        let object = large_object();
+        let whole_reply = format!(
+            "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{object}",
+            object.len()
+        );
+        let (result, whole, _) =
+            ranged_download(9, "", move |_, _, _| Some(whole_reply.clone())).await;
+        assert_eq!(result, Ok(()));
+        assert!(whole);
+    }
+
+    /// The server gets stricter during the download: the ranges ahead must give way to the one that is due.
+    #[tokio::test]
+    async fn a_range_that_is_due_gets_the_connection_of_a_later_one() {
+        let (result, whole, _) = ranged_download(9, "", |from, _, others| {
+            (from == 2 * RANGE_SIZE && others > 0)
+                .then(|| "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert!(whole);
     }
 }
