@@ -1818,11 +1818,31 @@ pub(crate) struct SyncedText {
     text: Option<String>,
     /// `text` from before the sync was paused (tab switch): the server cannot fetch it.
     paused: Option<String>,
+    /// Sent by the user while the sync is paused: the server gets it once.
+    once: Option<String>,
 }
 
 impl SyncedText {
     pub(crate) fn set(&mut self, text: Option<String>) {
-        *self = Self { text, paused: None };
+        *self = Self {
+            text,
+            ..Self::default()
+        };
+    }
+
+    /// Text the user sends. While the sync is paused it is announced again afterwards.
+    fn send(&mut self, text: String, synced: bool) {
+        self.set(None);
+        if synced {
+            self.text = Some(text);
+        } else {
+            self.once = Some(text);
+        }
+    }
+
+    /// The text for a server that asks for it.
+    fn fetch(&mut self) -> Option<String> {
+        self.text.clone().or_else(|| self.once.take())
     }
 
     pub(crate) fn pause(&mut self) {
@@ -2344,13 +2364,9 @@ where
                         }
                         ClipEvent::FormatDataRequest(req) => {
                             let resp = if crate::vault::is_unlocked() && req.format == CF_UNICODETEXT
-                                && let Some(ref text) = local_clipboard.text
+                                && let Some(text) = local_clipboard.fetch()
                             {
-                                let data = encode_utf16le_nul(text);
-                                if !clipboard_enabled {
-                                    local_clipboard.text = None;
-                                }
-                                OwnedFormatDataResponse::new_data(data)
+                                OwnedFormatDataResponse::new_data(encode_utf16le_nul(&text))
                             } else {
                                 OwnedFormatDataResponse::new_error()
                             };
@@ -2439,7 +2455,7 @@ where
                         RdpControl::ClipboardSend(text) => {
                             if clipboard_ready {
                                 clipboard_owner = true;
-                                local_clipboard.text = Some(text);
+                                local_clipboard.send(text, clipboard_enabled);
                                 let msgs = active_stage
                                     .get_svc_processor::<CliprdrClient>()
                                     .and_then(|c| {
@@ -4714,6 +4730,24 @@ mod tests {
         // Withdrawn from the server: the same text is announced again.
         clip.set(None);
         assert!(clip.differs("a"));
+    }
+
+    /// "a" was synced, "b" sent by hand while the sync was off, then "a" copied again: the server has "b".
+    #[test]
+    fn text_sent_while_the_sync_is_off_is_fetched_once_and_announced_again() {
+        for local in ["a", "b"] {
+            let mut clip = SyncedText::default();
+            clip.set(Some("a".into()));
+            clip.pause();
+            clip.send("b".into(), false);
+            assert_eq!(clip.fetch().as_deref(), Some("b"));
+            assert_eq!(clip.fetch(), None);
+            assert!(clip.differs(local));
+        }
+        let mut clip = SyncedText::default();
+        clip.send("b".into(), true);
+        assert_eq!(clip.fetch(), clip.fetch());
+        assert!(!clip.differs("b"));
     }
 
     #[test]
