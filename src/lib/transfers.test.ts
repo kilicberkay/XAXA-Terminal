@@ -1235,6 +1235,7 @@ describe("failures", () => {
       const t = m.enqueue(up("big"));
       await settle();
       const drop = async (done: number) => {
+        progress(t.id, Math.min(done - 1, t.done), 1_000);
         progress(t.id, done, 1_000);
         jobs.get(t.id)!.reject("err.sftp.timeout");
         await settle();
@@ -1255,6 +1256,64 @@ describe("failures", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("a transfer that fails again and again", () => {
+    /** Fails run after run; run(i) gives where it begins, where it ends and the file size. Returns the number of runs */
+    const failing = async (run: (i: number) => [start: number, end: number, total?: number] | null, t = m.enqueue(up("big"))) => {
+      await settle();
+      for (let i = 0; i < 2_000; i++) {
+        const r = run(i);
+        if (!r) return i;
+        const [start, end, total = 1_000_000_000] = r;
+        progress(t.id, start, total);
+        progress(t.id, end, total);
+        jobs.get(t.id)!.reject("err.sftp.timeout");
+        await settle();
+        if (t.retryAt === null) return i + 1;
+        await vi.advanceTimersByTimeAsync(t.retryAt - Date.now());
+      }
+      return Infinity;
+    };
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("gives up after 4 runs when each one starts from zero and ends near the end", async () => {
+      const ends = [0.98, 0.991, 0.985, 0.995, 0.982, 0.993];
+      expect(await failing((i) => [0, ends[i % ends.length] * 1e9])).toBe(4);
+      expect(byName("big")).toMatchObject({ status: "error", retryAt: null });
+      // The same when only the end of the run was reported
+      expect(await failing((i) => [ends[i % ends.length] * 1e9, ends[i % ends.length] * 1e9], m.enqueue(up("one")))).toBe(4);
+    });
+
+    it("gives up when runs from zero end a little further each time", async () => {
+      expect(await failing((i) => [0, 980_000_000 + i * 10_000])).toBe(4);
+      expect(await failing((i) => [0, 100_000_000 + i * 5_000_000], m.enqueue(up("low")))).toBe(4);
+      expect(await failing((i) => [0, Math.min(1e9, 1_000_000 * 1.1 ** i)], m.enqueue(up("steep")))).toBeLessThan(100);
+    });
+
+    it("gets a large file through a line that drops 200 times while each run goes on from the kept part", async () => {
+      expect(await failing((i) => (i < 200 ? [i * 2_000_000, (i + 1) * 2_000_000] : null))).toBe(200);
+      const t = byName("big");
+      jobs.get(t.id)!.resolve();
+      await settle();
+      expect(t.status).toBe("done");
+    });
+
+    it("a changed source counts from its own bytes, one that grows before every run ends too", async () => {
+      // The new version starts from zero, then goes on from its kept part far below the old count
+      const runs = (i: number): [number, number, number] | null =>
+        i < 1 ? [0, 900_000_000, 1e9] : i < 40 ? [(i - 1) * 2e7, i * 2e7, 2e9] : null;
+      expect(await failing(runs)).toBe(40);
+      expect(await failing((i) => [0, 980_000_000 + i * 1e8, 1e9 + i * 1e8], m.enqueue(up("log")))).toBe(4);
+    });
+
+    it("a manual retry starts the count over", async () => {
+      const t = m.enqueue(up("big"));
+      expect(await failing(() => [0, 9e8], t)).toBe(4);
+      m.restartTransfer(t.id);
+      expect(await failing((i) => (i < 30 ? [i * 2e7, (i + 1) * 2e7] : null), t)).toBe(30);
+    });
   });
 
   it("cancel, pause, remove and a disconnect each stop a pending automatic retry", async () => {

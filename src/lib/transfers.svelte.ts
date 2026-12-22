@@ -75,6 +75,8 @@ export interface Transfer {
   rate: number;
   /** Automatic retries done since the last manual start */
   attempt: number;
+  /** Bytes done when the automatic retries last started over */
+  mark?: number;
   /** When the scheduled automatic retry runs (epoch ms); the job stays "error" until then */
   retryAt: number | null;
   /** Files the conflict rule skipped (set by the caller) */
@@ -369,6 +371,18 @@ const runningTransfer = (id: string): Transfer | undefined => {
 };
 
 /** Transfers report ten times a second each, but not together: drawn one by one, eight of them redraw the list in every frame */
+/** Running transfers: the first byte count each reported in this run, so where the run began */
+const runStart = new Map<string, number>();
+
+/** Whether a failed run got the file further, so that its tries start over. A run that sent everything again counts only
+ * if much of it is new; one that went on from the kept part needs a small step. Both steps bound the number of runs. */
+function gotFurther(t: Transfer): boolean {
+  const gain = t.done - (t.mark ?? 0);
+  // One report only: where the run began is not known
+  const sent = t.done - (runStart.get(t.id) ?? 0) || t.done;
+  return gain > 0 && gain >= Math.min(t.total / 20, 1024 * 1024) && gain >= sent / 4;
+}
+
 const REDRAW_MS = 100;
 const unshown = new Map<string, { p: TransferProgressEvent; at: number }>();
 let shownAt = 0;
@@ -403,6 +417,7 @@ function applyProgress(p: TransferProgressEvent, at: number): void {
 function listenProgress(): Promise<unknown> {
   progressListener ??= onTransferProgress((p) => {
     const at = Date.now();
+    if (!p.checking && !runStart.has(p.transferId) && runningTransfer(p.transferId)) runStart.set(p.transferId, p.done);
     const wait = shownAt + REDRAW_MS - at;
     unshown.set(p.transferId, { p, at });
     // The first event and the end of a check set the byte count that speed is measured from: the next one must not replace them
@@ -534,7 +549,7 @@ function pumpSoon(): void {
 async function run(t: Transfer): Promise<void> {
   const { connId, dstConnId } = t;
   const gen = logGen;
-  const before = t.done;
+  const total = t.total;
   cancelRequested.delete(t.id);
   pauseRequested.delete(t.id);
   t.status = "running";
@@ -609,14 +624,23 @@ async function run(t: Transfer): Promise<void> {
       const { kind } = classify(t.error);
       if (!LOST_REPLY.has(kind)) maybeStored.delete(t.id);
       else if (t.done >= t.total) maybeStored.add(t.id);
-      // Only drops without progress in between use up the tries: a big file may lose its connection many times
-      if (LOST_REPLY.has(kind) && canPauseTransfer(t) && t.done > before) t.attempt = 0;
+      // A big file may lose its connection many times: only drops without progress in between use up the tries
+      if (LOST_REPLY.has(kind) && canPauseTransfer(t)) {
+        // Another size: the source changed and the old count says nothing about it. This run does not start the tries
+        // over, or a file that keeps growing would be sent for ever
+        if (t.total !== total) t.mark = t.done;
+        else if (gotFurther(t)) {
+          t.attempt = 0;
+          t.mark = t.done;
+        }
+      }
       const delay = RETRY_DELAYS[kind]?.[t.attempt];
       if (delay === undefined) reportFailure(t);
       else scheduleRetry(t, delay);
     }
   } finally {
     runningById.delete(t.id);
+    runStart.delete(t.id);
     t.rate = 0;
     t.elapsed = (t.elapsed ?? 0) + (Date.now() - t.startedAt);
     samples.delete(t.id);
@@ -788,6 +812,7 @@ export function resumeTransfers(list: Transfer[]): void {
   for (const t of list) {
     if (t.status !== "paused" && t.status !== "error") continue;
     t.attempt = 0;
+    t.mark = 0;
     requeue(t);
   }
   pump();
@@ -817,6 +842,7 @@ export function restartTransfers(list: Transfer[]): void {
   for (const t of list) {
     if (t.status !== "paused" && t.status !== "error" && t.status !== "cancelled") continue;
     t.attempt = 0;
+    t.mark = 0;
     markBatch(connsOf(t));
     autoPaused.delete(t.id);
     cancelRetry(t);
