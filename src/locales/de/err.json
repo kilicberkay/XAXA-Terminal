@@ -318,6 +318,7 @@
   "err.webdav.digestOnly": "Der Server akzeptiert nur ein Anmeldeverfahren, das diese App nicht unterstützt (etwa Digest). Aktivieren Sie auf dem Server die Basic-Authentifizierung.",
   "err.webdav.needUsername": "Der Server verlangt eine Anmeldung. Geben Sie in den Sitzungseinstellungen einen Benutzernamen ein.",
   "err.webdav.moveRefused": "Der Upload ist unter einem temporären Namen vollständig, aber der Server hat den endgültigen Namen abgelehnt ({reply}). Eine dort vorhandene Datei wurde nicht geändert.",
+  "err.webdav.listingCut": "Die Ordnerliste des Servers brach vor dem Ende ab. Aktualisieren Sie, um es erneut zu versuchen.",
   "err.webdav.pathMismatch": "Der Server listet Dateien unter einem anderen Pfad als dem angefragten. Prüfen Sie den Basispfad der Sitzung oder die Pfadeinstellungen des Reverse-Proxys.",
   "err.sftp.archiveUnsafe": "Nicht entpackt: „{entry}“ im Archiv könnte außerhalb des gewählten Ordners schreiben.",
   "err.fs.moveSpecial": "„{path}“ lässt sich nicht auf ein anderes Laufwerk verschieben: Es enthält eine Pipe, einen Socket oder ein Gerät ({entry}). Nichts wurde verschoben.",

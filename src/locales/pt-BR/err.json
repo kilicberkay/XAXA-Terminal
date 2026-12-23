@@ -318,6 +318,7 @@
   "err.webdav.digestOnly": "O servidor só aceita um método de login que este aplicativo não suporta (como Digest). Ative a autenticação Basic no servidor.",
   "err.webdav.needUsername": "O servidor pede login. Informe um nome de usuário nas configurações da sessão.",
   "err.webdav.moveRefused": "O envio está completo com um nome temporário, mas o servidor recusou dar o nome final ({reply}). O arquivo que já estava lá não foi alterado.",
+  "err.webdav.listingCut": "A listagem da pasta no servidor foi interrompida antes do fim. Atualize para tentar de novo.",
   "err.webdav.pathMismatch": "O servidor lista os arquivos em um caminho diferente do solicitado. Verifique o caminho base da sessão ou as configurações de caminho do proxy reverso.",
   "err.sftp.archiveUnsafe": "Não extraído: “{entry}” no arquivo poderia gravar fora da pasta escolhida.",
   "err.fs.moveSpecial": "“{path}” não pode ser movido para outro disco: contém um pipe, socket ou dispositivo ({entry}). Nada foi movido.",

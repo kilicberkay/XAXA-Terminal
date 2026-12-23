@@ -30,7 +30,8 @@ use crate::s3::{
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::tls::HttpTrust;
 use crate::types::{
-    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
+    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, percent_decode_bytes,
+    sort_entries,
 };
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -322,7 +323,7 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     } else {
         href.split(['?', '#']).next().unwrap_or(href).to_string()
     };
-    let decoded = percent_decode(&raw_path);
+    let decoded = String::from_utf8(percent_decode_bytes(&raw_path)).ok()?;
     if decoded.contains('\\') || decoded.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
     }
@@ -358,6 +359,9 @@ pub struct DavListing {
     entries: Vec<FileEntry>,
     #[serde(skip)]
     quota: DavQuota,
+    /// Names the app cannot address on the server (not UTF-8, a backslash, control characters) or that it may not open
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<String>,
     /// By name
     etags: HashMap<String, String>,
 }
@@ -369,6 +373,7 @@ enum DavField {
     QuotaUsed,
     Etag,
     Href,
+    Status,
     ContentLength,
     LastModified,
 }
@@ -394,6 +399,10 @@ pub(crate) fn parse_propfind_xml(
     let mut cur_is_dir = false;
     let mut cur_size = String::new();
     let mut cur_mtime = String::new();
+    let mut cur_status = String::new();
+    // Open elements inside the response: other properties have an <href> and a <status> of their own
+    let mut depth = 0usize;
+    let mut complete = false;
     // The server answers under other paths than the ones asked for (a proxy that rewrites them)
     let mut foreign = 0usize;
     let mut own = false;
@@ -421,14 +430,19 @@ pub(crate) fn parse_propfind_xml(
                     cur_is_dir = false;
                     cur_size.clear();
                     cur_mtime.clear();
+                    cur_status.clear();
+                    depth = 0;
                     field = DavField::None;
                 } else if in_response {
+                    depth += 1;
                     if name.eq_ignore_ascii_case("resourcetype") {
                         in_resourcetype = true;
                     } else if in_resourcetype && name.eq_ignore_ascii_case("collection") {
                         cur_is_dir = true;
-                    } else if name.eq_ignore_ascii_case("href") {
+                    } else if name.eq_ignore_ascii_case("href") && depth == 1 {
                         field = DavField::Href;
+                    } else if name.eq_ignore_ascii_case("status") && depth == 1 {
+                        field = DavField::Status;
                     } else if name.eq_ignore_ascii_case("getcontentlength") {
                         field = DavField::ContentLength;
                     } else if name.eq_ignore_ascii_case("getlastmodified") {
@@ -453,6 +467,7 @@ pub(crate) fn parse_propfind_xml(
                         );
                     }
                     root_ok = true;
+                    complete = true;
                 }
                 if in_resourcetype && local.as_ref().eq_ignore_ascii_case("collection") {
                     cur_is_dir = true;
@@ -461,6 +476,8 @@ pub(crate) fn parse_propfind_xml(
             Ok(Event::End(e)) => {
                 let local = e.local_name();
                 let name = local.as_ref();
+                depth = depth.saturating_sub(1);
+                complete |= name.eq_ignore_ascii_case("multistatus");
                 if name.eq_ignore_ascii_case("response") {
                     in_response = false;
                     in_resourcetype = false;
@@ -469,6 +486,26 @@ pub(crate) fn parse_propfind_xml(
                     if vpath.is_none() && !href_trimmed.is_empty() {
                         foreign += 1;
                     }
+                    // "HTTP/1.1 403 Forbidden" in place of properties: listed, it would look like an empty file.
+                    let refused = cur_status
+                        .trim()
+                        .split(' ')
+                        .nth(1)
+                        .and_then(|code| code.parse::<StatusCode>().ok())
+                        .filter(|code| code.is_client_error() || code.is_server_error());
+                    if let Some(code) = refused
+                        && vpath.as_ref() == Some(&req_norm)
+                    {
+                        return Err(format_status_error("PROPFIND", code));
+                    }
+                    if refused.is_some() || vpath.is_none() {
+                        let decoded = percent_decode(href_trimmed.trim_end_matches('/'));
+                        let name = decoded.rsplit('/').next().unwrap_or("");
+                        if !name.is_empty() {
+                            result.skipped.push(name.to_owned());
+                        }
+                        continue;
+                    }
                     if !href_trimmed.is_empty()
                         && let Some(vpath) = vpath
                     {
@@ -476,6 +513,11 @@ pub(crate) fn parse_propfind_xml(
                             own = true;
                             result.quota.available = available.trim().parse().ok();
                             result.quota.used = used.trim().parse().ok();
+                            continue;
+                        }
+                        // A server that ignores Depth lists the files of subfolders too.
+                        let below = vpath.strip_prefix(req_norm.trim_end_matches('/'));
+                        if below.is_some_and(|p| p.trim_start_matches('/').contains('/')) {
                             continue;
                         }
                         let name = vpath
@@ -522,17 +564,24 @@ pub(crate) fn parse_propfind_xml(
                     DavField::QuotaUsed => used.push_str(&text),
                     DavField::Etag => etag.push_str(&text),
                     DavField::Href => cur_href.push_str(&text),
+                    DavField::Status => cur_status.push_str(&text),
                     DavField::ContentLength => cur_size.push_str(&text),
                     DavField::LastModified => cur_mtime.push_str(&text),
                     DavField::None => {}
                 }
+            }
+            Ok(Event::CData(e)) if in_response && field == DavField::Href => {
+                cur_href.push_str(&e.xml10_content());
             }
             Ok(Event::GeneralRef(e)) if in_response && field != DavField::None => match field {
                 DavField::Etag => push_xml_ref(&mut etag, &e),
                 DavField::Href => push_xml_ref(&mut cur_href, &e),
                 DavField::ContentLength => push_xml_ref(&mut cur_size, &e),
                 DavField::LastModified => push_xml_ref(&mut cur_mtime, &e),
-                DavField::QuotaAvailable | DavField::QuotaUsed | DavField::None => {}
+                DavField::QuotaAvailable
+                | DavField::QuotaUsed
+                | DavField::Status
+                | DavField::None => {}
             },
             Ok(Event::Eof) => {
                 if !root_ok {
@@ -547,6 +596,10 @@ pub(crate) fn parse_propfind_xml(
         }
     }
 
+    // A script that runs into a limit ends its answer in the middle, and HTTP does not tell.
+    if !complete {
+        return Err("err.webdav.listingCut".into());
+    }
     // Without this the folder would look empty.
     if !own && foreign > 0 && result.entries.is_empty() {
         return Err("err.webdav.pathMismatch".into());
@@ -3086,5 +3139,51 @@ mod tests {
                 if complete { body } else { "old" }
             );
         }
+    }
+
+    #[test]
+    fn a_listing_that_breaks_off_is_an_error() {
+        let whole = "<multistatus><response><href>/</href></response><response><href>/a</href></response></multistatus>";
+        assert_eq!(parse_propfind_xml(whole, "", "/").unwrap().entries.len(), 1);
+        for end in ["</multistatus>", "</response></multistatus>"] {
+            let cut = whole.strip_suffix(end).unwrap();
+            assert_eq!(
+                parse_propfind_xml(cut, "", "/").err().as_deref(),
+                Some("err.webdav.listingCut"),
+                "{cut}"
+            );
+        }
+        assert!(
+            parse_propfind_xml("<multistatus/>", "", "/")
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_listing_has_only_the_folders_own_addressable_entries() {
+        let xml = r#"<multistatus><response><href>/d/</href></response>
+        <response><href>/d/sub/deep.txt</href></response>
+        <response><href><![CDATA[/d/a%20&b.txt]]></href></response>
+        <response><href>/d/locked</href><propstat><prop><lockdiscovery><activelock><locktoken><href>opaquelocktoken:1</href></locktoken></activelock></lockdiscovery></prop><status>HTTP/1.1 200 OK</status></propstat></response>
+        <response><href>/d/secret</href><status>HTTP/1.1 403 Forbidden</status></response>
+        <response><href>/d/%e9.txt</href></response>
+        <response><href>/d/b%5cs.txt</href></response></multistatus>"#;
+        let listing = parse_propfind_xml(xml, "", "/d").unwrap();
+        let paths: Vec<_> = listing.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["/d/a &b.txt", "/d/locked"]);
+        let skipped = serde_json::to_value(&listing).unwrap()["skipped"].clone();
+        assert_eq!(
+            skipped,
+            serde_json::json!(["secret", "\u{fffd}.txt", "b\\s.txt"])
+        );
+    }
+
+    #[test]
+    fn a_refused_folder_is_not_an_empty_one() {
+        let xml = "<multistatus><response><href>/d/</href><status>HTTP/1.1 403 Forbidden</status></response></multistatus>";
+        let error = parse_propfind_xml(xml, "", "/d").err().unwrap();
+        assert!(error.starts_with("err.ftp.denied|"), "{error}");
     }
 }
