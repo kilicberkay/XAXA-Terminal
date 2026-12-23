@@ -1288,7 +1288,7 @@
             {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000] as b (b)}<option value={b}></option>{/each}
           </datalist>
         </div>
-        <div class="col-span-6 grid grid-cols-4 gap-2">
+        <div class="col-span-6 grid grid-cols-2 gap-2">
           <div>
             <label class="label" for="pf-s-bits">{t("sidebar.serialDataBits")}</label>
             <select id="pf-s-bits" class="field" bind:value={f.serialDataBits}>
