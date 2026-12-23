@@ -10,7 +10,7 @@ import { app, attachDesktopFrameSink, handleDesktopClosed, openRdp, openVnc, set
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import { parseRdpFile } from "../lib/rdpFile";
 import DesktopTab from "./DesktopTab.svelte";
-import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi } from "./test-utils";
 
 /** A JPEG tile frame with only the header fields the size check reads; `jw`×`jh` is the size the JPEG claims */
 function makeJpegFrame(x: number, y: number, w: number, h: number, jw = w, jh = h): Uint8Array {
@@ -850,6 +850,13 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("rdp_record_stop")).toHaveLength(1));
     await waitFor(() => expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true));
     expect(toasts.some((t) => t.message.startsWith("Recording saved"))).toBe(false);
+  });
+
+  it("a second click on a toolbar menu's button closes the menu and sends no key", async () => {
+    const m = mockApi({ rdp_key: () => undefined });
+    render(DesktopTab, { tab: makeRdpTab() });
+    for (const name of ["Send special keys", "Clipboard sync", "Capture & Record"]) await expectMenuToggles(screen.getByRole("button", { name }));
+    expect(m.argsOf("rdp_key")).toEqual([]);
   });
 
   it("routes RDP pointer, wheel, keyboard scancodes, and Ctrl+Alt+Del to rdp_* IPC commands", async () => {

@@ -53,7 +53,7 @@
     /** The menu ends above this (its button at the bottom of the window stays free) */
     bottom?: number;
     items: MenuItem[];
-    /** The button that opened the menu: see closedByPress */
+    /** The button that opened the menu: the menu never covers it, see also closedByPress */
     button?: HTMLElement;
     onclose: () => void;
     /** Called when an action runs (a submenu closes its whole menu tree with it); defaults to onclose */
@@ -63,7 +63,8 @@
   } = $props();
 
   let menu: HTMLDivElement | undefined = $state();
-  let pos = $state({ left: 0, top: 0 });
+  let pos = $state<{ left: number; top: number; max?: number }>({ left: 0, top: 0 });
+  const maxHeight = $derived(pos.max ?? (bottom === undefined ? undefined : bottom - 4));
   let filter = $state("");
   let sub = $state<{ index: number; x: number; y: number } | null>(null);
   const showFilter = $derived(items.length > FILTER_MIN);
@@ -89,10 +90,17 @@
       if (want + r.width > window.innerWidth - 4) want = parent.left - r.width;
       else if (want < 4) want = parent.right;
     }
-    pos = {
-      left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)),
-      top: Math.max(4, Math.min(y, (bottom ?? window.innerHeight - 4) - r.height)),
-    };
+    let top = Math.max(4, Math.min(y, (bottom ?? window.innerHeight - 4) - r.height));
+    let max: number | undefined;
+    if (button) {
+      // Below the button, or above it when only that side has more room; a longer menu scrolls
+      const below = window.innerHeight - 4 - y;
+      const above = button.getBoundingClientRect().top - 8;
+      const up = r.height > below && above > below;
+      max = up ? above : below;
+      top = up ? 4 + above - Math.min(r.height, above) : y;
+    }
+    pos = { left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)), top, max };
     (menu.querySelector<HTMLElement>(":scope > input") ?? buttons()[0] ?? menu).focus();
   });
 
@@ -166,7 +174,7 @@
   role="menu"
   tabindex="-1"
   class="menu fixed z-50 max-h-[calc(100vh-8px)] max-w-[calc(100vw-8px)] overflow-y-auto"
-  style="left: {pos.left}px; top: {pos.top}px{bottom === undefined ? '' : `; max-height: ${bottom - 4}px`}"
+  style="left: {pos.left}px; top: {pos.top}px{maxHeight === undefined ? '' : `; max-height: ${maxHeight}px`}"
   {onkeydown}
 >
   {#if showFilter}

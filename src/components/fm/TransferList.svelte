@@ -57,7 +57,7 @@
     type TransferLogEntry,
   } from "../../lib/transfers.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
-  import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "../ContextMenu.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import { capturePointer } from "../pointerDrag";
@@ -520,6 +520,7 @@
   }
 
   function openMoreMenu(e: MouseEvent): void {
+    if (closedByPress(e.currentTarget as HTMLElement)) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items: MenuItem[] = [{ label: t("fmTransfers.log"), icon: "clock", run: () => (logOpen = true) }];
     if (finished) items.push(...clearItems());
@@ -1068,7 +1069,7 @@
 {/if}
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={() => (menu = null)} />
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} button={menu.opener} onclose={() => (menu = null)} />
 {/if}
 
 <ConfirmDialog

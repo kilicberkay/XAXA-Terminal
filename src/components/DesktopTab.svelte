@@ -79,7 +79,7 @@
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
   import { windowView } from "../lib/windowView.svelte";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
   import Icon from "./Icon.svelte";
@@ -2642,6 +2642,7 @@
   }
 
   function openMenu(kind: MenuKind, el: HTMLElement, items: MenuItem[]): void {
+    if (closedByPress(el)) return;
     openPopover = null;
     popoverOpener = null;
     const r = el.getBoundingClientRect();
@@ -3780,6 +3781,7 @@
         x={activeMenu.x}
         y={activeMenu.y}
         items={activeMenu.items}
+        button={activeMenu.opener}
         onclose={() => {
           const opener = activeMenu?.opener;
           activeMenu = null;

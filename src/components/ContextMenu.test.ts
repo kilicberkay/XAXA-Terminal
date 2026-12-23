@@ -303,4 +303,32 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     await fireEvent.keyDown(menu, { key: "z" });
     expect(document.activeElement).toBe(item("Copy path"));
   });
+
+  // Heights in the 768 px window of jsdom; the menu is 500 px high
+  it.each([
+    ["room below", 40, 68, { top: "70px", max: "694px" }],
+    ["too little room below, more above", 700, 728, { top: "196px", max: "692px" }],
+    ["too little room on both sides, more below", 300, 328, { top: "330px", max: "434px" }],
+    ["too little room on both sides, more above", 450, 478, { top: "4px", max: "442px" }],
+  ])("never covers its own button: %s", async (_name, top, bottom, want) => {
+    const button = document.createElement("button");
+    button.getBoundingClientRect = () => ({ top, bottom, left: 100, right: 128, width: 28, height: 28 }) as DOMRect;
+    vi.spyOn(HTMLDivElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 200, height: 500 } as DOMRect);
+    const items: MenuItem[] = [{ label: "Edit", icon: "edit", run: vi.fn() }];
+    const props = { x: 100, y: bottom + 2, items, onclose: vi.fn() };
+    try {
+      const { unmount } = render(ContextMenu, { ...props, button });
+      await tick();
+      const style = screen.getByRole("menu").style;
+      expect({ top: style.top, max: style.maxHeight }).toEqual(want);
+      unmount();
+      // At the pointer (no button) it moves up as far as it needs
+      render(ContextMenu, props);
+      await tick();
+      expect(screen.getByRole("menu").style.top).toBe(`${Math.min(bottom + 2, 264)}px`);
+      expect(screen.getByRole("menu").style.maxHeight).toBe("");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

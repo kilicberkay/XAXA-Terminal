@@ -1,7 +1,7 @@
 // Sidebar Projects view: segment switch, waiting badge and box, panes grouped by project, filter, keyboard and menu
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, mockApi } from "./test-utils";
 
 // jsdom has no matchMedia; settings.svelte calls it when the module loads
 vi.hoisted(() => {
@@ -633,6 +633,11 @@ describe("Projects as workspaces", () => {
     expect(plus("app").hasAttribute("data-new-terminal")).toBe(true);
     // Single plain terminal in a project stays a compact 1-row header instead of unfolding a redundant child row
     expect(tree().querySelectorAll("[data-row]")).toHaveLength(0);
+  });
+
+  it("a second click on a project's More actions closes the menu", async () => {
+    await show(tab("app", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]));
+    await expectMenuToggles(header("app").parentElement!.querySelector<HTMLElement>("[data-project-more]")!);
   });
 
   it("+ opens a terminal in the project's own tab (unzoomed, in its folder); with no tab of its own, a new tab", async () => {

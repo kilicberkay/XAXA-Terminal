@@ -5910,7 +5910,8 @@ mod tests {
             "@",
             "a\\b",
             "\"q\"",
-            "Ş ü",
+            // Letters without a combining mark: tar on macOS writes others decomposed
+            "ı ø",
             "sub",
         ]
         .map(String::from)

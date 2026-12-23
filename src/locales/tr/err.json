@@ -285,7 +285,7 @@
   "err.rdp.typingLimit": "Tek seferde en fazla 32.768 karakter yazılabilir. Daha uzun metinler için panoyu kullan",
   "err.rdp.monitorLayout": "Seçilen ekran düzeni uygulanamadı",
   "err.rdp.gatewayJump": "RD Ağ Geçidi atlama sunucusuyla birlikte kullanılamaz",
-  "err.rdp.folderComma": "FreeRDP penceresi, yolunda virgül olan bir klasörü paylaşamaz. Profilde başka bir klasör seçin.",
+  "err.rdp.folderComma": "FreeRDP penceresi, yolunda virgül olan bir klasörü paylaşamaz. Profilde başka bir klasör seç.",
   "err.rdp.gatewayIron": "Dahili IronRDP motoru RD Ağ Geçidi üzerinden bağlanamaz. FreeRDP 3'ü kur ya da ağ geçidini profilden kaldır.",
   "err.rdp.gatewayCert": "RD Ağ Geçidi sertifikası güvenilir değil. Sertifikayı veren CA'yı bu bilgisayara yükle.",
   "err.rdp.timeout": "RDP bağlantısı zaman aşımına uğradı",
