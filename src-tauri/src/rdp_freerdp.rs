@@ -256,7 +256,8 @@ bridge_api! {
     fn xaxa_freerdp_resize(sess: *mut XaxaRdpSession, width: u32, height: u32, scale_factor: u32);
     fn xaxa_freerdp_set_monitors(sess: *mut XaxaRdpSession, monitors: *const XaxaRdpMonitor, count: usize);
     fn xaxa_freerdp_clipboard_send(sess: *mut XaxaRdpSession, utf8: *const c_char, len: usize);
-    fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8);
+    fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8, leaving: u8);
+    fn xaxa_freerdp_fetch_missed_clipboard(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
     fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
     fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
@@ -337,6 +338,8 @@ struct CallbackState {
     caps: StdMutex<(bool, bool)>,
     local_clipboard_text: StdMutex<SyncedText>,
     clipboard_enabled: AtomicBool,
+    /// The tab was left: text asked for before that is still taken over until then, once.
+    clipboard_late_until: StdMutex<Option<std::time::Instant>>,
     clipboard_epoch: Arc<AtomicU64>,
     next_repaint_tag: AtomicU64,
     pending_repaints: StdMutex<HashMap<u64, Option<String>>>,
@@ -805,7 +808,17 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
             return;
         }
         let cb = unsafe { &*(userdata as *const CallbackState) };
-        if !crate::vault::is_unlocked() || !cb.clipboard_enabled.load(Ordering::Acquire) {
+        // The bridge only reports text while the sync is off if it was asked for before the tab was left.
+        let late = !cb.clipboard_enabled.load(Ordering::Acquire);
+        if !crate::vault::is_unlocked()
+            || late
+                && !cb
+                    .clipboard_late_until
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .is_some_and(|until| std::time::Instant::now() < until)
+        {
             return;
         }
         let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };
@@ -815,12 +828,16 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
             slot.set(Some(to_crlf(&text)));
+            if late {
+                slot.pause();
+            }
         }
         let _ = cb.app.emit(
             "rdp-clipboard",
             RdpClipboardEvent {
                 conn_id: &cb.conn_id,
                 text: local_line_ends(text),
+                late,
             },
         );
     }));
@@ -1352,6 +1369,7 @@ pub(crate) async fn connect_embedded(
         caps: StdMutex::new((false, false)),
         local_clipboard_text: StdMutex::default(),
         clipboard_enabled: AtomicBool::new(clipboard && !view_only),
+        clipboard_late_until: StdMutex::default(),
         clipboard_epoch: Arc::default(),
         next_repaint_tag: AtomicU64::new(1),
         pending_repaints: StdMutex::new(HashMap::new()),
@@ -1697,10 +1715,21 @@ pub(crate) async fn connect_embedded(
                                             bytes.len(),
                                         );
                                     }
+                                } else if !text.is_empty() {
+                                    // Nothing was copied here since: take over what the server copied meanwhile.
+                                    unsafe { xaxa_freerdp_fetch_missed_clipboard(handle.raw()) };
                                 }
                             }
                         }
-                        RdpControl::SetClipboard(enabled) => {
+                        RdpControl::SetClipboard { enabled, leaving } => {
+                            // Only leaving the tab itself starts the time, not a later switch between other tabs.
+                            if !leaving || task_cb.clipboard_enabled.load(Ordering::Acquire) {
+                                *task_cb
+                                    .clipboard_late_until
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
+                                    leaving.then(|| std::time::Instant::now() + crate::rdp::LATE_CLIPBOARD);
+                            }
                             task_cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
                             task_cb.clipboard_enabled.store(enabled, Ordering::Release);
                             if !enabled {
@@ -1714,7 +1743,11 @@ pub(crate) async fn connect_embedded(
                                 }
                             }
                             unsafe {
-                                xaxa_freerdp_set_clipboard_enabled(handle.raw(), u8::from(enabled));
+                                xaxa_freerdp_set_clipboard_enabled(
+                                    handle.raw(),
+                                    u8::from(enabled),
+                                    u8::from(leaving),
+                                );
                             }
                         }
                         RdpControl::SetAudioMuted(muted) => unsafe {
@@ -2065,7 +2098,7 @@ mod tests {
             xaxa_freerdp_sync_locks(sess, 0, 1, 0);
             xaxa_freerdp_resize(sess, 2560, 1440, 100);
             xaxa_freerdp_clipboard_send(sess, b"hi".as_ptr() as *const c_char, 2);
-            xaxa_freerdp_set_clipboard_enabled(sess, 0);
+            xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
             xaxa_freerdp_set_audio_muted(sess, 1);
             xaxa_freerdp_request_repaint(sess, 1);
             xaxa_freerdp_set_output_visible(sess, 0);

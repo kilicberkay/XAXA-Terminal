@@ -202,6 +202,8 @@ static int xaxa_av_load(void) {
 #define XAXA_CLIP_KIND_TEXT 0u
 #define XAXA_CLIP_KIND_PNG  1u
 #define XAXA_CLIP_KIND_DIB  2u
+/* Same as LATE_CLIPBOARD in rdp.rs */
+#define XAXA_CLIP_LATE_MS   2000u
 #define XAXA_MAX_RDPSND_DEV 4
 #define XAXA_MAX_YUV_SURFS  16
 
@@ -215,6 +217,7 @@ typedef enum {
     CMD_SET_MONITORS,
     CMD_CLIPBOARD_SEND,
     CMD_SET_CLIPBOARD_ENABLED,
+    CMD_FETCH_MISSED_CLIPBOARD,
     CMD_REPAINT_FULL,
     CMD_RECORD_SNAPSHOT,
     CMD_SET_OUTPUT_VISIBLE
@@ -261,6 +264,7 @@ typedef struct XaxaCmd {
         } clip;
         struct {
             uint8_t enabled;
+            uint8_t leaving;
         } flag;
         struct {
             uint64_t tag;
@@ -344,6 +348,10 @@ typedef struct {
     uint8_t pending_clip_kind;
     uint8_t clip_inflight;
     uint8_t discard_clip;
+    /* Text copied on the server that was not taken over because the sync was off. */
+    uint8_t clip_missed;
+    /* The tab was left with a text request open: until then its answer is still delivered, once. */
+    uint64_t clip_late_until;
     uint8_t queued_clip_kind;
     uint32_t queued_clip_fmt;
     char* local_clip_utf8;
@@ -1084,7 +1092,8 @@ static UINT xaxa_clip_monitor_ready(
     xctx->clip_ready = 1;
 
     EnterCriticalSection(&xctx->clip_lock);
-    uint8_t has_text = (xctx->clipboard_enabled && xctx->local_clip_utf8 && xctx->local_clip_len > 0) ? 1 : 0;
+    /* Not held: synced, or sent by the user while the sync is off. */
+    uint8_t has_text = (!xctx->clip_held && xctx->local_clip_utf8 && xctx->local_clip_len > 0) ? 1 : 0;
     xctx->clip_owner = has_text;
     LeaveCriticalSection(&xctx->clip_lock);
     /* Only now: after this, a sync that goes off again counts its text as announced. */
@@ -1107,6 +1116,29 @@ static UINT request_clip_format(CliprdrClientContext* clip, uint32_t fmt) {
     return rc;
 }
 
+static UINT want_clip_format(CliprdrClientContext* clip, uint32_t req_fmt, uint8_t req_kind) {
+    XaxaRdpContext* xctx = (XaxaRdpContext*)clip->custom;
+    if (!clip->ClientFormatDataRequest) return CHANNEL_RC_OK;
+    /* The response carries no format id. Do not send a new request before the previous response is consumed. */
+    EnterCriticalSection(&xctx->clip_lock);
+    if (!xctx->clipboard_enabled) {
+        xctx->clip_missed = req_fmt != 0 && req_kind == XAXA_CLIP_KIND_TEXT;
+        req_fmt = 0;
+    }
+    if (xctx->clip_inflight) {
+        xctx->discard_clip = 1;
+        xctx->queued_clip_fmt = req_fmt;
+        xctx->queued_clip_kind = req_kind;
+        req_fmt = 0;
+    } else if (req_fmt) {
+        xctx->clip_inflight = 1;
+        xctx->discard_clip = 0;
+        xctx->pending_clip_kind = req_kind;
+    }
+    LeaveCriticalSection(&xctx->clip_lock);
+    return req_fmt ? request_clip_format(clip, req_fmt) : CHANNEL_RC_OK;
+}
+
 static UINT xaxa_clip_server_format_list(
     CliprdrClientContext* clip,
     const CLIPRDR_FORMAT_LIST* formatList
@@ -1125,9 +1157,10 @@ static UINT xaxa_clip_server_format_list(
 
     EnterCriticalSection(&xctx->clip_lock);
     xctx->clip_owner = 0;
-    uint8_t enabled = xctx->clipboard_enabled;
+    xctx->clip_missed = 0;
+    /* An open request would now be answered with something copied after the tab was left. */
+    xctx->clip_late_until = 0;
     LeaveCriticalSection(&xctx->clip_lock);
-    if (!enabled) return CHANNEL_RC_OK;
 
     uint32_t req_fmt = 0;
     uint8_t req_kind = XAXA_CLIP_KIND_TEXT;
@@ -1159,22 +1192,7 @@ static UINT xaxa_clip_server_format_list(
         }
     }
 
-    if (!clip->ClientFormatDataRequest) return CHANNEL_RC_OK;
-    /* The response carries no format id. Do not send a new request before the previous response is consumed. */
-    EnterCriticalSection(&xctx->clip_lock);
-    if (!xctx->clipboard_enabled) req_fmt = 0;
-    if (xctx->clip_inflight) {
-        xctx->discard_clip = 1;
-        xctx->queued_clip_fmt = req_fmt;
-        xctx->queued_clip_kind = req_kind;
-        req_fmt = 0;
-    } else if (req_fmt) {
-        xctx->clip_inflight = 1;
-        xctx->discard_clip = 0;
-        xctx->pending_clip_kind = req_kind;
-    }
-    LeaveCriticalSection(&xctx->clip_lock);
-    return req_fmt ? request_clip_format(clip, req_fmt) : CHANNEL_RC_OK;
+    return want_clip_format(clip, req_fmt, req_kind);
 }
 
 static UINT xaxa_clip_server_format_list_response(
@@ -1238,8 +1256,12 @@ static UINT xaxa_clip_server_format_data_response(
     if (!clip || !clip->custom || !response) return CHANNEL_RC_OK;
     XaxaRdpContext* xctx = (XaxaRdpContext*)clip->custom;
     EnterCriticalSection(&xctx->clip_lock);
-    uint8_t deliver = xctx->clip_inflight && xctx->clipboard_enabled && !xctx->discard_clip;
     uint8_t kind = xctx->pending_clip_kind;
+    uint8_t late = !xctx->clipboard_enabled && xctx->clip_late_until > GetTickCount64();
+    uint8_t deliver = xctx->clip_inflight && (xctx->clipboard_enabled || late) && !xctx->discard_clip;
+    /* Too late: fetched when the sync is on again. */
+    if (xctx->clip_late_until && !xctx->clipboard_enabled && !late) xctx->clip_missed = 1;
+    xctx->clip_late_until = 0;
     uint32_t next = xctx->clipboard_enabled ? xctx->queued_clip_fmt : 0;
     xctx->clip_inflight = next != 0;
     xctx->pending_clip_kind = xctx->queued_clip_kind;
@@ -1277,7 +1299,7 @@ static UINT xaxa_clip_server_format_data_response(
 
     /* Record as latest clipboard content so focus re-sync doesn't bounce it back */
     EnterCriticalSection(&xctx->clip_lock);
-    if (!xctx->clipboard_enabled) {
+    if (!xctx->clipboard_enabled && !late) {
         LeaveCriticalSection(&xctx->clip_lock);
         free(utf8);
         return CHANNEL_RC_OK;
@@ -3009,6 +3031,8 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 xctx->local_clip_utf8 = cmd->u.clip.utf8;
                 xctx->local_clip_len = cmd->u.clip.len;
                 xctx->clip_held = 0;
+                /* What was copied here is newer than what was missed. */
+                xctx->clip_missed = 0;
                 cmd->u.clip.utf8 = NULL;
                 cmd->u.clip.len = 0;
                 LeaveCriticalSection(&xctx->clip_lock);
@@ -3019,14 +3043,40 @@ static void drain_commands(XaxaRdpContext* xctx) {
             }
             case CMD_SET_CLIPBOARD_ENABLED:
                 EnterCriticalSection(&xctx->clip_lock);
+                /* A switch between other tabs does not start the time again. */
+                if (cmd->u.flag.leaving && !xctx->clipboard_enabled) {
+                    LeaveCriticalSection(&xctx->clip_lock);
+                    break;
+                }
                 xctx->clipboard_enabled = cmd->u.flag.enabled;
+                xctx->clip_late_until = 0;
                 if (!xctx->clipboard_enabled) {
-                    xctx->discard_clip = 1;
+                    uint8_t open_text = xctx->clip_inflight && !xctx->discard_clip &&
+                        xctx->pending_clip_kind == XAXA_CLIP_KIND_TEXT;
+                    if (open_text && cmd->u.flag.leaving) {
+                        xctx->clip_late_until = GetTickCount64() + XAXA_CLIP_LATE_MS;
+                    } else {
+                        if (open_text ||
+                            (xctx->queued_clip_fmt && xctx->queued_clip_kind == XAXA_CLIP_KIND_TEXT)) {
+                            xctx->clip_missed = 1;
+                        }
+                        xctx->discard_clip = 1;
+                    }
                     xctx->queued_clip_fmt = 0;
                 }
                 xctx->clip_held = !xctx->clipboard_enabled;
                 LeaveCriticalSection(&xctx->clip_lock);
                 break;
+            case CMD_FETCH_MISSED_CLIPBOARD: {
+                EnterCriticalSection(&xctx->clip_lock);
+                uint8_t missed = xctx->clipboard_enabled && xctx->clip_missed;
+                if (missed) xctx->clip_missed = 0;
+                LeaveCriticalSection(&xctx->clip_lock);
+                if (missed && xctx->cliprdr && xctx->clip_ready) {
+                    (void)want_clip_format(xctx->cliprdr, XAXA_CF_UNICODETEXT, XAXA_CLIP_KIND_TEXT);
+                }
+                break;
+            }
             case CMD_REPAINT_FULL:
                 /* A view that was just attached has no report yet. */
                 xctx->stats_idle_sent = 0;
@@ -3626,11 +3676,19 @@ void xaxa_freerdp_clipboard_send(XaxaRdpSession* sess, const char* utf8, size_t 
     enqueue_cmd(sess, cmd);
 }
 
-void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled) {
+void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled, uint8_t leaving) {
     XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_SET_CLIPBOARD_ENABLED;
     cmd->u.flag.enabled = enabled ? 1 : 0;
+    cmd->u.flag.leaving = leaving ? 1 : 0;
+    enqueue_cmd(sess, cmd);
+}
+
+void xaxa_freerdp_fetch_missed_clipboard(XaxaRdpSession* sess) {
+    XaxaCmd* cmd = new_cmd(sess);
+    if (!cmd) return;
+    cmd->kind = CMD_FETCH_MISSED_CLIPBOARD;
     enqueue_cmd(sess, cmd);
 }
 

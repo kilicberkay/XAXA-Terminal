@@ -265,6 +265,8 @@ pub(crate) struct RdpCapabilitiesEvent<'a> {
 pub(crate) struct RdpClipboardEvent<'a> {
     pub(crate) conn_id: &'a str,
     pub(crate) text: String,
+    /// Asked for before the tab was left: the only text a background tab may still take over.
+    pub(crate) late: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -348,7 +350,11 @@ pub(crate) enum RdpControl {
     SetMonitors(Vec<RdpMonitorInput>),
     ClipboardSend(String),
     ClipboardSyncIfChanged(String),
-    SetClipboard(bool),
+    SetClipboard {
+        enabled: bool,
+        /// The tab was left: text already asked for may still arrive for a moment.
+        leaving: bool,
+    },
     SetAudioMuted(bool),
     /// Only the FreeRDP 3 engine reads it (not built on Windows).
     #[cfg_attr(windows, allow(dead_code))]
@@ -564,7 +570,13 @@ impl RdpManager {
         let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
             let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
-            let _ = mgr.send_control(&id, RdpControl::SetClipboard(false));
+            let _ = mgr.send_control(
+                &id,
+                RdpControl::SetClipboard {
+                    enabled: false,
+                    leaving: false,
+                },
+            );
             close_monitor_windows_for(app, &id);
         }
     }
@@ -660,9 +672,12 @@ impl RdpManager {
             RdpControl::ClipboardSyncIfChanged(text) => {
                 RdpControl::ClipboardSyncIfChanged(clipboard_text(&text)?)
             }
-            RdpControl::SetClipboard(enabled) => {
+            RdpControl::SetClipboard { enabled, leaving } => {
                 s.clipboard = enabled;
-                RdpControl::SetClipboard(enabled && !s.view_only)
+                RdpControl::SetClipboard {
+                    enabled: enabled && !s.view_only,
+                    leaving: leaving && !s.view_only,
+                }
             }
             _ => ctrl,
         };
@@ -695,7 +710,10 @@ impl RdpManager {
                     .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             }
             s.control_tx
-                .try_send(RdpControl::SetClipboard(s.clipboard && !view_only))
+                .try_send(RdpControl::SetClipboard {
+                    enabled: s.clipboard && !view_only,
+                    leaving: false,
+                })
                 .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             s.view_only = view_only;
         }
@@ -2011,6 +2029,11 @@ impl SyncedText {
         self.text.clone().or_else(|| self.once.take())
     }
 
+    /// Whether the server is told about the text when its clipboard channel opens.
+    fn announced_on_open(&self, synced: bool) -> bool {
+        (synced && self.text.is_some()) || self.once.is_some()
+    }
+
     pub(crate) fn pause(&mut self) {
         if let Some(text) = self.text.take() {
             self.paused = Some(text);
@@ -2024,6 +2047,54 @@ impl SyncedText {
             self.text = self.paused.take();
         }
         self.text.as_deref() != Some(text)
+    }
+}
+
+/// How long after a tab switch the answer to an open clipboard request is still taken over.
+pub(crate) const LATE_CLIPBOARD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Text copied on the server while the tab that may write it to the local clipboard comes and goes.
+#[derive(Default)]
+struct RemoteText {
+    /// Requests the server has not answered yet.
+    open: u32,
+    /// The newest text was not taken over: it is asked for when the user is back and copied nothing here meanwhile.
+    missed: bool,
+    /// The tab was left with a request open: its answer is still taken over until then, once.
+    late_until: Option<std::time::Instant>,
+}
+
+impl RemoteText {
+    /// Something was copied on the server; true: ask for its text now.
+    fn copied(&mut self, text: bool, enabled: bool) -> bool {
+        // An open request would now be answered with something copied after the tab was left.
+        self.late_until = None;
+        self.missed = text && !enabled;
+        self.ask(text && enabled)
+    }
+
+    fn ask(&mut self, now: bool) -> bool {
+        self.open += u32::from(now);
+        now
+    }
+
+    /// The sync goes off. `was_on`: only leaving the tab itself starts the time, not a later switch between other tabs.
+    fn pause(&mut self, was_on: bool, leaving: bool, now: std::time::Instant) {
+        if was_on || !leaving {
+            self.late_until = (leaving && self.open > 0).then(|| now + LATE_CLIPBOARD);
+        }
+    }
+
+    /// An answer arrived; whether it may be taken over.
+    fn answered(&mut self, enabled: bool, now: std::time::Instant) -> bool {
+        self.open = self.open.saturating_sub(1);
+        if enabled {
+            return true;
+        }
+        // Of several answers only the last one is the newest text.
+        let late = self.open == 0 && self.late_until.take().is_some_and(|until| now < until);
+        self.missed = !late;
+        late
     }
 }
 
@@ -2394,6 +2465,9 @@ where
         let mut local_clipboard = SyncedText::default();
         // The server's clipboard currently is the text this session announced.
         let mut clipboard_owner = false;
+        // Set while the channel was opening, after the list of formats was sent: announced once it is ready.
+        let mut unannounced = false;
+        let mut remote_text = RemoteText::default();
         let mut recorder: Option<RdpRecorder> = None;
         let mut record_dirty = true;
         let mut record_tick = tokio::time::interval(Duration::from_millis(66));
@@ -2528,11 +2602,24 @@ where
                                     clipboard: clipboard_ready,
                                 },
                             );
+                            if std::mem::take(&mut unannounced) {
+                                let text = [ClipboardFormat::new(CF_UNICODETEXT)];
+                                let formats = if clipboard_owner { &text[..] } else { &[] };
+                                let msgs = active_stage
+                                    .get_svc_processor_mut::<CliprdrClient>()
+                                    .and_then(|c| c.initiate_copy(formats).ok());
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
                         }
                         ClipEvent::RequestFormatList => {
-                            // Text synced while the channel was still opening is announced now.
+                            // Text synced or sent while the channel was still opening is announced now.
                             let text = [ClipboardFormat::new(CF_UNICODETEXT)];
-                            clipboard_owner = clipboard_enabled && local_clipboard.text.is_some();
+                            unannounced = false;
+                            clipboard_owner = local_clipboard.announced_on_open(clipboard_enabled);
                             if !clipboard_owner {
                                 // Paused before the channel opened, so never announced.
                                 local_clipboard.set(None);
@@ -2549,7 +2636,8 @@ where
                         }
                         ClipEvent::RemoteCopy { text } => {
                             clipboard_owner = false;
-                            if text && clipboard_enabled && crate::vault::is_unlocked() {
+                            unannounced = false;
+                            if remote_text.copied(text, clipboard_enabled && crate::vault::is_unlocked()) {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
@@ -2578,14 +2666,22 @@ where
                             }
                         }
                         ClipEvent::FormatDataResponse { is_error, data } => {
-                            if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
+                            let take = remote_text.answered(
+                                clipboard_enabled && crate::vault::is_unlocked(),
+                                std::time::Instant::now(),
+                            );
+                            if !is_error && take && crate::vault::is_unlocked() {
                                 let text = decode_utf16le_nul(&data);
                                 local_clipboard.text = Some(to_crlf(&text));
+                                if !clipboard_enabled {
+                                    local_clipboard.pause();
+                                }
                                 let _ = task_app.emit(
                                     "rdp-clipboard",
                                     RdpClipboardEvent {
                                         conn_id: &task_conn_id,
                                         text: local_line_ends(text),
+                                        late: !clipboard_enabled,
                                     },
                                 );
                             }
@@ -2651,9 +2747,12 @@ where
                             }
                         }
                         RdpControl::ClipboardSend(text) => {
-                            if clipboard_ready {
-                                clipboard_owner = true;
-                                local_clipboard.send(text, clipboard_enabled);
+                            clipboard_owner = true;
+                            remote_text.missed = false;
+                            local_clipboard.send(text, clipboard_enabled);
+                            if !clipboard_ready {
+                                unannounced = true;
+                            } else {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| {
@@ -2673,10 +2772,26 @@ where
                             } else {
                                 local_clipboard.differs(&text)
                             };
+                            if clipboard_enabled && !changed && !text.is_empty() {
+                                let missed = std::mem::take(&mut remote_text.missed);
+                                if remote_text.ask(missed) {
+                                    let msgs = active_stage
+                                        .get_svc_processor_mut::<CliprdrClient>()
+                                        .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
+                                    if let Some(msgs) = msgs
+                                        && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                    {
+                                        break Some(e);
+                                    }
+                                }
+                            }
                             if clipboard_enabled && changed {
+                                // What was copied here is newer than what was missed.
+                                remote_text.missed = false;
                                 clipboard_owner = !text.is_empty();
                                 local_clipboard.set(clipboard_owner.then_some(text));
                                 if !clipboard_ready {
+                                    unannounced = true;
                                     continue;
                                 }
                                 let text = [ClipboardFormat::new(CF_UNICODETEXT)];
@@ -2691,9 +2806,12 @@ where
                                 }
                             }
                         }
-                        RdpControl::SetClipboard(enabled) => {
+                        RdpControl::SetClipboard { enabled, leaving } => {
+                            if !enabled {
+                                local_clipboard.pause();
+                                remote_text.pause(clipboard_enabled, leaving, std::time::Instant::now());
+                            }
                             clipboard_enabled = enabled;
-                            if !enabled { local_clipboard.pause(); }
                         }
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
@@ -3394,8 +3512,10 @@ pub fn rdp_set_clipboard(
     state: State<'_, RdpManager>,
     conn_id: String,
     enabled: bool,
+    leaving: Option<bool>,
 ) -> CmdResult<()> {
-    state.send_control(&conn_id, RdpControl::SetClipboard(enabled))
+    let leaving = !enabled && leaving.unwrap_or(false);
+    state.send_control(&conn_id, RdpControl::SetClipboard { enabled, leaving })
 }
 
 #[tauri::command]
@@ -4972,6 +5092,75 @@ mod tests {
         clip.send("b".into(), true);
         assert_eq!(clip.fetch(), clip.fetch());
         assert!(!clip.differs("b"));
+    }
+
+    #[test]
+    fn text_sent_before_the_channel_is_open_is_announced_when_it_opens() {
+        let mut clip = SyncedText::default();
+        assert!(!clip.announced_on_open(true));
+        clip.send("a".into(), true);
+        assert!(clip.announced_on_open(true));
+        clip.send("b".into(), false);
+        assert!(clip.announced_on_open(false));
+        assert_eq!(clip.fetch().as_deref(), Some("b"));
+        // Only synced text: not announced while the sync is off.
+        clip.set(Some("c".into()));
+        assert!(!clip.announced_on_open(false));
+    }
+
+    #[test]
+    fn an_answer_asked_for_before_the_tab_was_left_is_taken_over_once_and_soon() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        assert!(remote.copied(true, true));
+        remote.pause(true, true, now);
+        // Switching on between other tabs does not start the time again.
+        remote.pause(false, true, now + LATE_CLIPBOARD / 2);
+        assert_eq!(remote.late_until, Some(now + LATE_CLIPBOARD));
+        assert!(remote.answered(false, now + LATE_CLIPBOARD / 2));
+        assert!(!remote.missed);
+        assert!(!remote.answered(false, now), "only once");
+
+        // Too late, or the sync was turned off instead: fetched when the user is back.
+        for (leaving, after) in [(true, LATE_CLIPBOARD), (false, LATE_CLIPBOARD / 2)] {
+            let mut remote = RemoteText::default();
+            remote.copied(true, true);
+            remote.pause(true, leaving, now);
+            assert!(!remote.answered(false, now + after));
+            assert!(remote.missed);
+        }
+
+        // Two copies right before leaving: only the newest counts.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(!remote.answered(false, now));
+        assert!(remote.answered(false, now));
+        assert!(!remote.missed);
+    }
+
+    #[test]
+    fn a_background_tab_takes_over_nothing_that_was_copied_later() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        remote.pause(true, true, now);
+        assert!(!remote.copied(true, false), "nothing is asked for");
+        assert!(remote.missed);
+        remote.copied(false, false);
+        assert!(!remote.missed, "an image replaced the text");
+
+        // The open request is answered with what was copied after leaving.
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        remote.copied(true, false);
+        assert!(!remote.answered(false, now));
+        assert!(remote.missed);
+        // Back in time: the answer counts again.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(remote.answered(true, now));
     }
 
     #[test]

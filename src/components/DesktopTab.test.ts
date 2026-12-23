@@ -1056,6 +1056,44 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("takes over text asked for before the tab was left, and nothing else in the background", async () => {
+    const m = mockApi({ rdp_set_clipboard: () => undefined, desktop_clipboard_write: () => undefined, rdp_set_view_only: () => undefined });
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const vault = app.vault;
+    app.vault = "unlocked";
+    try {
+      const tab = makeRdpTab();
+      render(DesktopTab, { tab });
+      await waitFor(() => expect(m.argsOf("rdp_set_clipboard").at(-1)).toEqual({ connId: "r1", enabled: true }));
+      app.activeId = "other";
+      await waitFor(() => expect(m.argsOf("rdp_set_clipboard").at(-1)).toEqual({ connId: "r1", enabled: false, leaving: true }));
+
+      const copy = (text: string, late: boolean) => emit("rdp-clipboard", { connId: "r1", text, late });
+      await copy("not asked for", false);
+      await copy("late", true);
+      await waitFor(() => expect(m.argsOf("desktop_clipboard_write")).toEqual([{ text: "late" }]));
+
+      app.vault = "locked";
+      await copy("locked", true);
+      app.vault = "unlocked";
+      app.activeId = tab.id;
+      await new Promise((r) => setTimeout(r, 0));
+      await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+      await fireEvent.click(screen.getByRole("menuitemradio", { name: "Clipboard sync" }));
+      await waitFor(() => expect(m.argsOf("rdp_set_clipboard").at(-1)).toEqual({ connId: "r1", enabled: false }));
+      await copy("sync off", true);
+      app.activeId = "other";
+      await new Promise((r) => setTimeout(r, 0));
+      expect(m.argsOf("rdp_set_clipboard").at(-1)).toEqual({ connId: "r1", enabled: false });
+      expect(m.argsOf("desktop_clipboard_write")).toEqual([{ text: "late" }]);
+    } finally {
+      app.vault = vault;
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("stops receiving the VNC clipboard when the tab changes or the user turns it off", async () => {
     const m = mockApi({ vnc_set_clipboard: () => undefined, vnc_set_view_only: () => undefined });
     const tab = makeVncTab();

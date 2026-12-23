@@ -422,6 +422,8 @@ export interface RdpMonitorsClosedEvent {
 export interface RdpClipboardEvent {
   connId: string;
   text: string;
+  /** Asked for right before the user left the tab: taken over although the tab is in the background */
+  late?: boolean;
 }
 
 export type RdpConnectResult =
@@ -1815,7 +1817,9 @@ export const api = {
   rdpSetMonitors: (connId: string, monitors: RdpMonitorInput[]) =>
     invoke<void>("rdp_set_monitors", { connId, monitors }),
   rdpClipboardSend: (connId: string, text: string) => invoke<void>("rdp_clipboard_send", { connId, text }),
-  rdpSetClipboard: (connId: string, enabled: boolean) => invoke<void>("rdp_set_clipboard", { connId, enabled }),
+  /** `leaving`: the user left the tab, text the server is already sending is still taken over for a moment */
+  rdpSetClipboard: (connId: string, enabled: boolean, leaving?: boolean) =>
+    invoke<void>("rdp_set_clipboard", { connId, enabled, leaving }),
   rdpSetAudioMuted: (connId: string, muted: boolean) => invoke<void>("rdp_set_audio_muted", { connId, muted }),
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => sendInOrder(connId, "rdp_set_view_only", { connId, viewOnly }),
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>

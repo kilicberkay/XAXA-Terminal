@@ -560,7 +560,8 @@
     const active = app.activeId === tab.id;
     if (active && app.vault !== "unlocked") return;
     const enabled = active && untrack(() => clipboardSync);
-    void api.rdpSetClipboard(connId, enabled).catch((e) => {
+    const leaving = (!active && untrack(() => clipboardSync && !viewOnly)) || undefined;
+    void api.rdpSetClipboard(connId, enabled, leaving).catch((e) => {
       if (tab.connId === connId && connected && app.vault === "unlocked") toast(errorText(e), "error");
     });
   });
@@ -1357,10 +1358,12 @@
     }
     const listenClipboard = isRdp ? onRdpClipboard : onVncClipboard;
     track(listenClipboard((e) => {
-      if (!e.text || !clipboardSync || !canSendClipboard(e.connId)) return;
+      const late = "late" in e && e.late === true;
+      const allowed = () => clipboardSync && canSendClipboard(e.connId, late);
+      if (!e.text || !allowed()) return;
       const written = () => recordClip(e.text, "desktop", tab.title);
       const writeNative = () => {
-        if (!disposed && clipboardSync && canSendClipboard(e.connId)) {
+        if (!disposed && allowed()) {
           void api.desktopClipboardWrite(e.text).then(written, () => {});
         }
       };
@@ -1813,8 +1816,10 @@
     return "";
   }
 
-  function canSendClipboard(connId: string): boolean {
-    return connected && tab.connId === connId && !viewOnly && app.activeId === tab.id && app.vault !== "locked";
+  function canSendClipboard(connId: string, background = false): boolean {
+    return (
+      connected && tab.connId === connId && !viewOnly && (background || app.activeId === tab.id) && app.vault !== "locked"
+    );
   }
 
   const TYPE_KEYS = 16;

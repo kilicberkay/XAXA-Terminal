@@ -5,11 +5,12 @@
 #include <stdio.h>
 
 static int announced;
+static UINT32 announced_formats;
 static int answered;
 
 static UINT fake_format_list(CliprdrClientContext* clip, const CLIPRDR_FORMAT_LIST* list) {
     (void)clip;
-    (void)list;
+    announced_formats = list->numFormats;
     announced++;
     return CHANNEL_RC_OK;
 }
@@ -28,6 +29,48 @@ static int server_can_fetch(CliprdrClientContext* clip) {
     return answered;
 }
 
+static int requested;
+static int received;
+
+static UINT fake_data_request(CliprdrClientContext* clip, const CLIPRDR_FORMAT_DATA_REQUEST* req) {
+    (void)clip;
+    requested += req->requestedFormatId == XAXA_CF_UNICODETEXT;
+    return CHANNEL_RC_OK;
+}
+
+static void on_text(void* userdata, const char* utf8, size_t len) {
+    (void)userdata; (void)utf8; (void)len;
+    received++;
+}
+
+static void server_copies(CliprdrClientContext* clip, UINT32 format) {
+    CLIPRDR_FORMAT entry = { 0 };
+    CLIPRDR_FORMAT_LIST list = { 0 };
+    entry.formatId = format;
+    list.numFormats = 1;
+    list.formats = &entry;
+    (void)xaxa_clip_server_format_list(clip, &list);
+}
+
+static void server_answers(CliprdrClientContext* clip) {
+    static const WCHAR text[] = { 'h', 'i', 0 };
+    CLIPRDR_FORMAT_DATA_RESPONSE resp = { 0 };
+    resp.common.msgFlags = CB_RESPONSE_OK;
+    resp.common.dataLen = sizeof(text);
+    resp.requestedFormatData = (const BYTE*)text;
+    (void)xaxa_clip_server_format_data_response(clip, &resp);
+}
+
+static void sync(XaxaRdpSession* sess, uint8_t enabled, uint8_t leaving) {
+    xaxa_freerdp_set_clipboard_enabled(sess, enabled, leaving);
+    drain_commands((XaxaRdpContext*)sess->instance->context);
+}
+
+static void fetch_missed(XaxaRdpSession* sess) {
+    xaxa_freerdp_fetch_missed_clipboard(sess);
+    drain_commands((XaxaRdpContext*)sess->instance->context);
+}
+
 #define CHECK(cond) \
     do { \
         if (!(cond)) { \
@@ -35,6 +78,63 @@ static int server_can_fetch(CliprdrClientContext* clip) {
             return 1; \
         } \
     } while (0)
+
+/* Text copied on the server around a tab switch. */
+static int check_missed_text(XaxaRdpSession* sess, CliprdrClientContext* clip) {
+    XaxaRdpContext* xctx = (XaxaRdpContext*)clip->custom;
+    /* Asked for before the tab was left: delivered once, out of the server's reach, nothing left to fetch. */
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    CHECK(requested == 1);
+    sync(sess, 0, 1);
+    uint64_t until = xctx->clip_late_until -= 1000;
+    sync(sess, 0, 1);
+    CHECK(xctx->clip_late_until == until);
+    server_answers(clip);
+    server_answers(clip);
+    CHECK(received == 1 && !server_can_fetch(clip));
+    sync(sess, 1, 0);
+    fetch_missed(sess);
+    CHECK(requested == 1);
+
+    /* Too late, or the sync was turned off instead: fetched when it is on again. */
+    for (int leaving = 0; leaving < 2; ++leaving) {
+        requested = received = 0;
+        server_copies(clip, XAXA_CF_UNICODETEXT);
+        sync(sess, 0, (uint8_t)leaving);
+        if (leaving) xctx->clip_late_until = 1;
+        server_answers(clip);
+        fetch_missed(sess);
+        CHECK(requested == 1 && received == 0);
+        sync(sess, 1, 0);
+        fetch_missed(sess);
+        fetch_missed(sess);
+        CHECK(requested == 2);
+        server_answers(clip);
+        CHECK(received == 1);
+    }
+
+    /* Copied after the tab was left: not asked for, and the open request does not bring it either. */
+    requested = received = 0;
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    sync(sess, 0, 1);
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    server_answers(clip);
+    CHECK(requested == 1 && received == 0);
+    /* Text copied here meanwhile is newer. */
+    sync(sess, 1, 0);
+    xaxa_freerdp_clipboard_send(sess, "new", 3);
+    fetch_missed(sess);
+    CHECK(requested == 1);
+
+    /* An image replaced the missed text. */
+    sync(sess, 0, 1);
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    server_copies(clip, XAXA_CF_DIB);
+    sync(sess, 1, 0);
+    fetch_missed(sess);
+    CHECK(requested == 1);
+    return 0;
+}
 
 static int stats_reports;
 
@@ -121,6 +221,7 @@ int main(void) {
     clip.custom = xctx;
     clip.ClientFormatList = fake_format_list;
     clip.ClientFormatDataResponse = fake_data_response;
+    clip.ClientFormatDataRequest = fake_data_request;
     xctx->cliprdr = &clip;
     xctx->clip_ready = 1;
 
@@ -129,25 +230,38 @@ int main(void) {
     CHECK(announced == 1 && server_can_fetch(&clip));
 
     /* Off: out of the server's reach. On again: back without a new announcement. */
-    xaxa_freerdp_set_clipboard_enabled(sess, 0);
+    xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
     drain_commands(xctx);
     CHECK(!server_can_fetch(&clip));
-    xaxa_freerdp_set_clipboard_enabled(sess, 0);
+    xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
     drain_commands(xctx);
     CHECK(!server_can_fetch(&clip));
-    xaxa_freerdp_set_clipboard_enabled(sess, 1);
+    xaxa_freerdp_set_clipboard_enabled(sess, 1, 0);
     drain_commands(xctx);
     CHECK(announced == 1 && server_can_fetch(&clip) && server_can_fetch(&clip));
 
     /* Text the user sends while the sync is off can be fetched once. */
-    xaxa_freerdp_set_clipboard_enabled(sess, 0);
+    xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
     xaxa_freerdp_clipboard_send(sess, "two", 3);
     drain_commands(xctx);
     CHECK(announced == 2 && server_can_fetch(&clip) && !server_can_fetch(&clip));
 
+    /* Sent before the channel is open, with the sync off: announced when it opens. */
+    xctx->clip_ready = 0;
+    xaxa_freerdp_clipboard_send(sess, "early", 5);
+    drain_commands(xctx);
+    CHECK(announced == 2);
+    CLIPRDR_MONITOR_READY ready = { 0 };
+    (void)xaxa_clip_monitor_ready(&clip, &ready);
+    CHECK(announced == 3 && announced_formats == 1 && server_can_fetch(&clip));
+
+    sync(sess, 1, 0);
+    xctx->callbacks.on_clipboard_text = on_text;
+    CHECK(check_missed_text(sess, &clip) == 0);
+
     /* Closed while text is held back: it is freed with the session. */
     xaxa_freerdp_clipboard_send(sess, "three", 5);
-    xaxa_freerdp_set_clipboard_enabled(sess, 0);
+    xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
     drain_commands(xctx);
     CHECK(!server_can_fetch(&clip));
     xctx->cliprdr = NULL;
