@@ -895,6 +895,24 @@ async fn interactive_auth_expires() {
     );
 }
 
+/// A server that cannot run the command is not asked for ever; a single odd answer does not end the status yet.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn server_stats_without_a_posix_shell() {
+    let get = |c: &str| stats::ssh_stats(app().state(), app().state(), c.to_string(), false);
+    for out in ["", "% Unknown command\r\n"] {
+        let b = in_process(Opts {
+            exec_output: Some(out),
+            ..Default::default()
+        })
+        .await;
+        let c = connect_ok(&req(&b)).await;
+        assert_eq!(get(&c).await.unwrap_err(), "err.stats.failed");
+        assert_eq!(get(&c).await.unwrap_err(), "err.stats.unsupported");
+        disconnect(&c).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn server_stats() {
