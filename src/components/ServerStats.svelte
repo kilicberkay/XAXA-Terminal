@@ -4,6 +4,7 @@
   import { startForward } from "../lib/forwards.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { windowView } from "../lib/windowView.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
@@ -25,7 +26,6 @@
   let history = $state<number[]>([]);
   /** If the server reported it does not support the stats command, wait for a new connection. */
   let unsupported = $state(false);
-  let visible = $state(document.visibilityState === "visible");
   let expanded = $state(false);
   let toggleBtn: HTMLButtonElement | undefined = $state();
   let refreshSeq = $state(0);
@@ -76,7 +76,7 @@
 
   $effect(() => {
     void refreshSeq;
-    if (!active || !visible || unsupported) return;
+    if (!active || !windowView.shown || unsupported) return;
     const id = connId;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -325,7 +325,6 @@
   }
 </script>
 
-<svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
 <svelte:window onkeydowncapture={handleWindowKey} onpointerdown={handleWindowPointerDown} />
 
 {#snippet bar(label: string, pct: number, text: string, cls = "w-10")}

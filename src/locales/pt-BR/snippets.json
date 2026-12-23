@@ -29,5 +29,6 @@
   "snippets.runFocused": "Executar só no painel em foco",
   "snippets.runFocusedFor": "Executar o comando {name} só no painel em foco",
   "snippets.varsHint": "Variáveis: {{name}} pergunta antes de executar; {{date}} e {{clipboard}} são preenchidos automaticamente.",
-  "snippets.copy": "Copiar comando"
+  "snippets.copy": "Copiar comando",
+  "snippets.controlChars": "Remova tabulações e outros caracteres de controle para enviar este comando."
 }

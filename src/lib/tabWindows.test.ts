@@ -417,6 +417,31 @@ describe("hand-off", () => {
     expect(focused).toEqual(["tab-2", "tab-1"]);
   });
 
+  it.each(["blocked", "error", "done"] as const)("%s: agents here and in every other window take turns", async (state) => {
+    for (let i = 0; i < 2; i++) {
+      a.openLocal(null);
+      a.applyStatusReport(a.app.tabs.at(-1)!.panes[0], { id: "", state, app: "codex" });
+    }
+    const [one, two] = a.app.tabs;
+    const count = state === "blocked" ? { waiting: 1 } : { waiting: 0, [state]: 1 };
+    for (const label of ["tab-1", "tab-2"]) await a.io.emit("tab-window-state", { label, live: true, work: 0, ...count });
+    let shown = "";
+    a.io.handlers.tab_window_focus = (args) => {
+      shown = String(args.label);
+      return null;
+    };
+    a.app.activeId = one.id;
+    const visits: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      shown = "";
+      expect(a.focusNextAgent(state)).toBe(true);
+      await settle();
+      visits.push(shown || (a.app.activeId === one.id ? "one" : "two"));
+    }
+    expect(visits).toEqual(["two", "tab-1", "tab-2", "one", "two", "tab-1", "tab-2", "one"]);
+    expect(a.app.tabs.map((t) => t.id)).toEqual([one.id, two.id]);
+  });
+
   it("on start the main window asks tab windows for their state (a reloaded page knows none)", async () => {
     unlink();
     const { listen } = await import("@tauri-apps/api/event");

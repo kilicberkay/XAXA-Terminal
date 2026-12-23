@@ -227,7 +227,10 @@ describe("vault", () => {
     await a.vaultOpened();
     await sshTab();
     Object.assign(a.app, { settingsOpen: true, editor: { profile: null }, legacyProfiles: true, profiles: [prof("p1")] });
+    const { agentNotices } = await import("./notify");
+    agentNotices.set(1, { tabId: "t", paneId: "p", app: "Codex", tab: "api-gateway", state: "done", at: 0 });
     await a.resetVault();
+    expect(agentNotices.size).toBe(0);
     expect(a.io.of("vault_reset")).toHaveLength(1);
     expect(a.app).toMatchObject({ vault: "setup", profiles: [], snippets: [], recent: [], settingsOpen: false, editor: null, legacyProfiles: false });
     expect(localStorage.getItem("xaxa.recent")).toBeNull();

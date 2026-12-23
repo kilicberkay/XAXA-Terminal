@@ -29,5 +29,6 @@
   "snippets.runFocused": "仅在聚焦的窗格中运行",
   "snippets.runFocusedFor": "仅在聚焦的窗格中运行片段 {name}",
   "snippets.varsHint": "变量：{{name}} 在运行前提示输入；{{date}} 和 {{clipboard}} 会自动填充。",
-  "snippets.copy": "复制命令"
+  "snippets.copy": "复制命令",
+  "snippets.controlChars": "请删除制表符和其他控制字符后再发送此命令。"
 }
