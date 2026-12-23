@@ -557,6 +557,8 @@ fn copy_tree(
             skipped.push((name(), link_err(e)));
         }
     } else if meta.is_dir() {
+        // First, so a folder that may not be read leaves no empty one
+        let entries = std::fs::read_dir(src)?;
         #[cfg(not(unix))]
         let dir = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -571,17 +573,20 @@ fn copy_tree(
         if links == Links::Exact {
             done.push((src.to_path_buf(), meta.clone()));
         }
-        for e in std::fs::read_dir(src)? {
+        for e in entries {
             let e = e?;
-            let m = e.metadata()?;
-            copy_tree(
-                &e.path(),
-                &dst.join(e.file_name()),
-                &m,
-                links,
-                skipped,
-                done,
-            )?;
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            let copied = e
+                .metadata()
+                .and_then(|m| copy_tree(&from, &to, &m, links, skipped, done));
+            match copied {
+                // A move deletes the original, so it needs everything
+                Err(e) if links != Links::Exact => match crate::sftp::skip_reason(&e) {
+                    Some(reason) => skipped.push((from.display().to_string(), reason)),
+                    None => return Err(e),
+                },
+                r => r?,
+            }
         }
         #[cfg(unix)]
         let _ = std::fs::set_permissions(dst, meta.permissions());
@@ -1780,6 +1785,50 @@ fn copy_reports_links_and_special_files_and_keeps_folder_modes() {
         assert_eq!(mode & 0o777, 0o700);
         assert_eq!(std::fs::read_link(dst.join("inner")).is_ok(), preserve);
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_copy_skips_and_names_what_it_may_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    std::fs::create_dir_all(src.join("locked")).unwrap();
+    for name in ["a", "secret", "z", "sub/a", "sub/secret", "sub/z"] {
+        std::fs::write(src.join(name), name).unwrap();
+    }
+    let deny = |name: &str| {
+        std::fs::set_permissions(src.join(name), std::fs::Permissions::from_mode(0)).unwrap();
+    };
+    deny("secret");
+    deny("sub/secret");
+    deny("locked");
+    // root reads everything
+    if std::fs::read(src.join("secret")).is_ok() {
+        return;
+    }
+    let s = |p: &Path| p.display().to_string();
+    let e = copy_item(s(&src), s(&dst), false).unwrap_err();
+    assert!(e.starts_with("err.sftp.skipped|"), "{e}");
+    assert!(e.contains(r#""count":"3""#), "{e}");
+    for rel in ["secret", "sub/secret", "locked"] {
+        assert!(e.contains(&format!(r#"\"rel\":\"{rel}\""#)), "{e}");
+    }
+    for name in ["a", "z", "sub/a", "sub/z"] {
+        assert_eq!(std::fs::read_to_string(dst.join(name)).unwrap(), name);
+    }
+    assert!(!dst.join("secret").exists() && !dst.join("locked").exists());
+    // The item itself cannot be read: an error, not a copy with something missing
+    assert!(copy_item(s(&src.join("secret")), s(&d.path().join("one")), false).is_err());
+    // A move to another disk fails as a whole and deletes nothing
+    let moved = d.path().join("moved");
+    let (mut skipped, mut done) = (Vec::new(), Vec::new());
+    let meta = std::fs::symlink_metadata(&src).unwrap();
+    copy_tree(&src, &moved, &meta, Links::Exact, &mut skipped, &mut done).unwrap_err();
+    assert!(move_across(&src, &moved.with_extension("2")).is_err());
+    assert!(src.join("a").exists() && src.join("sub/z").exists());
+    std::fs::set_permissions(src.join("locked"), std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// `/proc/self/mem` opens but its first read fails: the copy breaks off after the target was created.

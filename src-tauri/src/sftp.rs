@@ -738,6 +738,14 @@ fn entry_io_err(e: std::io::Error) -> String {
     }
 }
 
+/// Why a folder copy goes on without this entry; None for an error that ends it.
+pub(crate) fn skip_reason(e: &std::io::Error) -> Option<String> {
+    let same = e
+        .raw_os_error()
+        .map_or_else(|| e.kind().into(), std::io::Error::from_raw_os_error);
+    Some(entry_io_err(same)).filter(|reason| skippable(reason))
+}
+
 /// Most skipped entries listed with their reason in a folder transfer's result (`count` stays the real total).
 const MAX_SKIPPED_ITEMS: usize = 500;
 
