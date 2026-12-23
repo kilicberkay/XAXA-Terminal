@@ -26,7 +26,6 @@
     moveActiveTab,
     openForwards,
     openLocal,
-    openLocalIn,
     openProfile,
     openSearch,
     openTerminalIn,
@@ -79,7 +78,7 @@
   } from "../lib/settings.svelte";
   import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
   import { folderHead, groupProjects, projectKey, projectTab, shellDistro, tabDisplayTitle, type Project } from "../lib/projects.svelte";
-  import { pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
+  import { openSavedProject, pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
   import { requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
@@ -260,6 +259,8 @@
     for (const p of projectEntries) {
       const pinIdx = pinnedIndex(p.path, p.distro);
       const pTab = p.openProject ? projectTab(p.openProject) : undefined;
+      const startIn = (command?: string) =>
+        p.openProject ? openTerminalIn(pTab, p.shell, p.path, { command }) : openSavedProject(p.path, p.shell, { command });
       items.push(
         {
           id: `project:show:${p.key}`,
@@ -277,7 +278,7 @@
             } else {
               const winLabel = [...otherWindows].find(([, w]) => w.projects?.some((wp) => wp.key === p.key))?.[0];
               if (winLabel) api.tabWindowFocus(winLabel).catch((e: unknown) => toast(errorText(e), "error"));
-              else openLocalIn(p.shell, p.path);
+              else openSavedProject(p.path, p.shell, { show: true });
             }
           },
         },
@@ -288,7 +289,7 @@
           label: t("palette.projectNewTerminal", { name: p.name }),
           detail: p.path,
           icon: "terminal",
-          run: () => openTerminalIn(pTab, p.shell, p.path),
+          run: () => startIn(),
         },
         {
           id: `project:claude:${p.key}`,
@@ -297,7 +298,7 @@
           label: t("palette.projectStartClaude", { name: p.name }),
           detail: p.path,
           icon: "zap",
-          run: () => openTerminalIn(pTab, p.shell, p.path, { command: "claude" }),
+          run: () => startIn("claude"),
         },
         {
           id: `project:codex:${p.key}`,
@@ -306,7 +307,7 @@
           label: t("palette.projectStartCodex", { name: p.name }),
           detail: p.path,
           icon: "zap",
-          run: () => openTerminalIn(pTab, p.shell, p.path, { command: "codex" }),
+          run: () => startIn("codex"),
         },
       );
       if (p.branch) {

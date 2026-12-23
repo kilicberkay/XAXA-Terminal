@@ -80,6 +80,7 @@
     isPinned,
     movePinnedProject,
     openProjectFolder,
+    openSavedProject,
     pickAndOpenProjectFolder,
     pinnedIndex,
     pinnedProjects,
@@ -342,7 +343,7 @@
   }
 
   function openInactiveProject(entry: PinnedProject): void {
-    openLocalIn(resolveProjectShell(entry), entry.path);
+    openSavedProject(entry.path, resolveProjectShell(entry), { show: true });
   }
 
   function focusWindow(label: string): void {
@@ -356,9 +357,9 @@
     const recipe = getRecipe(entry.path, distro);
     const shell = entry.shell ?? (distro ? `wsl:${distro}` : null);
     // Like a click on the row: a shell of the path's namespace when the default one switched between Windows and WSL
-    const startIn = (command: string) => openTerminalIn(undefined, resolveProjectShell(entry), entry.path, { command });
+    const startIn = (command?: string) => openSavedProject(entry.path, resolveProjectShell(entry), { command });
     return [
-      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => openInactiveProject(entry) },
+      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => startIn() },
       { label: t("sidebar.startClaude"), icon: "zap", run: () => startIn("claude") },
       { label: t("sidebar.startCodex"), icon: "zap", run: () => startIn("codex") },
       ...(recipe
