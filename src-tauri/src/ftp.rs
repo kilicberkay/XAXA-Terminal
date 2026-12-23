@@ -1329,7 +1329,7 @@ impl FtpState {
     }
 
     /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
-    pub fn quit(app: &AppHandle) {
+    pub fn quit<R: tauri::Runtime>(app: &AppHandle<R>) {
         Self::close_all(app, true);
         // A file being put in its place is not left halfway. A server that no longer answers ends it within one step.
         // shortcut: one that answers every step only just in time can take longer, wait for the steps if that ever shows.
@@ -6596,6 +6596,68 @@ mod tests {
             assert!(original_moved_cause(&error).is_some(), "{error}");
             assert!(error.contains("/d/.a.xaxa-") && error.contains(".bak"));
             assert!(!seen.iter().any(|c| c.starts_with("DELE")), "{seen:?}");
+        }
+    }
+
+    /// Quitting between the two renames of a swap waits until it is complete, but not for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quit_waits_for_a_file_being_put_in_its_place() {
+        let app = crate::term::testing::mock_app();
+        app.manage(FtpState::default());
+        app.manage(SftpState::default());
+        for answers in [true, false] {
+            let (reached, between) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let wait = StdMutex::new(wait);
+            let complete = Arc::new(AtomicBool::new(false));
+            let done = complete.clone();
+            let renames = AtomicUsize::new(0);
+            let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+                c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+                "RNTO /d/a" if renames.fetch_add(1, Ordering::Relaxed) == 0 => {
+                    ("550 exists", vec![])
+                }
+                "RNTO /d/a" => {
+                    reached.send(()).unwrap();
+                    // Without block_in_place the runtime's timers stand still meanwhile.
+                    let answer = tokio::task::block_in_place(|| {
+                        wait.lock().unwrap().recv_timeout(OP_TIMEOUT * 2)
+                    });
+                    (answer.map_or("", |()| "250 ok"), vec![])
+                }
+                c => {
+                    // The last step: the backup goes.
+                    done.fetch_or(c.starts_with("DELE "), Ordering::Relaxed);
+                    ("250 ok", vec![])
+                }
+            }))
+            .await;
+            let swap = tokio::spawn(async move {
+                let params = test_params(addr, Protocol::Ftp, data_mode(false));
+                let mut session = open_session(&params).await.unwrap();
+                let FtpStream::Plain(s) = &mut session.stream else {
+                    panic!("plain FTP");
+                };
+                let closed = watch::channel(false).0;
+                rename_upload_over(s, &closed, "/d/tmp", "/d/a").await
+            });
+            between.recv_timeout(OP_TIMEOUT).unwrap();
+            // Beside the silent server one that takes longer than a quit may wait.
+            let slow = (!answers).then(|| Waiting::new(&UNFINISHED));
+            let handle = app.handle().clone();
+            let started = Instant::now();
+            let quit = std::thread::spawn(move || FtpState::quit(&handle));
+            std::thread::sleep(Duration::from_millis(300));
+            let waits = !quit.is_finished();
+            if answers {
+                go.send(()).unwrap();
+            }
+            quit.join().unwrap();
+            let complete = complete.load(Ordering::Relaxed);
+            drop((go, slow));
+            assert!(waits && complete == answers, "{waits} {complete}");
+            assert!(started.elapsed() < OP_TIMEOUT * 2);
+            assert_eq!(swap.await.unwrap().is_ok(), answers);
         }
     }
 
