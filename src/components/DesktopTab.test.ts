@@ -1577,6 +1577,58 @@ describe("DesktopTab", () => {
       }
     });
 
+    it.each(["rdp", "vnc"] as const)("%s: no output while the vault is locked, a fresh picture after unlocking", (kind) => {
+      const prev = app.vault;
+      const m = mockApi();
+      vi.useFakeTimers();
+      try {
+        app.vault = "unlocked";
+        const tab = kind === "rdp" ? makeRdpTab() : makeVncTab();
+        const output = () => m.argsOf(`${kind}_set_output_visible`).map((v) => v.visible);
+        const setVault = (vault: "locked" | "unlocked") => {
+          app.vault = vault;
+          flushSync();
+        };
+        render(DesktopTab, { tab });
+        flushSync();
+        // The backend stops the output itself when it locks and takes no such command until it is unlocked
+        setVault("locked");
+        vi.advanceTimersByTime(60_000);
+        expect(output()).toEqual([]);
+        setVault("unlocked");
+        expect(output()).toEqual([true]);
+        // Also after a short lock
+        setVault("locked");
+        setVault("unlocked");
+        expect(output()).toEqual([true, true]);
+        // A tab that is not shown stays without output until it is
+        setVault("locked");
+        setActive("other-tab");
+        setVault("unlocked");
+        vi.advanceTimersByTime(10_000);
+        expect(output()).toEqual([true, true]);
+        setActive(tab.id);
+        expect(output()).toEqual([true, true, true]);
+      } finally {
+        app.vault = prev;
+      }
+    });
+
+    it("locking stops the output although the session spans several monitors", async () => {
+      const prev = app.vault;
+      const { m } = await renderTwoMonitors();
+      try {
+        app.vault = "locked";
+        flushSync();
+        expect(outputCalls(m)).toEqual([]);
+        app.vault = "unlocked";
+        flushSync();
+        expect(outputCalls(m)).toEqual([{ connId: "r1", visible: true }]);
+      } finally {
+        app.vault = prev;
+      }
+    });
+
     it("clears the attach retry timer when the view closes", async () => {
       const m = mockApi({
         rdp_set_output_visible: ({ visible }) => {

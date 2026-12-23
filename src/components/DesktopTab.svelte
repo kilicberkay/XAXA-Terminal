@@ -829,7 +829,8 @@
   let disposedOutput = false;
   // Also false while the window is minimized
   let pageVisible = $state(!document.hidden);
-  const outputShown = () => (app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1;
+  const outputShown = () =>
+    app.vault !== "locked" && ((app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1);
   const sendOutputVisible = (connId: string, visible: boolean) =>
     (isRdp ? api.rdpSetOutputVisible : api.vncSetOutputVisible)(connId, visible);
   let suppressedConn: string | null = null;
@@ -859,6 +860,11 @@
         });
       }
       suppressedConn = null;
+      return;
+    }
+    if (app.vault === "locked") {
+      // The backend stopped the output when it locked, and takes no such command until it is unlocked
+      suppressedConn = connId;
       return;
     }
     outputTimer = setTimeout(() => {

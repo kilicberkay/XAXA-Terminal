@@ -418,9 +418,15 @@ impl VncManager {
         Ok(())
     }
 
+    /// Nothing goes in or out while the vault is locked; the window asks for the picture again after unlocking.
     pub(crate) fn lock_desktops(&self) {
-        for s in self.sessions.lock().unwrap().values_mut() {
+        let mut ids = Vec::new();
+        for (id, s) in self.sessions.lock().unwrap().iter_mut() {
             s.release_inputs();
+            ids.push(id.clone());
+        }
+        for id in ids {
+            let _ = self.set_output_visible(&id, false);
         }
     }
 
@@ -3383,6 +3389,14 @@ mod tests {
         mgr.set_output_visible("v1", false).unwrap();
         assert_eq!(rx.try_recv().unwrap(), set_continuous(false, 800, 600));
         assert_eq!(flow.lock().unwrap().ends_due, 1);
+        mgr.set_output_visible("v1", true).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
+        assert_eq!(rx.try_recv().unwrap(), full);
+
+        // Locking the vault stops the output here: the window's commands are refused while it is locked.
+        mgr.lock_desktops();
+        assert!(flow.lock().unwrap().hidden);
+        assert_eq!(rx.try_recv().unwrap(), set_continuous(false, 800, 600));
         mgr.set_output_visible("v1", true).unwrap();
         assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
         assert_eq!(rx.try_recv().unwrap(), full);

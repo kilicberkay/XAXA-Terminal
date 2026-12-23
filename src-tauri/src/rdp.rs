@@ -547,6 +547,13 @@ impl RdpManager {
         }
     }
 
+    /// Nothing goes in or out while the vault is locked; the window asks for the picture again after unlocking.
+    fn lock_session(&self, conn_id: &str) {
+        let _ = self.send_input(conn_id, RdpInput::ReleaseAll);
+        let _ = self.send_control(conn_id, RdpControl::SetClipboard(false));
+        let _ = self.send_control(conn_id, RdpControl::SetOutputVisible(false));
+    }
+
     pub(crate) fn lock_desktops(app: &AppHandle) {
         let captures = std::mem::take(&mut *CAPTURE_FILES.lock().unwrap());
         for (_, file) in captures {
@@ -561,8 +568,7 @@ impl RdpManager {
         };
         let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
-            let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
-            let _ = mgr.send_control(&id, RdpControl::SetClipboard(false));
+            mgr.lock_session(&id);
             close_monitor_windows_for(app, &id);
         }
     }
@@ -5307,6 +5313,16 @@ mod tests {
         );
         #[cfg(not(windows))]
         assert_eq!(local_line_ends("a\r\nb".into()), "a\nb");
+
+        mgr.lock_session("r1");
+        assert!(matches!(
+            ctrl_rx.try_recv(),
+            Ok(RdpControl::SetClipboard(false))
+        ));
+        assert!(matches!(
+            ctrl_rx.try_recv(),
+            Ok(RdpControl::SetOutputVisible(false))
+        ));
     }
 
     #[tokio::test]
