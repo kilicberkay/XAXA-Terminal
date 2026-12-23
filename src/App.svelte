@@ -61,7 +61,7 @@
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
-  import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
+  import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, ui, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { dismiss, errorText, toast, toasts } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
@@ -306,6 +306,11 @@
     });
   });
 
+  $effect(() => {
+    // Only the color behind the page: nothing to tell the user if it fails
+    if (onWindows()) api.setWindowBackground(ui.dark).catch(() => {});
+  });
+
   let wasSettingsOpen = false;
   let trayRecheck = $state(0);
   $effect(() => {
@@ -328,7 +333,9 @@
       if (stale) return;
       platformState.trayAvailable = available;
       try {
-        await api.setStartMinimized(available && minimized);
+        // Not `available`: a panel that starts late must not turn the setting off for the next login. Without a tray
+        // the backend opens the window anyway.
+        await api.setStartMinimized(minimized);
         if (!stale) platformState.startMinimizedError = false;
       } catch {
         if (!stale) platformState.startMinimizedError = true;

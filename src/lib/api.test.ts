@@ -126,6 +126,7 @@ const cases: Case[] = [
   ["testX11Display", [":0"], "test_x11_display", { display: ":0" }],
   ["setCloseToTray", [false, "Open XAXA", "Quit"], "set_close_to_tray", { enabled: false, showLabel: "Open XAXA", quitLabel: "Quit" }],
   ["setStartMinimized", [true], "set_start_minimized", { enabled: true }],
+  ["setWindowBackground", [true], "set_window_background", { dark: true }],
   ["setQuitConfirm", [true], "set_quit_confirm", { enabled: true }],
   ["appQuit", [], "app_quit", {}],
   ["appShow", [], "app_show", {}],
