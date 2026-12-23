@@ -77,6 +77,10 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
   const compileOk = opts?.compileOk ?? true;
   const linkOk = opts?.linkOk ?? true;
   let shaderSeq = 0;
+  // Like a real WebGL2, a copy into the texture that is also the framebuffer source is refused.
+  let unit = 0;
+  const bound = new Map<number, unknown>();
+  let attached: unknown = null;
 
   return {
     VERTEX_SHADER: 0x8b31,
@@ -112,9 +116,13 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
     useProgram: vi.fn(),
     getUniformLocation: vi.fn(() => ({ id: "u_tex" })),
     uniform1i: vi.fn(),
-    activeTexture: vi.fn(),
+    activeTexture: vi.fn((next: number) => {
+      unit = next;
+    }),
     createTexture: vi.fn(() => ({ id: "tex-1" })),
-    bindTexture: vi.fn(),
+    bindTexture: vi.fn((_target: number, texture: unknown) => {
+      bound.set(unit, texture);
+    }),
     texParameteri: vi.fn(),
     pixelStorei: vi.fn(),
     texImage2D: vi.fn(),
@@ -122,8 +130,12 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
     deleteTexture: vi.fn(),
     createFramebuffer: vi.fn(() => ({ id: "fbo-1" })),
     bindFramebuffer: vi.fn(),
-    framebufferTexture2D: vi.fn(),
-    copyTexSubImage2D: vi.fn(),
+    framebufferTexture2D: vi.fn((_target: number, _attachment: number, _texTarget: number, texture: unknown) => {
+      attached = texture;
+    }),
+    copyTexSubImage2D: vi.fn(() => {
+      if (attached && bound.get(unit) === attached) throw new Error("INVALID_OPERATION: feedback loop");
+    }),
     deleteFramebuffer: vi.fn(),
     viewport: vi.fn(),
     drawArrays: vi.fn(),
@@ -412,7 +424,9 @@ describe("DesktopCanvasRenderer", () => {
       sized.width = 800;
       sized.height = 600;
       new DesktopCanvasRenderer(sized).copyRect(0, 0, 100, 100, 40, 50);
-      expect(gl2.copyTexSubImage2D).toHaveBeenCalledWith(gl2.TEXTURE_2D, 0, 100, 100, 0, 0, 40, 50);
+      // Staged although the areas do not overlap: WebGL2 refuses a copy from a texture into itself anywhere.
+      expect(gl2.copyTexSubImage2D).toHaveBeenCalledWith(gl2.TEXTURE_2D, 0, 0, 0, 0, 0, 40, 50);
+      expect(gl2.viewport).toHaveBeenCalledWith(100, 100, 40, 50);
     });
 
     it("copies a rectangle via framebuffer + copyTexSubImage2D and schedules present", () => {

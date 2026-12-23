@@ -584,38 +584,10 @@ export class DesktopCanvasRenderer {
       }
       if (!this.framebuffer) return;
 
-      // Overlapping scroll copies on the same texture are UB in WebGL2: stage through copyTex.
-      const overlaps =
-        dstX < srcX + w && srcX < dstX + w && dstY < srcY + h && srcY < dstY + h;
-      if (overlaps && this.ensureCopyPipeline(gl) && this.copyProgram && this.copyTex) {
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          gl.TEXTURE_2D,
-          this.texture,
-          0,
-        );
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, this.copyTex);
-        if (this.copyTexSize[0] !== w || this.copyTexSize[1] !== h) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-          this.copyTexSize = [w, h];
-        }
-        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, srcX, srcY, w, h);
-        gl.viewport(dstX, dstY, w, h);
-        gl.useProgram(this.copyProgram);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.width, this.height);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.texture);
-        this.schedulePresent();
-        return;
-      }
-
+      // WebGL2 refuses a copy from a texture into itself, wherever the two areas are: stage through copyTex.
+      if (!this.ensureCopyPipeline(gl)) return;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
       gl.framebufferTexture2D(
         gl.FRAMEBUFFER,
@@ -624,10 +596,20 @@ export class DesktopCanvasRenderer {
         this.texture,
         0,
       );
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.copyTex);
+      if (this.copyTexSize[0] !== w || this.copyTexSize[1] !== h) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        this.copyTexSize = [w, h];
+      }
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, srcX, srcY, w, h);
+      gl.viewport(dstX, dstY, w, h);
+      gl.useProgram(this.copyProgram);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.width, this.height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, dstX, dstY, srcX, srcY, w, h);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.schedulePresent();
       return;
     }
