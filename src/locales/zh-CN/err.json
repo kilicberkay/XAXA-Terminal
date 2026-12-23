@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "证书指纹无效。",
   "err.ftp.tls": "FTPS TLS 握手失败：{error}",
   "err.ftp.tlsUnsupported": "服务器不支持 TLS (FTPES)。请将会话协议改为 FTP 以不加密方式连接。",
+  "err.ftp.tlsRequired": "服务器只接受加密连接（{reply}）。请将会话协议改为 FTPES 或 FTPS。",
   "err.ftp.tooManyConnections": "FTP 服务器不再接受更多连接：{error}",
   "err.ftp.tooManyEntries": "文件夹中的项目过多（上限 {limit}）",
   "err.git.run": "无法运行 git：{error}",

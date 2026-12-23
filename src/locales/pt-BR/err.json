@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Impressão digital de certificado inválida.",
   "err.ftp.tls": "Falha no handshake TLS do FTPS: {error}",
   "err.ftp.tlsUnsupported": "O servidor não oferece suporte a TLS (FTPES). Altere o protocolo da sessão para FTP para conectar sem criptografia.",
+  "err.ftp.tlsRequired": "O servidor só aceita conexões criptografadas ({reply}). Altere o protocolo da sessão para FTPES ou FTPS.",
   "err.ftp.tooManyConnections": "O servidor FTP não está aceitando mais conexões: {error}",
   "err.ftp.tooManyEntries": "A pasta tem itens demais (limite {limit})",
   "err.git.run": "Não foi possível executar o git: {error}",

@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Недопустимый отпечаток сертификата.",
   "err.ftp.tls": "Ошибка TLS-рукопожатия FTPS: {error}",
   "err.ftp.tlsUnsupported": "Сервер не поддерживает TLS (FTPES). Измените протокол сеанса на FTP, чтобы подключиться без шифрования.",
+  "err.ftp.tlsRequired": "Сервер принимает только шифрованные подключения ({reply}). Измените протокол сеанса на FTPES или FTPS.",
   "err.ftp.tooManyConnections": "FTP-сервер не принимает новые подключения: {error}",
   "err.ftp.tooManyEntries": "В папке слишком много элементов (предел {limit})",
   "err.git.run": "Не удалось запустить git: {error}",

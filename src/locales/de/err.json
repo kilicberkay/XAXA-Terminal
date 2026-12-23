@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Ungültiger Zertifikat-Fingerabdruck.",
   "err.ftp.tls": "FTPS-TLS-Handshake fehlgeschlagen: {error}",
   "err.ftp.tlsUnsupported": "Der Server unterstützt kein TLS (FTPES). Ändern Sie das Protokoll der Sitzung auf FTP, um unverschlüsselt zu verbinden.",
+  "err.ftp.tlsRequired": "Der Server nimmt nur verschlüsselte Verbindungen an ({reply}). Ändern Sie das Protokoll der Sitzung auf FTPES oder FTPS.",
   "err.ftp.tooManyConnections": "Der FTP-Server nimmt keine weiteren Verbindungen an: {error}",
   "err.ftp.tooManyEntries": "Der Ordner enthält zu viele Elemente (Grenze {limit})",
   "err.git.run": "git konnte nicht gestartet werden: {error}",

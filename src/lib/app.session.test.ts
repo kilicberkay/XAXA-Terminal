@@ -1183,11 +1183,14 @@ describe("automatic reconnect", () => {
     expect(t).toMatchObject({ connId: "f2", reconnect: null, lastError: null });
     expect(a.toasts.filter((x) => x.kind === "error")).toEqual([]);
 
-    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.auth");
-    a.handleFtpClosed({ connId: "f2", reason: "err.sftp.timeout" });
-    await vi.advanceTimersByTimeAsync(2_000);
-    await settle();
-    expect(t).toMatchObject({ connId: "f2", reconnect: null });
+    // A server that wants encryption now, and a wrong password (retrying could lock the account)
+    for (const refusal of ["err.ftp.tlsRequired|{}", "err.ftp.auth"]) {
+      a.io.handlers.ftp_connect = () => Promise.reject(refusal);
+      a.handleFtpClosed({ connId: "f2", reason: "err.sftp.timeout" });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await settle();
+      expect(t).toMatchObject({ connId: "f2", reconnect: null });
+    }
     expect(a.prompt.current).toBeNull();
     expect(a.tabStatus(t)).toBe("closed");
   });

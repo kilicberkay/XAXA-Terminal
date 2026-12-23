@@ -3671,7 +3671,7 @@ async function reconnectFtpQuiet(tab: Tab): Promise<QuietResult> {
     connId = await api.ftpConnect({ ...req, secret: null, saveSecret: false });
   } catch (e) {
     const raw = typeof e === "string" ? e : String(e);
-    return raw.includes("err.ftp.auth") || tlsCertInfo(raw) ? "user" : "retry";
+    return raw.includes("err.ftp.auth") || raw.includes("err.ftp.tlsRequired") || tlsCertInfo(raw) ? "user" : "retry";
   }
   return {
     adopt: () => {

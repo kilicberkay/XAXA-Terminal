@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Empreinte de certificat invalide.",
   "err.ftp.tls": "Échec de la négociation TLS FTPS : {error}",
   "err.ftp.tlsUnsupported": "Le serveur ne prend pas en charge TLS (FTPES). Changez le protocole de la session en FTP pour vous connecter sans chiffrement.",
+  "err.ftp.tlsRequired": "Le serveur n'accepte que les connexions chiffrées ({reply}). Changez le protocole de la session en FTPES ou FTPS.",
   "err.ftp.tooManyConnections": "Le serveur FTP n’accepte plus de connexions : {error}",
   "err.ftp.tooManyEntries": "Le dossier contient trop d'éléments (limite {limit})",
   "err.git.run": "Impossible de lancer git : {error}",

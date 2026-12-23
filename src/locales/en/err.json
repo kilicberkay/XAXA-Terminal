@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Invalid certificate fingerprint.",
   "err.ftp.tls": "FTPS TLS handshake failed: {error}",
   "err.ftp.tlsUnsupported": "The server does not support TLS (FTPES). Change the session's protocol to FTP to connect without encryption.",
+  "err.ftp.tlsRequired": "The server accepts only encrypted connections ({reply}). Change the session's protocol to FTPES or FTPS.",
   "err.ftp.tooManyConnections": "The FTP server is not accepting more connections: {error}",
   "err.ftp.tooManyEntries": "Folder has too many items (limit {limit})",
   "err.git.run": "Couldn't run git: {error}",

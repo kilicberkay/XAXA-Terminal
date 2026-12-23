@@ -1806,8 +1806,33 @@ fn ftp_secure_err(e: FtpError, auth_accepted: bool) -> String {
     }
 }
 
+/// Only a refused login is a wrong user or password. The rest (a dropped connection, "500 OOPS: ...") must not ask
+/// for another password.
 fn ftp_auth_err(e: FtpError) -> String {
-    crate::err!("err.ftp.auth", error = e)
+    match &e {
+        FtpError::UnexpectedResponse(r) if matches!(r.status.code(), 332 | 430 | 530..=539) => {
+            crate::err!("err.ftp.auth", error = e)
+        }
+        FtpError::ConnectionError(_) => ftp_connect_err(e),
+        _ => ftp_err(e),
+    }
+}
+
+/// `ftp_login_err` on an unencrypted connection: some servers refuse the login there whatever the password, with
+/// different codes ("530 Non-anonymous sessions must use encryption.", "550 SSL/TLS required ...", "421 ... TLS").
+fn ftp_plain_login_err(e: FtpError) -> String {
+    if let FtpError::UnexpectedResponse(r) = &e {
+        let (code, reply) = reply_parts(r);
+        let words = reply.to_ascii_lowercase();
+        let words: Vec<_> = words.split(|c: char| !c.is_ascii_alphabetic()).collect();
+        if ["tls", "ssl", "ftps", "ftpes", "encryption", "encrypted"]
+            .iter()
+            .any(|w| words.contains(w))
+        {
+            return crate::err!("err.ftp.tlsRequired", reply = format!("{code} {reply}"));
+        }
+    }
+    ftp_login_err(e, ftp_auth_err)
 }
 
 /// A 421 to connecting or logging in, or a 530 that says so, is the server's limit of connections per user or
@@ -5107,7 +5132,7 @@ async fn log_in(params: &FtpParams, tls12: bool) -> CmdResult<FtpSession> {
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
-                    .map_err(|e| ftp_login_err(e, ftp_auth_err))?;
+                    .map_err(ftp_plain_login_err)?;
                 stream
                     .transfer_type(FileType::Binary)
                     .await
@@ -9422,6 +9447,42 @@ mod tests {
             "226 files: 12 listed here",
         ] {
             assert_eq!(parse(line), None, "{line}");
+        }
+    }
+
+    /// Only a refused login asks for another password (and ends the automatic reconnect, so that no account gets
+    /// locked): not a connection that drops, a server that wants TLS, or one with another problem.
+    #[tokio::test]
+    async fn login_failures_are_told_apart() {
+        for (reply, key) in [
+            ("530 Login incorrect.", "err.ftp.auth"),
+            ("430 Invalid username or password", "err.ftp.auth"),
+            ("", "err.ftp.connect"),
+            (
+                "530 Non-anonymous sessions must use encryption.",
+                "err.ftp.tlsRequired",
+            ),
+            (
+                "550 SSL/TLS required on the control channel",
+                "err.ftp.tlsRequired",
+            ),
+            (
+                "421 Cleartext sessions are not accepted. Use TLS.",
+                "err.ftp.tlsRequired",
+            ),
+            ("530 Too many connections", "err.ftp.tooManyConnections"),
+            ("500 OOPS: cannot change directory", "err.ftp.error"),
+        ] {
+            for at in ["USER", "PASS"] {
+                let (addr, _server) = fake_server(move |cmd| match cmd {
+                    c if c.starts_with(at) => (reply, vec![]),
+                    _ => ("331 password please", vec![]),
+                })
+                .await;
+                let params = test_params(addr, Protocol::Ftp, data_mode(false));
+                let error = open_session(&params).await.err().unwrap();
+                assert_eq!(error.split('|').next(), Some(key), "{at}: {reply}: {error}");
+            }
         }
     }
 

@@ -66,6 +66,7 @@
   "err.ftp.certFingerprint": "Sidik jari sertifikat tidak valid.",
   "err.ftp.tls": "Handshake TLS FTPS gagal: {error}",
   "err.ftp.tlsUnsupported": "Server tidak mendukung TLS (FTPES). Ubah protokol sesi menjadi FTP untuk terhubung tanpa enkripsi.",
+  "err.ftp.tlsRequired": "Server hanya menerima koneksi terenkripsi ({reply}). Ubah protokol sesi menjadi FTPES atau FTPS.",
   "err.ftp.tooManyConnections": "Server FTP tidak menerima koneksi lagi: {error}",
   "err.ftp.tooManyEntries": "Folder berisi terlalu banyak item (batas {limit})",
   "err.git.run": "Tidak dapat menjalankan git: {error}",
