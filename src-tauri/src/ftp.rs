@@ -2660,7 +2660,8 @@ async fn is_folder<T: TokioTlsStream + Send>(
         return Ok(Ok(true));
     }
     // FileZilla Server says the first of a full folder, and on Windows also of a file; BusyBox says the second of
-    // everything. Nothing could be learned from them, but both list links as links.
+    // everything. Nothing could be learned from them, but both list links as links, except junctions on Windows, where
+    // RMD deletes the junction itself.
     if [" 550 unknown error ", " 550 error "].contains(&reply.as_str()) {
         return Ok(Ok(false));
     }
