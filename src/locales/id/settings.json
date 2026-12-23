@@ -10,7 +10,7 @@
   "settings.terminal": "Terminal",
   "settings.defaultShell": "Shell bawaan",
   "settings.defaultShellSystem": "Bawaan sistem",
-  "settings.defaultShellHelp": "Terminal lokal baru (Ctrl+Shift+T dan tombol +) dibuka dengan shell ini.",
+  "settings.defaultShellHelp": "Terminal lokal baru dibuka dengan shell ini.",
   "settings.defaultShellMissing": "Tidak ditemukan: {id}",
   "settings.fontSize": "Ukuran font",
   "settings.fontSizeHelp": "{min}–{max} piksel",

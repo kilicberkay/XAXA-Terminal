@@ -12,7 +12,7 @@ import { FONT_MIN, settings, settingsSave, platformState, TERMINAL_SCHEMES, type
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
-import SettingsImportDialog from "./SettingsImportDialog.svelte";
+import SettingsImportDialog, { formatSettingValue } from "./SettingsImportDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
 // settings.svelte.ts uses matchMedia when the module loads; jsdom has none
@@ -956,6 +956,46 @@ describe("SettingsDialog", () => {
     await fireEvent.click(within(screen.getByRole("dialog", { name: "Reset to defaults" })).getByRole("button", { name: "Reset to defaults" }));
     await flush();
     expect(settings.scrollback).toBe(10000);
+  });
+
+  it("a field is not rewritten under the user's fingers", async () => {
+    Object.assign(settings, { lineHeight: 1.2, fontFamily: "Fira Code", externalEditor: "code -w" });
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const edit = async (field: HTMLInputElement, value: string) => {
+      if (document.activeElement !== field) field.focus();
+      await fireEvent.input(field, { target: { value } });
+      return field.value;
+    };
+    const line = num("Line height");
+    // The first digit of a value and a value with more digits than are kept
+    expect(await edit(line, "1.75")).toBe("1.75");
+    expect(settings.lineHeight).toBe(1.8);
+    expect(await edit(line, "15")).toBe("15");
+    expect(await edit(line, "0")).toBe("0");
+    expect(settings.lineHeight).toBe(1.8);
+    await fireEvent.change(line);
+    expect(line.value).toBe("1");
+    line.blur();
+    // The space belongs to the word that follows
+    expect(await edit(num("Font family"), "Fira ")).toBe("Fira ");
+    expect(settings.fontFamily).toBe("Fira");
+    await openCat("Files & Transfers");
+    expect(await edit(num("External editor"), "code ")).toBe("code ");
+    expect(settings.externalEditor).toBe("code");
+  });
+
+  it("the changed settings are shown like in their fields", async () => {
+    app.shells = [{ id: "zsh", name: "Z shell" }] as typeof app.shells;
+    try {
+      expect(formatSettingValue("osc52Clipboard", "write")).toBe("Write only (copy from remote)");
+      expect(formatSettingValue("autoLogPlain", true)).not.toBe(formatSettingValue("autoLogTimestamps", true));
+      expect(formatSettingValue("defaultShell", "zsh")).toBe("Z shell");
+      expect(formatSettingValue("defaultShell", "gone")).toBe("Not found: gone");
+      expect(formatSettingValue("defaultShell", "")).toBe("System default");
+    } finally {
+      app.shells = [];
+    }
   });
 
   it("reset all also disables native autostart", async () => {

@@ -41,6 +41,44 @@ beforeEach(() => {
 });
 
 describe("SecuritySettings", () => {
+  it("an export that ends after its dialog was closed leaves the next dialog open", async () => {
+    let done = () => {};
+    mockApi({ vault_export: () => new Promise<void>((r) => (done = r)) });
+    dlg.save.mockResolvedValue("/tmp/example.xaxa-export");
+    render(SecuritySettings);
+    await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
+    await flush();
+    await type(field("File password"), GOOD_PW);
+    await type(field("Repeat password"), GOOD_PW);
+    await submit("Encrypted export", "Export");
+    await fireEvent.click(within(openDialog("Encrypted export")).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
+    await flush();
+    done();
+    await flush();
+    expect(modal("Change master password").open).toBe(true);
+    expect(lastToast()?.kind).toBe("success");
+  });
+
+  it("an import keeps its choice to apply the settings when another dialog is opened meanwhile", async () => {
+    let done = (_: unknown) => {};
+    mockApi({ vault_import: () => new Promise((r) => (done = r)), profiles_list: () => [], snippets_get: () => [] });
+    dlg.open.mockResolvedValue("/tmp/example.xaxa-export");
+    render(SecuritySettings);
+    await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await flush();
+    await type(field("File password"), GOOD_PW);
+    await fireEvent.click(within(openDialog("Import")).getByRole("checkbox"));
+    await submit("Import", "Import");
+    await fireEvent.click(within(openDialog("Import")).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
+    await flush();
+    done({ added: 1, settings: { scrollback: 5000 } });
+    await flush();
+    expect(openDialog("Import settings")).toBeTruthy();
+    expect(modal("Change master password").open).toBe(true);
+  });
+
   it("switching the vault folder (which may lock this vault) writes the pending history first", async () => {
     const order: string[] = [];
     mockApi({

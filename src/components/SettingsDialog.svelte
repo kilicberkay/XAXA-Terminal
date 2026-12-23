@@ -54,6 +54,7 @@
     type Theme,
   } from "../lib/settings.svelte";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
+  import { tabWindow } from "../lib/windowRole";
   import { autoCheck, checkNow, updates } from "../lib/updates.svelte";
   import { clearVersions, versionStats } from "../lib/versions.svelte";
   import { formatSize } from "./fm/util";
@@ -87,11 +88,14 @@
   $effect(() => {
     if (!app.settingsOpen) return;
     let stale = false;
-    autostartBusy = true;
-    void isAutostartEnabled()
-      .then((v) => { if (!stale) { autostart = v === true; autostartError = false; } })
-      .catch(() => { if (!stale) autostartError = true; })
-      .finally(() => { if (!stale) autostartBusy = false; });
+    // Tab windows have no access to autostart and the updater: their rows are only in the main window
+    if (!tabWindow) {
+      autostartBusy = true;
+      void isAutostartEnabled()
+        .then((v) => { if (!stale) { autostart = v === true; autostartError = false; } })
+        .catch(() => { if (!stale) autostartError = true; })
+        .finally(() => { if (!stale) autostartBusy = false; });
+    }
     // These stay the same while the app runs: asked until known
     untrack(() => {
       if (!rdpEngine) void api.rdpEmbeddedEngine().then((engine) => (rdpEngine = engine)).catch(() => {});
@@ -131,7 +135,7 @@
   const labelKey = (key: keyof Settings) => LABEL_KEYS[key] ?? `settings.${key}`;
   const settingLabel = (key: keyof Settings) => t(labelKey(key));
   const CATEGORIES: { id: CategoryId; icon: IconName; title: string; keys: (keyof Settings)[]; extra?: string[]; words?: string }[] = [
-    { id: "general", icon: "settings", title: "settings.catGeneral", keys: ["theme", "language", "animateStatus", "closeToTray", "startMinimized", "restoreTabs", "restoreScrollback", "confirmCloseTab"], extra: ["settings.appearance", "settings.autostart", "settings.sessions"], words: "theme language tray startup autostart minimized tabs session close confirm" },
+    { id: "general", icon: "settings", title: "settings.catGeneral", keys: ["theme", "language", "animateStatus", "closeToTray", "startMinimized", "restoreTabs", "restoreScrollback", "confirmCloseTab"], extra: ["settings.appearance", ...(tabWindow ? [] : ["settings.autostart"]), "settings.sessions"], words: "theme language tray startup autostart minimized tabs session close confirm" },
     { id: "terminal", icon: "terminal", title: "settings.terminal", keys: ["fontSize", "scrollback", "fontFamily", "terminalScheme", "defaultShell", "cursorStyle", "cursorBlink", "copyOnSelect", "ctrlCopyPaste", "rightClickPaste", "confirmMultilinePaste", "programTabTitle", "osc52Clipboard", "lineHeight", "bellStyle", "unicodeGraphemes", "terminalImages", "screenReaderMode", "macOptionIsMeta", "macOptionSide", "terminalWebgl", "autoLogDir", "autoLogPlain", "autoLogTimestamps", "keywordHighlight", "highlightRules"], extra: ["settings.sessionLogs", "highlight.title", "highlight.preview", "highlight.regex", "highlight.caseSensitive", "highlight.wholeWord", "highlight.notify"], words: "font color scheme paste shell wsl powershell bash osc52 screen reader accessibility option meta macos logging keyword highlight regex" },
     { id: "connections", icon: "network", title: "settings.catConnections", keys: ["autoReconnect", "x11Display"], words: "ssh reconnect x11 display" },
     { id: "desktop", icon: "monitor", title: "settings.catDesktop", keys: ["desktopCaptureDir", "desktopIdleTimeoutMin", "desktopIdleAction", "desktopScrollSpeed", "desktopInvertScroll", "desktopGpuVideo"], extra: ["settings.desktopCaptures"], words: "rdp vnc screenshot recording capture idle timeout wheel touchpad gpu h264 video" },
@@ -140,7 +144,7 @@
     { id: "notifications", icon: "bell", title: "settings.notifications", keys: [...NOTIFY_SWITCHES], words: "notifications alerts bell" },
     { id: "shortcuts", icon: "zap", title: "settings.shortcuts", keys: ["shortcuts"], extra: ["settings.shortcutsTabs", "settings.shortcutsEditor", "settings.shortcutCopyPaste", "settings.shortcutSearch", "settings.shortcutZoom", "settings.shortcutOpenLink", "settings.shortcutSwitchTab", "settings.shortcutFocusPane", "settings.shortcutCommandPalette", "settings.shortcutFmSwitchPane", "settings.shortcutEditorSave", "settings.shortcutEditorFind", "settings.shortcutsEditable", ...SHORTCUT_IDS.map((id) => SHORTCUT_LABELS[id])], words: "keyboard keybindings hotkeys ctrl" },
     { id: "backup", icon: "archive", title: "settings.catBackup", keys: [], extra: ["settings.backup", "settings.exportSettings", "settings.importSettings", "settings.resetSettings"], words: "export import backup reset defaults" },
-    { id: "about", icon: "info", title: "settings.catAbout", keys: ["checkUpdates", "autoDownloadUpdates"], extra: ["settings.updates", "settings.checkNow"], words: "version update download about" },
+    { id: "about", icon: "info", title: "settings.catAbout", keys: ["checkUpdates", "autoDownloadUpdates"], extra: ["settings.updates", ...(tabWindow ? [] : ["settings.checkNow"])], words: "version update download about" },
   ];
   const categoryLabel = (cat: typeof CATEGORIES[number]) => t(cat.title);
   const SEARCH_ALIASES: Partial<Record<keyof Settings, string>> = {
@@ -362,8 +366,15 @@
     if (writeBack) input.value = String(settings[key]);
   }
 
+  // Fields whose stored value is trimmed or rounded: while one has the focus its text is left alone, or the "." of "1.5"
+  // and the space of "Fira Code" would vanish while typing. onchange writes the stored value back.
+  type HeldKey = "lineHeight" | "fontFamily" | "externalEditor";
+  let held = $state.raw<{ key: HeldKey; value: string | number } | null>(null);
+  const fieldValue = (key: HeldKey) => (held?.key === key ? held.value : settings[key]);
+
   function commitLineHeight(input: HTMLInputElement, writeBack: boolean): void {
     const n = input.valueAsNumber;
+    if (!writeBack && !(n >= 1 && n <= 2)) return;
     if (Number.isFinite(n)) settings.lineHeight = Math.min(2, Math.max(1, Math.round(n * 10) / 10));
     if (writeBack) input.value = String(settings.lineHeight);
   }
@@ -757,44 +768,46 @@
                 bind:checked={() => platformState.trayAvailable !== false && settings.closeToTray, (on) => (settings.closeToTray = on)}
               />
             </div>
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <label class="text-sm text-fg" for="st-autostart">{t("settings.autostart")}</label>
-                <p id="st-autostart-help" class="help">{t("settings.autostartHelp")}</p>
-                {#if autostartError}<p id="st-autostart-err" class="field-error" role="alert">{t("settings.autostartUnavailable")}</p>{/if}
+            {#if !tabWindow}
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <label class="text-sm text-fg" for="st-autostart">{t("settings.autostart")}</label>
+                  <p id="st-autostart-help" class="help">{t("settings.autostartHelp")}</p>
+                  {#if autostartError}<p id="st-autostart-err" class="field-error" role="alert">{t("settings.autostartUnavailable")}</p>{/if}
+                </div>
+                <input
+                  id="st-autostart"
+                  type="checkbox"
+                  class="switch mt-0.5"
+                  role="switch"
+                  aria-describedby="st-autostart-help{autostartError ? ' st-autostart-err' : ''}"
+                  disabled={autostartBusy || autostartError}
+                  checked={autostart}
+                  onchange={(e) => {
+                    const next = e.currentTarget.checked;
+                    // The switch shows the real state: it changes with `autostart` only when the plugin succeeds
+                    e.currentTarget.checked = autostart;
+                    void toggleAutostart(next);
+                  }}
+                />
               </div>
-              <input
-                id="st-autostart"
-                type="checkbox"
-                class="switch mt-0.5"
-                role="switch"
-                aria-describedby="st-autostart-help{autostartError ? ' st-autostart-err' : ''}"
-                disabled={autostartBusy || autostartError}
-                checked={autostart}
-                onchange={(e) => {
-                  const next = e.currentTarget.checked;
-                  // The switch shows the real state: it changes with `autostart` only when the plugin succeeds
-                  e.currentTarget.checked = autostart;
-                  void toggleAutostart(next);
-                }}
-              />
-            </div>
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <label class="text-sm text-fg {autostart && settings.closeToTray && platformState.trayAvailable !== false ? '' : 'opacity-60'}" for="st-start-minimized">{t("settings.startMinimized")}</label>
-                <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
-                {#if platformState.startMinimizedError}<p id="st-start-minimized-err" class="field-error" role="alert">{t("settings.startMinimizedError")}</p>{/if}
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <label class="text-sm text-fg {autostart && settings.closeToTray && platformState.trayAvailable !== false ? '' : 'opacity-60'}" for="st-start-minimized">{t("settings.startMinimized")}</label>
+                  <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
+                  {#if platformState.startMinimizedError}<p id="st-start-minimized-err" class="field-error" role="alert">{t("settings.startMinimizedError")}</p>{/if}
+                </div>
+                <input
+                  id="st-start-minimized"
+                  type="checkbox"
+                  class="switch mt-0.5"
+                  role="switch"
+                  aria-describedby="st-start-minimized-help{platformState.startMinimizedError ? ' st-start-minimized-err' : ''}"
+                  disabled={!autostart || !settings.closeToTray || platformState.trayAvailable === false}
+                  bind:checked={() => autostart && settings.closeToTray && platformState.trayAvailable !== false && settings.startMinimized, (on) => (settings.startMinimized = on)}
+                />
               </div>
-              <input
-                id="st-start-minimized"
-                type="checkbox"
-                class="switch mt-0.5"
-                role="switch"
-                aria-describedby="st-start-minimized-help{platformState.startMinimizedError ? ' st-start-minimized-err' : ''}"
-                disabled={!autostart || !settings.closeToTray || platformState.trayAvailable === false}
-                bind:checked={() => autostart && settings.closeToTray && platformState.trayAvailable !== false && settings.startMinimized, (on) => (settings.startMinimized = on)}
-              />
-            </div>
+            {/if}
           </section>
 
           <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
@@ -858,7 +871,9 @@
                   autocomplete="off"
                   dir="ltr"
                   placeholder={t("settings.fontFamilyPlaceholder")}
-                  value={settings.fontFamily}
+                  value={fieldValue("fontFamily")}
+                  onfocus={() => (held = { key: "fontFamily", value: settings.fontFamily })}
+                  onblur={() => (held = null)}
                   oninput={(e) => commitFontFamily(e.currentTarget, false)}
                   onchange={(e) => commitFontFamily(e.currentTarget, true)}
                 />
@@ -984,7 +999,9 @@
                   max="2"
                   step="0.1"
                   aria-describedby="st-line-height-help"
-                  value={settings.lineHeight}
+                  value={fieldValue("lineHeight")}
+                  onfocus={() => (held = { key: "lineHeight", value: settings.lineHeight })}
+                  onblur={() => (held = null)}
                   oninput={(e) => commitLineHeight(e.currentTarget, false)}
                   onchange={(e) => commitLineHeight(e.currentTarget, true)}
                 />
@@ -1261,7 +1278,9 @@
                   dir="ltr"
                   placeholder={t("settings.systemDefault")}
                   aria-describedby="st-editor-help"
-                  value={settings.externalEditor}
+                  value={fieldValue("externalEditor")}
+                  onfocus={() => (held = { key: "externalEditor", value: settings.externalEditor })}
+                  onblur={() => (held = null)}
                   oninput={(e) => commitEditor(e.currentTarget, false)}
                   onchange={(e) => commitEditor(e.currentTarget, true)}
                 />
@@ -1584,7 +1603,7 @@
               checked={settings.checkUpdates === true && !checksOff}
               onchange={(e) => {
                 settings.checkUpdates = e.currentTarget.checked;
-                if (settings.checkUpdates) void autoCheck();
+                if (settings.checkUpdates && !tabWindow) void autoCheck();
               }}
             />
           </div>
@@ -1604,9 +1623,11 @@
             />
           </div>
           <div class="flex items-center gap-3">
-            <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking || checksOff} onclick={checkUpdatesNow}>
-              <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
-            </button>
+            {#if !tabWindow}
+              <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking || checksOff} onclick={checkUpdatesNow}>
+                <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
+              </button>
+            {/if}
             <p class="min-w-0 text-xs text-muted" role="status">
               <Rich key="settings.currentVersion" params={{ version: `v${version}` }} tag="span" tagClass="font-mono" dir="ltr" />{#if updateResult}<br />{updateResult}{/if}
             </p>
@@ -1641,7 +1662,7 @@
     if (resetBusy) return;
     resetBusy = true;
     const scope = resetKeys;
-    const resetAutostart = scope === undefined || scope === currentCategory.keys && active === "general" || scope?.length === 0;
+    const resetAutostart = !tabWindow && (scope === undefined || scope === currentCategory.keys && active === "general" || scope?.length === 0);
     let wasEnabled = false;
     try {
       if (resetAutostart) {

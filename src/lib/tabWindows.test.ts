@@ -493,3 +493,52 @@ describe("quitting with tab windows open", () => {
     expect(a.io.of("app_quit")).toHaveLength(2);
   });
 });
+
+describe("vault reset in another window", () => {
+  const SESSION = "xaxa.session";
+  /** What the backend and the resetting window do: vault-locked, vault-reset, the shared session record removed */
+  async function resetElsewhere(): Promise<void> {
+    localStorage.removeItem(SESSION);
+    await a.io.emit("vault-locked", null);
+    await a.io.emit("vault-reset", null);
+    await settle();
+  }
+
+  beforeEach(async () => {
+    const { onVaultLocked } = await import("./api");
+    await onVaultLocked(a.vaultLocked);
+    a.app.vault = "unlocked";
+    await a.vaultOpened();
+    await settle(); // the session restore, without which nothing is saved
+    localTab("t1");
+    a.flushSync();
+    dispatchEvent(new Event("beforeunload"));
+    expect(localStorage.getItem(SESSION)).toContain("tabs");
+  });
+
+  it("removes the old owner's tabs here too, and never saves them again", async () => {
+    await resetElsewhere();
+    expect(a.app.vault).toBe("setup");
+    expect(a.app.tabs).toEqual([]);
+    expect(a.closedTabCount()).toBe(0);
+    a.flushSync();
+    dispatchEvent(new Event("beforeunload"));
+    expect(JSON.parse(localStorage.getItem(SESSION) ?? '{"tabs":[]}').tabs).toEqual([]);
+  });
+
+  it("follows into the new vault, without the old tabs", async () => {
+    await resetElsewhere();
+    a.io.handlers.vault_status = () => ({ exists: true, unlocked: true, legacyProfiles: false, id: "new" });
+    await a.io.emit("vault-unlocked", null);
+    await settle();
+    expect(a.app.vault).toBe("unlocked");
+    expect(a.app.tabs).toEqual([]);
+  });
+
+  it("a plain lock keeps the tabs", async () => {
+    await a.io.emit("vault-locked", null);
+    await settle();
+    expect(a.app.vault).toBe("locked");
+    expect(a.app.tabs).toHaveLength(1);
+  });
+});

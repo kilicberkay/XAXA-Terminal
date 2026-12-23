@@ -56,6 +56,26 @@ function fakeUpdate(over: Partial<Update> = {}) {
   return { u, ctl, download };
 }
 
+/** Turned on in any window: only the main window has this notice and the updater */
+it("turning on background download fetches an update that is already known, once", async () => {
+  const { u, ctl, download } = fakeUpdate();
+  mockApi();
+  Object.assign(settings, { checkUpdates: true, autoDownloadUpdates: false });
+  Object.assign(updates, { available: u, phase: "idle" });
+  render(UpdateNotice);
+  await flush();
+  expect(download).not.toHaveBeenCalled();
+  settings.autoDownloadUpdates = true;
+  await flush();
+  expect(download).toHaveBeenCalledOnce();
+  ctl.fail("offline");
+  await flush();
+  expect(download).toHaveBeenCalledOnce();
+  Object.assign(settings, { checkUpdates: null, autoDownloadUpdates: false });
+  Object.assign(updates, { available: null, phase: "idle" });
+  clearMocks();
+});
+
 const dialog = () => document.querySelector("dialog") as HTMLDialogElement | null;
 const consent = () => screen.queryByRole("region", { name: "Check for updates automatically?" });
 const badge = () => screen.queryByRole("button", { name: /Update: v/ });

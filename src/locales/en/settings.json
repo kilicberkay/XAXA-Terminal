@@ -10,7 +10,7 @@
   "settings.terminal": "Terminal",
   "settings.defaultShell": "Default shell",
   "settings.defaultShellSystem": "System default",
-  "settings.defaultShellHelp": "New local terminals (Ctrl+Shift+T and the + button) open with this shell.",
+  "settings.defaultShellHelp": "New local terminals open with this shell.",
   "settings.defaultShellMissing": "Not found: {id}",
   "settings.fontSize": "Font size",
   "settings.fontSizeHelp": "{min}–{max} pixels",

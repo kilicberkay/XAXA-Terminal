@@ -10,7 +10,7 @@
   "settings.terminal": "الطرفية",
   "settings.defaultShell": "الصدفة الافتراضية",
   "settings.defaultShellSystem": "افتراضي النظام",
-  "settings.defaultShellHelp": "تُفتح الطرفيات المحلية الجديدة (Ctrl+Shift+T وزر +) بهذه الصدفة.",
+  "settings.defaultShellHelp": "تُفتح الطرفيات المحلية الجديدة بهذه الصدفة.",
   "settings.defaultShellMissing": "غير موجودة: {id}",
   "settings.fontSize": "حجم الخط",
   "settings.fontSizeHelp": "{min}–{max} بكسل",
