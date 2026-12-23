@@ -71,14 +71,13 @@ jobs:
           export XAXA_E2E_APP="$(pwd -W)/$APP_DIR/src-tauri/target/debug/xaxa-terminal.exe"
           node --test --test-concurrency=1 --test-reporter=spec e2e-ui/windows-startup.runner.mjs
 
-      - name: Upload screenshots and log
+      # startup.log is on another drive, which one artifact cannot span: the scenario prints its lines
+      - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-startup-${{ matrix.ref && 'baseline' || 'branch' }}
-          path: |
-            e2e-ui/screenshots
-            ~/AppData/Local/com.xaxa.terminal/logs/startup.log
+          path: e2e-ui/screenshots
           if-no-files-found: ignore
 
   windows-ui:
