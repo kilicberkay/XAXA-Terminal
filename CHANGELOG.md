@@ -30,7 +30,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **S3**: deleting many objects goes on after a refusal and names what is left, and parts that timed out on the server are sent again.
 - **RDP and VNC**: automatic reconnect stops when sessions end right away, a frozen picture after opening many terminals or desktops is drawn again, moved windows leave no old pixels, and clicks hit the right pixel when the picture is enlarged.
 - **RDP**: text copied right before switching tabs is not lost, Caps Lock and Num Lock are no longer sent twice, .rdp files keep the sound and microphone settings, and a message says when the server supports no resizing or clipboard.
-- **VNC**: a higher quality also sharpens what is already on the screen, characters typed with Option on macOS arrive as characters, and Ctrl+V with a copied image says that only text can be pasted.
+- **VNC**: the picture is complete again after unlocking, also if the connection was made while the vault was locked or was busy when it locked. A higher quality also sharpens what is already on the screen, characters typed with Option on macOS arrive as characters, and Ctrl+V with a copied image says that only text can be pasted.
 - **Telnet**: passwords no longer appear on the screen with local echo on, output after Ctrl+C is shown at once, imported user names are sent, and a restart uses the address of the edited session.
 - **Serial**: a closed port is free at once, the list shows only ports that exist, a typed device is never replaced, and a tab says that it is connecting and why reopening fails.
 - **Auto-respond rules** answer a prompt that is already waiting. Rules that trigger each other stop after 200 answers.
