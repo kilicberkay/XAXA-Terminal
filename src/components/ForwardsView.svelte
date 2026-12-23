@@ -34,14 +34,14 @@
     if (!connections.some((c) => c.connId === connId)) connId = connections[0]?.connId ?? "";
   });
 
+  const exposed = $derived(bindHost.trim() !== "" && !isLoopback(bindHost));
   const errors = $derived({
-    bindHost: bindHost.trim() ? null : t("forwards.addressRequired"),
+    bindHost: !bindHost.trim() ? t("forwards.addressRequired") : kind === "dynamic" && exposed ? t("forwards.dynamicLoopback") : null,
     bindPort: parsePort(bindPort) ? null : t("forwards.portInvalid"),
     destHost: kind === "dynamic" || destHost.trim() ? null : t("forwards.destRequired"),
     destPort: kind === "dynamic" || parsePort(destPort) ? null : t("forwards.portInvalid"),
   });
   const valid = $derived(Object.values(errors).every((e) => e === null));
-  const exposed = $derived(bindHost.trim() !== "" && !isLoopback(bindHost));
 
   const addr = (host: string, port: number | null) => `${host.includes(":") ? `[${host}]` : host}:${port}`;
   const known = (id: string) => connections.find((c) => c.connId === id)?.label;
@@ -313,7 +313,7 @@
             {/if}
           </div>
 
-          {#if exposed}
+          {#if exposed && kind !== "dynamic"}
             <p class="flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs leading-4 text-warn-fg" role="alert">
               <Icon name="shield-alert" size={16} />
               <span>

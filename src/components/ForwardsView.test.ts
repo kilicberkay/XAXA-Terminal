@@ -205,6 +205,21 @@ describe("ForwardsView", () => {
     expect(toastList()).toEqual([["success", "Tunnel started: 127.0.0.1:1080"]]);
   });
 
+  it("dynamic tunnel: an address other computers can reach is a field error, not a warning that it will be shared", async () => {
+    const { m } = await setup();
+    await type("Listen address", "0.0.0.0");
+    expect(alerts().join()).toContain("other machines on the network");
+    await fireEvent.click(screen.getByRole("radio", { name: "Dynamic SOCKS (-D)" }));
+    expect(alerts()).toEqual([]);
+    await type("Local port", "1080");
+    await submit();
+    expect(alerts()).toEqual(["A SOCKS tunnel only works on this computer. Use 127.0.0.1."]);
+    expect(field("Listen address").getAttribute("aria-invalid")).toBe("true");
+    expect(m.called("forward_start")).toBe(false);
+    await type("Listen address", "localhost");
+    expect(alerts()).toEqual([]);
+  });
+
   it("remote (-R): server port to a destination on this computer; save to profile adds the tunnel to the profile", async () => {
     app.connections = { c1: { label: "web", profileId: "p1", status: "connected" } };
     app.profiles = [

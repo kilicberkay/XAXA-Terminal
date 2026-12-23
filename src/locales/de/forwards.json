@@ -18,6 +18,7 @@
   "forwards.destHost": "Zieladresse",
   "forwards.destPort": "Zielport",
   "forwards.exposedWarning": "<b>{host}</b> ist keine Loopback-Adresse: Andere Rechner im Netzwerk können diesen Tunnel ebenfalls nutzen. Verwenden Sie 127.0.0.1, wenn nur dieser Computer zugreifen soll.",
+  "forwards.dynamicLoopback": "Ein SOCKS-Tunnel funktioniert nur auf diesem Computer. Verwenden Sie 127.0.0.1.",
   "forwards.start": "Tunnel starten",
   "forwards.active": "Aktive Tunnel",
   "forwards.refresh": "Aktualisieren",
