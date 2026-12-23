@@ -29,6 +29,8 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         #[cfg(target_os = "linux")]
+        list.retain(|port| !unused_uart(std::path::Path::new("/sys/class/tty"), port));
+        #[cfg(target_os = "linux")]
         if let Ok(entries) = std::fs::read_dir("/dev/serial/by-id") {
             for entry in entries.flatten() {
                 if let Ok(target) = entry.path().canonicalize()
@@ -38,12 +40,27 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
                 }
             }
         }
-        list.sort();
+        list.sort_by_cached_key(|port| port_order(port));
         list.dedup();
         Ok(list)
     })
     .await
     .map_err(|e| crate::err!("err.serial.list", error = e))?
+}
+
+/// Linux keeps numbered ttyS* devices for UARTs the machine does not have; the driver gives those type 0.
+/// Ports without that information (USB adapters) are real.
+#[cfg(any(target_os = "linux", test))]
+fn unused_uart(sys: &std::path::Path, port: &str) -> bool {
+    let name = port.trim_start_matches("/dev/");
+    std::fs::read_to_string(sys.join(name).join("type")).is_ok_and(|kind| kind.trim() == "0")
+}
+
+/// COM3 before COM10
+fn port_order(port: &str) -> (String, u64, String) {
+    let name = port.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = port[name.len()..].parse().unwrap_or(0);
+    (name.into(), number, port.into())
 }
 
 /// Like LocalTerm, writes go to a separate thread over a bounded channel: commands and close
@@ -578,6 +595,43 @@ mod tests {
         let others = !(0b11 << 4 | 0b11 << 12 | 1 << 14);
         assert_eq!(windows_lines(u32::MAX, false), others | 1 << 4 | 1 << 12);
         assert_eq!(windows_lines(u32::MAX, true), others | 1 << 4 | 2 << 12);
+    }
+
+    #[test]
+    fn unused_uarts_are_left_out_and_everything_else_is_kept() {
+        let sys = tempfile::tempdir().unwrap();
+        for (name, kind) in [("ttyS0", "0\n"), ("ttyS1", "4\n"), ("ttyS2", "?\n")] {
+            std::fs::create_dir(sys.path().join(name)).unwrap();
+            std::fs::write(sys.path().join(name).join("type"), kind).unwrap();
+        }
+        std::fs::create_dir(sys.path().join("ttyUSB0")).unwrap();
+        let unused = |name: &str| unused_uart(sys.path(), &format!("/dev/{name}"));
+        assert!(unused("ttyS0"));
+        for kept in ["ttyS1", "ttyS2", "ttyUSB0", "ttyACM0"] {
+            assert!(!unused(kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn ports_are_listed_by_number() {
+        let mut ports = [
+            "COM10",
+            "COM3",
+            "/dev/ttyUSB10",
+            "/dev/ttyUSB2",
+            "/dev/ttyS1",
+            "COM1",
+        ];
+        ports.sort_by_cached_key(|p| port_order(p));
+        let sorted = [
+            "/dev/ttyS1",
+            "/dev/ttyUSB2",
+            "/dev/ttyUSB10",
+            "COM1",
+            "COM3",
+            "COM10",
+        ];
+        assert_eq!(ports, sorted);
     }
 
     #[test]
