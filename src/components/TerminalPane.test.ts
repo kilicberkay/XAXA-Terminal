@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -3172,6 +3172,41 @@ describe("TerminalPane: Telnet target, echo and answers", () => {
     await flush();
     const expected = { host: "new.example", port: 23, options: base.telnet };
     expect(ipc.argsOf("telnet_open").map(target)).toEqual([expected, expected]);
+  });
+
+  it("local echo pauses while the server echoes, also when it said so first and after a move to another window", async () => {
+    mockApi({ telnet_open: () => (handleTermEcho({ termId: "tel1", remote: true }), "tel1"), term_attach: () => 1 });
+    void openProfile(base);
+    const tab = app.tabs.at(-1)!;
+    const { container, unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const echo = async (root: HTMLElement) => {
+      await fireEvent.contextMenu(root.querySelector('[role="presentation"]')!);
+      await fireEvent.click(screen.getByText("Telnet"));
+      await fireEvent.click(screen.getByText("Local echo"));
+    };
+    await echo(container);
+    const term = terms.at(-1)!;
+    term.type("fake-pw");
+    expect(term.text()).not.toContain("fake-pw");
+    handleTermEcho({ termId: "tel1", remote: false });
+    term.type("plain");
+    expect(term.text()).toContain("plain");
+    handleTermEcho({ termId: "tel1", remote: true });
+    term.type("fake-pw");
+    expect(term.text()).not.toContain("fake-pw");
+
+    const moved = packTab(tab);
+    movedTerms.add("tel1");
+    closeTab(tab.id);
+    unmount();
+    (await adoptTab(moved))({});
+    const there = app.tabs.at(-1)!;
+    const next = render(TerminalPane, { tab: there, pane: there.panes[0] });
+    await flush();
+    await echo(next.container);
+    terms.at(-1)!.type("fake-pw");
+    expect(terms.at(-1)!.text()).not.toContain("fake-pw");
   });
 
   const rules = [{ pattern: "--More--", send: " ", once: false }];

@@ -1108,7 +1108,7 @@
         return true;
       });
       t.onData((data) => {
-        if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho)) {
+        if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho && !pane.serverEcho)) {
           const end = serial ? SERIAL_LINE_ENDS[line.lineEnd] : "\r\n";
           t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", end));
         }

@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultConflict, onVaultForeign, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermEcho, onTermExit, onVaultConflict, onVaultForeign, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -29,6 +29,7 @@
     handleSshClosed,
     handleSshWarning,
     handleSshSign,
+    handleTermEcho,
     handleTermExit,
     initVault,
     jumpBack,
@@ -224,6 +225,7 @@
     const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [
       onTermExit(handleTermExit),
+      onTermEcho(handleTermEcho),
       onSshClosed(handleSshClosed),
       onSshWarning(handleSshWarning),
       onSshSign(handleSshSign),

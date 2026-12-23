@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -182,6 +182,8 @@ struct TelnetParser {
     size: Arc<Mutex<(u16, u16)>>,
     naws_enabled: Arc<AtomicBool>,
     echo_remote: bool,
+    /// Told when the server starts or stops echoing
+    on_echo: Box<dyn FnMut(bool) + Send>,
     sga_remote: bool,
     sga_local: bool,
     ttype_local: bool,
@@ -203,6 +205,7 @@ impl TelnetParser {
             size,
             naws_enabled,
             echo_remote: false,
+            on_echo: Box::new(|_| {}),
             sga_remote: false,
             sga_local: false,
             ttype_local: false,
@@ -325,6 +328,7 @@ impl TelnetParser {
                         OPT_ECHO => {
                             if !self.echo_remote {
                                 self.echo_remote = true;
+                                (self.on_echo)(true);
                                 out_reply.extend_from_slice(&[IAC, DO, OPT_ECHO]);
                             }
                         }
@@ -346,6 +350,7 @@ impl TelnetParser {
                         OPT_ECHO => {
                             if self.echo_remote {
                                 self.echo_remote = false;
+                                (self.on_echo)(false);
                                 out_reply.extend_from_slice(&[IAC, DONT, OPT_ECHO]);
                             }
                         }
@@ -744,6 +749,13 @@ fn prepare_session(stream: TcpStream, cols: u16, rows: u16) -> (Arc<TelnetTerm>,
     (handle, parts)
 }
 
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TermEcho<'a> {
+    term_id: &'a str,
+    remote: bool,
+}
+
 fn validate_open_args(host: &str, port: u16) -> CmdResult<()> {
     if !crate::ssh::valid_host(host) {
         return Err("err.ssh.invalidHost".to_string());
@@ -785,6 +797,18 @@ pub async fn telnet_open<R: Runtime>(
             .await
             .map_err(|_| "err.serial.rfc2217")??;
         Arc::get_mut(&mut handle).expect("sole owner").rfc2217 = true;
+    } else {
+        // Not for RFC 2217: its servers offer ECHO whether or not the device behind the port echoes.
+        let (app, id) = (app.clone(), id.clone());
+        parts.parser.on_echo = Box::new(move |remote| {
+            let _ = app.emit(
+                "term-echo",
+                TermEcho {
+                    term_id: &id,
+                    remote,
+                },
+            );
+        });
     }
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
@@ -1547,6 +1571,33 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    /// The local echo of the UI pauses while the server echoes (or hides a password).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_ui_is_told_when_the_server_starts_and_stops_echoing() {
+        let app = crate::term::testing::mock_app();
+        let events = crate::term::testing::collect(&app, "term-echo");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            for command in [WILL, WILL, WONT] {
+                sock.write_all(&[IAC, command, OPT_ECHO]).await.unwrap();
+            }
+            let _ = sock.read_to_end(&mut Vec::new()).await;
+        });
+        let (id, _) = open_on(&app, port, None, None).await.unwrap();
+        crate::term::testing::wait_until(&app, "both changes", || {
+            events.lock().unwrap().len() == 2
+        });
+        let events = events.lock().unwrap().clone();
+        crate::types::api_ts::assert_matches("TermEchoEvent", &events[0]);
+        assert_eq!(
+            events,
+            [true, false].map(|remote| serde_json::json!({"termId": id, "remote": remote}))
+        );
+        term::term_close(app.state(), id).unwrap();
     }
 
     /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.
