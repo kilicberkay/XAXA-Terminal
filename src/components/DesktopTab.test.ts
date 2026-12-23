@@ -1944,6 +1944,27 @@ describe("DesktopTab", () => {
       }
     });
 
+    it.each(["rdp", "vnc"] as const)("%s: a connection that finished while the vault was locked gets its picture after unlocking", (kind) => {
+      const prev = app.vault;
+      const m = mockApi();
+      try {
+        app.vault = "locked";
+        const { connId } = kind === "rdp" ? makeRdpTab() : makeVncTab();
+        const tab = app.tabs[0];
+        tab.connId = null;
+        render(DesktopTab, { tab });
+        tab.connId = connId;
+        flushSync();
+        app.vault = "unlocked";
+        flushSync();
+        expect(m.argsOf(`${kind}_set_output_visible`)).toEqual([{ connId, visible: true }]);
+        // RDP: a new stream always starts with a repaint of the whole screen
+        expect(m.argsOf("rdp_ws_attach")).toHaveLength(kind === "rdp" ? 1 : 0);
+      } finally {
+        app.vault = prev;
+      }
+    });
+
     it("locking stops the output although the session spans several monitors", async () => {
       const prev = app.vault;
       const { m } = await renderTwoMonitors();
