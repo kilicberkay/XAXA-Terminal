@@ -5069,6 +5069,33 @@ async fn remote_find_archive_extract() {
     }
 }
 
+/// The SFTP channel ended while the connection lives (a server may end an idle one): the save that finds out fails and
+/// leaves the file as it was, the next one works.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_editor_save_recovers_from_a_closed_channel() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    s.write("/a.txt", "one").await.unwrap();
+    let save = async || {
+        let baseline = Some("one".to_string());
+        let (conn, path, text) = (c.clone(), "/a.txt".into(), "two".into());
+        sftp::sftp_write_text(app().state(), app().state(), conn, path, text, baseline).await
+    };
+    let session = sftp::session(&app().state(), &app().state(), &c)
+        .await
+        .unwrap();
+    session.close().await.unwrap();
+    save().await.unwrap_err();
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    save().await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two");
+    assert_eq!(s.names("/").await, ["a.txt"]);
+    disconnect(&c).await;
+}
+
 /// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
 fn open_fds() -> usize {
     std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())

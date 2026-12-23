@@ -2081,12 +2081,15 @@ pub async fn sftp_write_text(
         return Err("err.sftp.tooBig".into());
     }
     let s = session(&ssh, &st, &conn_id).await?;
-    let res = if let Some(ref baseline) = expected_baseline {
-        let (target, _) = write_target(&s, &path, false).await?;
-        write_reviewed_text(&s, &path, &target, baseline, &content).await
-    } else {
-        write_file(&s, path, content.as_bytes()).await
-    };
+    let res = async {
+        if let Some(ref baseline) = expected_baseline {
+            let (target, _) = write_target(&s, &path, false).await?;
+            write_reviewed_text(&s, &path, &target, baseline, &content).await
+        } else {
+            write_file(&s, path, content.as_bytes()).await
+        }
+    }
+    .await;
     res.inspect_err(|e| {
         if !matches!(
             e.split_once('|').map(|(k, _)| k).unwrap_or(e.as_str()),
