@@ -2066,6 +2066,8 @@
           ? 'bg-wash text-fg-2'
           : 'text-muted'}"
     >
+      <!-- In a narrow pane this part is cut off, never the close button after it -->
+      <div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden [&_:focus-visible]:-outline-offset-2">
       {#if app.multiExec}
         <label class="check gap-1.5 text-xs text-inherit" title={t("terminal.joinTitle")}>
           <input type="checkbox" class="size-3.5" checked={pane.joined} onchange={(e) => setJoined(pane, e.currentTarget.checked)} />
@@ -2130,8 +2132,8 @@
         </button>
       {/if}
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={pane.logPath ? t("terminal.recordingTo", { path: pane.logPath }) : t("terminal.recordingTitle")}>
-          <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
+        <span class="flex min-w-[18px] items-center gap-1.5 overflow-hidden rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={pane.logPath ? t("terminal.recordingTo", { path: pane.logPath }) : t("terminal.recordingTitle")}>
+          <span class="size-1.5 shrink-0 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span><span class="truncate">{t("terminal.recording")}</span>
         </span>
         <button
           type="button"
@@ -2143,6 +2145,7 @@
           <Icon name="stop" size={12} />
         </button>
       {/if}
+      </div>
       <button
         type="button"
         class="btn-icon size-5"

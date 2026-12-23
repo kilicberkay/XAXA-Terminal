@@ -185,6 +185,19 @@ describe("TerminalTab — panes", () => {
     expect(toasts.map((x) => x.message)).toEqual(["Terminal isn't open"]);
   });
 
+  it("the close button of a pane is outside the part of its header that is cut off when it gets narrow", async () => {
+    const { tab } = await mountLocal();
+    splitPane(tab, "row");
+    tab.panes.forEach((p) => (p.logging = true));
+    await flush();
+    for (const b of screen.getAllByRole("button", { name: "Close pane" })) {
+      expect(b.closest(".overflow-hidden")?.querySelector(".truncate")).toBeFalsy();
+      const header = b.parentElement!;
+      expect(within(header).getByText("Rec")).toBeTruthy(); // stays for screen readers
+      expect(within(header).getByRole("button", { name: "Rename pane" }).closest(".overflow-hidden")).toBeTruthy();
+    }
+  });
+
   it("serial and telnet tabs show the split buttons disabled with a reason instead of hiding them", async () => {
     mockApi({ serial_open: () => "s1" });
     openSerial("/dev/ttyUSB0", 9600);
