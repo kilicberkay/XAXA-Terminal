@@ -61,6 +61,7 @@
     requestClosePane,
     restartPane,
     takePreviousOutput,
+    telnetTarget,
     runStartupCommand,
     sendInput,
     sessionLogFailed,
@@ -1753,8 +1754,7 @@
     t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
     const log = autoLogFor(tab, pane);
-    // A Telnet pane source, else the Telnet tab's target
-    const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
+    const telnet = telnetTarget(tab, pane);
     /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home, said in a toast */
     const openLocalShell = async (shell: string | null): Promise<string | null> => {
       await loadLocalHost(); // the shell's first OSC 7 is checked against it
@@ -1782,8 +1782,7 @@
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : telnet
-              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log,
-                  app.profiles.find((p) => p.id === telnet.profileId && p.protocol === "telnet" && p.host === telnet.host && p.port === telnet.port)?.telnet)
+              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log, telnet.options)
               : tab.kind === "ssh"
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial

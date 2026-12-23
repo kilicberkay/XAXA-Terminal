@@ -3118,6 +3118,18 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 /** Telnet needs no shared connection: like a local shell, each pane opens its own session */
 const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
 
+/**
+ * Where the pane's Telnet session connects now; null for other panes. The address and its options come from the profile
+ * as it is now (kept in the tab or pane, which show it), or from neither: without the profile only the address is left.
+ */
+export function telnetTarget(tab: Tab, pane: Pane): { host: string; port: number; options?: Profile["telnet"] } | null {
+  const at = pane.source ? (pane.source.kind === "telnet" ? pane.source : null) : tab.kind === "telnet" ? tab.telnet : null;
+  if (!at) return null;
+  const p = at.profileId ? app.profiles.find((x) => x.id === at.profileId && x.protocol === "telnet") : undefined;
+  if (p) Object.assign(at, { host: p.host, port: p.port });
+  return { host: at.host, port: at.port, options: p?.telnet };
+}
+
 const paneConnectSeq = new WeakMap<Pane, number>();
 /** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
 const profileWaiters = new Map<string, number>();

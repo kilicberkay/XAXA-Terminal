@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -3115,5 +3115,61 @@ describe("TerminalPane — OSC 133 marker lifecycle", () => {
     app.activeId = tab.id;
     await flush();
     expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 100, rows: 30 }]);
+  });
+});
+
+describe("TerminalPane: Telnet target, echo and answers", () => {
+  const base = { id: "tel", name: "Switch", protocol: "telnet", host: "old.example", port: 23, username: "", telnet: { ttype: "VT100", user: "alice" } } as Profile;
+  const target = (a: Record<string, unknown>) => ({ host: a.host, port: a.port, options: (a.screen as { options?: unknown }).options });
+
+  async function end(id: string) {
+    handleTermExit({ termId: id, code: null, reason: null });
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    await flush();
+  }
+
+  it("a restart goes where the profile points now, with its options; without the profile the old address stays", async () => {
+    let n = 0;
+    const ipc = mockApi({ telnet_open: () => `tel${++n}` });
+    app.profiles = [base];
+    void openProfile(base);
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    app.profiles = [{ ...base, host: "new.example", port: 2323, telnet: { ttype: "ANSI", user: "bob" } }];
+    // The running session is still the old one
+    expect(paneTarget(tab)).toBe("old.example:23");
+    await end("tel1");
+    expect(paneTarget(tab)).toBe("new.example:2323");
+    app.profiles = [];
+    await end("tel2");
+    // Now an SSH profile: not where a Telnet session goes
+    app.profiles = [{ ...base, protocol: "ssh", host: "ssh.example", port: 22 }];
+    await end("tel3");
+    expect(ipc.argsOf("telnet_open").map(target)).toEqual([
+      { host: "old.example", port: 23, options: { ttype: "VT100", user: "alice" } },
+      { host: "new.example", port: 2323, options: { ttype: "ANSI", user: "bob" } },
+      { host: "new.example", port: 2323, options: undefined },
+      { host: "new.example", port: 2323, options: undefined },
+    ]);
+  });
+
+  it("a Telnet pane in another tab and a tab restored with an old address follow the profile too", async () => {
+    let n = 0;
+    const ipc = mockApi({ telnet_open: () => `tel${++n}` });
+    const now = { ...base, host: "new.example" };
+    openLocal(null);
+    const local = app.tabs.at(-1)!;
+    await launchInNewPane(local, { kind: "telnet", profile: base });
+    app.profiles = [now];
+    render(TerminalPane, { tab: local, pane: local.panes[1] });
+    void openProfile(now);
+    const tab = app.tabs.at(-1)!;
+    tab.telnet = { host: "old.example", port: 23, profileId: "tel" };
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const expected = { host: "new.example", port: 23, options: base.telnet };
+    expect(ipc.argsOf("telnet_open").map(target)).toEqual([expected, expected]);
   });
 });
