@@ -663,7 +663,16 @@ impl Proxy {
         Proxy::start_delayed(upstream, Duration::ZERO).await
     }
 
+    /// About 160 KB/s with little latency.
+    async fn start_slow(upstream: (String, u16)) -> Proxy {
+        Proxy::start_with(upstream, Duration::from_millis(50), 4096).await
+    }
+
     async fn start_delayed(upstream: (String, u16), delay: Duration) -> Proxy {
+        Proxy::start_with(upstream, delay, 64 * 1024).await
+    }
+
+    async fn start_with(upstream: (String, u16), delay: Duration, segment: usize) -> Proxy {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         forget_port(port);
@@ -677,8 +686,8 @@ impl Proxy {
                 };
                 let (cr, cw) = client.into_split();
                 let (sr, sw) = server.into_split();
-                conns.spawn(Proxy::pipe(cr, sw, flag.clone(), delay));
-                conns.spawn(Proxy::pipe(sr, cw, flag.clone(), delay));
+                conns.spawn(Proxy::pipe(cr, sw, flag.clone(), delay, segment));
+                conns.spawn(Proxy::pipe(sr, cw, flag.clone(), delay, segment));
             }
         });
         Proxy { port, frozen, task }
@@ -689,8 +698,9 @@ impl Proxy {
         mut w: tokio::net::tcp::OwnedWriteHalf,
         frozen: Arc<std::sync::atomic::AtomicBool>,
         delay: Duration,
+        size: usize,
     ) {
-        let mut buf = vec![0; 64 * 1024];
+        let mut buf = vec![0; size];
         let mut segment = 0u32;
         while let Ok(n) = r.read(&mut buf).await {
             if n == 0 {

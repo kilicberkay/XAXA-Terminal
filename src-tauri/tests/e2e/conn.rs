@@ -338,6 +338,78 @@ async fn probe_detects_silent_server() {
     app().unlisten(listener);
 }
 
+/// On a slow link the answer to a probe waits behind terminal output: bytes still arrive, so the connection stays open.
+/// Once nothing arrives any more it is closed within PROBE_TIMEOUT, also with output on its way.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn probe_keeps_a_slow_connection_that_prints() {
+    let target = in_process(Opts::default()).await;
+    let mut jump = in_process(Opts::default()).await;
+    for via_jump in [false, true] {
+        let first = if via_jump { &jump } else { &target };
+        let proxy = Proxy::start_slow((first.host.clone(), first.port)).await;
+        let mut r = req(&target);
+        if via_jump {
+            jump.port = proxy.port;
+            r["jumpProfileId"] = save_profile(&jump, None, Some(&jump.key)).into();
+        } else {
+            r["port"] = proxy.port.into();
+        }
+        let c = connect_ok(&r).await;
+        let sh = Shell::open(&c, 80, 24).await;
+        sh.write("seq 1 100000000\n");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let started = Instant::now();
+        ssh_probe(app().clone(), c.clone()).await.unwrap();
+        assert!(
+            started.elapsed() >= PROBE_TIMEOUT,
+            "the answer did not wait"
+        );
+        assert!(app().state::<SshState>().handle(&c).is_ok());
+        proxy.freeze();
+        let started = Instant::now();
+        ssh_probe(app().clone(), c.clone()).await.unwrap();
+        assert!(started.elapsed() < PROBE_TIMEOUT + Duration::from_secs(1));
+        assert!(app().state::<SshState>().handle(&c).is_err());
+    }
+}
+
+/// A server that hangs after its banner: the connect times out and ends its connection, also a ProxyCommand's process.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn timed_out_connect_ends_its_connection() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        s.write_all(b"SSH-2.0-test\r\n").await.unwrap();
+        let _ = s.read_to_end(&mut Vec::new()).await;
+    });
+    let b = in_process(Opts::default()).await;
+    let mut r = req(&b);
+    r["port"] = port.into();
+    assert_eq!(drive(&r, None).await.unwrap_err(), "Err(err.ssh.timeout)");
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .expect("the socket stayed open")
+        .unwrap();
+
+    let pid_file = local_temp().join("pid");
+    r["proxyCommand"] = format!(
+        "sh -c 'echo $$ > {}; echo SSH-2.0-test; exec sleep 60'",
+        pid_file.display()
+    )
+    .into();
+    r["automaticReconnect"] = true.into();
+    assert!(connect(&r).await.is_err());
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    wait_until("end of the ProxyCommand", || {
+        !Path::new("/proc").join(pid.trim()).exists()
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn connect_errors() {
@@ -619,6 +691,37 @@ async fn hung_agent_times_out() {
     let _ = std::fs::remove_file(&sock);
 }
 
+/// An agent that closes the connection instead of listing its keys (a relay whose other end is gone) counts as not
+/// running: the default key files are tried, and its error is shown if they do not help.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn broken_agent_falls_back_to_the_default_key_files() {
+    let _ = app(); // So the work_dir reset does not delete the agent socket.
+    let sock = agent_sock();
+    let _ = std::fs::remove_file(&sock);
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let close = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let b = in_process(Opts::default()).await;
+    let mut r = req(&b);
+    r["auth"] = "agent".into();
+    r["secret"] = Value::Null;
+    let without_files = drive(&r, None).await;
+    let file = home_dir().join(".ssh").join("id_ed25519");
+    std::fs::copy(&b.key, &file).unwrap();
+    let with_file = drive(&r, None).await;
+    std::fs::remove_file(&file).unwrap();
+    close.abort();
+    let _ = std::fs::remove_file(&sock);
+    assert!(
+        without_files
+            .as_ref()
+            .is_err_and(|e| e.contains("err.ssh.agentError")),
+        "{without_files:?}"
+    );
+    disconnect(&with_file.unwrap().0).await;
+}
+
 /// Agent login: the test's own ssh-agent (the user's agent is untouched); skipped without ssh-agent.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -862,6 +965,24 @@ async fn interactive_auth_expires() {
         "{}",
         show(&res)
     );
+}
+
+/// A server that cannot run the command is not asked for ever; a single odd answer does not end the status yet.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn server_stats_without_a_posix_shell() {
+    let get = |c: &str| stats::ssh_stats(app().state(), app().state(), c.to_string(), false);
+    for out in ["", "% Unknown command\r\n"] {
+        let b = in_process(Opts {
+            exec_output: Some(out),
+            ..Default::default()
+        })
+        .await;
+        let c = connect_ok(&req(&b)).await;
+        assert_eq!(get(&c).await.unwrap_err(), "err.stats.failed");
+        assert_eq!(get(&c).await.unwrap_err(), "err.stats.unsupported");
+        disconnect(&c).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

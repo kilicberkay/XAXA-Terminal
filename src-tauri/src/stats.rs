@@ -1,5 +1,5 @@
 //! Server status: runs a fixed command over an exec channel on the connection and parses the /proc output.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -134,11 +134,27 @@ struct Sample {
 #[derive(Default)]
 pub struct StatsState {
     prev: Mutex<HashMap<String, Sample>>,
+    /// Connections whose last answer came from something else than the command (no `@@` marker)
+    foreign: Mutex<HashSet<String>>,
+}
+
+impl StatsState {
+    /// The server cannot run the command (cmd.exe, a router). Once is not enough to say so: a busy server may fail to
+    /// start it. A server that sent its status before can run it.
+    fn unsupported(&self, conn_id: &str, out: &CmdResult<Vec<u8>>) -> bool {
+        let mut foreign = self.foreign.lock().unwrap();
+        if !matches!(out, Ok(out) if !out.windows(2).any(|w| w == b"@@")) {
+            foreign.remove(conn_id);
+            return false;
+        }
+        !foreign.insert(conn_id.to_string()) && !self.prev.lock().unwrap().contains_key(conn_id)
+    }
 }
 
 /// Called by ssh.rs when the connection closes.
 pub fn drop_conn(state: &StatsState, conn_id: &str) {
     state.prev.lock().unwrap().remove(conn_id);
+    state.foreign.lock().unwrap().remove(conn_id);
 }
 
 async fn run_ssh_cmd(
@@ -175,9 +191,12 @@ pub async fn ssh_stats(
     conn_id: String,
     ports: bool,
 ) -> CmdResult<ServerStats> {
-    let out = run_ssh_cmd(&ssh, &conn_id, &stats_cmd(ports), TIMEOUT, OUTPUT_LIMIT).await?;
+    let out = run_ssh_cmd(&ssh, &conn_id, &stats_cmd(ports), TIMEOUT, OUTPUT_LIMIT).await;
+    if st.unsupported(&conn_id, &out) {
+        return Err("err.stats.unsupported".into());
+    }
 
-    let (mut stats, sample) = decode_stats(&out)?;
+    let (mut stats, sample) = decode_stats(&out?)?;
     let mut prev = st.prev.lock().unwrap();
     if let Some(p) = prev.get(&conn_id) {
         apply_rates(&mut stats, p, &sample);
@@ -231,7 +250,7 @@ fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
     parse_stats(&text).ok_or_else(|| FAILED.into())
 }
 
-/// Only stdout is read; stderr is skipped.
+/// Only stdout is read; stderr is skipped. An answer cut off by a lost connection is an error.
 async fn read_output(ch: &mut Channel<Msg>, limit: usize) -> CmdResult<Vec<u8>> {
     let mut out = Vec::new();
     while let Some(msg) = ch.wait().await {
@@ -243,11 +262,11 @@ async fn read_output(ch: &mut Channel<Msg>, limit: usize) -> CmdResult<Vec<u8>> 
                 }
             }
             ChannelMsg::Failure => return Err(FAILED.into()),
-            ChannelMsg::Eof | ChannelMsg::Close => break,
+            ChannelMsg::Eof | ChannelMsg::Close => return Ok(out),
             _ => {}
         }
     }
-    Ok(out)
+    Err(FAILED.into())
 }
 
 fn section<'a>(out: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
@@ -1900,6 +1919,26 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
         );
         assert!(sample.rx > 0 || sample.tx > 0);
         assert!(String::from_utf8_lossy(&out.stdout).contains("\n@@ports\n"));
+    }
+
+    /// Two answers in a row without the command's markers mean "cannot run it"; one of them, a timeout or a server that
+    /// sent its status before do not.
+    #[test]
+    fn unsupported_needs_two_foreign_answers() {
+        let state = StatsState::default();
+        let silent = Ok(Vec::new());
+        assert!(!state.unsupported("c", &silent));
+        assert!(state.unsupported("c", &silent));
+        assert!(!state.unsupported("d", &silent));
+        assert!(!state.unsupported("d", &Err("err.stats.timeout".into())));
+        assert!(!state.unsupported("d", &silent));
+        assert!(!state.unsupported("d", &Ok(b"@@host\nweb".to_vec())));
+        assert!(!state.unsupported("d", &silent));
+        let sample = parse_stats(OUT).unwrap().1;
+        state.prev.lock().unwrap().insert("d".into(), sample);
+        assert!(!state.unsupported("d", &silent));
+        drop_conn(&state, "d");
+        assert!(state.foreign.lock().unwrap().len() == 1);
     }
 
     #[test]

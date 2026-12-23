@@ -248,6 +248,8 @@ struct Conn {
     x11: Option<Arc<x11::X11>>,
     /// Large downloads running now (`WideWindow`), read by the connection's `Socket`
     downloads: Arc<AtomicUsize>,
+    /// Bytes read from the target's connection (`Link`)
+    received: Arc<AtomicU64>,
 }
 
 /// About what Windows uses on its own (256 KiB); a set size does not grow again.
@@ -324,6 +326,55 @@ impl AsyncWrite for Socket {
     }
 }
 
+/// What russh reads a connection from: counts the bytes for `ssh_probe`, and fails once the connect was given up,
+/// because during the key exchange russh does not notice that nobody waits for it any more.
+struct Link<S> {
+    stream: S,
+    received: Arc<AtomicU64>,
+    /// Until the connect is done; closed without a value if it was given up.
+    connecting: Option<oneshot::Receiver<()>>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Link<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if let Some(done) = &mut self.connecting
+            && let Poll::Ready(done) = Pin::new(done).poll(cx)
+        {
+            self.connecting = None;
+            if done.is_err() {
+                return Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()));
+            }
+        }
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.stream).poll_read(cx, buf);
+        let count = buf.filled().len() - before;
+        self.received.fetch_add(count as u64, Ordering::Relaxed);
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Link<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 impl Conn {
     /// The target is closed first, then the jump hosts from inner to outer.
     async fn disconnect(self) {
@@ -380,6 +431,13 @@ impl SshState {
 
     pub(crate) fn downloads(&self, id: &str) -> Option<Arc<AtomicUsize>> {
         Some(self.conns.lock().unwrap().get(id)?.downloads.clone())
+    }
+
+    fn received(&self, id: &str) -> u64 {
+        let conns = self.conns.lock().unwrap();
+        conns
+            .get(id)
+            .map_or(0, |c| c.received.load(Ordering::Relaxed))
     }
 
     pub(crate) fn handle(&self, conn_id: &str) -> CmdResult<Arc<SshHandle>> {
@@ -2158,7 +2216,11 @@ impl Hop {
                 .collect();
             (!text.is_empty()).then_some(text)
         };
+        let received = Arc::new(AtomicU64::new(0));
+        let (connected, connecting) = oneshot::channel();
+        let link = (received.clone(), Some(connecting));
         let connect = async {
+            let (received, connecting) = link;
             let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
                 None => {
@@ -2171,7 +2233,12 @@ impl Hop {
                             proxy_stderr.clone(),
                         )?;
                         let stderr_task = proc.stderr_task;
-                        match client::connect_stream(config, proc.stream, handler).await {
+                        let link = Link {
+                            stream: proc.stream,
+                            received,
+                            connecting,
+                        };
+                        match client::connect_stream(config, link, handler).await {
                             Ok(h) => Ok(h),
                             Err(e) => {
                                 let _ =
@@ -2199,7 +2266,12 @@ impl Hop {
                             downloads: downloads.clone(),
                             wide: false,
                         };
-                        client::connect_stream(config, socket, handler)
+                        let link = Link {
+                            stream: socket,
+                            received,
+                            connecting,
+                        };
+                        client::connect_stream(config, link, handler)
                             .await
                             .map_err(fail)
                     }
@@ -2214,7 +2286,12 @@ impl Hop {
                         )
                         .await
                         .map_err(|e| crate::err!("err.ssh.jumpConnect", error = e))?;
-                    client::connect_stream(config, ch.into_stream(), handler)
+                    let link = Link {
+                        stream: ch.into_stream(),
+                        received,
+                        connecting,
+                    };
+                    client::connect_stream(config, link, handler)
                         .await
                         .map_err(fail)
                 }
@@ -2272,6 +2349,8 @@ impl Hop {
             }
         };
 
+        let _ = connected.send(());
+
         let totp = self.stored_totp().await;
         asker.jump_id = self.jump_id();
         let outcome = authenticate(&mut handle, &self.username, creds, totp, asker).await;
@@ -2285,6 +2364,7 @@ impl Hop {
         }
         if self.label != HOP_JUMP {
             asker.kex = kex.lock().unwrap().take();
+            asker.received = received;
         }
         Ok(handle)
     }
@@ -2323,6 +2403,8 @@ struct Asker {
     warnings: Vec<String>,
     /// Key exchange of the target hop, set once it authenticated.
     kex: Option<String>,
+    /// Bytes read from the target hop, set with `kex`.
+    received: Arc<AtomicU64>,
     /// Profile of the jump host being connected; None while the target is.
     jump_id: Option<String>,
 }
@@ -2416,6 +2498,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
         reply: Some(reply),
         warnings: Vec::new(),
         kex: None,
+        received: Arc::default(),
         jump_id: None,
     };
     if req.automatic_reconnect {
@@ -2630,6 +2713,7 @@ async fn connect(
             forward_agent,
             x11,
             downloads,
+            received: asker.received.clone(),
         },
     );
     // If it dropped before or during registration, the disconnected callback may not have found the entry.
@@ -2836,17 +2920,17 @@ async fn authenticate(
                     // The error does not matter for agents that do not support it.
                     let _ = agent.bind_session(binding, false).await;
                 }
+                // It fails only if the agent's connection breaks (a relay whose other end is gone): like no agent.
                 let ids = agent
                     .request_identities()
                     .await
-                    .map_err(|e| crate::err!("err.ssh.agentError", error = e));
+                    .map_err(|e| crate::err!("err.ssh.agentError", error = e))?;
                 Ok((agent, ids))
             });
             let (offered, r, rejected) = match setup.await {
                 Err(_) => return Err("err.ssh.timeout".into()),
                 Ok(Err(e)) => (Vec::new(), not_accepted(), e),
                 Ok(Ok((mut agent, ids))) => {
-                    let ids = ids?;
                     let offered = ids.iter().map(|id| id.public_key().into_owned()).collect();
                     let r = authenticate_agent(h, user, &mut agent, ids, &mut known_hash).await?;
                     (offered, r, "err.ssh.agentRejected".to_string())
@@ -3294,20 +3378,30 @@ pub(crate) async fn open_direct_tcpip_via_jump(
     Err(error)
 }
 
-/// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).
+/// Pings the server; if neither the reply nor other data arrives within PROBE_TIMEOUT the connection is closed as lost
+/// (ssh-closed, auto reconnect).
 #[tauri::command]
 pub async fn ssh_probe(app: AppHandle, conn_id: String) -> CmdResult<()> {
-    let handle = app.state::<SshState>().handle(&conn_id)?;
-    let forwards = app.state::<crate::forward::ForwardState>();
-    let (before, _) = forwards.received(&conn_id);
-    let ping = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await;
+    let state = app.state::<SshState>();
+    let handle = state.handle(&conn_id)?;
+    let ping = handle.send_ping();
+    tokio::pin!(ping);
+    let mut answer = tokio::time::timeout(PROBE_TIMEOUT / 2, &mut ping).await;
+    // Counted from here: what had arrived before the link died is read by now.
+    let before = state.received(&conn_id);
+    if answer.is_err() {
+        answer = tokio::time::timeout(PROBE_TIMEOUT / 2, &mut ping).await;
+    }
     // russh's send_ping also returns Ok when the session loop ended without answering (dropped reply channel).
-    if matches!(ping, Ok(Ok(()))) && !handle.is_closed() {
+    if matches!(answer, Ok(Ok(()))) && !handle.is_closed() {
         return Ok(());
     }
-    // A busy or stalled tunnel holds the answer back. If the link is dead, TCP finds out (net::keepalive).
-    let (after, waiting) = forwards.received(&conn_id);
-    if ping.is_err() && (waiting || after > before) && !handle.is_closed() {
+    // On a slow link the answer waits behind other data. A stalled tunnel holds it back too: if that link is dead, TCP
+    // finds out (net::keepalive).
+    let stalled = app
+        .state::<crate::forward::ForwardState>()
+        .stalled(&conn_id);
+    if answer.is_err() && (stalled || state.received(&conn_id) > before) && !handle.is_closed() {
         return Ok(());
     }
     if let Some(conn) = close_conn(&app, &conn_id, Some("err.ssh.lost".into())) {

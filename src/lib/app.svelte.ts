@@ -1659,6 +1659,7 @@ function removeTab(id: string): Tab | undefined {
   const retrying = !!tab.reconnect;
   if (retrying) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  for (const p of tab.panes) stopWaiting(p.id);
   forgetTab(id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
@@ -2582,6 +2583,7 @@ export async function requestClosePane(tab: Tab, paneId: string, reopenToast = i
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
   cancelPaneCommand(paneId);
+  stopWaiting(paneId);
   app.focusSeq++;
   const at = tab.panes.findIndex((p) => p.id === paneId);
   const conn = paneConn(tab.panes[at]);
@@ -3091,7 +3093,7 @@ async function connectProfile(p: Profile): Promise<string | null> {
   const run = (async () => {
     try {
       const req = profileReq(p);
-      const connId = await connectSsh(req, p.name);
+      const connId = await connectSsh(req, p.name, p.id);
       if (!connId || !registerSsh(connId, p.name, req)) return null;
       void startTunnels(connId);
       return connId;
@@ -3137,8 +3139,22 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
 
 const paneConnectSeq = new WeakMap<Pane, number>();
-/** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
-const profileWaiters = new Map<string, number>();
+/** Ids of the panes waiting for a profile's connection: while any wait, a cancelled pane must not close the shared connection */
+const profileWaiters = new Map<string, string[]>();
+
+function setWaiters(profileId: string, panes: string[]): void {
+  if (panes.length) profileWaiters.set(profileId, panes);
+  else profileWaiters.delete(profileId);
+}
+
+/** A closed pane waits no longer; with the last one the connection's open question goes too */
+function stopWaiting(paneId: string): void {
+  for (const [profileId, panes] of profileWaiters) {
+    if (!panes.includes(paneId)) continue;
+    setWaiters(profileId, panes.filter((id) => id !== paneId));
+    if (!profileWaiters.has(profileId)) dismissPrompts(profileId);
+  }
+}
 
 /** Releases the connection if no other pane is waiting (that pane may not have bound the connection yet) */
 function releaseUnclaimed(profileId: string, connId: string | null): void {
@@ -3160,14 +3176,15 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   }
   const p = target.profile;
   pane.connecting = true;
-  profileWaiters.set(p.id, (profileWaiters.get(p.id) ?? 0) + 1);
+  setWaiters(p.id, [...(profileWaiters.get(p.id) ?? []), pane.id]);
   let connId: string | null;
   try {
     connId = await connectProfile(p);
   } finally {
-    const n = (profileWaiters.get(p.id) ?? 1) - 1;
-    if (n > 0) profileWaiters.set(p.id, n);
-    else profileWaiters.delete(p.id);
+    const waiting = [...(profileWaiters.get(p.id) ?? [])];
+    const at = waiting.indexOf(pane.id);
+    if (at >= 0) waiting.splice(at, 1);
+    setWaiters(p.id, waiting);
   }
   if (paneConnectSeq.get(pane) !== seq) {
     releaseUnclaimed(p.id, connId);
@@ -4724,6 +4741,8 @@ function pause(tab: Tab, ms: number | null): Promise<void> {
 export const reconnectNow = (tab: Tab): void => wakers.get(tab.id)?.();
 
 export function cancelReconnect(tab: Tab): void {
+  // A running attempt is given up: autoReconnect drops what it still brings
+  if (tab.reconnect) tab.connecting = false;
   tab.reconnect = null;
   wakers.get(tab.id)?.();
 }
@@ -4805,7 +4824,7 @@ async function autoReconnect(tab: Tab, attempt: () => Promise<QuietResult>): Pro
     Object.assign(r, { at: null, offline: false });
     tab.connecting = true;
     const res = await attempt();
-    tab.connecting = false;
+    if (tab.reconnect === r) tab.connecting = false; // else cancelled: the flag may belong to a newer attempt
     if (!alive()) {
       if (typeof res === "object") res.drop();
       return;
@@ -5661,7 +5680,7 @@ export type Prompt =
   | { type: "vars"; name: string; vars: string[] }
   /** Generic confirmation for an irreversible action (answer: true/false) */
   | { type: "confirm"; title: string; body: string; action: string };
-/** owner: the tab that opened the dialog; its dialog is cancelled too when the tab closes */
+/** owner: the tab that opened the dialog, or the profile its panes wait for (profileWaiters); it is cancelled when they close */
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void; owner?: string };
 
 class PromptState {
@@ -5672,7 +5691,7 @@ export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
 function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
-  if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner))) {
+  if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner) && !profileWaiters.has(owner))) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -5689,7 +5708,7 @@ export function answer(p: ActivePrompt, value: unknown): void {
   p.resolve(value);
 }
 
-/** When a tab closes, its open/queued connection dialogs are answered with cancel (null) */
+/** When their owner is gone, open/queued connection dialogs are answered with cancel (null) */
 function dismissPrompts(owner: string): void {
   for (let i = promptQueue.length - 1; i >= 0; i--)
     if (promptQueue[i].owner === owner) promptQueue.splice(i, 1)[0].resolve(null);

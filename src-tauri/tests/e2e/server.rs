@@ -46,6 +46,8 @@ pub struct Opts {
     /// After the key is accepted, a password is also requested (`AuthenticationMethods publickey,password`).
     pub key_then_password: bool,
     pub reject_shell: bool,
+    /// Commands print this and fail (Windows' cmd.exe, a router: no POSIX shell).
+    pub exec_output: Option<&'static str>,
     /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
@@ -534,6 +536,15 @@ impl server::Handler for Conn {
         let Some(ch) = self.channels.remove(&channel) else {
             return session.channel_failure(channel);
         };
+        if let Some(out) = self.opts.exec_output {
+            session.channel_success(channel)?;
+            tokio::spawn(async move {
+                let _ = ch.data_bytes(out.as_bytes()).await;
+                let _ = ch.exit_status(1).await;
+                let _ = ch.close().await;
+            });
+            return Ok(());
+        }
         if cmd.contains("@@host") {
             session.channel_success(channel)?;
             let out = stats_output(self.stats_calls.fetch_add(1, Ordering::Relaxed));

@@ -105,6 +105,11 @@
   const hasRemote = $derived(tab.kind === "ssh" || tab.panes.some((p) => p.source?.kind === "ssh"));
   /** Tab state for the tab's own connection (including connecting), connection state for the panes' connections */
   const fileStatus = $derived(fileConn && fileConn !== tab.connId ? (app.connections[fileConn]?.status ?? "closed") : status);
+  /** The status waits for a shell of the connection: servers may allow a single session */
+  const shellsOpening = $derived.by(() => {
+    const own = tab.panes.filter((p) => paneConnId(tab, p) === fileConn);
+    return own.length > 0 && !own.some((p) => p.termId || p.exited);
+  });
   const bookmarkScope = $derived(
     fileConn && fileConn !== tab.connId
       ? (app.connections[fileConn]?.profileId ?? "")
@@ -540,7 +545,7 @@
     {#key fileConn}
       <ServerStats
         connId={fileConn}
-        active={app.activeId === tab.id && fileStatus === "connected"}
+        active={app.activeId === tab.id && fileStatus === "connected" && !shellsOpening}
         onRunCommand={(cmd) => {
           const pane =
             focusedConn === fileConn && focused?.termId

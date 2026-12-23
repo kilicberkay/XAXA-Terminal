@@ -1513,6 +1513,29 @@ describe("automatic reconnect", () => {
     }
   });
 
+  it("Cancel while an attempt runs frees the tab at once; the late result touches neither it nor a newer attempt", async () => {
+    const old = deferred<ConnectResult>();
+    const newer = deferred<ConnectResult>();
+    const t = await connectedTab(() => old.promise);
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.connecting).toBe(true);
+    a.cancelReconnect(t);
+    expect(t).toMatchObject({ connecting: false, reconnect: null });
+    expect(a.tabStatus(t)).toBe("closed");
+    a.io.handlers.ssh_connect = () => newer.promise;
+    a.reconnectTab(t);
+    expect(attempts()).toBe(2);
+    old.resolve({ status: "connected", connId: "late" });
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toContainEqual({ connId: "late" });
+    expect(t).toMatchObject({ connecting: true, connId: "c1" });
+    newer.resolve({ status: "connected", connId: "c2" });
+    await settle();
+    expect(t).toMatchObject({ connecting: false, connId: "c2" });
+    expect(a.io.of("ssh_disconnect")).not.toContainEqual({ connId: "c2" });
+  });
+
   it("waits for the network while offline, tries at once on the online event", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const t = await connectedTab();
