@@ -98,14 +98,19 @@ const DELETE_SESSIONS: usize = 4;
 /// Folders listed in one go while a tree is walked: keeps the wait between two progress reports short.
 const SCAN_BATCH: usize = 256;
 
-/// The inner error of an `err.ftp.originalMoved` failure, if there is one.
-fn original_moved_cause(error: &str) -> Option<String> {
+/// The backup's path and the inner error of an `err.ftp.originalMoved` failure.
+fn original_moved(error: &str) -> Option<(String, String)> {
     let (key, params) = error.split_once('|')?;
     if key != "err.ftp.originalMoved" {
         return None;
     }
     let params: serde_json::Value = serde_json::from_str(params).ok()?;
-    params.get("error")?.as_str().map(str::to_owned)
+    let param = |name| params.get(name)?.as_str().map(str::to_owned);
+    Some((param("path")?, param("error")?))
+}
+
+fn original_moved_cause(error: &str) -> Option<String> {
+    original_moved(error).map(|(_, cause)| cause)
 }
 
 /// Whether the error requires closing the session (timeout, closed or network-dropped connection)
@@ -681,6 +686,9 @@ impl FtpConnection {
         self.shutdown();
         if let Ok(mut session) = idle {
             quit(&mut session).await;
+        } else {
+            // What still runs after the shutdown is a text save putting its file in place (see swap_in).
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.session.lock()).await;
         }
         for (mut session, _) in idle_transfers {
             quit(&mut session).await;
@@ -1336,7 +1344,8 @@ impl FtpState {
             }
         }
         let result = match result {
-            Err(_) if *cancel.borrow() => Err(stopped()),
+            // Where a file of the user's is now is said even then
+            Err(e) if *cancel.borrow() && original_moved_cause(&e).is_none() => Err(stopped()),
             result => result,
         };
         // A connection closed on purpose (disconnect, quit) cleans up like a cancel; one that dropped keeps its parts.
@@ -2780,41 +2789,10 @@ async fn write_text_to<T: TokioTlsStream + Send>(
         Err(e) => e,
     };
 
-    let backup = crate::sftp::sibling(path, ".", &format!(".xaxa-{}.bak", &id[..8]));
-    match ftp_step(closed, async {
-        stream.rename(path, backup.as_str()).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {}
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(_) => fail!(rename_err),
-    }
-    match ftp_step(closed, async {
-        stream.rename(tmp.as_str(), path).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {
-            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
-            Ok(())
-        }
-        Err(e) => {
-            let restored = !ends_session(&e)
-                && ftp_step(closed, async {
-                    stream.rename(backup.as_str(), path).await.map_err(ftp_err)
-                })
-                .await
-                .is_ok();
-            if restored {
-                fail!(e);
-            }
-            Err(crate::err!(
-                "err.ftp.originalMoved",
-                path = backup,
-                error = e
-            ))
-        }
+    match swap_in(stream, closed, &tmp, path, rename_err).await {
+        // The temp file holds the only copy under a name of this folder until the user has put the original back.
+        Err(e) if original_moved_cause(&e).is_none() => fail!(e),
+        result => result,
     }
 }
 
@@ -3266,47 +3244,46 @@ async fn rename_upload_over<T: TokioTlsStream + Send>(
         Err(e) if ends_session(&e) => return Err(e),
         Err(e) => e,
     };
+    swap_in(stream, closed, tmp, target, rename_err).await
+}
+
+/// Puts `tmp` in the place of a `target` the server would not rename over (`refusal`): the target is moved aside, and
+/// put back if that fails. From there on the file has no copy under its name, so a cancel, pause, disconnect or quit
+/// no longer interrupts: every step runs to its end or its time limit. If the connection drops, the error names the
+/// backup, which stays.
+async fn swap_in<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    tmp: &str,
+    target: &str,
+    refusal: String,
+) -> CmdResult<()> {
+    if *closed.borrow() {
+        return Err(FTP_CLOSED.into());
+    }
     let id = Uuid::new_v4().simple().to_string();
     let backup = crate::sftp::sibling(target, ".", &format!(".xaxa-{}.bak", &id[..8]));
-    match ftp_step(closed, async {
-        stream.rename(target, &backup).await.map_err(ftp_err)
-    })
-    .await
-    {
+    let moved = |error| crate::err!("err.ftp.originalMoved", path = backup, error = error);
+    let steady = watch::channel(false).0;
+    let mut rename = async |from: &str, to: &str| {
+        ftp_step(&steady, async {
+            stream.rename(from, to).await.map_err(ftp_err)
+        })
+        .await
+    };
+    match rename(target, &backup).await {
         Ok(()) => {}
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(_) => return Err(rename_err),
+        // Refused with a 421: not moved. Without an answer it may have been.
+        Err(e) if e.starts_with(FTP_CLOSED_BY_SERVER) => return Err(e),
+        Err(e) if ends_session(&e) => return Err(moved(e)),
+        Err(_) => return Err(refusal),
     }
-    match ftp_step(closed, async {
-        stream.rename(tmp, target).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {
-            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
-            Ok(())
-        }
-        Err(e) => {
-            let restored = !ends_session(&e)
-                && ftp_step(closed, async {
-                    stream
-                        .rename(backup.as_str(), target)
-                        .await
-                        .map_err(ftp_err)
-                })
-                .await
-                .is_ok();
-            if restored {
-                Err(e)
-            } else {
-                Err(crate::err!(
-                    "err.ftp.originalMoved",
-                    path = backup,
-                    error = e
-                ))
-            }
-        }
+    if let Err(e) = rename(tmp, target).await {
+        let restored = !ends_session(&e) && rename(&backup, target).await.is_ok();
+        return Err(if restored { e } else { moved(e) });
     }
+    let _ = ftp_step(&steady, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
+    Ok(())
 }
 
 /// Makes the temp copy as private as the target before any content is written into it.
@@ -3806,8 +3783,21 @@ impl<T: Copy> Files<T> {
         queue.iter().any(|(size, _)| *size <= SMALL_FILE)
     }
 
+    /// The first error is reported, except that every original that is not in its place is named.
     fn fail(&self, error: String) {
-        self.failed.lock().unwrap().get_or_insert(error);
+        let mut failed = self.failed.lock().unwrap();
+        *failed = Some(match failed.take() {
+            None => error,
+            Some(first) => match (original_moved(&first), original_moved(&error)) {
+                (Some((a, cause)), Some((b, _))) => crate::err!(
+                    "err.ftp.originalMoved",
+                    path = format!("{a}, {b}"),
+                    error = cause
+                ),
+                (None, Some(_)) => error,
+                _ => first,
+            },
+        });
     }
 
     /// An extra session failed on `file`. True if only the session is lost: another one may take its place.
@@ -3815,7 +3805,7 @@ impl<T: Copy> Files<T> {
         if ends_session(&error) {
             // A cancel can leave an unread reply on the control connection.
             lease.discard();
-            if !closed {
+            if !closed && original_moved_cause(&error).is_none() {
                 // Whatever its size: the main session picks it up.
                 self.queue.lock().unwrap().push_front((u64::MAX, file));
                 return true;
@@ -6109,6 +6099,79 @@ mod tests {
         );
     }
 
+    /// Swaps an upload in on a server that refuses to rename over a file. The transfer is cancelled while the original
+    /// is being moved aside; `rnto_target` answers the RNTO onto it after that, `aside` the one to the backup.
+    async fn cancelled_swap(
+        aside: &'static str,
+        rnto_target: Vec<&'static str>,
+    ) -> (CmdResult<()>, Vec<String>) {
+        let closed = watch::channel(false).0;
+        let cancel = closed.clone();
+        let rnto = StdMutex::new(rnto_target.into_iter());
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+            "RNTO /d/a" if !*cancel.borrow() => ("550 exists", vec![]),
+            "RNTO /d/a" => (rnto.lock().unwrap().next().unwrap(), vec![]),
+            c if c.starts_with("RNTO ") => {
+                cancel.send_replace(true);
+                (aside, vec![])
+            }
+            _ => ("250 ok", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = rename_upload_over(s, &closed, "/d/tmp", "/d/a").await;
+        drop(session);
+        let seen = server.await.unwrap();
+        (result, seen.into_iter().skip(4).collect())
+    }
+
+    /// Once the original has been moved aside, a cancel no longer interrupts the swap: it ends or is undone. If the
+    /// connection drops in between, the error names the backup, which is not deleted.
+    #[tokio::test]
+    async fn a_cancel_never_leaves_the_original_moved_aside() {
+        let (result, seen) = cancelled_swap("250 ok", vec!["250 ok"]).await;
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert_eq!(seen[5], "RNTO /d/a");
+        assert!(seen[6].starts_with("DELE /d/.a.xaxa-") && seen[6].ends_with(".bak"));
+
+        let (result, seen) = cancelled_swap("250 ok", vec!["550 no", "250 ok"]).await;
+        assert!(result.unwrap_err().starts_with("err.ftp.unavailable"));
+        assert!(seen[6].starts_with("RNFR /d/.a.xaxa-") && seen[6].ends_with(".bak"));
+        assert_eq!(seen[7..], ["RNTO /d/a"]);
+
+        for (aside, then) in [("", vec![]), ("250 ok", vec![""])] {
+            let (result, seen) = cancelled_swap(aside, then).await;
+            let error = result.unwrap_err();
+            assert!(original_moved_cause(&error).is_some(), "{error}");
+            assert!(error.contains("/d/.a.xaxa-") && error.contains(".bak"));
+            assert!(!seen.iter().any(|c| c.starts_with("DELE")), "{seen:?}");
+        }
+    }
+
+    /// A folder upload that fails on several sessions at once names every original that is not in its place.
+    #[test]
+    fn a_failed_upload_names_every_moved_original() {
+        let files = Files::<()>::new(VecDeque::new(), Vec::new());
+        files.fail(FTP_LOST.into());
+        for backup in ["/d/.a.bak", "/d/.b.bak"] {
+            files.fail(crate::err!(
+                "err.ftp.originalMoved",
+                path = backup,
+                error = FTP_LOST
+            ));
+        }
+        files.fail(FTP_LOST.into());
+        let error = files.failed.into_inner().unwrap().unwrap();
+        assert!(error.contains("/d/.a.bak, /d/.b.bak"), "{error}");
+        assert!(ends_session(&error));
+    }
+
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single
     /// refused file fails with the reply's key.
     #[cfg(target_os = "linux")]
@@ -7877,6 +7940,9 @@ mod tests {
                     Some(end) => ("150", end),
                     None => (code, "226 done"),
                 };
+                if code.is_empty() {
+                    return seen; // the connection drops instead of an answer
+                }
                 if code != "150" {
                     code.to_string()
                 } else {
