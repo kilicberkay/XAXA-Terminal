@@ -56,6 +56,9 @@ void main() {
 
 export const desktopPreviews = new Map<string, (target: HTMLCanvasElement) => void>();
 
+/** A browser gives a lost WebGL context back at once or, when it took it away for another canvas, maybe never. */
+export const CONTEXT_RESTORE_MS = 2000;
+
 export class DesktopCanvasRenderer {
   readonly mode: "webgl2" | "2d";
 
@@ -704,6 +707,8 @@ export class DesktopCanvasRenderer {
         gl.deleteProgram(this.yuvProgram);
         this.yuvProgram = null;
       }
+      // Browsers keep about 16 contexts and take the oldest away; one on a removed canvas counts until it is collected.
+      if (!this.canvas.isConnected) gl.getExtension("WEBGL_lose_context")?.loseContext();
       this.gl = null;
     }
 

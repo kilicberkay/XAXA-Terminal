@@ -34,6 +34,7 @@
   import { DesktopAudioPlayer } from "../lib/desktopAudio";
   import { cursorEventToCss, rgbaToCssCursor, type RdpCursorEvent } from "../lib/desktopCursor";
   import {
+    CONTEXT_RESTORE_MS,
     DesktopCanvasRenderer,
     desktopPreviews,
     FrameTiming,
@@ -759,6 +760,25 @@
     rendererOwner = null;
   }
 
+  function repaint(): void {
+    // Unlocking asks for the whole picture itself
+    if (!connected || !tab.connId || app.vault === "locked") return;
+    if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
+    else requestRefresh();
+  }
+
+  /** This canvas cannot use WebGL (any more): a new one is drawn without it */
+  function fallBackTo2d(): void {
+    const connId = tab.connId;
+    const focused = captured;
+    force2d = true;
+    void tick().then(() => {
+      if (!canvasEl || !connId || connId !== tab.connId) return;
+      if (focused) focusRemote();
+      repaint();
+    });
+  }
+
   function getRenderer(): DesktopCanvasRenderer | null {
     if (!canvasEl) {
       disposeRenderer();
@@ -768,13 +788,7 @@
       disposeRenderer();
       renderer = new DesktopCanvasRenderer(canvasEl, force2d);
       if (renderer.needsFreshCanvas) {
-        const connId = tab.connId;
-        force2d = true;
-        void tick().then(() => {
-          if (!canvasEl || !connected || !connId || connId !== tab.connId) return;
-          if (isRdp) void api.rdpRepaint(connId).catch((e) => toast(errorText(e), "error"));
-          else requestRefresh();
-        });
+        fallBackTo2d();
         return null;
       }
       renderer.setVisible(app.activeId === tab.id || recording);
@@ -898,16 +912,21 @@
       ctx.drawImage(canvas, (target.width - w) / 2, (target.height - h) / 2, w, h);
       revisions.set(target, previewRevision);
     });
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
     const restore = () => {
+      clearTimeout(restoreTimer);
+      restoreTimer = undefined;
       disposeRenderer();
-      if (!tab.connId) return;
-      if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
-      else requestRefresh();
+      repaint();
     };
-    const lost = (e: Event) => e.preventDefault();
+    const lost = (e: Event) => {
+      e.preventDefault();
+      restoreTimer ??= setTimeout(fallBackTo2d, CONTEXT_RESTORE_MS);
+    };
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", restore);
     return () => {
+      clearTimeout(restoreTimer);
       desktopPreviews.delete(id);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", restore);

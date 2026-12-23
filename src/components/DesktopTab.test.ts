@@ -1379,6 +1379,77 @@ describe("DesktopTab", () => {
     expect(m.argsOf("desktop_open_monitor_window")).toEqual([]);
   });
 
+  describe("lost WebGL context", () => {
+    afterEach(() => vi.useRealTimers());
+
+    function renderLost(kind: "vnc" | "rdp") {
+      const m = mockApi({ vnc_request_refresh: () => undefined, rdp_repaint: () => undefined });
+      vi.useFakeTimers();
+      const view = render(DesktopTab, { tab: kind === "vnc" ? makeVncTab() : makeRdpTab() });
+      flushSync();
+      const canvas = () => view.container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+      const refreshes = () => m.argsOf(kind === "vnc" ? "vnc_request_refresh" : "rdp_repaint").length;
+      return { ...view, canvas, refreshes };
+    }
+
+    it.each(["vnc", "rdp"] as const)("%s: draws on a new canvas, refreshed once, when the browser does not give it back", async (kind) => {
+      const { canvas, refreshes } = renderLost(kind);
+      const first = canvas();
+      const lost = new Event("webglcontextlost", { cancelable: true });
+      first.dispatchEvent(lost);
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      expect(lost.defaultPrevented).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).not.toBe(first);
+      expect([canvas().width, canvas().height]).toEqual([first.width, first.height]);
+      expect(refreshes()).toBe(1);
+    });
+
+    it("keeps the canvas when the context comes back in time", async () => {
+      const { canvas, refreshes } = renderLost("vnc");
+      const first = canvas();
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(500);
+      first.dispatchEvent(new Event("webglcontextrestored"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).toBe(first);
+      expect(refreshes()).toBe(1);
+    });
+
+    it("asks for nothing while the vault is locked", async () => {
+      const prev = app.vault;
+      try {
+        app.vault = "unlocked";
+        const { canvas, refreshes } = renderLost("vnc");
+        const first = canvas();
+        app.vault = "locked";
+        flushSync();
+        first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(canvas()).not.toBe(first);
+        expect(refreshes()).toBe(0);
+        expect(toasts).toHaveLength(0);
+      } finally {
+        app.vault = prev;
+      }
+    });
+
+    it("a context given up after a disconnect is no failure", async () => {
+      const { canvas, refreshes } = renderLost("vnc");
+      const first = canvas();
+      app.connections.v1.status = "closed";
+      flushSync();
+      expect(first.isConnected).toBe(false);
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      app.connections.v1.status = "connected";
+      flushSync();
+      const second = canvas();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).toBe(second);
+      expect(refreshes()).toBe(0);
+    });
+  });
+
   describe("RDP suppress output and multi-monitor drag", () => {
     afterEach(() => vi.useRealTimers());
 

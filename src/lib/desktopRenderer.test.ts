@@ -93,6 +93,7 @@ interface MockWebGL2 {
   drawArrays: ReturnType<typeof vi.fn>;
   clearColor: ReturnType<typeof vi.fn>;
   clear: ReturnType<typeof vi.fn>;
+  getExtension: (name: string) => { loseContext(): void } | null;
 }
 
 function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): MockWebGL2 {
@@ -163,6 +164,7 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
     drawArrays: vi.fn(),
     clearColor: vi.fn(),
     clear: vi.fn(),
+    getExtension: vi.fn(() => null),
   };
 }
 
@@ -503,6 +505,17 @@ describe("DesktopCanvasRenderer", () => {
       expect(cancelAnimationFrameMock).toHaveBeenCalledWith(1);
       expect(gl.clearColor).toHaveBeenCalledWith(0, 0, 0, 1);
       expect(gl.clear).toHaveBeenCalledWith(gl.COLOR_BUFFER_BIT);
+    });
+
+    it("gives the WebGL context back on dispose once its canvas has left the page", () => {
+      for (const [isConnected, times] of [[true, 0], [false, 1]] as const) {
+        const loseContext = vi.fn();
+        const gl = { ...createMockWebGL2(), getExtension: () => ({ loseContext }) };
+        const { canvas } = createMockCanvas(gl);
+        const renderer = new DesktopCanvasRenderer(Object.assign(canvas, { isConnected }));
+        renderer.dispose();
+        expect(loseContext).toHaveBeenCalledTimes(times);
+      }
     });
 
     it("cancels pending rAF and deletes WebGL resources on dispose", () => {
