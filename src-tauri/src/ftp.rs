@@ -160,34 +160,53 @@ async fn quiet(session: &FtpSession) -> bool {
     seen.is_none()
 }
 
-/// The data connection could not be established: unless the profile forces active mode, the connection switches to
-/// the other mode. A failed passive connection (usually a server firewall blocks the passive ports) leaves the control
-/// connection clean, so if it answers NOOP the session switches too and the operation is repeated: FileZilla's "transfer
-/// mode fallback". After a failed active one the server may still owe a reply, so that session is not reused.
-async fn switch_mode(
-    session: &mut FtpSession,
-    closed: &watch::Sender<bool>,
-    mode: &DataMode,
-    error: &str,
-) -> bool {
-    if mode.forced || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
-        return false;
-    }
-    // The session's mode, not the connection's: another session may have switched the connection already.
-    if session.active {
-        mode.set_active(false);
-        return false;
-    }
-    if noop(session, closed).await.is_err() {
-        return false;
-    }
-    session.set_active(true);
-    mode.set_active(true);
-    true
+/// The code of the server's reply in an error, if it is one.
+fn reply_code(error: &str) -> Option<u16> {
+    let params: serde_json::Value = serde_json::from_str(error.split_once('|')?.1).ok()?;
+    params.get("code")?.as_str()?.parse().ok()
 }
 
-/// Runs the operation in the connection's current data mode; if its data connection fails, switches modes
-/// (see switch_mode) and runs it once more.
+/// Whether the server refuses to set up data connections in the session's mode (a PASV it does not implement, a PORT
+/// it does not allow). The command that failed does not say so itself, so it is asked for one that is not used.
+async fn data_refused(session: &mut FtpSession, closed: &watch::Sender<bool>, error: &str) -> bool {
+    let code = reply_code(error);
+    if code == Some(425) && session.active {
+        return true;
+    }
+    if !matches!(code, Some(425 | 500..=504 | 522 | 550)) {
+        return false;
+    }
+    async fn ask<T: TokioTlsStream + Send>(
+        stream: &mut ImplAsyncFtpStream<T>,
+        mode: Option<Mode>,
+    ) -> FtpResult<()> {
+        let own = stream.get_ref().await.local_addr();
+        let (command, status) = match (mode, own.map_err(FtpError::ConnectionError)?) {
+            (Some(Mode::ExtendedPassive), _) => ("EPSV".into(), Status::ExtendedPassiveMode),
+            (Some(_), _) => ("PASV".into(), Status::PassiveMode),
+            (None, std::net::SocketAddr::V4(own)) => {
+                let (ip, [high, low]) = (own.ip().to_string(), own.port().to_be_bytes());
+                let command = format!("PORT {},{high},{low}", ip.replace('.', ","));
+                (command, Status::CommandOk)
+            }
+            (None, own) => return stream.eprt(own).await,
+        };
+        stream.custom_command(command, &[status]).await.map(drop)
+    }
+    let mode = (!session.active).then_some(session.passive);
+    let asked = ftp_step(closed, async {
+        match &mut session.stream {
+            FtpStream::Plain(s) => ask(s, mode).await,
+            FtpStream::Tls(s) => ask(s, mode).await,
+        }
+        .map_err(ftp_err)
+    });
+    asked.await.is_err_and(|e| !ends_session(&e))
+}
+
+/// Runs the operation in the connection's current data mode. If its data connection fails, unless the profile forces
+/// active mode, it runs once more in the other mode: FileZilla's "transfer mode fallback". A connection goes over to
+/// active mode only if that worked, as it needs a network that lets the server in; it goes back to passive at once.
 async fn in_mode<T, Op>(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
@@ -198,10 +217,35 @@ where
     Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
 {
     session.set_active(mode.active());
-    match make()(session, closed).await {
-        Err(e) if switch_mode(session, closed, mode, &e).await => make()(session, closed).await,
-        result => result,
+    let error = match make()(session, closed).await {
+        Err(e) if !*closed.borrow() => e,
+        result => return result,
+    };
+    let unreachable = error.split('|').next() == Some(FTP_DATA_UNREACHABLE);
+    // Without a network the control connection fails the same way: its own NOOP tells.
+    if unreachable && !session.active && noop(session, closed).await.is_err() {
+        return Err(crate::err!("err.ftp.connectionLost", error = error));
     }
+    if mode.forced || !(unreachable || data_refused(session, closed, &error).await) {
+        return Err(error);
+    }
+    if session.active {
+        mode.set_active(false);
+        // The server may still owe the reply to a command it could not connect back for: not on this session.
+        if unreachable {
+            return Err(error);
+        }
+        session.set_active(false);
+        return make()(session, closed).await;
+    }
+    session.set_active(true);
+    let result = make()(session, closed).await;
+    if result.is_ok() {
+        mode.set_active(true);
+    } else {
+        session.set_active(mode.active());
+    }
+    result
 }
 
 /// Opens the passive data connection within DATA_CONNECT_TIMEOUT; a timeout maps to FTP_DATA_UNREACHABLE (active
@@ -1087,10 +1131,9 @@ impl FtpState {
         let mut result = in_mode(&mut session, &connection.closed, mode, &make).await;
         // The server dropped the (usually idle) control connection, or a failed active data connection switched the
         // connection to passive mode but left this session unusable: log in again and repeat the command once.
+        let switched = session.active != mode.active();
         let retry = |e: &String| {
-            server_closed(e)
-                || (e.split('|').next() == Some(FTP_DATA_UNREACHABLE)
-                    && session.active != mode.active())
+            server_closed(e) || (e.split('|').next() == Some(FTP_DATA_UNREACHABLE) && switched)
         };
         if result.as_ref().is_err_and(retry)
             && !*connection.closed.borrow()
@@ -1099,7 +1142,11 @@ impl FtpState {
                 .await
                 .is_ok()
         {
-            result = in_mode(&mut session, &connection.closed, mode, &make).await;
+            result = if switched {
+                make()(&mut session, &connection.closed).await
+            } else {
+                in_mode(&mut session, &connection.closed, mode, &make).await
+            };
         }
         // One command took too long: only the browsing session is lost with it. Transfers run on their own sessions and
         // go on if the server still lets us in.
@@ -2174,7 +2221,8 @@ async fn list_dir<T: TokioTlsStream + Send>(
     let initial = listing.lock().unwrap().command;
     let mut command = initial;
     let result = list_with(stream, listing, closed, &mut command, path).await;
-    if command != initial {
+    // A refused PASV or PORT looks like a refused listing command: only one that worked is remembered.
+    if command != initial && result.is_ok() {
         listing.lock().unwrap().command = command;
     }
     result
@@ -7851,6 +7899,12 @@ mod tests {
     struct Data {
         /// PASV names a closed port, like a firewall rejecting the passive ports.
         passive_refused: bool,
+        /// Only the first passive port is closed.
+        passive_refused_once: bool,
+        /// PASV itself is refused.
+        no_pasv: bool,
+        /// Answers to PORT and to a data command after it, instead of connecting back.
+        active_refused: Option<(&'static str, &'static str)>,
         /// Wait before a passive data command is answered.
         passive_delay: Duration,
         /// PORT is accepted, but data commands after it are never answered: the server cannot connect back (NAT).
@@ -7897,8 +7951,11 @@ mod tests {
         let mut refused = Vec::new();
         write.write_all(b"220 ready\r\n").await.unwrap();
         while let Ok(Some(line)) = lines.next_line().await {
-            let answer = if line == "PASV" || line == "EPSV" {
-                let p = if data.passive_refused {
+            let answer = if data.no_pasv && line == "PASV" {
+                "502 PASV not implemented".to_string()
+            } else if line == "PASV" || line == "EPSV" {
+                let once = data.passive_refused_once && refused.is_empty();
+                let p = if data.passive_refused || once {
                     let s = match control_ip {
                         std::net::IpAddr::V4(_) => tokio::net::TcpSocket::new_v4(),
                         std::net::IpAddr::V6(_) => tokio::net::TcpSocket::new_v6(),
@@ -7931,7 +7988,9 @@ mod tests {
                 seen.push("PORT".to_string());
                 let n: Vec<u16> = arg.split(',').map(|n| n.parse().unwrap()).collect();
                 (pasv, port) = (None, Some(format!("127.0.0.1:{}", n[4] << 8 | n[5])));
-                "200 ok".to_string()
+                data.active_refused
+                    .map_or("200 ok", |(to_port, _)| to_port)
+                    .to_string()
             } else {
                 seen.push(line.clone());
                 let (code, body) = reply(&line);
@@ -7953,6 +8012,14 @@ mod tests {
                             l.accept().await.unwrap().0
                         }
                         (None, Some(_)) if data.active_silent => continue,
+                        (None, Some(_)) if data.active_refused.is_some() => {
+                            let answer = data.active_refused.unwrap().1;
+                            write
+                                .write_all(format!("{answer}\r\n").as_bytes())
+                                .await
+                                .unwrap();
+                            continue;
+                        }
                         (None, Some(target)) => {
                             tokio::time::sleep(data.active_delay).await;
                             write.write_all(b"150 here\r\n").await.unwrap();
@@ -8733,6 +8800,91 @@ mod tests {
         assert_eq!(seen[4..], ["NOOP", "PORT", "LIST -a /d", "MDTM /d/a.txt"]);
     }
 
+    /// Lists "/d" twice on one session of a connection that starts in active mode or not.
+    async fn list_twice_in_mode(
+        data: Data,
+        forced: bool,
+        active: bool,
+    ) -> (Vec<CmdResult<usize>>, bool) {
+        let list = |cmd: &str| match cmd {
+            "LIST -a /d" => ("150", vec![FILE_LINE]),
+            _ => ("500 unknown", vec![]),
+        };
+        let (addr, _server) = fake_server_with(data, logged_in(list)).await;
+        let mode = data_mode(forced);
+        mode.set_active(active);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            counts.push(list_in_mode(&mut session, &mode).await);
+        }
+        assert_eq!(remembered(&mode), Some(mode.active()));
+        (counts, mode.active())
+    }
+
+    /// A client behind NAT whose passive connection failed once must not stay in active mode, which cannot work there.
+    #[tokio::test]
+    async fn a_refused_active_mode_goes_back_to_passive() {
+        for active_refused in [
+            ("500 Illegal PORT command.", "425 Use PORT or PASV first."),
+            ("200 ok", "425 Failed to establish connection."),
+        ] {
+            let data = Data {
+                active_refused: Some(active_refused),
+                ..Data::default()
+            };
+            let once = Data {
+                passive_refused_once: true,
+                ..data
+            };
+            let (counts, active) = list_twice_in_mode(once, false, false).await;
+            assert!(counts[0].is_err() && !active, "{counts:?}");
+            assert_eq!(counts[1], Ok(1), "{active_refused:?}");
+            // Learned earlier, on another network: passive again at once.
+            let (counts, active) = list_twice_in_mode(data, false, true).await;
+            assert_eq!((counts, active), (vec![Ok(1), Ok(1)], false));
+            // Chosen by the user: never changed.
+            let (counts, active) = list_twice_in_mode(data, true, true).await;
+            assert!(counts.iter().all(Result::is_err) && active, "{counts:?}");
+        }
+    }
+
+    /// A server without PASV is used in active mode, with the listing command it had.
+    #[tokio::test]
+    async fn a_refused_pasv_switches_to_active() {
+        let data = Data {
+            no_pasv: true,
+            ..Data::default()
+        };
+        let (counts, active) = list_twice_in_mode(data, false, false).await;
+        assert_eq!((counts, active), (vec![Ok(1), Ok(1)], true));
+    }
+
+    /// Without a network the data connection fails like a blocked port, but so does the control connection: that is a
+    /// lost connection, to log in again for, not a firewall.
+    #[tokio::test]
+    async fn a_dead_control_connection_is_not_a_blocked_data_port() {
+        let data = Data {
+            passive_refused: true,
+            ..Data::default()
+        };
+        let login = logged_in(|_| ("500 unknown", vec![]));
+        let (addr, _server) = fake_server_with(data, move |cmd| match cmd {
+            "NOOP" => ("", vec![]),
+            _ => login(cmd),
+        })
+        .await;
+        let mode = data_mode(false);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let error = list_in_mode(&mut session, &mode).await.unwrap_err();
+        assert!(error.starts_with(FTP_LOST), "{error}");
+        assert!(!mode.active());
+    }
+
     #[tokio::test]
     async fn passive_mode_after_active_keeps_epsv_on_ipv6() {
         if std::net::TcpListener::bind("[::1]:0").is_err() {
@@ -8771,6 +8923,8 @@ mod tests {
     ) -> (Vec<usize>, ListCommand, Vec<String>) {
         let reply = move |cmd: &str| match cmd {
             c if c.starts_with("MDTM ") => ("500 unknown", vec![]),
+            "PWD" => ("257 \"/\"", vec![]),
+            c if c.starts_with("CWD ") => ("250 ok", vec![]),
             c => reply(c),
         };
         let (addr, server) = fake_server(reply).await;
@@ -8785,7 +8939,11 @@ mod tests {
         drop(stream);
         let mode = listing.lock().unwrap().command;
         let mut seen = server.await.unwrap();
-        seen.retain(|c| !c.starts_with("MDTM "));
+        seen.retain(|c| {
+            !["MDTM ", "PWD", "CWD "]
+                .iter()
+                .any(|own| c.starts_with(own))
+        });
         (counts, mode, seen)
     }
 
