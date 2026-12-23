@@ -619,6 +619,11 @@ const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setu
  */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  vaultWasReset();
+}
+
+/** The clean-up of every window after a reset: a tab or session record left here would come back in the next owner's vault */
+export function vaultWasReset(): void {
   if (queueKey) writeStore(queueKey, null);
   queueKey = null;
   deferredTransfers = [];

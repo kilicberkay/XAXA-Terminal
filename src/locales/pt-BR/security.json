@@ -2,7 +2,7 @@
   "security.close": "Fechar",
   "security.resetWord": "ZERAR",
   "security.resetTitle": "Redefinir cofre",
-  "security.resetWarning": "Todas as sessões, senhas salvas, entradas do known_hosts e comandos são <b>removidos do aplicativo</b>. O arquivo antigo do cofre permanece na pasta de configuração como backup criptografado (só pode ser aberto com a senha mestra antiga). Depois você definirá uma nova senha mestra. As conexões e abas abertas são fechadas.",
+  "security.resetWarning": "Todas as sessões, senhas salvas, entradas do known_hosts e comandos são <b>removidos do aplicativo</b>. O arquivo antigo do cofre permanece na pasta de configuração como backup criptografado (só pode ser aberto com a senha mestra antiga). Depois você definirá uma nova senha mestra. As conexões e abas abertas são fechadas. As configurações, os projetos fixados com seus comandos de início e os favoritos de arquivos são mantidos.",
   "security.resetTypeWord": "Digite <b>{word}</b> para confirmar",
   "security.resetHelp": "Remove todas as sessões, senhas e comandos; o cofre antigo é mantido como backup criptografado.",
   "security.dangerZone": "Zona de perigo",

@@ -2468,8 +2468,11 @@ pub(crate) fn reset_and_close_sessions() -> CmdResult<()> {
         v.reset()
     };
     crate::close_all_sessions(app);
-    // The other windows still show the old owner's profiles and snippets
+    // The other windows still show the old owner's profiles, snippets and tabs
     let _ = locked();
+    if res.is_ok() {
+        let _ = app.emit("vault-reset", ());
+    }
     res
 }
 

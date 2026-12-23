@@ -1039,6 +1039,8 @@ export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("
 export const onVaultForeign = (cb: (error: string) => void): Promise<UnlistenFn> => listen<string>("vault-foreign", (e) => cb(e.payload));
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
+/** The vault was deleted in some window: every window drops what belonged to its owner */
+export const onVaultReset = (cb: () => void): Promise<UnlistenFn> => listen("vault-reset", () => cb());
 /** Another window unlocked the vault (the backend only announces locking) */
 export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
 export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
