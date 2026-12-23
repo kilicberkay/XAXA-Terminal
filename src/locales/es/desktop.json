@@ -117,5 +117,7 @@
   "desktop.embeddedFallback": "Se usará el motor integrado",
   "desktop.ironLimits": "El motor IronRDP integrado ignora la redirección de dispositivos, el TLS heredado y las opciones de sesión, y no puede conectarse a través de una puerta de enlace de RD.",
   "desktop.lockRequested": "Solicitud de bloqueo enviada",
-  "desktop.clipboardTextOnly": "En el equipo remoto solo se puede pegar texto. Las imágenes y los archivos copiados aquí no se envían."
+  "desktop.clipboardTextOnly": "En el equipo remoto solo se puede pegar texto. Las imágenes y los archivos copiados aquí no se envían.",
+  "desktop.resizeUnsupported": "Este servidor no puede cambiar el tamaño del escritorio durante una sesión.",
+  "desktop.clipboardUnsupported": "Esta sesión no tiene portapapeles compartido."
 }

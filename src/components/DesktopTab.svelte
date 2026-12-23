@@ -45,6 +45,7 @@
   import {
     codeToRdpScancode,
     isLocalShortcut,
+    isLockKey,
     RDP_ALT_F4,
     RDP_ALT_TAB,
     RDP_CTRL_ALT_DEL,
@@ -92,6 +93,12 @@
     stats: 288,
   };
   const MAX_RECONNECT_ATTEMPTS = 6;
+  /** The channels open shortly after connecting; what is missing after this time is not offered by the server */
+  const CAPABILITY_WAIT_MS = 8_000;
+  /** A session that ended sooner may be a refused password: signing in again and again could lock the account */
+  const EARLY_DROP_MS = 10_000;
+  /** Only a session that lasted this long gives the reconnect attempts back */
+  const STABLE_SESSION_MS = 60_000;
   const WS_MAX_RETRIES = 8;
   const WS_RETRY_BASE_MS = 250;
   const WS_RETRY_MAX_MS = 5000;
@@ -163,6 +170,8 @@
   );
   let dpiChanged = false;
   let lastSize: { width: number; height: number } | null = null;
+  /** The size set in the profile or chosen in the menu; it comes back after several monitors */
+  let fixedSize = untrack(() => (tab.rdpReq?.width && tab.rdpReq.height ? { width: tab.rdpReq.width, height: tab.rdpReq.height } : null));
   let fbWidth = $state(0);
   let fbHeight = $state(0);
   let viewW = $state(0);
@@ -187,6 +196,8 @@
   let dispReady = $state(false);
   const canResize = $derived(isRdp || (dispReady && !viewOnly));
   let cliprdrReady = $state(false);
+  let capsSettled = $state(false);
+  const noResize = $derived(isRdp && capsSettled && !dispReady);
 
   // Multi-monitor
   let monitors = $state<MonitorInfo[]>([]);
@@ -225,6 +236,8 @@
   let autoReconnect = $state(untrack(() => profile?.rdpAutoReconnect ?? false));
   let reconnectCountdown = $state(0);
   let reconnectAttempt = 0;
+  /** How long the last session lasted; Infinity: there was none yet, so its end says nothing about the password */
+  let sessionMs = Infinity;
   let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 
   // Recording
@@ -434,6 +447,13 @@
   });
 
   $effect(() => {
+    capsSettled = false;
+    if (!isRdp || !connected || !tab.connId) return;
+    const timer = setTimeout(() => (capsSettled = true), CAPABILITY_WAIT_MS);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
     if (!isRdp || !connected || !tab.connId) return;
     const connId = tab.connId;
     void api.rdpSetAudioMuted(connId, audioMuted || app.vault === "locked").catch((e) => {
@@ -540,7 +560,8 @@
     const active = app.activeId === tab.id;
     if (active && app.vault !== "unlocked") return;
     const enabled = active && untrack(() => clipboardSync);
-    void api.rdpSetClipboard(connId, enabled).catch((e) => {
+    const leaving = (!active && untrack(() => clipboardSync && !viewOnly)) || undefined;
+    void api.rdpSetClipboard(connId, enabled, leaving).catch((e) => {
       if (tab.connId === connId && connected && app.vault === "unlocked") toast(errorText(e), "error");
     });
   });
@@ -585,10 +606,13 @@
   // Auto-reconnect on unexpected disconnect (bounded attempts, requires unlocked vault & network online)
   $effect(() => {
     if (connected) {
-      reconnectAttempt = 0;
       manualDisconnect = false;
       clearReconnectTimer();
-      return;
+      const since = performance.now();
+      return () => {
+        sessionMs = performance.now() - since;
+        if (sessionMs >= STABLE_SESSION_MS) reconnectAttempt = 0;
+      };
     }
     const vaultUnlocked = app.vault === "unlocked";
     if (
@@ -597,6 +621,7 @@
       autoReconnect &&
       tab.lastError &&
       !tab.sessionEnded &&
+      sessionMs >= EARLY_DROP_MS &&
       reconnectAttempt < MAX_RECONNECT_ATTEMPTS &&
       vaultUnlocked &&
       online
@@ -1204,7 +1229,10 @@
             sock.onclose = () => {
               if (cancelled || tab.connId !== conn || ws !== sock) return;
               ws = null;
-              void api.rdpRepaint(conn).catch((e) => toast(errorText(e), "error"));
+              // The socket of an ended session closes before its closed event arrives
+              void api.rdpRepaint(conn).catch((e) => {
+                if (String(e) !== "err.rdp.notFound") toast(errorText(e), "error");
+              });
               if (wsRetries < WS_MAX_RETRIES) {
                 wsRetryTimer = setTimeout(openWs, Math.min(WS_RETRY_MAX_MS, WS_RETRY_BASE_MS * 2 ** wsRetries));
                 wsRetries += 1;
@@ -1303,10 +1331,8 @@
           yuvRgba = undefined;
           fbCanvas = null;
           fbCtx = null;
-          const auto = autoSize(viewW, viewH);
-          const targetW = viewW >= 320 ? auto.width : fbWidth || 1280;
-          const targetH = viewH >= 240 ? auto.height : fbHeight || 720;
-          api.rdpResize(e.connId, targetW, targetH, dpiScale).catch(() => {});
+          const { width, height } = singleMonitorSize();
+          api.rdpResize(e.connId, width, height, dpiScale).catch(() => {});
         }),
       );
     } else {
@@ -1332,10 +1358,12 @@
     }
     const listenClipboard = isRdp ? onRdpClipboard : onVncClipboard;
     track(listenClipboard((e) => {
-      if (!e.text || !clipboardSync || !canSendClipboard(e.connId)) return;
+      const late = "late" in e && e.late === true;
+      const allowed = () => clipboardSync && canSendClipboard(e.connId, late);
+      if (!e.text || !allowed()) return;
       const written = () => recordClip(e.text, "desktop", tab.title);
       const writeNative = () => {
-        if (!disposed && clipboardSync && canSendClipboard(e.connId)) {
+        if (!disposed && allowed()) {
           void api.desktopClipboardWrite(e.text).then(written, () => {});
         }
       };
@@ -1573,7 +1601,10 @@
       }
     }
     if (isRdp) {
-      if (needsLockSync && typeof e.getModifierState === "function") {
+      // macOS sends keydown when Caps Lock goes on and keyup when it goes off: each is one press
+      if (isMac() && e.code === "CapsLock") return tapCapsLock(e, connId);
+      // Whether a lock key's own event already has the new state depends on the system: the next key syncs it
+      if (needsLockSync && !isLockKey(e.code) && typeof e.getModifierState === "function") {
         needsLockSync = false;
         api
           .rdpSyncLocks(
@@ -1625,11 +1656,18 @@
     sendInput(() => api.vncKey(connId, sym, true));
   }
 
+  function tapCapsLock(e: KeyboardEvent, connId: string): void {
+    e.preventDefault();
+    e.stopPropagation();
+    for (const down of [true, false]) sendInput(() => api.rdpKey(connId, 0x3a, false, down));
+  }
+
   function onKeyUp(e: KeyboardEvent): void {
     if (!connected || !tab.connId || viewOnly) return;
     const connId = tab.connId;
     releaseAfterCommand(e);
     if (isRdp) {
+      if (isMac() && e.code === "CapsLock") return tapCapsLock(e, connId);
       const heldChar = heldUnicodeKeys.get(e.code);
       if (heldChar !== undefined) {
         e.preventDefault();
@@ -1778,8 +1816,10 @@
     return "";
   }
 
-  function canSendClipboard(connId: string): boolean {
-    return connected && tab.connId === connId && !viewOnly && app.activeId === tab.id && app.vault !== "locked";
+  function canSendClipboard(connId: string, background = false): boolean {
+    return (
+      connected && tab.connId === connId && !viewOnly && (background || app.activeId === tab.id) && app.vault !== "locked"
+    );
   }
 
   const TYPE_KEYS = 16;
@@ -1820,6 +1860,10 @@
       const text = await readLocalClipboard();
       if (!text || !canSendClipboard(connId)) return;
       if (isRdp) {
+        if (capsSettled && !cliprdrReady) {
+          toast(t("desktop.clipboardUnsupported"), "error");
+          return;
+        }
         await api.rdpClipboardSend(connId, text);
       } else {
         await api.vncClipboard(connId, text);
@@ -2145,6 +2189,8 @@
         adminSession: tab.rdpReq.adminSession,
         startProgram: tab.rdpReq.startProgram,
         loadBalanceInfo: tab.rdpReq.loadBalanceInfo,
+        audio: tab.rdpReq.audio,
+        microphone: tab.rdpReq.microphone,
       });
       const filename = `${safeFilenameBase()}.rdp`;
       const path = await pickSavePath(filename, t("desktop.rdpProfileFilter"), ["rdp"]);
@@ -2252,6 +2298,7 @@
     scaleMode = mode;
     customW = ew;
     customH = eh;
+    fixedSize = { width: ew, height: eh };
     openPopover = null;
     try {
       if (isRdp) await api.rdpResize(tab.connId, ew, eh, dpiScale);
@@ -2451,6 +2498,12 @@
     }
   }
 
+  function singleMonitorSize(): { width: number; height: number } {
+    if (scaleMode !== "auto" && fixedSize) return fixedSize;
+    const auto = autoSize(viewW, viewH);
+    return { width: viewW >= 320 ? auto.width : fbWidth || 1280, height: viewH >= 240 ? auto.height : fbHeight || 720 };
+  }
+
   async function exitMultiMonitor(): Promise<void> {
     if (!connected || !tab.connId || !isRdp) return;
     const connId = tab.connId;
@@ -2462,10 +2515,8 @@
       yuvRgba = undefined;
       fbCanvas = null;
       fbCtx = null;
-      const auto = autoSize(viewW, viewH);
-      const targetW = viewW >= 320 ? auto.width : fbWidth || 1280;
-      const targetH = viewH >= 240 ? auto.height : fbHeight || 720;
-      await api.rdpResize(connId, targetW, targetH, dpiScale);
+      const { width, height } = singleMonitorSize();
+      await api.rdpResize(connId, width, height, dpiScale);
       if (fullscreen) {
         void setFullscreen(false);
       }
@@ -3164,7 +3215,8 @@
 
   <!-- Resolution & DPI Popover (RDP) -->
   {#if openPopover === "resolution" && canResize}
-    <div
+    <fieldset
+      disabled={noResize}
       data-desktop-popover
       class="absolute z-40 max-h-[calc(100%-46px)] w-60 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
       style="top: {popoverAnchor.top}px; left: {popoverAnchor.left}px"
@@ -3173,6 +3225,7 @@
         <span class="font-medium text-fg">{t(isRdp ? "desktop.resolution" : "desktop.statsResolution")}</span>
         <span class="font-mono text-[11px] text-muted" dir="ltr">{fbWidth}×{fbHeight}</span>
       </div>
+      {#if noResize}<p class="mb-2 text-[11px] text-muted">{t("desktop.resizeUnsupported")}</p>{/if}
 
       <button
         type="button"
@@ -3251,7 +3304,7 @@
         </div>
       </div>
       {/if}
-    </div>
+    </fieldset>
   {/if}
 
   <!-- Display / Scale & Multi-Monitor Popover -->
@@ -3269,11 +3322,12 @@
             'auto'
               ? 'bg-accent-soft'
               : ''}"
+            disabled={noResize}
             onclick={() => setAutoResolution()}
           >
             <div class="min-w-0 flex-1">
               <div class="font-medium text-fg">{t("desktop.scaleAuto")}</div>
-              <div class="text-[11px] text-muted">{t("desktop.scaleAutoDesc")}</div>
+              <div class="text-[11px] text-muted">{t(noResize ? "desktop.resizeUnsupported" : "desktop.scaleAutoDesc")}</div>
             </div>
             {#if scaleMode === "auto"}<Icon name="check" size={13} class="mt-0.5 text-link" />{/if}
           </button>

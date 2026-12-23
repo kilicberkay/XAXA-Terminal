@@ -265,6 +265,8 @@ pub(crate) struct RdpCapabilitiesEvent<'a> {
 pub(crate) struct RdpClipboardEvent<'a> {
     pub(crate) conn_id: &'a str,
     pub(crate) text: String,
+    /// Asked for before the tab was left: the only text a background tab may still take over.
+    pub(crate) late: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -348,7 +350,11 @@ pub(crate) enum RdpControl {
     SetMonitors(Vec<RdpMonitorInput>),
     ClipboardSend(String),
     ClipboardSyncIfChanged(String),
-    SetClipboard(bool),
+    SetClipboard {
+        enabled: bool,
+        /// The tab was left: text already asked for may still arrive for a moment.
+        leaving: bool,
+    },
     SetAudioMuted(bool),
     /// Only the FreeRDP 3 engine reads it (not built on Windows).
     #[cfg_attr(windows, allow(dead_code))]
@@ -497,6 +503,8 @@ pub(crate) struct RdpSessionHandle {
     pub(crate) mirrors: MirrorMap,
     pub(crate) view_only: bool,
     pub(crate) clipboard: bool,
+    /// The local clipboard has an image that was copied in this session.
+    pub(crate) server_image: bool,
     pub(crate) session_task: JoinHandle<()>,
     pub(crate) owned_ssh_conn_id: Option<String>,
     /// `rdp_cert_pin_key` of the host the session connected to: a stored password is typed only into its own host.
@@ -562,7 +570,13 @@ impl RdpManager {
         let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
             let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
-            let _ = mgr.send_control(&id, RdpControl::SetClipboard(false));
+            let _ = mgr.send_control(
+                &id,
+                RdpControl::SetClipboard {
+                    enabled: false,
+                    leaving: false,
+                },
+            );
             close_monitor_windows_for(app, &id);
         }
     }
@@ -658,14 +672,28 @@ impl RdpManager {
             RdpControl::ClipboardSyncIfChanged(text) => {
                 RdpControl::ClipboardSyncIfChanged(clipboard_text(&text)?)
             }
-            RdpControl::SetClipboard(enabled) => {
+            RdpControl::SetClipboard { enabled, leaving } => {
                 s.clipboard = enabled;
-                RdpControl::SetClipboard(enabled && !s.view_only)
+                RdpControl::SetClipboard {
+                    enabled: enabled && !s.view_only,
+                    leaving: leaving && !s.view_only,
+                }
             }
             _ => ctrl,
         };
         slot.send(ctrl);
         Ok(())
+    }
+
+    /// Whether what is on the local clipboard cannot be pasted in the session. `other`: it is not text.
+    /// shortcut: an image copied here right after one from the server is not told apart, compare the images if that matters.
+    fn unpastable(&self, conn_id: &str, other: bool) -> bool {
+        let mut map = self.sessions.lock().unwrap();
+        let Some(s) = map.get_mut(conn_id) else {
+            return other;
+        };
+        s.server_image &= other;
+        other && !s.server_image
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
@@ -682,7 +710,10 @@ impl RdpManager {
                     .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             }
             s.control_tx
-                .try_send(RdpControl::SetClipboard(s.clipboard && !view_only))
+                .try_send(RdpControl::SetClipboard {
+                    enabled: s.clipboard && !view_only,
+                    leaving: false,
+                })
                 .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             s.view_only = view_only;
         }
@@ -1558,6 +1589,19 @@ where
         .map_err(|_| "err.rdp.timeout".to_string())?
 }
 
+/// Why the app's own check (`probe_server_cert`) refuses the certificate another client refused. That client has its
+/// own list of trusted issuers, so the check may also find nothing wrong.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn probed_reason(
+    probed: CmdResult<Result<Result<String, RejectedCert>, String>>,
+    fingerprint: &str,
+) -> &'static str {
+    match probed {
+        Ok(Ok(Err(cert))) if cert.fingerprint == fingerprint => cert.reason,
+        _ => "invalid",
+    }
+}
+
 pub(crate) fn send_primary_frame(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
@@ -1985,6 +2029,11 @@ impl SyncedText {
         self.text.clone().or_else(|| self.once.take())
     }
 
+    /// Whether the server is told about the text when its clipboard channel opens.
+    fn announced_on_open(&self, synced: bool) -> bool {
+        (synced && self.text.is_some()) || self.once.is_some()
+    }
+
     pub(crate) fn pause(&mut self) {
         if let Some(text) = self.text.take() {
             self.paused = Some(text);
@@ -1998,6 +2047,54 @@ impl SyncedText {
             self.text = self.paused.take();
         }
         self.text.as_deref() != Some(text)
+    }
+}
+
+/// How long after a tab switch the answer to an open clipboard request is still taken over.
+pub(crate) const LATE_CLIPBOARD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Text copied on the server while the tab that may write it to the local clipboard comes and goes.
+#[derive(Default)]
+struct RemoteText {
+    /// Requests the server has not answered yet.
+    open: u32,
+    /// The newest text was not taken over: it is asked for when the user is back and copied nothing here meanwhile.
+    missed: bool,
+    /// The tab was left with a request open: its answer is still taken over until then, once.
+    late_until: Option<std::time::Instant>,
+}
+
+impl RemoteText {
+    /// Something was copied on the server; true: ask for its text now.
+    fn copied(&mut self, text: bool, enabled: bool) -> bool {
+        // An open request would now be answered with something copied after the tab was left.
+        self.late_until = None;
+        self.missed = text && !enabled;
+        self.ask(text && enabled)
+    }
+
+    fn ask(&mut self, now: bool) -> bool {
+        self.open += u32::from(now);
+        now
+    }
+
+    /// The sync goes off. `was_on`: only leaving the tab itself starts the time, not a later switch between other tabs.
+    fn pause(&mut self, was_on: bool, leaving: bool, now: std::time::Instant) {
+        if was_on || !leaving {
+            self.late_until = (leaving && self.open > 0).then(|| now + LATE_CLIPBOARD);
+        }
+    }
+
+    /// An answer arrived; whether it may be taken over.
+    fn answered(&mut self, enabled: bool, now: std::time::Instant) -> bool {
+        self.open = self.open.saturating_sub(1);
+        if enabled {
+            return true;
+        }
+        // Of several answers only the last one is the newest text.
+        let late = self.open == 0 && self.late_until.take().is_some_and(|until| now < until);
+        self.missed = !late;
+        late
     }
 }
 
@@ -2368,6 +2465,9 @@ where
         let mut local_clipboard = SyncedText::default();
         // The server's clipboard currently is the text this session announced.
         let mut clipboard_owner = false;
+        // Set while the channel was opening, after the list of formats was sent: announced once it is ready.
+        let mut unannounced = false;
+        let mut remote_text = RemoteText::default();
         let mut recorder: Option<RdpRecorder> = None;
         let mut record_dirty = true;
         let mut record_tick = tokio::time::interval(Duration::from_millis(66));
@@ -2502,11 +2602,24 @@ where
                                     clipboard: clipboard_ready,
                                 },
                             );
+                            if std::mem::take(&mut unannounced) {
+                                let text = [ClipboardFormat::new(CF_UNICODETEXT)];
+                                let formats = if clipboard_owner { &text[..] } else { &[] };
+                                let msgs = active_stage
+                                    .get_svc_processor_mut::<CliprdrClient>()
+                                    .and_then(|c| c.initiate_copy(formats).ok());
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
                         }
                         ClipEvent::RequestFormatList => {
-                            // Text synced while the channel was still opening is announced now.
+                            // Text synced or sent while the channel was still opening is announced now.
                             let text = [ClipboardFormat::new(CF_UNICODETEXT)];
-                            clipboard_owner = clipboard_enabled && local_clipboard.text.is_some();
+                            unannounced = false;
+                            clipboard_owner = local_clipboard.announced_on_open(clipboard_enabled);
                             if !clipboard_owner {
                                 // Paused before the channel opened, so never announced.
                                 local_clipboard.set(None);
@@ -2523,7 +2636,8 @@ where
                         }
                         ClipEvent::RemoteCopy { text } => {
                             clipboard_owner = false;
-                            if text && clipboard_enabled && crate::vault::is_unlocked() {
+                            unannounced = false;
+                            if remote_text.copied(text, clipboard_enabled && crate::vault::is_unlocked()) {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
@@ -2552,14 +2666,22 @@ where
                             }
                         }
                         ClipEvent::FormatDataResponse { is_error, data } => {
-                            if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
+                            let take = remote_text.answered(
+                                clipboard_enabled && crate::vault::is_unlocked(),
+                                std::time::Instant::now(),
+                            );
+                            if !is_error && take && crate::vault::is_unlocked() {
                                 let text = decode_utf16le_nul(&data);
                                 local_clipboard.text = Some(to_crlf(&text));
+                                if !clipboard_enabled {
+                                    local_clipboard.pause();
+                                }
                                 let _ = task_app.emit(
                                     "rdp-clipboard",
                                     RdpClipboardEvent {
                                         conn_id: &task_conn_id,
                                         text: local_line_ends(text),
+                                        late: !clipboard_enabled,
                                     },
                                 );
                             }
@@ -2625,9 +2747,12 @@ where
                             }
                         }
                         RdpControl::ClipboardSend(text) => {
-                            if clipboard_ready {
-                                clipboard_owner = true;
-                                local_clipboard.send(text, clipboard_enabled);
+                            clipboard_owner = true;
+                            remote_text.missed = false;
+                            local_clipboard.send(text, clipboard_enabled);
+                            if !clipboard_ready {
+                                unannounced = true;
+                            } else {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| {
@@ -2647,10 +2772,26 @@ where
                             } else {
                                 local_clipboard.differs(&text)
                             };
+                            if clipboard_enabled && !changed && !text.is_empty() {
+                                let missed = std::mem::take(&mut remote_text.missed);
+                                if remote_text.ask(missed) {
+                                    let msgs = active_stage
+                                        .get_svc_processor_mut::<CliprdrClient>()
+                                        .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
+                                    if let Some(msgs) = msgs
+                                        && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                    {
+                                        break Some(e);
+                                    }
+                                }
+                            }
                             if clipboard_enabled && changed {
+                                // What was copied here is newer than what was missed.
+                                remote_text.missed = false;
                                 clipboard_owner = !text.is_empty();
                                 local_clipboard.set(clipboard_owner.then_some(text));
                                 if !clipboard_ready {
+                                    unannounced = true;
                                     continue;
                                 }
                                 let text = [ClipboardFormat::new(CF_UNICODETEXT)];
@@ -2665,9 +2806,12 @@ where
                                 }
                             }
                         }
-                        RdpControl::SetClipboard(enabled) => {
+                        RdpControl::SetClipboard { enabled, leaving } => {
+                            if !enabled {
+                                local_clipboard.pause();
+                                remote_text.pause(clipboard_enabled, leaving, std::time::Instant::now());
+                            }
                             clipboard_enabled = enabled;
-                            if !enabled { local_clipboard.pause(); }
                         }
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
@@ -2761,6 +2905,7 @@ where
         mirrors: mirrors_shared,
         view_only,
         clipboard,
+        server_image: false,
         session_task,
         owned_ssh_conn_id,
         target,
@@ -3367,8 +3512,10 @@ pub fn rdp_set_clipboard(
     state: State<'_, RdpManager>,
     conn_id: String,
     enabled: bool,
+    leaving: Option<bool>,
 ) -> CmdResult<()> {
-    state.send_control(&conn_id, RdpControl::SetClipboard(enabled))
+    let leaving = !enabled && leaving.unwrap_or(false);
+    state.send_control(&conn_id, RdpControl::SetClipboard { enabled, leaving })
 }
 
 #[tauri::command]
@@ -3866,6 +4013,16 @@ fn wait_child_bounded(
     }
 }
 
+/// Writes `input` to a clipboard helper and waits for it; true when it succeeded in time. The write has its own
+/// thread: a helper that does not read would otherwise block the caller for good.
+fn feed_child_bounded(child: &mut std::process::Child, input: Vec<u8>) -> bool {
+    use std::io::Write as _;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
+    wait_child_bounded(child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+}
+
 /// Spawns a command with stdout piped, drains stdout on a reader thread so a full pipe cannot
 /// block the helper, and waits at most `timeout` (killing and reaping on timeout). `max_bytes`
 /// rejects oversized output. Err is only a spawn/pipe setup failure; Ok(None) means the child
@@ -3914,7 +4071,6 @@ fn read_command_output_bounded(
 
 #[cfg(target_os = "linux")]
 fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
-    use std::io::Write as _;
     let Ok(mut child) = std::process::Command::new(cmd)
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -3924,10 +4080,7 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     else {
         return false;
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+    feed_child_bounded(&mut child, text.as_bytes().to_vec())
 }
 
 /// Windows PowerShell reads its pipe in the console code page; base64 of the UTF-8 text survives it.
@@ -4118,22 +4271,16 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        use std::io::Write as _;
         let mut child = std::process::Command::new("pbcopy")
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        feed_child_bounded(&mut child, text.as_bytes().to_vec())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(windows)]
     {
-        use std::io::Write as _;
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut child = std::process::Command::new("powershell")
@@ -4142,17 +4289,10 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(
-                    base64::engine::general_purpose::STANDARD
-                        .encode(text)
-                        .as_bytes(),
-                )
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        let input = base64::engine::general_purpose::STANDARD.encode(text);
+        feed_child_bounded(&mut child, input.into_bytes())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -4311,10 +4451,11 @@ pub async fn rdp_sync_os_clipboard(
         }
     }
     let (text, other) = read_os_clipboard_kind(&app).await.unwrap_or_default();
+    let unpastable = state.unpastable(&conn_id, other);
     if !text.is_empty() || other {
         state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
     }
-    Ok(other)
+    Ok(unpastable)
 }
 
 #[cfg(target_os = "linux")]
@@ -4824,7 +4965,6 @@ pub async fn desktop_record_close(id: String) -> CmdResult<()> {
 pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        use std::io::Write as _;
         let try_cmd = |cmd: &str, args: &[&str]| -> bool {
             let Ok(mut child) = std::process::Command::new(cmd)
                 .args(args)
@@ -4835,10 +4975,7 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
             else {
                 return false;
             };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(bytes);
-            }
-            wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+            feed_child_bounded(&mut child, bytes.to_vec())
         };
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland && try_cmd("wl-copy", &["--type", "image/png"]) {
@@ -4960,6 +5097,75 @@ mod tests {
     }
 
     #[test]
+    fn text_sent_before_the_channel_is_open_is_announced_when_it_opens() {
+        let mut clip = SyncedText::default();
+        assert!(!clip.announced_on_open(true));
+        clip.send("a".into(), true);
+        assert!(clip.announced_on_open(true));
+        clip.send("b".into(), false);
+        assert!(clip.announced_on_open(false));
+        assert_eq!(clip.fetch().as_deref(), Some("b"));
+        // Only synced text: not announced while the sync is off.
+        clip.set(Some("c".into()));
+        assert!(!clip.announced_on_open(false));
+    }
+
+    #[test]
+    fn an_answer_asked_for_before_the_tab_was_left_is_taken_over_once_and_soon() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        assert!(remote.copied(true, true));
+        remote.pause(true, true, now);
+        // Switching on between other tabs does not start the time again.
+        remote.pause(false, true, now + LATE_CLIPBOARD / 2);
+        assert_eq!(remote.late_until, Some(now + LATE_CLIPBOARD));
+        assert!(remote.answered(false, now + LATE_CLIPBOARD / 2));
+        assert!(!remote.missed);
+        assert!(!remote.answered(false, now), "only once");
+
+        // Too late, or the sync was turned off instead: fetched when the user is back.
+        for (leaving, after) in [(true, LATE_CLIPBOARD), (false, LATE_CLIPBOARD / 2)] {
+            let mut remote = RemoteText::default();
+            remote.copied(true, true);
+            remote.pause(true, leaving, now);
+            assert!(!remote.answered(false, now + after));
+            assert!(remote.missed);
+        }
+
+        // Two copies right before leaving: only the newest counts.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(!remote.answered(false, now));
+        assert!(remote.answered(false, now));
+        assert!(!remote.missed);
+    }
+
+    #[test]
+    fn a_background_tab_takes_over_nothing_that_was_copied_later() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        remote.pause(true, true, now);
+        assert!(!remote.copied(true, false), "nothing is asked for");
+        assert!(remote.missed);
+        remote.copied(false, false);
+        assert!(!remote.missed, "an image replaced the text");
+
+        // The open request is answered with what was copied after leaving.
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        remote.copied(true, false);
+        assert!(!remote.answered(false, now));
+        assert!(remote.missed);
+        // Back in time: the answer counts again.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(remote.answered(true, now));
+    }
+
+    #[test]
     fn hidden_output_is_suppressed_and_shown_for_the_whole_desktop() {
         let encode = |visible| {
             let ShareDataPdu::SuppressOutput(pdu) = suppress_output(visible, 1920, 1080) else {
@@ -5017,6 +5223,22 @@ mod tests {
         // Clipboard text larger than the pipe buffer must not deadlock the helper.
         let big = super::run_helper_cmd("head", &["-c", "300000", "/dev/zero"]).unwrap();
         assert_eq!(big.len(), 300_000);
+    }
+
+    /// More text than fits in the pipe, for a helper that never reads it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_helper_that_does_not_read_is_given_up() {
+        let text = "x".repeat(1_000_000);
+        let start = std::time::Instant::now();
+        assert!(!super::run_write_cmd("sleep", &["6"], &text));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(super::run_write_cmd(
+            "sh",
+            &["-c", "test $(wc -c) = 1000000"],
+            &text
+        ));
+        assert!(!super::run_write_cmd("false", &[], &text));
     }
 
     #[cfg(unix)]
@@ -5251,6 +5473,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5280,6 +5503,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5299,6 +5523,17 @@ mod tests {
             };
             assert_eq!(sent, "a\r\nb");
         }
+        // An image from the server can be pasted there; one copied here later, after some text, cannot.
+        assert!(mgr.unpastable("r1", true));
+        mgr.sessions
+            .lock()
+            .unwrap()
+            .get_mut("r1")
+            .unwrap()
+            .server_image = true;
+        assert!(!mgr.unpastable("r1", true));
+        assert!(!mgr.unpastable("r1", false));
+        assert!(mgr.unpastable("r1", true));
         // Grows past the limit only with CRLF
         assert!(
             mgr.send_control(
@@ -5329,6 +5564,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5853,6 +6089,31 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         );
     }
 
+    #[tokio::test]
+    async fn a_refused_certificate_gets_the_reason_of_our_own_check() {
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), TEST_FP),
+            "unknownCa"
+        );
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), "AA:BB"),
+            "invalid"
+        );
+        let expired = RejectedCert {
+            fingerprint: TEST_FP.into(),
+            reason: "expired",
+        };
+        assert_eq!(probed_reason(Ok(Ok(Err(expired))), TEST_FP), "expired");
+        assert_eq!(
+            probed_reason(Ok(Ok(Ok(TEST_FP.into()))), TEST_FP),
+            "invalid"
+        );
+        assert_eq!(
+            probed_reason(Err("err.rdp.timeout".into()), TEST_FP),
+            "invalid"
+        );
+    }
+
     #[test]
     fn rdp_cert_pins_do_not_collide_with_ftps_pins() {
         assert_eq!(
@@ -6298,6 +6559,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: mirrors.clone(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -6336,6 +6598,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),

@@ -743,6 +743,8 @@
       if (parsed.adminSession !== undefined) f.rdpAdminSession = parsed.adminSession;
       if (parsed.startProgram !== undefined) f.rdpStartProgram = parsed.startProgram;
       if (parsed.loadBalanceInfo !== undefined) f.rdpLoadBalanceInfo = parsed.loadBalanceInfo;
+      if (parsed.audio !== undefined) f.rdpAudio = parsed.audio;
+      if (parsed.microphone !== undefined) f.rdpMicrophone = parsed.microphone;
       if (
         (parsed.width !== undefined && parsed.height !== undefined) ||
         parsed.scaleFactor !== undefined ||
@@ -755,14 +757,16 @@
         parsed.smartcards ||
         parsed.adminSession ||
         parsed.startProgram ||
-        parsed.loadBalanceInfo
+        parsed.loadBalanceInfo ||
+        parsed.audio === false ||
+        parsed.microphone
       ) {
         rdpSettingsOpen = true;
       }
       if (parsed.gateway || parsed.adminSession || parsed.startProgram || parsed.loadBalanceInfo) rdpAdvancedOpen = true;
       toast(t("profile.importRdpLoaded"), "success");
       // A downloaded .rdp file can run a program or reach local devices: make that visible before saving.
-      if (parsed.startProgram || parsed.printers || parsed.smartcards || parsed.adminSession || parsed.gateway) {
+      if (parsed.startProgram || parsed.printers || parsed.smartcards || parsed.microphone || parsed.adminSession || parsed.gateway) {
         toast(t("profile.importRdpReview"), "info");
       }
     } catch {
@@ -793,6 +797,8 @@
       adminSession: f.rdpAdminSession,
       startProgram: f.rdpStartProgram,
       loadBalanceInfo: f.rdpLoadBalanceInfo,
+      audio: f.rdpAudio,
+      microphone: f.rdpMicrophone,
     });
     const safeName =
       (f.name.trim() || host)

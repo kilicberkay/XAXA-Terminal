@@ -358,6 +358,37 @@ describe("DesktopMonitorWindow", () => {
     expect(m.argsOf("rdp_sync_locks")).toEqual([]);
   });
 
+  it("a lock key pressed first after focus is sent once; the next key syncs the lock state", async () => {
+    const calls: unknown[] = [];
+    mockApi({
+      rdp_key: ({ scancode, down }) => void calls.push([scancode, down]),
+      rdp_sync_locks: ({ capsLock }) => void calls.push(["sync", capsLock]),
+    });
+    const { container } = render(DesktopMonitorWindow, { connId: "rdp-9", idx: 1, ox: 0, oy: 0, vw: 1280, vh: 720 });
+    const canvas = container.querySelector("canvas")!;
+    await fireEvent.focus(canvas);
+    await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyDown(canvas, { key: "A", code: "KeyA", modifierCapsLock: true });
+    await waitFor(() => expect(calls).toEqual([[0x3a, true], [0x3a, false], ["sync", true], [0x1e, true]]));
+  });
+
+  it("on macOS every Caps Lock change is a whole key press for the server", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    try {
+      const m = mockApi({ rdp_key: () => undefined, rdp_sync_locks: () => undefined });
+      const { container } = render(DesktopMonitorWindow, { connId: "rdp-9", idx: 1, ox: 0, oy: 0, vw: 1280, vh: 720 });
+      const canvas = container.querySelector("canvas")!;
+      // Switching it on sends only keydown, switching it off only keyup
+      await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+      await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false]));
+      await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock" });
+      await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false, true, false]));
+    } finally {
+      agent.mockRestore();
+    }
+  });
+
   it("F11 closes the screens, Ctrl+Alt+Home only releases the keyboard", async () => {
     const m = mockApi({
       rdp_add_mirror: () => undefined,

@@ -30,6 +30,14 @@ describe("rdpScancodes", () => {
     expect(codeToRdpScancode("Slash")).toEqual({ scancode: 0x35, extended: false });
   });
 
+  it("maps F13-F24 and the Korean and Japanese language keys", () => {
+    const code = (key: string) => codeToRdpScancode(key)?.scancode;
+    expect(Array.from({ length: 12 }, (_, i) => code(`F${13 + i}`))).toEqual([
+      0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x76,
+    ]);
+    expect(["Lang1", "Lang2"].map(code)).toEqual([0x72, 0x71]);
+  });
+
   it("maps control, editing, arrow, navigation, modifier, and numpad keys accurately", () => {
     expect(codeToRdpScancode("Escape")).toEqual({ scancode: 0x01, extended: false });
     expect(codeToRdpScancode("Enter")).toEqual({ scancode: 0x1c, extended: false });

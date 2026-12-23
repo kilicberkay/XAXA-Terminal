@@ -1488,6 +1488,19 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     expect((screen.getByRole("checkbox", { name: "Redirect printers" }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it("imports sound and microphone from a .rdp file and flags the microphone", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    const fileInput = document.querySelector('input[type="file"][accept=".rdp"]') as HTMLInputElement;
+    const rdp = "full address:s:192.0.2.30\r\naudiomode:i:2\r\naudiocapturemode:i:1\r\n";
+    Object.defineProperty(fileInput, "files", { value: [new File([rdp], "x.rdp")], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+    expect((screen.getByRole("checkbox", { name: "Redirect remote audio" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Redirect microphone" }) as HTMLInputElement).checked).toBe(true);
+    expect(toasts.some((t) => t.kind === "info" && t.message.includes("Review them before saving"))).toBe(true);
+  });
+
   it("refuses an RD Gateway together with a jump host before saving", async () => {
     app.profiles = [prof({ id: "bastion", name: "Bastion" })];
     api = mockApi({ profile_save: () => savedProfile });

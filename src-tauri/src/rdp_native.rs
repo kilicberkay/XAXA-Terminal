@@ -342,6 +342,14 @@ pub(crate) fn build_freerdp_args(opts: &LaunchArgs) -> Vec<String> {
     args
 }
 
+/// FreeRDP splits `/drive:` at commas and would share another folder than the chosen one.
+fn check_shared_folder(folder: Option<&str>) -> CmdResult<()> {
+    if folder.is_some_and(|f| f.contains(',')) {
+        return Err("err.rdp.folderComma".into());
+    }
+    Ok(())
+}
+
 /// Carries one local connection at a time through the jump host until the sender of `stop` is dropped.
 /// `open` is never cancelled: an SSH connection it is still making would stay open with nobody to close it.
 async fn run_jump_tunnel<S, O, C>(
@@ -374,6 +382,32 @@ async fn run_jump_tunnel<S, O, C>(
         if stopped {
             return;
         }
+    }
+}
+
+/// The app's own look at the certificate of a server that another client signs in to. Err: no connection to it.
+pub(crate) async fn probe_target_cert(
+    app: &AppHandle,
+    ssh: &SshState,
+    (host, port): (&str, u16),
+    username: &str,
+    security: Option<&str>,
+    jump_profile_id: Option<&str>,
+    jump_conn_id: Option<&str>,
+) -> CmdResult<Result<Result<String, crate::tls::RejectedCert>, String>> {
+    if let Some(jid) = jump_profile_id {
+        let (stream, cid) =
+            ssh::open_direct_tcpip_via_jump(app, ssh, jid, jump_conn_id, host, port).await?;
+        let probed = crate::rdp::probe_server_cert(stream, host, username, security, None).await;
+        if Some(cid.as_str()) != jump_conn_id {
+            let _ = ssh::ssh_disconnect(app.clone(), cid).await;
+        }
+        return Ok(probed);
+    }
+    match tokio::time::timeout(crate::net::CONNECT_TIMEOUT, crate::net::connect(host, port)).await {
+        Ok(Ok(tcp)) => Ok(crate::rdp::probe_server_cert(tcp, host, username, security, None).await),
+        Ok(Err(e)) => Err(crate::err!("err.rdp.connect", error = e)),
+        Err(_) => Err("err.rdp.timeout".into()),
     }
 }
 
@@ -415,6 +449,8 @@ pub async fn rdp_native_launch(
     {
         return Err("err.profile.host".into());
     }
+
+    check_shared_folder(req.shared_folder.as_deref())?;
 
     let port = req.port;
     let profile_id = req.profile_id.take().filter(|s| !s.trim().is_empty());
@@ -461,38 +497,16 @@ pub async fn rdp_native_launch(
     // Without a pin the app checks the certificate the way the embedded client does and hands FreeRDP exactly
     // that fingerprint. Through a gateway the target cannot be reached directly: FreeRDP verifies it itself.
     if cert_pin.is_none() && extras.gateway.is_none() {
-        let probed = if let Some(jid) = &jump_profile_id {
-            let (stream, cid) = ssh::open_direct_tcpip_via_jump(
-                &app,
-                &ssh,
-                jid,
-                jump_conn_id.as_deref(),
-                &host,
-                port,
-            )
-            .await?;
-            let probed =
-                crate::rdp::probe_server_cert(stream, &host, &username, security.as_deref(), None)
-                    .await;
-            if Some(&cid) != jump_conn_id.as_ref() {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            probed
-        } else {
-            match tokio::time::timeout(
-                crate::net::CONNECT_TIMEOUT,
-                crate::net::connect(&host, port),
-            )
-            .await
-            {
-                Ok(Ok(tcp)) => {
-                    crate::rdp::probe_server_cert(tcp, &host, &username, security.as_deref(), None)
-                        .await
-                }
-                Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
-                Err(_) => return Err("err.rdp.timeout".into()),
-            }
-        };
+        let probed = probe_target_cert(
+            &app,
+            &ssh,
+            (&host, port),
+            &username,
+            security.as_deref(),
+            jump_profile_id.as_deref(),
+            jump_conn_id.as_deref(),
+        )
+        .await?;
         match probed {
             Ok(Ok(fingerprint)) => cert_pin = Some(fingerprint),
             Ok(Err(cert)) => {
@@ -865,6 +879,16 @@ mod tests {
         // In multimon mode, explicit /w and /h are omitted
         assert!(!args.iter().any(|a| a.starts_with("/w:")));
         assert!(!args.iter().any(|a| a.starts_with("/h:")));
+    }
+
+    #[test]
+    fn a_shared_folder_with_a_comma_is_refused() {
+        assert_eq!(
+            check_shared_folder(Some("/srv/a,b")).unwrap_err(),
+            "err.rdp.folderComma"
+        );
+        check_shared_folder(Some("/srv/a b")).unwrap();
+        check_shared_folder(None).unwrap();
     }
 
     #[test]

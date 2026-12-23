@@ -217,7 +217,10 @@ void xaxa_freerdp_set_monitors(
     size_t count
 );
 void xaxa_freerdp_clipboard_send(XaxaRdpSession* sess, const char* utf8, size_t len);
-void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled);
+/* leaving: the tab was left; the answer to a text request that is already open is still delivered for a moment. */
+void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled, uint8_t leaving);
+/* Asks for text the server copied while the sync was off, if there is any. */
+void xaxa_freerdp_fetch_missed_clipboard(XaxaRdpSession* sess);
 void xaxa_freerdp_set_audio_muted(XaxaRdpSession* sess, uint8_t muted);
 void xaxa_freerdp_request_repaint(XaxaRdpSession* sess, uint64_t tag);
 void xaxa_freerdp_request_snapshot(XaxaRdpSession* sess);

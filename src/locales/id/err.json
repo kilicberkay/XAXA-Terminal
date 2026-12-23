@@ -281,6 +281,7 @@
   "err.rdp.typingLimit": "Maksimal 32.768 karakter sekali ketik. Gunakan papan klip untuk teks lebih panjang",
   "err.rdp.monitorLayout": "Tata letak monitor yang dipilih tidak dapat diterapkan",
   "err.rdp.gatewayJump": "RD Gateway tidak dapat digunakan bersama jump host",
+  "err.rdp.folderComma": "Jendela FreeRDP tidak dapat berbagi folder yang jalurnya mengandung koma. Pilih folder lain di profil.",
   "err.rdp.gatewayIron": "Mesin IronRDP bawaan tidak dapat menyambung melalui RD Gateway. Pasang FreeRDP 3 atau hapus gateway dari profil.",
   "err.rdp.gatewayCert": "Sertifikat RD Gateway tidak tepercaya. Pasang sertifikat CA-nya di komputer ini.",
   "err.rdp.timeout": "Waktu koneksi RDP habis",
