@@ -117,5 +117,7 @@
   "desktop.embeddedFallback": "Bu ayarlarla dahili motor kullanılacak",
   "desktop.ironLimits": "Dahili IronRDP motoru aygıt yönlendirmeyi, eski TLS'yi ve oturum seçeneklerini yok sayar; RD Ağ Geçidi üzerinden bağlanamaz.",
   "desktop.lockRequested": "Kilit isteği gönderildi",
-  "desktop.clipboardTextOnly": "Uzak bilgisayara yalnızca metin yapıştırılabilir. Burada kopyalanan görseller ve dosyalar gönderilmez."
+  "desktop.clipboardTextOnly": "Uzak bilgisayara yalnızca metin yapıştırılabilir. Burada kopyalanan görseller ve dosyalar gönderilmez.",
+  "desktop.resizeUnsupported": "Bu sunucu oturum sırasında masaüstü boyutunu değiştiremez.",
+  "desktop.clipboardUnsupported": "Bu oturumda paylaşılan pano yok."
 }

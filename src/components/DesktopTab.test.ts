@@ -1227,6 +1227,107 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("a lock key pressed first after focus reaches the server once; the next key syncs the lock state", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const calls: unknown[] = [];
+    mockApi({
+      rdp_key: ({ scancode, down }) => void calls.push([scancode, down]),
+      rdp_sync_locks: ({ capsLock }) => void calls.push(["sync", capsLock]),
+    });
+    const { container } = render(DesktopTab, { tab: makeRdpTab() });
+    const canvas = container.querySelector("canvas")!;
+    canvas.focus();
+    await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyDown(canvas, { key: "A", code: "KeyA", modifierCapsLock: true });
+    await flush();
+    expect(calls).toEqual([[0x3a, true], [0x3a, false], ["sync", true], [0x1e, true]]);
+  });
+
+  it("on macOS every Caps Lock change is a whole key press for the server", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    const m = mockApi({ rdp_key: () => undefined, rdp_sync_locks: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeRdpTab() });
+    const canvas = container.querySelector("canvas")!;
+    // Switching it on sends only keydown, switching it off only keyup
+    await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false]));
+    await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock" });
+    await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false, true, false]));
+  });
+
+  it("explains and disables the size controls once the server turns out to lack Display Control", async () => {
+    const m = mockApi({ rdp_resize: () => undefined });
+    vi.useFakeTimers();
+    try {
+      render(DesktopTab, { tab: makeRdpTab() });
+      await fireEvent.click(screen.getByRole("button", { name: "Resolution & DPI" }));
+      const preset = () => screen.getByRole("button", { name: "1920×1080" });
+      const note = () => screen.queryByText("This server cannot change the desktop size during a session.");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(preset().matches(":disabled")).toBe(false);
+      expect(note()).toBeNull();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(preset().matches(":disabled")).toBe(true);
+      expect(note()).toBeTruthy();
+      // A slow server that opens the channel later gets them back
+      await emit("rdp-capabilities", { connId: "r1", displayControl: true, clipboard: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(preset().matches(":disabled")).toBe(false);
+      expect(note()).toBeNull();
+      await fireEvent.click(preset());
+      expect(m.argsOf("rdp_resize")).toContainEqual({ connId: "r1", width: 1920, height: 1080, scaleFactor: 100 });
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not say the clipboard was sent when the session has none", async () => {
+    mockApi({ rdp_clipboard_send: () => undefined, desktop_clipboard_read: () => "text" });
+    vi.useFakeTimers();
+    try {
+      render(DesktopTab, { tab: makeRdpTab() });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Send clipboard to remote" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(toasts.map((x) => x.message)).toEqual(["This session has no shared clipboard."]);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a frame socket closed with its session shows no extra error", async () => {
+    const sockets: { onclose: (() => void) | null }[] = [];
+    vi.stubGlobal("WebSocket", class {
+      onclose: (() => void) | null = null;
+      close = vi.fn();
+      constructor() {
+        sockets.push(this);
+      }
+    });
+    try {
+      let error = "err.rdp.notFound";
+      const m = mockApi({ rdp_ws_attach: () => ({ port: 54321, token: "t" }), rdp_repaint: () => Promise.reject(error) });
+      render(DesktopTab, { tab: makeRdpTab() });
+      await waitFor(() => expect(sockets).toHaveLength(1));
+      const before = m.argsOf("rdp_repaint").length;
+      sockets[0].onclose!();
+      await waitFor(() => expect(m.argsOf("rdp_repaint").length).toBeGreaterThan(before));
+      await flush();
+      expect(toasts).toHaveLength(0);
+      // Any other failure is still shown
+      error = "err.rdp.busy";
+      await waitFor(() => expect(sockets).toHaveLength(2));
+      sockets[1].onclose!();
+      await waitFor(() => expect(toasts).toHaveLength(1));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("the VNC resolution menu opens only when the server supports it", async () => {
     const m = mockApi({ vnc_resize: () => undefined });
     render(DesktopTab, { tab: makeVncTab() });
@@ -1448,7 +1549,7 @@ describe("DesktopTab", () => {
     }
 
     /** Two side-by-side monitors, DP-1 (primary) on the left: the main canvas shows slice x 0..1919 of 4480x1440. */
-    async function renderTwoMonitors(extra: Parameters<typeof mockApi>[0] = {}) {
+    async function renderTwoMonitors(extra: Parameters<typeof mockApi>[0] = {}, size: { width?: number; height?: number } = {}) {
       let channelId = -1;
       const m = mockApi({
         rdp_connect: (args) => {
@@ -1462,7 +1563,7 @@ describe("DesktopTab", () => {
         desktop_open_monitor_window: () => "mon-1",
         ...extra,
       });
-      await openRdp({ host: "192.0.2.30", port: 3389, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false });
+      await openRdp({ host: "192.0.2.30", port: 3389, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false, ...size });
       const tab = app.tabs[0];
       const view = render(DesktopTab, { tab });
       await fireEvent.click(screen.getByRole("button", { name: "Toggle scale mode" }));
@@ -1473,6 +1574,18 @@ describe("DesktopTab", () => {
       await screen.findByText("2 monitors");
       return { m, tab, ...view };
     }
+
+    it("returns to the size chosen for the session after several monitors, not to the window size", async () => {
+      const { m } = await renderTwoMonitors({ rdp_resize: () => undefined }, { width: 1600, height: 900 });
+      await fireEvent.click(screen.getByTitle("Single monitor"));
+      await waitFor(() => expect(m.argsOf("rdp_resize").at(-1)).toMatchObject({ width: 1600, height: 900 }));
+    });
+
+    it("also when the monitor windows were closed", async () => {
+      const { m } = await renderTwoMonitors({ rdp_resize: () => undefined }, { width: 1600, height: 900 });
+      await emit("rdp-monitors-closed", { connId: "r1" });
+      await waitFor(() => expect(m.argsOf("rdp_resize").at(-1)).toMatchObject({ width: 1600, height: 900 }));
+    });
 
     it("releases a remote drag when the view closes", async () => {
       const m = mockApi({ vnc_pointer: () => undefined });
