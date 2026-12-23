@@ -530,6 +530,33 @@ describe("TerminalTab — session end and reconnect", () => {
     }
   });
 
+  it("SSH: the server status is asked for once the shell has opened or failed (servers with a single session)", async () => {
+    for (const fails of [false, true]) {
+      let settleShell!: () => void;
+      const ipc = mockApi({
+        ssh_connect: () => ({ status: "connected", connId: "c1" }),
+        ssh_open_shell: () =>
+          new Promise((ok, no) => (settleShell = () => (fails ? no("err.ssh.channel") : ok("s1")))),
+        ssh_stats: () => Promise.reject("err.stats.unsupported"),
+      });
+      quickConnect("root@server.example");
+      const tab = app.tabs.at(-1)!;
+      tab.sidePanel = false;
+      const { unmount } = render(TerminalTab, { tab });
+      await flush();
+      expect(ipc.argsOf("ssh_open_shell")).toHaveLength(1);
+      expect(ipc.argsOf("ssh_stats")).toHaveLength(0);
+      settleShell();
+      await flush();
+      expect(ipc.argsOf("ssh_stats")).toHaveLength(1);
+      unmount();
+      await flush();
+      app.tabs = [];
+      app.order = [];
+      app.connections = {};
+    }
+  });
+
   it("SSH: shows a wait state while connecting; after auto-reconnect the shell opens on the new connection", async () => {
     let n = 0;
     let resolveFirst!: (v: unknown) => void;
