@@ -1934,6 +1934,27 @@ describe("queue management", () => {
     }
   });
 
+  it("names the file a WebDAV server keeps when it could not get its final name, and tries again", async () => {
+    vi.useFakeTimers();
+    try {
+      const kept = 'err.webdav.moveKept|{"name":".xaxa-1.part","cause":"HTTP 500"}';
+      let tries = 0;
+      io.handlers.webdav_upload = () => (tries++, Promise.reject(kept));
+      io.handlers.webdav_upload_left = () => Promise.reject(kept);
+      const named = () => toasts.filter((x) => x.message.includes(".xaxa-1.part"));
+      const t = m.enqueue({ ...up("a"), protocol: "webdav", etag: '"1"' });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(byName("a").retryAt).not.toBeNull();
+      expect(named()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(40_100);
+      expect(tries).toBe(4);
+      expect(byName("a")).toMatchObject({ id: t.id, status: "error", retryAt: null });
+      expect(named()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a new S3 object is marked as new until an answer is lost or another job has stored it", async () => {
     vi.useFakeTimers();
     try {

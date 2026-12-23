@@ -49,6 +49,8 @@ const KINDS: Record<string, ErrorKind> = {
   "err.sftp.timeout": "connection",
   // S3/WebDAV transport failures (connect, reset, a stalled server)
   "err.http.connection": "connection",
+  // The complete upload waits under a temporary name: the next try only has to rename it
+  "err.webdav.moveKept": "server",
   "err.ftp.notLoggedIn": "auth",
   "err.ftp.cannotResume": "resume",
   "err.ftp.resumeMismatch": "resume",

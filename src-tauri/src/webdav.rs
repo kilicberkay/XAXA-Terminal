@@ -25,7 +25,7 @@ use crate::s3::{
     SMALL_BODY, Sent, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, last_modified, net_err, open_upload_file, parse_iso8601_mtime,
     progress_body, progress_range, push_xml_ref, range_tag, ranged_body, read_capped_bytes,
-    read_capped_text, read_listing, send_timed, status_err, upload_retries,
+    read_listing, send_timed, status_err, upload_retries,
 };
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::tls::HttpTrust;
@@ -107,6 +107,29 @@ struct WebDavConnection {
     in_place: bool,
     /// Size of each upload's file and what its target was before the first try, by transfer
     uploads: StdMutex<HashMap<String, (u64, Target)>>,
+    /// Complete uploads that did not get their final name while the old file may be gone, by transfer; newest last
+    kept: StdMutex<HashMap<String, Vec<Kept>>>,
+}
+
+/// A complete upload under its temporary name
+#[derive(Clone)]
+struct Kept {
+    url: Url,
+    /// Size and time of the local file it was made from
+    source: (u64, Option<std::time::SystemTime>),
+    /// What the target was before the MOVE
+    before: Target,
+}
+
+impl Kept {
+    fn error(&self, cause: &str) -> String {
+        let name = self.url.path().rsplit('/').next().unwrap_or("");
+        crate::err!(
+            "err.webdav.moveKept",
+            name = percent_decode(name),
+            cause = cause
+        )
+    }
 }
 
 /// What a path holds, as far as a HEAD tells
@@ -210,6 +233,7 @@ impl WebDavManager {
             listed: StdMutex::default(),
             in_place: false,
             uploads: StdMutex::default(),
+            kept: StdMutex::default(),
         };
         self.sessions
             .lock()
@@ -644,6 +668,27 @@ impl WebDavConnection {
             && (replaced.is_none() || header("etag") != replaced))
     }
 
+    fn kept(&self, transfer_id: &str) -> Option<Kept> {
+        self.kept.lock().unwrap().get(transfer_id)?.last().cloned()
+    }
+
+    fn forget(&self, transfer_id: &str, url: &Url) {
+        if let Some(kept) = self.kept.lock().unwrap().get_mut(transfer_id) {
+            kept.retain(|k| k.url != *url);
+        }
+    }
+
+    /// The file has its final name: copies kept from earlier tries go.
+    fn placed(self: &Arc<Self>, transfer_id: &str) {
+        let kept = self.kept.lock().unwrap().remove(transfer_id);
+        for Kept { url, .. } in kept.into_iter().flatten() {
+            drop(DavUpload {
+                conn: self.clone(),
+                collection: Some(url),
+            });
+        }
+    }
+
     async fn target(&self, url: &Url) -> CmdResult<Target> {
         self.ask(Method::HEAD, url).await
     }
@@ -706,6 +751,34 @@ impl WebDavConnection {
         Ok(self.stat(path).await?.0)
     }
 
+    /// How many bytes the file of this GET reply has (0: unknown). Without a length in it the end of the connection looks
+    /// like the end of the file, also when the server broke off.
+    async fn file_size(&self, path: &str, reply: &reqwest::Response) -> CmdResult<u64> {
+        match reply.content_length() {
+            Some(length) => Ok(length),
+            // The size of the unpacked file says nothing about a packed one.
+            None if reply.headers().contains_key(CONTENT_ENCODING) => Ok(0),
+            None => Ok(idle_timeout(self.stat(path)).await??.1),
+        }
+    }
+
+    /// A small file for the editor and the previews, and its ETag
+    async fn read_file(&self, path: &str) -> CmdResult<(Vec<u8>, Option<String>)> {
+        let request = self.client.get(self.url_for(path, false)?);
+        let resp = send_timed(request.headers(self.base_headers()?), false).await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format_status_error("GET", status));
+        }
+        let etag = response_etag(&resp);
+        let size = self.file_size(path, &resp).await?;
+        let buf = read_capped_bytes(resp, "WebDAV").await?;
+        if (buf.len() as u64) < size {
+            return Err(cut_short());
+        }
+        Ok((buf, etag))
+    }
+
     /// Whether `path` is a collection, and a file's size (0 if the server does not say)
     async fn stat(&self, path: &str) -> CmdResult<(bool, u64)> {
         let path = path.trim_end_matches('/');
@@ -751,6 +824,10 @@ fn offers_basic(headers: &HeaderMap) -> bool {
             bare.split(',')
                 .any(|c| c.split_whitespace().next() == Some("basic"))
         })
+}
+
+fn cut_short() -> String {
+    crate::err!("err.http.connection", error = "the file was cut short")
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -853,6 +930,7 @@ pub async fn webdav_connect(
         listed: StdMutex::default(),
         in_place: false,
         uploads: StdMutex::default(),
+        kept: StdMutex::default(),
     };
 
     // Verify with PROPFIND Depth: 0
@@ -1150,19 +1228,9 @@ pub async fn webdav_read_text(
     path: String,
 ) -> CmdResult<(String, Option<String>)> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
-    let resp = send_timed(
-        conn.client.request(Method::GET, url).headers(headers),
-        false,
-    )
-    .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("GET", status));
-    }
-    let etag = response_etag(&resp);
-    Ok((read_capped_text(resp, "WebDAV").await?, etag))
+    let (buf, etag) = conn.read_file(&path).await?;
+    let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText")?;
+    Ok((text, etag))
 }
 
 /// Image/binary preview: the file as base64, capped like `sftp_read_bytes`/`ftp_read_bytes`.
@@ -1173,19 +1241,7 @@ pub async fn webdav_read_bytes(
     path: String,
 ) -> CmdResult<String> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
-    let resp = send_timed(
-        conn.client.request(Method::GET, url).headers(headers),
-        false,
-    )
-    .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("GET", status));
-    }
-    let buf = read_capped_bytes(resp, "WebDAV").await?;
-    Ok(BASE64_STANDARD.encode(&buf))
+    Ok(BASE64_STANDARD.encode(conn.read_file(&path).await?.0))
 }
 
 #[tauri::command]
@@ -1270,13 +1326,7 @@ pub async fn webdav_download<R: Runtime>(
             return Err("err.fs.folderTransfer".into());
         }
 
-        // Without a length the end of the connection looks like the end of the file, also when the server broke off.
-        let total = match resp.content_length() {
-            Some(length) => length,
-            // The size of the unpacked file says nothing about a packed one.
-            None if resp.headers().contains_key(CONTENT_ENCODING) => 0,
-            None => idle_timeout(conn.stat(&remote_path)).await??.1,
-        };
+        let total = conn.file_size(&remote_path, &resp).await?;
         let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         let limit = &transfers.down_limit;
@@ -1285,10 +1335,7 @@ pub async fn webdav_download<R: Runtime>(
             let done = AtomicU64::new(0);
             let whole = futures_util::stream::once(async {
                 match done.load(Ordering::Relaxed) < total {
-                    true => Err(crate::err!(
-                        "err.http.connection",
-                        error = "the file was cut short"
-                    )),
+                    true => Err(cut_short()),
                     false => Ok(Default::default()),
                 }
             });
@@ -1335,45 +1382,82 @@ struct DavUpload {
 }
 
 impl DavUpload {
-    /// Gives a complete upload its real name; `replace`: over the file there. Goes on when the transfer is cancelled:
-    /// the server removes the old file first, and only the end of the MOVE makes up for it.
-    async fn place(mut self, target: Url, size: u64, replace: bool) -> CmdResult<()> {
-        let Some(from) = self.collection.clone() else {
-            return Ok(());
-        };
-        let mut headers = self.conn.base_headers()?;
+    /// Gives a complete upload its real name. Goes on when the transfer is cancelled: the server removes the old file
+    /// first, and if the MOVE then fails, the upload may be the last copy. It is kept unless the old file is seen intact.
+    async fn place(
+        mut self,
+        transfer_id: &str,
+        target: Url,
+        upload: Kept,
+        new: bool,
+    ) -> CmdResult<()> {
+        let conn = self.conn.clone();
+        let id = transfer_id.to_owned();
+        let mut headers = conn.base_headers()?;
         headers.insert(
             "destination",
             HeaderValue::from_str(target.as_str()).map_err(|e| e.to_string())?,
         );
+        // Nothing there: a file that appears now is someone else's.
+        let replace = !new && upload.before != Target::Missing;
         let overwrite = if replace { "T" } else { "F" };
         headers.insert("overwrite", HeaderValue::from_static(overwrite));
+        // From here on until the outcome is known
+        let last_copy = replace || conn.kept(&id).is_some();
+        if last_copy {
+            conn.forget(&id, &upload.url);
+            let mut kept = conn.kept.lock().unwrap();
+            kept.entry(id.clone()).or_default().push(upload.clone());
+            self.collection.take();
+        }
         let moved = tokio::spawn(async move {
             let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
-            let request = self.conn.write_client.request(mv, from.clone());
-            let result = match send_timed(request.headers(headers), true).await {
-                Ok(resp) => match resp.status() {
-                    StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
-                    StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
-                    status if status.is_success() => Ok(()),
-                    status @ (StatusCode::FORBIDDEN
-                    | StatusCode::METHOD_NOT_ALLOWED
-                    | StatusCode::NOT_IMPLEMENTED) => {
-                        Err(crate::err!("err.webdav.moveRefused", reply = status))
-                    }
-                    status => Err(format_status_error("MOVE", status)),
-                },
-                // The answer was lost: the move is done if the temporary name is free and the file is whole.
-                Err(e) => {
-                    let done = matches!(self.conn.target(&from).await, Ok(Target::Missing))
-                        && matches!(self.conn.holds(target, size, None, None).await, Ok(true));
-                    if done { Ok(()) } else { Err(e) }
+            let request = conn.write_client.request(mv, upload.url.clone());
+            // `clear`: the server is done with it. A proxy that gave up says nothing about the server behind it.
+            let (error, clear) = match send_timed(request.headers(headers), true).await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let result = match status {
+                        StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+                        StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
+                        status if status.is_success() => Ok(()),
+                        StatusCode::FORBIDDEN
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_IMPLEMENTED => {
+                            Err(crate::err!("err.webdav.moveRefused", status = status))
+                        }
+                        status => Err(format_status_error("MOVE", status)),
+                    };
+                    let Err(e) = result else {
+                        self.collection.take();
+                        conn.forget(&id, &upload.url);
+                        return Ok(());
+                    };
+                    (e, !matches!(status.as_u16(), 502..=504))
                 }
+                Err(e) => (e, false),
             };
-            if result.is_ok() {
+            let now = conn.target(&target).await;
+            if let Ok(Target::Missing) = conn.target(&upload.url).await {
                 self.collection.take();
+                conn.forget(&id, &upload.url);
+                // Only the answer was lost, or it came too early.
+                let whole = Some(upload.source.0);
+                let placed = now.is_ok_and(|now| {
+                    now != upload.before
+                        && matches!(now, Target::File { size, .. } if size == whole)
+                });
+                return if placed { Ok(()) } else { Err(error) };
             }
-            result
+            let intact = clear
+                && matches!(upload.before, Target::File { .. })
+                && now.is_ok_and(|now| now == upload.before);
+            if last_copy && !intact {
+                return Err(upload.error(&error));
+            }
+            conn.forget(&id, &upload.url);
+            self.collection.replace(upload.url);
+            Err(error)
         });
         moved.await.map_err(|e| e.to_string())?
     }
@@ -1642,6 +1726,39 @@ async fn upload_file<R: Runtime>(
     retry: bool,
     body: impl Fn(tokio::fs::File, u64, &str, &Watchdog) -> reqwest::Body,
 ) -> CmdResult<()> {
+    let result = send_file(
+        app,
+        conn.clone(),
+        local,
+        remote_path,
+        transfer_id,
+        etag,
+        retry,
+        body,
+    )
+    .await;
+    match (result, conn.kept(transfer_id)) {
+        (Ok(()), _) => {
+            conn.placed(transfer_id);
+            Ok(())
+        }
+        // Whatever stopped this try, the user must know the name of the file an earlier one has left.
+        (Err(e), Some(kept)) if !e.starts_with("err.webdav.moveKept|") => Err(kept.error(&e)),
+        (result, _) => result,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_file<R: Runtime>(
+    app: &AppHandle<R>,
+    conn: Arc<WebDavConnection>,
+    local: &std::path::Path,
+    remote_path: &str,
+    transfer_id: &str,
+    etag: Option<&str>,
+    retry: bool,
+    body: impl Fn(tokio::fs::File, u64, &str, &Watchdog) -> reqwest::Body,
+) -> CmdResult<()> {
     let url = conn.url_for(remote_path, false)?;
     let mut headers = conn.base_headers()?;
     condition(&mut headers, etag)?;
@@ -1684,9 +1801,28 @@ async fn upload_file<R: Runtime>(
     }
     // As for a text (`webdav_write_text`): not every server minds the conditions.
     let before = conn.target(&url).await?;
-    if let Some(expected) = etag
-        && !conn.is_current(&url, &before, expected).await?
+    let source = (total, meta.modified().ok());
+    let kept = conn.kept(transfer_id);
+    if let Some(kept) = &kept
+        && conn.target(&kept.url).await? == Target::Missing
     {
+        conn.forget(transfer_id, &kept.url);
+        // The MOVE went on behind a lost answer, or the user has given the file its name.
+        if kept.source == source
+            && before != kept.before
+            && matches!(before, Target::File { size: Some(size), .. } if size == total)
+        {
+            emit_progress(app, transfer_id, total, total, &current);
+            return Ok(());
+        }
+    }
+    // The own MOVE that failed may have removed the old file.
+    let allowed = async |now: &Target| match (&kept, etag) {
+        (_, None) => Ok(true),
+        (Some(kept), _) if *now == Target::Missing || *now == kept.before => Ok(true),
+        (_, Some(expected)) => conn.is_current(&url, now, expected).await,
+    };
+    if !allowed(&before).await? {
         if !stored().await {
             return Err("err.fs.exists".into());
         }
@@ -1718,6 +1854,21 @@ async fn upload_file<R: Runtime>(
         emit_progress(app, transfer_id, total, total, &current);
         return Ok(());
     }
+    if let Some(mut kept) = kept.clone()
+        && kept.source == source
+        && matches!(conn.target(&kept.url).await?, Target::File { size, .. } if size == Some(total))
+    {
+        kept.before = before;
+        let upload = DavUpload {
+            conn: conn.clone(),
+            collection: None,
+        };
+        upload
+            .place(transfer_id, url.clone(), kept, etag == Some(""))
+            .await?;
+        emit_progress(app, transfer_id, total, total, &current);
+        return Ok(());
+    }
     let mut pending = None;
     let mut put_url = url.clone();
     if conn.in_place {
@@ -1741,7 +1892,7 @@ async fn upload_file<R: Runtime>(
     let dog = Watchdog::new();
     let request = conn
         .write_client
-        .request(Method::PUT, put_url)
+        .request(Method::PUT, put_url.clone())
         .headers(headers)
         .body(body(file, total, &current, &dog));
     let resp = dog.watch(request.send()).await?.map_err(net_err)?;
@@ -1754,13 +1905,18 @@ async fn upload_file<R: Runtime>(
     }
     if let Some(pending) = pending {
         // The upload may have taken long.
-        if let Some(expected) = etag {
-            let now = conn.target(&url).await?;
-            if !conn.is_current(&url, &now, expected).await? {
-                return Err("err.fs.exists".into());
-            }
+        let before = conn.target(&url).await?;
+        if !allowed(&before).await? {
+            return Err("err.fs.exists".into());
         }
-        pending.place(url, total, etag != Some("")).await?;
+        let upload = Kept {
+            url: put_url,
+            source,
+            before,
+        };
+        pending
+            .place(transfer_id, url.clone(), upload, etag == Some(""))
+            .await?;
     }
     conn.uploads.lock().unwrap().remove(transfer_id);
     emit_progress(app, transfer_id, total, total, &current);
@@ -1768,7 +1924,8 @@ async fn upload_file<R: Runtime>(
 }
 
 /// Whether a stopped upload left an incomplete file at its target: now shorter than the source and not what was there
-/// before. Only told, never removed: it may be someone else's.
+/// before. Only told, never removed: it may be someone else's. An upload that is complete under a temporary name is the
+/// error `err.webdav.moveKept`.
 #[tauri::command]
 pub async fn webdav_upload_left(
     state: State<'_, WebDavManager>,
@@ -1777,6 +1934,11 @@ pub async fn webdav_upload_left(
     transfer_id: String,
 ) -> CmdResult<bool> {
     let conn = state.get(&conn_id)?;
+    if let Some(kept) = conn.kept(&transfer_id)
+        && !matches!(conn.target(&kept.url).await, Ok(Target::Missing))
+    {
+        return Err(kept.error("err.sftp.cancelled"));
+    }
     let Some((total, before)) = conn.uploads.lock().unwrap().remove(&transfer_id) else {
         return Ok(false);
     };
@@ -1800,6 +1962,7 @@ mod tests {
             listed: StdMutex::default(),
             in_place: false,
             uploads: StdMutex::default(),
+            kept: StdMutex::default(),
         }
     }
 
@@ -1908,18 +2071,22 @@ mod tests {
     async fn chunks_are_sent_at_the_same_time_each_with_its_own_bytes() {
         install_rustls_provider();
         let stored = Arc::new(StdMutex::new(std::collections::BTreeMap::new()));
-        let running = Arc::new(StdMutex::new((0, 0)));
+        let running = Arc::new((StdMutex::new((0, 0)), std::sync::Condvar::new()));
         let (parts, now) = (stored.clone(), running.clone());
         let base = crate::net::http_stub(move |request| {
             let (head, body) = request.split_once("\r\n\r\n").unwrap();
             if head.starts_with("PUT ") {
-                {
-                    let mut n = now.lock().unwrap();
+                // Waits for a second one: with a fixed time a busy machine may run them one after the other.
+                tokio::task::block_in_place(|| {
+                    let (count, more) = &*now;
+                    let mut n = count.lock().unwrap();
                     n.0 += 1;
                     n.1 = n.0.max(n.1);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                now.lock().unwrap().0 -= 1;
+                    more.notify_all();
+                    let limit = std::time::Duration::from_secs(10);
+                    let (mut n, _) = more.wait_timeout_while(n, limit, |n| n.1 < 2).unwrap();
+                    n.0 -= 1;
+                });
                 let name = head.split(' ').nth(1).unwrap().rsplit('/').next().unwrap();
                 parts
                     .lock()
@@ -1959,7 +2126,7 @@ mod tests {
             ["00001", "00002", "00003"]
         );
         assert!(stored.values().cloned().collect::<String>() == data);
-        assert!(running.lock().unwrap().1 >= 2);
+        assert!(running.0.lock().unwrap().1 >= 2);
     }
 
     /// A proxy may answer before it has read the chunk: the try after that must not share the first one's file position.
@@ -2809,6 +2976,12 @@ mod tests {
 
     type Files = Arc<StdMutex<std::collections::BTreeMap<String, String>>>;
 
+    /// Faults of a MOVE in `careless_server`; any other number is the status of an answer that changes nothing.
+    const OLD_GONE: u16 = 500;
+    const CUT: u16 = 0;
+    const CUT_OLD_GONE: u16 = 1;
+    const CUT_DONE: u16 = 2;
+
     /// A server that keeps files (path -> text, which is the ETag too) and ignores If-Match and If-None-Match, as rclone
     /// and nginx do. `refuse`: request line -> status to answer with instead. Returns its requests too.
     async fn careless_server(
@@ -2834,7 +3007,22 @@ mod tests {
             };
             log.lock().unwrap().push(line.trim_end_matches(" HTTP/1.1").to_owned());
             let mut files = store.lock().unwrap();
-            let (status, tag, body) = if let Some(status) = refuse(line) {
+            let refused = refuse(line);
+            // rclone removes the old file before it gives the new one its name.
+            if method == "MOVE"
+                && let Some(OLD_GONE | CUT_OLD_GONE | CUT_DONE) = refused
+            {
+                let to = Url::parse(header("destination").unwrap()).unwrap().path().to_owned();
+                files.remove(&to);
+                if refused == Some(CUT_DONE) {
+                    let text = files.remove(path).unwrap();
+                    files.insert(to, text);
+                }
+            }
+            if let Some(CUT | CUT_OLD_GONE | CUT_DONE) = refused {
+                return String::new();
+            }
+            let (status, tag, body) = if let Some(status) = refused {
                 (status, String::new(), String::new())
             } else {
                 match method {
@@ -2891,11 +3079,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("a.txt");
         std::fs::write(&local, text).unwrap();
-        let text = text.as_bytes().to_vec();
+        upload_from(app, conn, &local, etag).await
+    }
+
+    async fn upload_from(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        conn: Arc<WebDavConnection>,
+        local: &std::path::Path,
+        etag: Option<&str>,
+    ) -> CmdResult<()> {
+        let text = std::fs::read(local).unwrap();
         upload_file(
             app.handle(),
             conn,
-            &local,
+            local,
             "/a.txt",
             "t",
             etag,
@@ -2903,6 +3100,133 @@ mod tests {
             move |_, _, _, _| reqwest::Body::from(text.clone()),
         )
         .await
+    }
+
+    /// A MOVE that fails half-way: the upload under its temporary name may be the only copy on the server.
+    #[tokio::test]
+    async fn a_failed_move_never_costs_the_last_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        for fault in [403, OLD_GONE, CUT, CUT_OLD_GONE, CUT_DONE] {
+            for again in ["finish", "changed source", "fails", "theirs"] {
+                let case = format!("{fault} {again}");
+                std::fs::write(&local, "new").unwrap();
+                let app = crate::term::testing::mock_app_at(dir.path());
+                let faults = Arc::new(StdMutex::new(vec![("MOVE ", fault)]));
+                let list = faults.clone();
+                let (base, files, seen) = careless_server(&[("/a.txt", "old")], move |line| {
+                    let list = list.lock().unwrap();
+                    list.iter().find(|(m, _)| line.starts_with(m)).map(|f| f.1)
+                })
+                .await;
+                let id = connected(&app, &base).await;
+                let conn = app.state::<WebDavManager>().get(&id).unwrap();
+                let send = || upload_from(&app, conn.clone(), &local, Some("\"old\""));
+                let settled = || tokio::time::sleep(std::time::Duration::from_millis(150));
+                let there = || files.lock().unwrap().clone();
+                let kept = || {
+                    let files = there();
+                    let mut names = files.keys().filter_map(|p| p.strip_prefix("/.xaxa-"));
+                    let name = names.next().map(|n| format!(".xaxa-{n}"));
+                    assert!(names.next().is_none(), "{case}: {files:?}");
+                    name
+                };
+                let first = send().await;
+                settled().await;
+                if fault == CUT_DONE {
+                    assert_eq!(first, Ok(()), "{case}");
+                    assert_eq!(
+                        there().into_iter().collect::<Vec<_>>(),
+                        [("/a.txt".into(), "new".into())]
+                    );
+                    break;
+                }
+                let error = first.unwrap_err();
+                if fault == 403 {
+                    assert!(
+                        error.starts_with("err.webdav.moveRefused|"),
+                        "{case}: {error}"
+                    );
+                    assert_eq!(
+                        there().into_iter().collect::<Vec<_>>(),
+                        [("/a.txt".into(), "old".into())]
+                    );
+                    break;
+                }
+                let old = if fault == CUT { Some("old") } else { None };
+                assert_eq!(there().get("/a.txt").map(String::as_str), old, "{case}");
+                let name = kept().unwrap_or_else(|| panic!("{case}: nothing kept, {error}"));
+                assert_eq!(there()[&format!("/{name}")], "new");
+                let names_it = |e: &str| e.starts_with("err.webdav.moveKept|") && e.contains(&name);
+                assert!(names_it(&error), "{case}: {error}");
+                let left =
+                    webdav_upload_left(app.state(), id.clone(), "/a.txt".into(), "t".into()).await;
+                assert!(
+                    left.as_ref().is_err_and(|e| names_it(e)),
+                    "{case}: {left:?}"
+                );
+
+                // The next try
+                faults.lock().unwrap().clear();
+                let mut text = "new";
+                match again {
+                    "changed source" => {
+                        text = "newer";
+                        std::fs::write(&local, text).unwrap();
+                    }
+                    "fails" => {
+                        for faulty in [
+                            ("MOVE ", 403),
+                            ("MOVE ", OLD_GONE),
+                            ("HEAD ", 503),
+                            ("HEAD ", CUT),
+                        ] {
+                            *faults.lock().unwrap() = vec![faulty];
+                            let error = send().await.unwrap_err();
+                            settled().await;
+                            // The old file is still there after a clear refusal: nothing needs to be kept then.
+                            if fault == CUT && kept().is_none() {
+                                assert_eq!(there()["/a.txt"], "old", "{case} {faulty:?}");
+                                assert!(!error.contains("moveKept"), "{case} {faulty:?}: {error}");
+                                break;
+                            }
+                            assert_eq!(kept().as_ref(), Some(&name), "{case} {faulty:?}");
+                            assert!(names_it(&error), "{case} {faulty:?}: {error}");
+                        }
+                        faults.lock().unwrap().clear();
+                    }
+                    "theirs" => {
+                        files
+                            .lock()
+                            .unwrap()
+                            .insert("/a.txt".into(), "theirs".into());
+                        let error = send().await.unwrap_err();
+                        settled().await;
+                        assert!(names_it(&error), "{case}: {error}");
+                        assert_eq!(there()["/a.txt"], "theirs", "{case}");
+                        assert_eq!(kept().as_ref(), Some(&name), "{case}");
+                        continue;
+                    }
+                    _ => {}
+                }
+                assert_eq!(send().await, Ok(()), "{case}");
+                settled().await;
+                assert_eq!(
+                    there().into_iter().collect::<Vec<_>>(),
+                    [("/a.txt".into(), text.into())],
+                    "{case}"
+                );
+                let puts = seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r.starts_with("PUT "))
+                    .count();
+                if again == "finish" {
+                    assert_eq!(puts, 1, "{case}: sent again");
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -3178,6 +3502,24 @@ mod tests {
                 std::fs::read_to_string(&local).unwrap(),
                 if complete { body } else { "old" }
             );
+
+            // The editor would save the half over the whole file.
+            let path = || ("w".to_string(), "/a.txt".to_string());
+            let text = webdav_read_text(app.state(), path().0, path().1).await;
+            let bytes = webdav_read_bytes(app.state(), path().0, path().1).await;
+            if complete {
+                assert_eq!(text, Ok((body.to_string(), None)));
+                assert_eq!(bytes, Ok(BASE64_STANDARD.encode(body)));
+            } else {
+                for error in [text.err(), bytes.err()] {
+                    assert!(
+                        error
+                            .as_ref()
+                            .is_some_and(|e| e.starts_with("err.http.connection|")),
+                        "{error:?}"
+                    );
+                }
+            }
         }
     }
 

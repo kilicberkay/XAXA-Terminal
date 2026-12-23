@@ -766,7 +766,8 @@ function warnIncomplete(t: Transfer): void {
   if (protocolOf(t) !== "webdav" || t.direction !== "upload" || !t.startedAt) return;
   api.webdavUploadLeft(t.connId, t.to, t.id).then(
     (left) => left && toast(tr("transfers.incompleteLeft", { name: t.name }), "error"),
-    () => {}, // no connection: nothing is known about the file
+    // Without a connection nothing is known about the file
+    (e) => classify(String(e)).key === "err.webdav.moveKept" && toast(`${t.name}: ${errorText(e)}`, "error"),
   );
 }
 
