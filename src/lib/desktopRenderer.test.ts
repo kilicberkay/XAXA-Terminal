@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio } from "./desktopRenderer";
 
-import { decodeVncFrame, jpegSize, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
+import { decodeVncFrame, jpegSize, mapCanvasPoint, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
 it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
@@ -851,6 +851,24 @@ describe("tekerlek birikimi", () => {
   });
 });
 
+describe("mapCanvasPoint", () => {
+  it("gives the remote pixel under the pointer, up to both edges, at any scale", () => {
+    for (const [shown, remote] of [[1600, 800], [1200, 800], [800, 800], [533, 800], [1, 800], [777, 1023]]) {
+      const rect = { left: 10, top: 20, width: shown, height: shown };
+      const at = (px: number) => mapCanvasPoint(10 + px, 20 + px, rect, remote, remote);
+      for (let px = 0; px < shown; px += 1) {
+        // Integer division: no rounding of its own
+        const want = Number((BigInt(px) * BigInt(remote)) / BigInt(shown));
+        expect(at(px)).toEqual({ x: want, y: want });
+      }
+      expect(at(0)).toEqual({ x: 0, y: 0 });
+      expect(at(shown - 0.001)).toEqual({ x: remote - 1, y: remote - 1 });
+      expect(at(shown)).toEqual({ x: remote - 1, y: remote - 1 });
+      expect(at(-3)).toEqual({ x: 0, y: 0 });
+    }
+  });
+});
+
 describe("mapSlicePoint", () => {
   // Right monitor: remote slice x 1920..3839 shown in a 960 CSS px wide window (2x DPR).
   const rect = { left: 0, top: 0, width: 960, height: 540 };
@@ -859,6 +877,15 @@ describe("mapSlicePoint", () => {
   it("hover stays inside its own monitor", () => {
     expect(mapSlicePoint(-200, 100, rect, slice, 3840, 1080, false)).toEqual({ x: 1920, y: 200 });
     expect(mapSlicePoint(480, 270, rect, slice, 3840, 1080, false)).toEqual({ x: 2880, y: 540 });
+  });
+
+  it("a drag gives the same pixels as the hover before it", () => {
+    const zoomed = { left: 0, top: 0, width: 3840, height: 2160 };
+    for (const px of [0, 1, 2, 3, 3839]) {
+      const hover = mapSlicePoint(px, 1, zoomed, slice, 3840, 1080, false);
+      expect(hover).toEqual({ x: 1920 + (px >> 1), y: 0 });
+      expect(mapSlicePoint(px, 1, zoomed, slice, 3840, 1080, true)).toEqual(hover);
+    }
   });
 
   it("a drag continues into the left monitor", () => {

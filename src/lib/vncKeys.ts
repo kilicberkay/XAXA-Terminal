@@ -79,8 +79,8 @@ export function mapCanvasPoint(
   fbHeight: number,
 ): { x: number; y: number } {
   if (fbWidth <= 0 || fbHeight <= 0 || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-  const x = Math.round(((clientX - rect.left) / rect.width) * fbWidth);
-  const y = Math.round(((clientY - rect.top) / rect.height) * fbHeight);
+  const x = Math.floor(((clientX - rect.left) * fbWidth) / rect.width);
+  const y = Math.floor(((clientY - rect.top) * fbHeight) / rect.height);
   return {
     x: Math.max(0, Math.min(fbWidth - 1, x)),
     y: Math.max(0, Math.min(fbHeight - 1, y)),
@@ -115,8 +115,8 @@ export function mapSlicePoint(
   }
   // shortcut: outside the slice this uses the source window's scale, so with mixed-DPI monitors the
   // point drifts until the button is released; map through each window's screen rect if that bites.
-  const x = slice.ox + Math.round(((clientX - rect.left) / rect.width) * slice.vw);
-  const y = slice.oy + Math.round(((clientY - rect.top) / rect.height) * slice.vh);
+  const x = slice.ox + Math.floor(((clientX - rect.left) * slice.vw) / rect.width);
+  const y = slice.oy + Math.floor(((clientY - rect.top) * slice.vh) / rect.height);
   const maxX = Math.max(slice.ox + slice.vw, desktopW) - 1;
   const maxY = Math.max(slice.oy + slice.vh, desktopH) - 1;
   return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) };
