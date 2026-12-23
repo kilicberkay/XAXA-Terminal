@@ -2836,17 +2836,17 @@ async fn authenticate(
                     // The error does not matter for agents that do not support it.
                     let _ = agent.bind_session(binding, false).await;
                 }
+                // It fails only if the agent's connection breaks (a relay whose other end is gone): like no agent.
                 let ids = agent
                     .request_identities()
                     .await
-                    .map_err(|e| crate::err!("err.ssh.agentError", error = e));
+                    .map_err(|e| crate::err!("err.ssh.agentError", error = e))?;
                 Ok((agent, ids))
             });
             let (offered, r, rejected) = match setup.await {
                 Err(_) => return Err("err.ssh.timeout".into()),
                 Ok(Err(e)) => (Vec::new(), not_accepted(), e),
                 Ok(Ok((mut agent, ids))) => {
-                    let ids = ids?;
                     let offered = ids.iter().map(|id| id.public_key().into_owned()).collect();
                     let r = authenticate_agent(h, user, &mut agent, ids, &mut known_hash).await?;
                     (offered, r, "err.ssh.agentRejected".to_string())

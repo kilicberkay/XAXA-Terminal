@@ -619,6 +619,37 @@ async fn hung_agent_times_out() {
     let _ = std::fs::remove_file(&sock);
 }
 
+/// An agent that closes the connection instead of listing its keys (a relay whose other end is gone) counts as not
+/// running: the default key files are tried, and its error is shown if they do not help.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn broken_agent_falls_back_to_the_default_key_files() {
+    let _ = app(); // So the work_dir reset does not delete the agent socket.
+    let sock = agent_sock();
+    let _ = std::fs::remove_file(&sock);
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let close = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let b = in_process(Opts::default()).await;
+    let mut r = req(&b);
+    r["auth"] = "agent".into();
+    r["secret"] = Value::Null;
+    let without_files = drive(&r, None).await;
+    let file = home_dir().join(".ssh").join("id_ed25519");
+    std::fs::copy(&b.key, &file).unwrap();
+    let with_file = drive(&r, None).await;
+    std::fs::remove_file(&file).unwrap();
+    close.abort();
+    let _ = std::fs::remove_file(&sock);
+    assert!(
+        without_files
+            .as_ref()
+            .is_err_and(|e| e.contains("err.ssh.agentError")),
+        "{without_files:?}"
+    );
+    disconnect(&with_file.unwrap().0).await;
+}
+
 /// Agent login: the test's own ssh-agent (the user's agent is untouched); skipped without ssh-agent.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
