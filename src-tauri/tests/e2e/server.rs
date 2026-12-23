@@ -153,6 +153,9 @@ fn x11_setup(proto: &str, cookie: &[u8]) -> Vec<u8> {
     v
 }
 
+/// Opening a file with this name fails with an error that ends a folder transfer.
+pub const BROKEN: &str = "broken";
+
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
 pub struct Gate {
     pub at: GateAt,
@@ -1047,6 +1050,9 @@ impl russh_sftp::server::Handler for SftpFs {
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
         let path = self.path(&filename)?;
+        if path.ends_with(BROKEN) {
+            return Err(StatusCode::Failure);
+        }
         let file = fs::OpenOptions::from(pflags).open(&path).map_err(io)?;
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;
