@@ -6,7 +6,7 @@ import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { DesktopAudioPlayer } from "../lib/desktopAudio";
 import { api } from "../lib/api";
-import { app, attachDesktopFrameSink, openRdp, openVnc, setRdpCapabilities, type Tab } from "../lib/app.svelte";
+import { app, attachDesktopFrameSink, handleDesktopClosed, openRdp, openVnc, setRdpCapabilities, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import { parseRdpFile } from "../lib/rdpFile";
 import DesktopTab from "./DesktopTab.svelte";
@@ -1136,6 +1136,51 @@ describe("DesktopTab", () => {
       cleanup();
       vi.useRealTimers();
     }
+  });
+
+  describe.each(["rdp", "vnc"] as const)("automatic reconnect of %s", (kind) => {
+    /** Drops every session `livedMs` after it connected, for 10 minutes; returns how often the app connected again */
+    async function reconnects(livedMs: number): Promise<number> {
+      let count = 0;
+      const connected = () => ({ status: "connected", connId: `c${++count}`, width: 800, height: 600, name: "x" });
+      mockApi({ rdp_connect: connected, vnc_connect: connected });
+      vi.useFakeTimers();
+      try {
+        app.vault = "unlocked";
+        const made = kind === "rdp" ? makeRdpTab() : makeVncTab();
+        (made.rdpReq ?? made.vncReq)!.jumpProfileId = null;
+        app.tabs = [made];
+        const tab = app.tabs[0];
+        render(DesktopTab, { tab });
+        for (let at = 0, since = 0, conn = tab.connId; at < 600_000; at += 500, since += 500) {
+          if (tab.connId !== conn) [conn, since] = [tab.connId, 0];
+          if (since >= livedMs && app.connections[conn!]?.status === "connected") {
+            handleDesktopClosed(kind, { connId: conn!, reason: `err.${kind}.closed` });
+            flushSync();
+            const auto = screen.getByRole("checkbox", { name: "Auto-reconnect" }) as HTMLInputElement;
+            if (!auto.checked) auto.click();
+          }
+          await vi.advanceTimersByTimeAsync(500);
+          flushSync();
+        }
+        return count;
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
+    }
+
+    it("does not follow a drop right after connecting: it may be a refused password", async () => {
+      expect(await reconnects(1000)).toBe(0);
+    });
+
+    it("gives up after 6 sessions that did not last", async () => {
+      expect(await reconnects(15_000)).toBe(6);
+    });
+
+    it("keeps following sessions that lasted a minute", async () => {
+      expect(await reconnects(61_000)).toBeGreaterThan(6);
+    });
   });
 
   it("the VNC resolution menu opens only when the server supports it", async () => {

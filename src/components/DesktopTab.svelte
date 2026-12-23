@@ -92,6 +92,10 @@
     stats: 288,
   };
   const MAX_RECONNECT_ATTEMPTS = 6;
+  /** A session that ended sooner may be a refused password: signing in again and again could lock the account */
+  const EARLY_DROP_MS = 10_000;
+  /** Only a session that lasted this long gives the reconnect attempts back */
+  const STABLE_SESSION_MS = 60_000;
   const WS_MAX_RETRIES = 8;
   const WS_RETRY_BASE_MS = 250;
   const WS_RETRY_MAX_MS = 5000;
@@ -225,6 +229,8 @@
   let autoReconnect = $state(untrack(() => profile?.rdpAutoReconnect ?? false));
   let reconnectCountdown = $state(0);
   let reconnectAttempt = 0;
+  /** How long the last session lasted; Infinity: there was none yet, so its end says nothing about the password */
+  let sessionMs = Infinity;
   let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 
   // Recording
@@ -585,10 +591,13 @@
   // Auto-reconnect on unexpected disconnect (bounded attempts, requires unlocked vault & network online)
   $effect(() => {
     if (connected) {
-      reconnectAttempt = 0;
       manualDisconnect = false;
       clearReconnectTimer();
-      return;
+      const since = performance.now();
+      return () => {
+        sessionMs = performance.now() - since;
+        if (sessionMs >= STABLE_SESSION_MS) reconnectAttempt = 0;
+      };
     }
     const vaultUnlocked = app.vault === "unlocked";
     if (
@@ -597,6 +606,7 @@
       autoReconnect &&
       tab.lastError &&
       !tab.sessionEnded &&
+      sessionMs >= EARLY_DROP_MS &&
       reconnectAttempt < MAX_RECONNECT_ATTEMPTS &&
       vaultUnlocked &&
       online
