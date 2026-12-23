@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Ввести буфер обмена (нажатиями)",
   "desktop.clipboardTyped": "Буфер обмена введён на удалённый экран",
-  "desktop.vncReceiveClipboard": "Получать удалённый буфер обмена",
   "desktop.clipboardSync": "Синхронизация буфера обмена",
   "desktop.clipboardSyncOn": "Синхронизация буфера обмена включена",
   "desktop.clipboardSyncOff": "Синхронизация буфера обмена приостановлена",

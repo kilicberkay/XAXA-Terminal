@@ -2714,7 +2714,7 @@
   function openClipboardMenu(el: HTMLElement): void {
     const items: MenuItem[] = [
       {
-        label: t(isRdp ? "desktop.clipboardSync" : "desktop.vncReceiveClipboard"),
+        label: t("desktop.clipboardSync"),
         icon: "clipboard",
         checked: clipboardSync,
         run: () => void toggleClipboardSync(),

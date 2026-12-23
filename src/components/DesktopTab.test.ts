@@ -1057,7 +1057,7 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("vnc_set_clipboard").at(-1)).toEqual({ connId: "v1", enabled: false }));
     app.activeId = tab.id;
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
-    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Receive remote clipboard" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Clipboard sync" }));
     await waitFor(() => expect(m.argsOf("vnc_set_clipboard").at(-1)).toEqual({ connId: "v1", enabled: false }));
   });
 
@@ -1204,7 +1204,7 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Session info & stats" }));
     await fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "low" } });
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
-    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Receive remote clipboard" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Clipboard sync" }));
     // Text the server has not fetched yet is withdrawn
     expect(m.argsOf("vnc_clipboard")).toEqual([{ connId: "v1", text: "" }]);
     first.unmount();
