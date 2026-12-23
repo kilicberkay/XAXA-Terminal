@@ -5,6 +5,8 @@ export type { Snippet };
 /** localStorage key of the old version: imported into the vault and deleted once it unlocks */
 export const LEGACY_SNIPPETS_KEY = "xaxa.snippets";
 export const NAME_MAX = 60;
+/** Never typed into a terminal from the compose field: a tab starts completion there, others are keys of their own */
+export const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 
 /** Translation key of the form error (shown via `t(key, { max: NAME_MAX })`); null if valid. Translation happens in the caller to keep the module pure. */
 export function snippetError(name: string, command: string): string | null {

@@ -29,5 +29,6 @@
   "snippets.runFocused": "تشغيل في اللوحة المحددة فقط",
   "snippets.runFocusedFor": "تشغيل المقتطف {name} في اللوحة المحددة فقط",
   "snippets.varsHint": "المتغيرات: {{name}} يطلب القيمة قبل التشغيل؛ {{date}} و{{clipboard}} يُملآن تلقائياً.",
-  "snippets.copy": "نسخ الأمر"
+  "snippets.copy": "نسخ الأمر",
+  "snippets.controlChars": "أزل علامات الجدولة وأحرف التحكم الأخرى لإرسال هذا الأمر."
 }

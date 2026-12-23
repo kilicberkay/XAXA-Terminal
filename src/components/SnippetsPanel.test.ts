@@ -102,6 +102,32 @@ describe("SnippetsPanel", () => {
     app.tabs = [];
   });
 
+  it("a draft with a tab or another control character says why it cannot be sent", async () => {
+    const { m } = setup();
+    app.vault = "unlocked";
+    app.tabs = [];
+    openLocal(null);
+    setPaneTerm(app.tabs.at(-1)!.panes[0], "t1");
+    await fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    const modal = within(dialog("Compose"));
+    const command = modal.getByLabelText("Command");
+    const send = modal.getByRole("button", { name: /Send/ }) as HTMLButtonElement;
+    await fireEvent.click(modal.getAllByRole("checkbox")[0]);
+    await fireEvent.input(command, { target: { value: "printf 'a\tb'" } });
+    expect(send.disabled).toBe(true);
+    expect(command.getAttribute("aria-invalid")).toBe("true");
+    const error = document.getElementById(command.getAttribute("aria-describedby")!)!;
+    expect(error.getAttribute("role")).toBe("alert");
+    expect(error.textContent).toMatch(/tab/i);
+    await fireEvent.input(command, { target: { value: "pwd" } });
+    expect(send.disabled).toBe(false);
+    expect(command.getAttribute("aria-invalid")).toBe("false");
+    expect(error.textContent).toBe("");
+    await fireEvent.click(send);
+    expect(m.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
+    app.tabs = [];
+  });
+
   it("a vault lock closes the form and drops the typed command", async () => {
     setup();
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));

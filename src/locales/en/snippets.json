@@ -29,5 +29,6 @@
   "snippets.runFocused": "Run in focused pane only",
   "snippets.runFocusedFor": "Run snippet {name} in focused pane only",
   "snippets.varsHint": "Variables: {{name}} prompts before running; {{date}} and {{clipboard}} fill automatically.",
-  "snippets.copy": "Copy command"
+  "snippets.copy": "Copy command",
+  "snippets.controlChars": "Remove tabs and other control characters to send this command."
 }

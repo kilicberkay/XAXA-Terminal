@@ -53,7 +53,7 @@ import {
 import { tabWindow } from "./windowRole";
 import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
-import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
+import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
@@ -3289,7 +3289,7 @@ export function draftTargets() {
 }
 
 export function sendDraft(ids: string[], command: string, execute: boolean): boolean {
-  if (!command.trim() || /[\x00-\x1f\x7f]/.test(command)) return false;
+  if (!command.trim() || CONTROL_CHARS.test(command)) return false;
   const targets = draftTargets().filter((target) => ids.includes(target.id));
   if (!targets.length || targets.length !== ids.length) return false;
   writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""), true);
