@@ -440,10 +440,10 @@
                 data-diff-line="{side}:{lineNo}"
                 onclick={() => onSelectLine({ side, line: lineNo, text: row.text })}
               >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.old !== null ? row.old + 1 : ""}</span
                 >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.new !== null ? row.new + 1 : ""}</span
                 >
                 <span class="w-4 shrink-0 select-none">{marker}</span>
@@ -456,10 +456,10 @@
               </button>
             {:else}
               <div class={rowClass}>
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.old !== null ? row.old + 1 : ""}</span
                 >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.new !== null ? row.new + 1 : ""}</span
                 >
                 <span class="w-4 shrink-0 select-none">{marker}</span>
