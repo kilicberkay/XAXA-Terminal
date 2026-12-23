@@ -2402,11 +2402,15 @@ async fn list_lines<T: TokioTlsStream + Send>(
                 // folder's plain LIST with 450/550 "no files": that is still the empty folder.
                 let entries = match data_lines(stream, listing, closed, plain).await? {
                     Ok(lines) => parse_list_output(path, &lines),
-                    Err(FtpError::UnexpectedResponse(_)) => {
+                    Err(e) => {
+                        let refused = matches!(e, FtpError::UnexpectedResponse(_));
+                        let e = ftp_err(e);
+                        if !refused || no_data_connection(&e) {
+                            return Err(e);
+                        }
                         check_empty(stream, closed, path).await?;
                         return Ok(entries);
                     }
-                    Err(e) => return Err(ftp_err(e)),
                 };
                 if entries.is_empty() {
                     check_empty(stream, closed, path).await?;
@@ -2864,7 +2868,7 @@ async fn remote_entry<T: TokioTlsStream + Send>(
             listing.lock().unwrap().remember(dir, &entries);
             Ok(entries.into_iter().find(|e| e.name == name))
         }
-        Err(e) if ends_session(&e) => Err(e),
+        Err(e) if ends_session(&e) || no_data_connection(&e) => Err(e),
         Err(_) => Ok(None),
     }
 }
@@ -3803,7 +3807,11 @@ async fn upload_to<T: TokioTlsStream + Send>(
         .await
         {
             Ok(transfer) => transfer,
-            Err(e) if ends_session(&e) => return Err(e),
+            // Only a server without APPE is worth writing over the original: STOR empties it first, and without a data
+            // connection or space nothing would follow.
+            Err(e) if !reply_code(&e).is_some_and(|c| c >= 500 && c != 522 && c != 552) => {
+                return Err(e);
+            }
             Err(_) => {
                 remove_temp_path(stream, closed, &transfer_path).await?;
                 return upload_in_place(
@@ -6781,6 +6789,38 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_without_chmod -- --ignored"]
     async fn existing_upload_falls_back_when_appe_is_refused() {
+        let (result, kept, seen) = upload_with_appe("502 APPE not implemented").await;
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(!kept);
+        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
+        assert_eq!(stores.len(), 2, "{seen:?}");
+        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
+        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
+        let deletes = seen
+            .iter()
+            .filter(|c| c.starts_with("DELE /.old.txt.xaxa-"))
+            .count();
+        assert_eq!(deletes, 1, "{seen:?}");
+        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+    }
+
+    /// Without a data connection or space for the temp's content, the original is not touched and the temp is kept.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_keeps_the_original -- --ignored"]
+    async fn existing_upload_keeps_the_original_without_a_data_connection() {
+        for appe in ["425 no data connection", "522 use EPSV", "452 disk full"] {
+            let (result, kept, seen) = upload_with_appe(appe).await;
+            assert_eq!(reply_code(&result.unwrap_err()), appe[..3].parse().ok());
+            assert!(kept);
+            assert!(!seen.iter().any(|c| c == "STOR /old.txt"), "{seen:?}");
+            assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+        }
+    }
+
+    /// Uploads over /old.txt, whose temp copy's APPE gets `appe`; also tells whether the part is still recorded.
+    #[cfg(target_os = "linux")]
+    async fn upload_with_appe(appe: &'static str) -> (CmdResult<()>, bool, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("local.bin");
         std::fs::write(&local, b"new").unwrap();
@@ -6790,7 +6830,7 @@ mod tests {
             "LIST -a /" => ("150", vec![old]),
             c if c.starts_with("SITE CHMOD 600 /.old.txt.xaxa-") => ("200 ok", vec![]),
             c if c.starts_with("STOR /.old.txt.xaxa-") || c == "STOR /old.txt" => ("150", vec![]),
-            c if c.starts_with("APPE /.old.txt.xaxa-") => ("502 APPE not implemented", vec![]),
+            c if c.starts_with("APPE /.old.txt.xaxa-") => (appe, vec![]),
             c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
             _ => ("500 unknown", vec![]),
         }))
@@ -6825,18 +6865,8 @@ mod tests {
         .await;
         drop(session);
         let seen = server.await.unwrap();
-        assert_eq!(result, Ok(()), "{seen:?}");
-        assert!(partial.lock().unwrap().is_none());
-        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
-        assert_eq!(stores.len(), 2, "{seen:?}");
-        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
-        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
-        let deletes = seen
-            .iter()
-            .filter(|c| c.starts_with("DELE /.old.txt.xaxa-"))
-            .count();
-        assert_eq!(deletes, 1, "{seen:?}");
-        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+        let kept = partial.lock().unwrap().is_some();
+        (result, kept, seen)
     }
 
     /// A target whose mode is unknown (e.g. MLSD without unix.mode) is overwritten in place, never renamed over with
@@ -9349,6 +9379,32 @@ mod tests {
         // A really empty folder keeps `LIST -a`.
         let (counts, mode, _) = list_twice(|_| ("150", vec![]), ListCommand::ListAll).await;
         assert_eq!((counts, mode), (vec![0, 0], ListCommand::ListAll));
+    }
+
+    /// Without a data connection a folder is not empty, and a file in it is not unknown.
+    #[tokio::test]
+    async fn a_refused_data_connection_is_never_an_answer() {
+        for refused in ["425 no data connection", "522 use EPSV"] {
+            let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+                "LIST -a /d" => ("150", vec![]),
+                "PWD" => ("257 \"/\"", vec![]),
+                c if c.starts_with("CWD ") => ("250 ok", vec![]),
+                _ => (refused, vec![]),
+            }))
+            .await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+                .await
+                .unwrap();
+            let (listing, closed) = (session.listing.clone(), watch::channel(false).0);
+            let FtpStream::Plain(s) = &mut session.stream else {
+                panic!("plain FTP");
+            };
+            let code = refused[..3].parse().ok();
+            let listed = list_dir(s, &listing, &closed, "/d").await;
+            assert_eq!(reply_code(&listed.unwrap_err()), code);
+            let entry = remote_entry(s, &listing, &closed, "/e/a").await;
+            assert_eq!(reply_code(&entry.unwrap_err()), code);
+        }
     }
 
     /// vsftpd lists a folder that is missing or not readable, and a file, like an empty folder: the refused CWD is
