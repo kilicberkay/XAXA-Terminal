@@ -3673,6 +3673,8 @@ pub async fn desktop_open_monitor_window(
             .decorations(false)
             .content_protected(protected);
     #[cfg(windows)]
+    let builder = builder.background_color(crate::show::background());
+    #[cfg(windows)]
     let builder = match app
         .config()
         .app

@@ -35,4 +35,4 @@ All differences below are verified directly in `src-tauri/src/` and `src/`:
 | **Clipboard defaults & fallbacks** | `Ctrl+Shift+C/V` default; falls back to `wl-copy`/`wl-paste`/`xclip`/`xsel` if WebKitGTK blocks clipboard API | `⌘C`/`⌘V`; configurable left/right Option-as-Meta | `Ctrl+C`/`Ctrl+V` toggle enabled by default |
 | **Memory trimming** | `libc::malloc_trim(0)` on session close (returns freed glibc pages from FreeRDP/FFmpeg) | System allocator | System allocator |
 | **UNC / network paths (`\\host\share`, host-bearing `file://` git remotes)** | Blocked in vault, secrets and git remote paths | Blocked in vault, secrets and git remote paths | Blocked in vault, secrets, git and RDP paths to prevent NTLM credential leaks |
-| **Local startup diagnostics** | Standard stderr | Standard stderr | First 120 s logged locally to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` |
+| **Local startup diagnostics** | Standard stderr | Standard stderr | Start and window shows logged locally to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` |

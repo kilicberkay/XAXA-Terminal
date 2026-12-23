@@ -27,6 +27,7 @@ mod secrets;
 mod serial;
 mod session_log;
 mod sftp;
+mod show;
 mod ssh;
 mod sshconfig;
 mod stats;
@@ -104,6 +105,8 @@ async fn tab_window_open(app: AppHandle, protected: bool) -> types::CmdResult<St
             .inner_size(960.0, 640.0)
             .min_inner_size(480.0, 320.0)
             .content_protected(protected);
+    #[cfg(windows)]
+    let builder = builder.background_color(show::background());
     // WebView2 refuses a second webview whose browser arguments differ from the main window's.
     #[cfg(windows)]
     let builder = match app
@@ -134,15 +137,10 @@ fn tab_window_close(window: tauri::WebviewWindow, label: Option<String>) -> type
 
 /// Unminimizes, shows and focuses one of this app's own windows (`main` or `tab-<n>`).
 /// Only the app's own main/tab windows can be targeted — never arbitrary or external windows.
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_window_focus(window: tauri::WebviewWindow, label: String) -> types::CmdResult<()> {
     let target = tab_focus_target(window.label(), &label).ok_or("err.window.notTab")?;
-    if let Some(w) = window.app_handle().get_webview_window(target) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        w.set_focus().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    show::show_now(window.app_handle(), target).map_err(|e| e.to_string())
 }
 
 fn is_tab_window(label: &str) -> bool {
@@ -169,9 +167,9 @@ fn tab_focus_target<'a>(caller: &'a str, label: &'a str) -> Option<&'a str> {
 }
 
 /// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
-#[tauri::command]
+#[tauri::command(async)]
 fn app_show(app: AppHandle) {
-    show_main_window(&app);
+    let _ = show::show_now(&app, "main");
 }
 
 /// Hands a quit request to the frontend (it asks about running transfers and live sessions); false: quit right away.
@@ -235,8 +233,15 @@ fn start_minimized_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
         .map(|d| d.join(START_MINIMIZED_MARKER))
 }
 
+/// Set while a login start is hidden because of the marker: the setting itself is not known yet.
+static HIDDEN_BY_MARKER: AtomicBool = AtomicBool::new(false);
+
+/// The page reports the setting at start and whenever it changes.
 #[tauri::command]
 fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
+    if HIDDEN_BY_MARKER.swap(false, Ordering::Relaxed) && !enabled {
+        show::show(&app, "main");
+    }
     let path = app
         .path()
         .app_config_dir()
@@ -246,7 +251,7 @@ fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
+        std::fs::write(&path, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
     } else if let Err(e) = std::fs::remove_file(&path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -255,15 +260,37 @@ fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
     Ok(())
 }
 
-fn should_start_minimized(app: &AppHandle) -> bool {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--minimized" || a == "--tray") {
-        return true;
+#[derive(Debug, PartialEq)]
+enum HiddenStart {
+    No,
+    Flag,
+    Marker,
+}
+
+/// The marker counts only if this version wrote it: the updater of 0.9.38 and older passes the old process's
+/// `--autostart` on, and a start after an update always opens the window.
+fn hidden_start(args: impl Iterator<Item = String>, marker: Option<&str>) -> HiddenStart {
+    let mut autostart = false;
+    for arg in args {
+        match arg.as_str() {
+            "--minimized" | "--tray" => return HiddenStart::Flag,
+            "--autostart" => autostart = true,
+            _ => {}
+        }
     }
-    if args.iter().any(|a| a == "--autostart") {
-        return start_minimized_marker(app).is_some_and(|p| p.exists());
+    if autostart && marker == Some(env!("CARGO_PKG_VERSION")) {
+        HiddenStart::Marker
+    } else {
+        HiddenStart::No
     }
-    false
+}
+
+/// Without the arguments of this start: `relaunch()` and the updater pass them on to the next one, which would then
+/// start hidden like a login start or open the same connection again. The program name stays, both skip it.
+fn relaunch_env() -> tauri::Env {
+    let mut env = tauri::Env::default();
+    env.args_os.resize(1, env!("CARGO_PKG_NAME").into());
+    env
 }
 
 #[tauri::command]
@@ -282,7 +309,7 @@ fn set_close_to_tray(
                 .get_webview_window("main")
                 .is_some_and(|w| matches!(w.is_visible(), Ok(false)))
             {
-                show_main_window(&app);
+                show::show(&app, "main");
             }
         }
         if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
@@ -322,37 +349,8 @@ fn enqueue_launch_requests(app: &AppHandle, reqs: Vec<launch::LaunchRequest>) {
     }
 }
 
-fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        // WebView2 was created in the hidden window and wry does not tell it when the window is shown. Chromium does
-        // not recompute visibility on a plain show, only on activation or restore, which an app started at login or by
-        // the updater does not get: the page stays white. Hiding and showing the webview once makes it recompute.
-        // Chromium's native occlusion tracking can also mark the window occluded at login or behind the installer
-        // and keep it white until the foreground window changes, so it is disabled for the main window in
-        // tauri.conf.json (additionalBrowserArgs, which replaces wry's defaults, so those are listed there too).
-        #[cfg(windows)]
-        if !WEBVIEW_VISIBILITY_SYNCED.swap(true, Ordering::Relaxed) {
-            let webview: &tauri::Webview = window.as_ref();
-            let hidden = webview.hide();
-            let shown = webview.show();
-            startup_trace::log(format_args!(
-                "first show visible={:?} focused={:?} minimized={:?} webview hide={hidden:?} show={shown:?}",
-                window.is_visible(),
-                window.is_focused(),
-                window.is_minimized()
-            ));
-        }
-    }
-}
-
-#[cfg(windows)]
-static WEBVIEW_VISIBILITY_SYNCED: AtomicBool = AtomicBool::new(false);
-
-/// Windows: timestamps of the first two minutes of startup in logs/startup.log (setup, page load, show, webview resync,
-/// focus, frontend ready), to tell why the window can stay white after an update. Local file only, never sent anywhere.
+/// Windows: timestamps of the start and of every show in logs/startup.log (setup, page load, show, first frame, webview
+/// resync, frontend ready, focus in the first two minutes). Local file only, never sent anywhere.
 #[cfg(windows)]
 mod startup_trace {
     use std::io::Write;
@@ -361,7 +359,7 @@ mod startup_trace {
     use tauri::Manager;
 
     const MAX_LEN: u64 = 256 * 1024;
-    const WINDOW: Duration = Duration::from_secs(120);
+    const FOCUS_WINDOW: Duration = Duration::from_secs(120);
     static START: OnceLock<Instant> = OnceLock::new();
     static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
@@ -398,11 +396,14 @@ mod startup_trace {
         }
     }
 
+    pub fn log_focus(focused: bool) {
+        if START.get().is_some_and(|s| s.elapsed() < FOCUS_WINDOW) {
+            log(format_args!("main focused={focused}"));
+        }
+    }
+
     pub fn log(msg: std::fmt::Arguments) {
         let elapsed = START.get().map(Instant::elapsed).unwrap_or_default();
-        if elapsed > WINDOW {
-            return;
-        }
         if let Some(file) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let _ = writeln!(file, "+{}ms {msg}", elapsed.as_millis());
         }
@@ -423,29 +424,6 @@ fn startup_args(args: impl Iterator<Item = String>) -> String {
 fn logs_raw_args(log: &[u8]) -> bool {
     const OLD: &[u8] = b" args=[";
     log.windows(OLD.len()).any(|w| w == OLD)
-}
-
-/// Windows: the window is first shown when setup wants it shown (not in the tray) and the page has loaded, in any order.
-#[cfg_attr(not(windows), allow(dead_code))]
-const SHOW_REQUESTED: u8 = 1;
-#[cfg_attr(not(windows), allow(dead_code))]
-const PAGE_LOADED: u8 = 2;
-
-/// True only for the step that completes both conditions, so the window is shown once.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn completes_first_show(before: u8, step: u8) -> bool {
-    const BOTH: u8 = SHOW_REQUESTED | PAGE_LOADED;
-    before != BOTH && before | step == BOTH
-}
-
-#[cfg(windows)]
-fn show_when_loaded(app: &AppHandle, step: u8) {
-    static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-    let before = STATE.fetch_or(step, Ordering::Relaxed);
-    startup_trace::log(format_args!("show step={step} before={before}"));
-    if completes_first_show(before, step) {
-        show_main_window(app);
-    }
 }
 
 /// macOS: the default menu's Quit (Cmd+Q) sends `terminate:`, which tao turns straight into RunEvent::Exit
@@ -563,6 +541,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_quit_confirm",
     "app_quit",
     "app_show",
+    "window_painted",
+    "set_window_background",
     "tab_window_close",
     "updates_managed_externally",
     "local_shells",
@@ -718,7 +698,7 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            show_main_window(app);
+            show::show(app, "main");
             enqueue_launch_requests(app, launch::parse_args(args.iter().skip(1)));
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -735,19 +715,14 @@ pub fn run() {
         );
     #[cfg(target_os = "macos")]
     let builder = builder.menu(app_menu);
-    // Showing the window before the page has loaded shows a white window, and at login or after an update it can
-    // still be covered (logon transition, installer window) when shown.
     #[cfg(windows)]
     let builder = builder.on_page_load(|webview, payload| {
         startup_trace::log(format_args!(
-            "page-load {:?} {} {}",
+            "page-load {:?} {}",
             payload.event(),
-            webview.label(),
-            payload.url()
+            show::log_name(webview.label())
         ));
-        if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
-            show_when_loaded(webview.app_handle(), PAGE_LOADED);
-        }
+        show::page_load(webview, payload.event());
     });
     #[cfg(target_os = "linux")]
     let builder = builder.on_page_load(|webview, payload| {
@@ -760,6 +735,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
+        .manage(relaunch_env())
         .manage(term::Terminals::default())
         .manage(ssh::SshState::default())
         .manage(sftp::SftpState::default())
@@ -776,7 +752,7 @@ pub fn run() {
         .manage(launch::LaunchQueue::default())
         .manage(git::GitWatcher::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "tray-show" => show_main_window(app),
+            "tray-show" => show::show(app, "main"),
             "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
             _ => {}
         })
@@ -789,7 +765,7 @@ pub fn run() {
             } = event
                 && id.as_ref() == MAIN_TRAY
             {
-                show_main_window(app);
+                show::show(app, "main");
             }
         })
         .on_window_event(|window, event| {
@@ -797,7 +773,13 @@ pub fn run() {
             if let WindowEvent::Focused(focused) = event
                 && window.label() == "main"
             {
-                startup_trace::log(format_args!("main focused={focused}"));
+                startup_trace::log_focus(*focused);
+            }
+            #[cfg(windows)]
+            match event {
+                WindowEvent::Resized(size) => show::resized(window, size.width),
+                WindowEvent::Destroyed => show::closed(window.label()),
+                _ => {}
             }
             // Drop any per-window watched git repos when a window closes.
             if let WindowEvent::Destroyed = event {
@@ -844,8 +826,11 @@ pub fn run() {
             let has_launch = !initial_launch.is_empty();
             app.state::<launch::LaunchQueue>().push(initial_launch);
             // If the tray cannot be set up the window does not stay hidden: otherwise the app is unreachable (XPL-01).
+            let marker = start_minimized_marker(app.handle())
+                .and_then(|path| std::fs::read_to_string(path).ok());
+            let hidden = hidden_start(std::env::args().skip(1), marker.as_deref());
             let in_tray = !has_launch
-                && should_start_minimized(app.handle())
+                && hidden != HiddenStart::No
                 && set_close_to_tray(
                     app.handle().clone(),
                     true,
@@ -856,11 +841,11 @@ pub fn run() {
                 && app.tray_by_id(MAIN_TRAY).is_some();
             #[cfg(windows)]
             startup_trace::log(format_args!("setup in_tray={in_tray}"));
+            HIDDEN_BY_MARKER.store(in_tray && hidden == HiddenStart::Marker, Ordering::Relaxed);
+            #[cfg(windows)]
+            show::init_background(app.handle());
             if !in_tray {
-                #[cfg(windows)]
-                show_when_loaded(app.handle(), SHOW_REQUESTED);
-                #[cfg(not(windows))]
-                show_main_window(app.handle());
+                show::show(app.handle(), "main");
             }
             Ok(())
         })
@@ -874,6 +859,8 @@ pub fn run() {
             set_quit_confirm,
             app_quit,
             app_show,
+            show::window_painted,
+            show::set_window_background,
             tab_window_open,
             tab_window_close,
             tab_window_focus,
@@ -1174,11 +1161,11 @@ pub fn run() {
                 has_visible_windows: false,
                 ..
             } => {
-                show_main_window(app);
+                show::show(app, "main");
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
-                show_main_window(app);
+                show::show(app, "main");
                 let reqs: Vec<_> = urls
                     .iter()
                     .filter_map(|u| launch::parse_uri(u.as_str()))
@@ -1407,16 +1394,32 @@ mod tests {
     }
 
     #[test]
-    fn first_show_waits_for_setup_and_page_load() {
-        // Either order shows exactly once, on the second step.
-        assert!(!completes_first_show(0, SHOW_REQUESTED));
-        assert!(completes_first_show(SHOW_REQUESTED, PAGE_LOADED));
-        assert!(!completes_first_show(0, PAGE_LOADED));
-        assert!(completes_first_show(PAGE_LOADED, SHOW_REQUESTED));
-        // A reload after the first show, or a tray start (show never requested), shows nothing.
-        let both = SHOW_REQUESTED | PAGE_LOADED;
-        assert!(!completes_first_show(both, PAGE_LOADED));
-        assert!(!completes_first_show(PAGE_LOADED, PAGE_LOADED));
+    fn only_a_login_start_with_the_marker_of_this_version_is_hidden() {
+        let start =
+            |args: &[&str], marker| hidden_start(args.iter().map(|a| a.to_string()), marker);
+        let current = Some(env!("CARGO_PKG_VERSION"));
+        assert_eq!(start(&["--autostart"], current), HiddenStart::Marker);
+        assert_eq!(start(&["--autostart"], None), HiddenStart::No);
+        assert_eq!(start(&[], current), HiddenStart::No);
+        // The updater of an older version relaunches with that version's `--autostart` and marker ("1" up to 0.9.38).
+        assert_eq!(start(&["--autostart"], Some("1")), HiddenStart::No);
+        assert_eq!(start(&["--autostart"], Some("0.9.0")), HiddenStart::No);
+        assert_eq!(start(&["--minimized"], None), HiddenStart::Flag);
+        assert_eq!(start(&["--autostart", "--tray"], None), HiddenStart::Flag);
+    }
+
+    #[test]
+    fn a_relaunch_gets_the_program_name_but_no_arguments() {
+        // The updater slices `args_os[1..]` and panics on an empty list.
+        let env = relaunch_env();
+        assert_eq!(env.args_os.len(), 1);
+        assert_eq!(env.args_os[0], std::env::args_os().next().unwrap());
+        // Tauri registers its own Env later and must keep this one.
+        let app = tauri::test::mock_builder()
+            .manage(env)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        assert_eq!(app.env().args_os.len(), 1);
     }
 
     #[test]

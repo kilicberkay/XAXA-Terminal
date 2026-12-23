@@ -1333,6 +1333,8 @@ export const api = {
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<boolean>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
+  /** Windows: color of the native window behind the page, now and at the next start */
+  setWindowBackground: (dark: boolean) => invoke<void>("set_window_background", { dark }),
   /** true: closing the window / tray Quit emits quit-requested instead of quitting */
   setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
   appQuit: () => invoke<void>("app_quit"),

@@ -235,6 +235,10 @@
     --term-bg: var(--color-zinc-900);
   }
 
+  html {
+    /* Until the app is mounted */
+    background-color: var(--page);
+  }
   html,
   body {
     height: 100%;
