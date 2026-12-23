@@ -7101,8 +7101,9 @@ mod tests {
         session.listing.lock().unwrap().command = ListCommand::Mlsd;
         let app = bench::app();
         let prog = Progress::new(app, "unknown-perms-upload");
+        // Its own: uploads of tests beside it to the same target drop the parts of "c".
         let part = serde_json::json!({ "Remote": {
-            "conn_id": "c", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
+            "conn_id": "unknown-perms", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
             "src_mtime": mtime, "src_size": 3, "old_size": 3,
         } });
         app.state::<SftpState>()
@@ -7113,7 +7114,7 @@ mod tests {
         let partial = StdMutex::new(None);
         let resume = Resume {
             on: true,
-            conn_id: "c",
+            conn_id: "unknown-perms",
             partial: &partial,
             rest: &StdMutex::default(),
         };
