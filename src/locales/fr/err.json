@@ -315,6 +315,7 @@
   "err.s3.bucketNeeded": "Cette clé ne peut pas lister les buckets. Saisissez le nom du bucket dans les paramètres de la session.",
   "err.s3.accessDenied": "La clé n'a pas accès à ce bucket ({error}). Vérifiez le nom du bucket, la clé d'accès et ses droits.",
   "err.s3.copiesLeft": "Le dossier n'a pas été renommé : {error}. Les copies déjà faites n'ont pas pu être supprimées ; supprimez {path} avant de réessayer.",
+  "err.s3.tags": "Rien n'a été modifié : les balises de l'objet n'ont pas pu être conservées ({error})",
   "err.s3.oneBucket": "Cette session n'affiche que le bucket {bucket}. Pour en créer un autre, utilisez une session sans nom de bucket.",
   "err.webdav.digestOnly": "Le serveur n'accepte qu'une méthode de connexion non prise en charge par cette application (comme Digest). Activez l'authentification Basic sur le serveur.",
   "err.webdav.needUsername": "Le serveur demande une connexion. Saisissez un nom d'utilisateur dans les paramètres de la session.",

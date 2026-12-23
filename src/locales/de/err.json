@@ -315,6 +315,7 @@
   "err.s3.bucketNeeded": "Dieser Schlüssel darf keine Buckets auflisten. Geben Sie den Bucket-Namen in den Sitzungseinstellungen ein.",
   "err.s3.accessDenied": "Der Schlüssel hat keinen Zugriff auf diesen Bucket ({error}). Prüfen Sie Bucket-Namen, Zugriffsschlüssel und dessen Rechte.",
   "err.s3.copiesLeft": "Der Ordner wurde nicht umbenannt: {error}. Die bisherigen Kopien konnten nicht gelöscht werden; löschen Sie {path}, bevor Sie es erneut versuchen.",
+  "err.s3.tags": "Es wurde nichts geändert: Die Tags des Objekts konnten nicht beibehalten werden ({error})",
   "err.s3.oneBucket": "Diese Sitzung zeigt nur den Bucket {bucket}. Um einen weiteren anzulegen, verwenden Sie eine Sitzung ohne Bucket-Namen.",
   "err.webdav.digestOnly": "Der Server akzeptiert nur ein Anmeldeverfahren, das diese App nicht unterstützt (etwa Digest). Aktivieren Sie auf dem Server die Basic-Authentifizierung.",
   "err.webdav.needUsername": "Der Server verlangt eine Anmeldung. Geben Sie in den Sitzungseinstellungen einen Benutzernamen ein.",

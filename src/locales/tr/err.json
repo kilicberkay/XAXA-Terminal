@@ -315,6 +315,7 @@
   "err.s3.bucketNeeded": "Bu anahtarın bucket'ları listeleme izni yok. Oturum ayarlarına bucket adını gir.",
   "err.s3.accessDenied": "Anahtarın bu bucket'a erişimi yok ({error}). Bucket adını, erişim anahtarını ve izinlerini denetle.",
   "err.s3.copiesLeft": "Klasörün adı değiştirilemedi: {error}. O ana kadar yapılan kopyalar silinemedi; yeniden denemeden önce {path} klasörünü sil.",
+  "err.s3.tags": "Hiçbir şey değiştirilmedi: nesnenin etiketleri korunamadı ({error})",
   "err.s3.oneBucket": "Bu oturum yalnızca {bucket} bucket'ını gösterir. Başka bir bucket oluşturmak için bucket adı olmayan bir oturum kullan.",
   "err.webdav.digestOnly": "Sunucu yalnız bu uygulamanın desteklemediği bir oturum açma yöntemini (Digest gibi) kabul ediyor. Sunucuda Basic kimlik doğrulamasını aç.",
   "err.webdav.needUsername": "Sunucu oturum açmanı istiyor. Oturum ayarlarına kullanıcı adı gir.",
