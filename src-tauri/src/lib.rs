@@ -820,6 +820,14 @@ pub fn run() {
         .setup(|app| {
             #[cfg(windows)]
             startup_trace::open(app.handle());
+            // Not created by Tauri ("create": false): only here the background is known.
+            let config = app.config().app.windows[0].clone();
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            #[cfg(windows)]
+            let window = window.background_color(show::init_background(app.handle()));
+            window.build()?;
+            #[cfg(windows)]
+            startup_trace::log(format_args!("webview created"));
             vault::init(app.handle())?;
             session_log::init(app.handle().clone());
             sftp::init(app.handle());
@@ -846,8 +854,6 @@ pub fn run() {
             #[cfg(windows)]
             startup_trace::log(format_args!("setup in_tray={in_tray}"));
             HIDDEN_BY_MARKER.store(in_tray && hidden == HiddenStart::Marker, Ordering::Relaxed);
-            #[cfg(windows)]
-            show::init_background(app.handle());
             if !in_tray {
                 show::show(app.handle(), "main");
             }
