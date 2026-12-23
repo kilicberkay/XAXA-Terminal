@@ -822,4 +822,14 @@ describe("StatusBar", () => {
     app.multiExec = true;
     expectAccessibleNames(render(StatusBar).container);
   });
+
+  it("a lock button without a shortcut announces none", () => {
+    settings.shortcuts = { lock: "" };
+    try {
+      render(StatusBar);
+      expect(screen.getByRole("button", { name: "Lock vault" }).hasAttribute("aria-keyshortcuts")).toBe(false);
+    } finally {
+      settings.shortcuts = {};
+    }
+  });
 });
