@@ -2053,6 +2053,18 @@ impl SyncedText {
 /// How long after a tab switch the answer to an open clipboard request is still taken over.
 pub(crate) const LATE_CLIPBOARD: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Whether text from the server may go to the local clipboard: never while the vault is locked, and with the sync off
+/// only in the time after the tab was left. This uses that time up.
+pub(crate) fn may_take_text(
+    unlocked: bool,
+    enabled: bool,
+    late_until: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    let late = late_until.take().is_some_and(|until| now < until);
+    unlocked && (enabled || late)
+}
+
 /// Text copied on the server while the tab that may write it to the local clipboard comes and goes.
 #[derive(Default)]
 struct RemoteText {
@@ -2086,15 +2098,15 @@ impl RemoteText {
     }
 
     /// An answer arrived; whether it may be taken over.
-    fn answered(&mut self, enabled: bool, now: std::time::Instant) -> bool {
+    fn answered(&mut self, enabled: bool, unlocked: bool, now: std::time::Instant) -> bool {
         self.open = self.open.saturating_sub(1);
-        if enabled {
-            return true;
+        // Of several late answers only the last one is the newest text.
+        let take = (enabled || self.open == 0)
+            && may_take_text(unlocked, enabled, &mut self.late_until, now);
+        if !take || !enabled {
+            self.missed = !take;
         }
-        // Of several answers only the last one is the newest text.
-        let late = self.open == 0 && self.late_until.take().is_some_and(|until| now < until);
-        self.missed = !late;
-        late
+        take
     }
 }
 
@@ -2667,10 +2679,11 @@ where
                         }
                         ClipEvent::FormatDataResponse { is_error, data } => {
                             let take = remote_text.answered(
-                                clipboard_enabled && crate::vault::is_unlocked(),
+                                clipboard_enabled,
+                                crate::vault::is_unlocked(),
                                 std::time::Instant::now(),
                             );
-                            if !is_error && take && crate::vault::is_unlocked() {
+                            if !is_error && take {
                                 let text = decode_utf16le_nul(&data);
                                 local_clipboard.text = Some(to_crlf(&text));
                                 if !clipboard_enabled {
@@ -5119,16 +5132,16 @@ mod tests {
         // Switching on between other tabs does not start the time again.
         remote.pause(false, true, now + LATE_CLIPBOARD / 2);
         assert_eq!(remote.late_until, Some(now + LATE_CLIPBOARD));
-        assert!(remote.answered(false, now + LATE_CLIPBOARD / 2));
+        assert!(remote.answered(false, true, now + LATE_CLIPBOARD / 2));
         assert!(!remote.missed);
-        assert!(!remote.answered(false, now), "only once");
+        assert!(!remote.answered(false, true, now), "only once");
 
         // Too late, or the sync was turned off instead: fetched when the user is back.
         for (leaving, after) in [(true, LATE_CLIPBOARD), (false, LATE_CLIPBOARD / 2)] {
             let mut remote = RemoteText::default();
             remote.copied(true, true);
             remote.pause(true, leaving, now);
-            assert!(!remote.answered(false, now + after));
+            assert!(!remote.answered(false, true, now + after));
             assert!(remote.missed);
         }
 
@@ -5137,9 +5150,82 @@ mod tests {
         remote.copied(true, true);
         remote.copied(true, true);
         remote.pause(true, true, now);
-        assert!(!remote.answered(false, now));
-        assert!(remote.answered(false, now));
+        assert!(!remote.answered(false, true, now));
+        assert!(remote.answered(false, true, now));
         assert!(!remote.missed);
+    }
+
+    #[test]
+    fn nothing_is_taken_over_while_the_vault_is_locked() {
+        let now = std::time::Instant::now();
+        for leave in [false, true] {
+            let mut remote = RemoteText::default();
+            remote.copied(true, true);
+            if leave {
+                remote.pause(true, true, now);
+            }
+            assert!(!remote.answered(!leave, false, now));
+            assert!(remote.missed, "fetched when the user is back");
+            assert_eq!(remote.late_until, None);
+        }
+        // The FreeRDP engine asks this directly.
+        let until = now + LATE_CLIPBOARD;
+        assert!(!may_take_text(false, true, &mut Some(until), now));
+        assert!(!may_take_text(false, false, &mut Some(until), now));
+        assert!(may_take_text(true, false, &mut Some(until), now));
+        assert!(!may_take_text(true, false, &mut Some(until), until));
+        assert!(!may_take_text(true, false, &mut None, now));
+    }
+
+    #[test]
+    fn turning_the_sync_off_ends_the_time_for_a_late_answer() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        // View only, a locked vault or the menu: the tab is already in the background.
+        remote.pause(false, false, now);
+        assert!(!remote.answered(false, true, now));
+    }
+
+    #[tokio::test]
+    async fn view_only_gets_no_time_for_a_late_answer() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, mut ctrl_rx) = mpsc::channel(32);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: MirrorMap::default(),
+                view_only: false,
+                clipboard: true,
+                server_image: false,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
+            },
+        );
+        let leave = || RdpControl::SetClipboard {
+            enabled: false,
+            leaving: true,
+        };
+        let mut sent = || match ctrl_rx.try_recv() {
+            Ok(RdpControl::SetClipboard { enabled, leaving }) => (enabled, leaving),
+            _ => panic!("no clipboard setting queued"),
+        };
+        mgr.send_control("r1", leave()).unwrap();
+        assert_eq!(sent(), (false, true));
+        mgr.set_view_only("r1", true).unwrap();
+        assert_eq!(sent(), (false, false), "ends the time that is running");
+        mgr.send_control("r1", leave()).unwrap();
+        assert_eq!(sent(), (false, false));
     }
 
     #[test]
@@ -5156,13 +5242,13 @@ mod tests {
         remote.copied(true, true);
         remote.pause(true, true, now);
         remote.copied(true, false);
-        assert!(!remote.answered(false, now));
+        assert!(!remote.answered(false, true, now));
         assert!(remote.missed);
         // Back in time: the answer counts again.
         let mut remote = RemoteText::default();
         remote.copied(true, true);
         remote.pause(true, true, now);
-        assert!(remote.answered(true, now));
+        assert!(remote.answered(true, true, now));
     }
 
     #[test]

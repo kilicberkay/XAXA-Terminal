@@ -126,13 +126,35 @@ static int check_missed_text(XaxaRdpSession* sess, CliprdrClientContext* clip) {
     fetch_missed(sess);
     CHECK(requested == 1);
 
+    /* Copied while away, nothing copied here since: fetched on return, once. */
+    requested = received = 0;
+    sync(sess, 0, 1);
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    CHECK(requested == 0);
+    sync(sess, 1, 0);
+    fetch_missed(sess);
+    fetch_missed(sess);
+    CHECK(requested == 1);
+    server_answers(clip);
+    CHECK(received == 1);
+
+    /* View only or a locked vault right after leaving ends the time for a late answer. */
+    requested = received = 0;
+    server_copies(clip, XAXA_CF_UNICODETEXT);
+    sync(sess, 0, 1);
+    sync(sess, 0, 0);
+    server_answers(clip);
+    CHECK(requested == 1 && received == 0);
+
     /* An image replaced the missed text. */
+    requested = 0;
+    sync(sess, 1, 0);
     sync(sess, 0, 1);
     server_copies(clip, XAXA_CF_UNICODETEXT);
     server_copies(clip, XAXA_CF_DIB);
     sync(sess, 1, 0);
     fetch_missed(sess);
-    CHECK(requested == 1);
+    CHECK(requested == 0);
     return 0;
 }
 
