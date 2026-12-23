@@ -21,7 +21,7 @@ use ironrdp::connector::connection_activation::{
 use ironrdp::connector::sspi::generator::NetworkRequest;
 use ironrdp::connector::{
     self, AudioPlaybackMode, BitmapConfig, ClientConnector, ConnectionOutcome, ConnectionResult,
-    ConnectorErrorKind, Credentials, DesktopSize, ServerName,
+    ConnectorErrorKind, Credentials, DesktopSize, Sequence as _, ServerName,
 };
 use ironrdp::core::{WriteBuf, impl_as_any};
 use ironrdp::displaycontrol::client::DisplayControlClient;
@@ -35,9 +35,11 @@ use ironrdp::graphics::pointer::DecodedPointer;
 use ironrdp::input::{
     Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations, synchronize_event,
 };
+use ironrdp::pdu::Action;
 use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp::pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
+use ironrdp::pdu::mcs::decode_send_data_indication;
 use ironrdp::pdu::rdp::capability_sets::{
     MajorPlatformType, RailSupportLevel, client_codecs_capabilities,
 };
@@ -2131,6 +2133,7 @@ async fn reactivate<S>(
     active_stage: &mut ActiveStage,
     factory: &ConnectionActivationFactory,
     image: &mut DecodedImage,
+    guard: &mut crate::rdp_guard::ServerGuard,
 ) -> Result<bool, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -2139,11 +2142,46 @@ where
     let mut buf = WriteBuf::new();
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
-        let step = ironrdp_tokio::single_sequence_step(framed, &mut cas, &mut buf);
+        let step = async {
+            let Some(hint) = cas.next_pdu_hint() else {
+                return ironrdp_tokio::single_sequence_step(framed, &mut cas, &mut buf)
+                    .await
+                    .map_err(|e| e.to_string());
+            };
+            let pdu = framed.read_by_hint(hint).await.map_err(|e| e.to_string())?;
+            // Sound, clipboard and network messages go on meanwhile. The sequence only knows its own channel and
+            // would end the session with a decode error.
+            let other = decode_send_data_indication(&pdu)
+                .is_ok_and(|ctx| ctx.channel_id != factory.io_channel_id());
+            if other {
+                guard.check((image.width(), image.height()), Action::X224, &pdu)?;
+                let outputs = active_stage
+                    .process(image, Action::X224, &pdu, framed.last_read_at())
+                    .map_err(|e| e.to_string())?;
+                for out in outputs {
+                    if let ActiveStageOutput::ResponseFrame(frame) = out
+                        && !frame.is_empty()
+                    {
+                        framed.write_all(&frame).await.map_err(|e| e.to_string())?;
+                    }
+                }
+                return Ok(());
+            }
+            buf.clear();
+            let written = cas
+                .step(&pdu, framed.last_read_at(), &mut buf)
+                .map_err(|e| e.to_string())?;
+            if written.size().is_some() {
+                framed
+                    .write_all(buf.filled())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
         tokio::time::timeout_at(deadline, step)
             .await
-            .map_err(|_| "err.rdp.timeout")?
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "err.rdp.timeout")??;
         let ConnectionActivationState::Finalized {
             desktop_size: DesktopSize { width, height },
             share_id,
@@ -2182,7 +2220,7 @@ async fn handle_stage_outputs<S>(
     active_stage: &mut ActiveStage,
     activation_factory: &ConnectionActivationFactory,
     image: &mut DecodedImage,
-    changed: &[InclusiveRectangle],
+    guard: &mut crate::rdp_guard::ServerGuard,
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
     mirrors: &MirrorMap,
@@ -2208,7 +2246,7 @@ where
                     image.width(),
                     image.height(),
                     &region,
-                    changed,
+                    &guard.changed,
                 ) && !broadcast_frame(ws_tx, on_frame, mirrors, frame)
                 {
                     return Ok(Some("frame channel closed".to_string()));
@@ -2222,7 +2260,7 @@ where
             }
             ActiveStageOutput::DeactivateAll => {
                 *record_dirty = true;
-                if reactivate(framed, active_stage, activation_factory, image).await? {
+                if reactivate(framed, active_stage, activation_factory, image, guard).await? {
                     let resize = encode_resize_frame(image.width(), image.height());
                     let _ = broadcast_frame(ws_tx, on_frame, mirrors, resize);
                 }
@@ -2516,7 +2554,7 @@ where
                         &mut active_stage,
                         &activation_factory,
                         &mut image,
-                        &guard.changed,
+                        &mut guard,
                         &task_ws_tx,
                         &task_on_frame,
                         &task_mirrors,
@@ -2561,6 +2599,7 @@ where
                             Ok(o) => o,
                             Err(e) => break 'session Some(e.to_string()),
                         };
+                        guard.changed.clear();
                         match handle_stage_outputs(
                             outputs,
                             &mut record_dirty,
@@ -2568,7 +2607,7 @@ where
                             &mut active_stage,
                             &activation_factory,
                             &mut image,
-                            &[],
+                            &mut guard,
                             &task_ws_tx,
                             &task_on_frame,
                             &task_mirrors,
@@ -6871,11 +6910,12 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 username: var("XAXA_E2E_RDP_USER").expect("user"),
                 password,
                 domain: None,
-                width: 800,
-                height: 600,
+                // Not the server's own size: it sets the session up again while its sound starts.
+                width: 1024,
+                height: 768,
                 scale_factor: None,
                 quality: None,
-                audio: Some(false),
+                audio: Some(true),
                 keyboard_layout: None,
                 enable_server_pointer: None,
                 security: Some(&security),
@@ -6937,7 +6977,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                             pictures += 1;
                         }
                         ActiveStageOutput::DeactivateAll => {
-                            reactivate(&mut framed, &mut stage, &factory, &mut image)
+                            reactivate(&mut framed, &mut stage, &factory, &mut image, &mut guard)
                                 .await
                                 .unwrap();
                         }
@@ -6957,6 +6997,108 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             .iter()
             .filter(|p| p[..3] != [0; 3]);
         assert!(lit.count() > image.data().len() / 8, "the picture is black");
+    }
+
+    /// Sound does not wait for the server to finish a new desktop size.
+    #[tokio::test]
+    async fn sound_between_the_steps_of_a_reactivation_is_answered() {
+        use ironrdp::core::encode_vec;
+        use ironrdp::pdu::mcs::SendDataIndication;
+        use ironrdp::pdu::rdp::capability_sets::{DemandActive, ServerDemandActive};
+        use ironrdp::pdu::rdp::finalization_messages::FontPdu;
+        use ironrdp::pdu::rdp::headers::{
+            CompressionFlags, ShareControlHeader, ShareControlPdu, ShareDataHeader, StreamPriority,
+        };
+        const USER: u16 = 1007;
+        const IO: u16 = 1003;
+        const SOUND: u16 = 1005;
+        let frame = |channel_id, data: &[u8]| {
+            encode_vec(&ironrdp::pdu::x224::X224(SendDataIndication {
+                initiator_id: 1002,
+                channel_id,
+                user_data: data.into(),
+            }))
+            .unwrap()
+        };
+        let control = |pdu| {
+            let header = ShareControlHeader {
+                share_control_pdu: pdu,
+                pdu_source: 1002,
+                share_id: 1,
+            };
+            frame(IO, &encode_vec(&header).unwrap())
+        };
+        // Channel PDU header (length, first and last chunk), then an RDPSND training message.
+        let training = |stamp: u8| {
+            let data = [8, 0, 0, 0, 3, 0, 0, 0, 6, 0, 4, 0, stamp, 0, 0, 4];
+            frame(SOUND, &data)
+        };
+        let font_map = ShareControlPdu::Data(ShareDataHeader {
+            share_data_pdu: ShareDataPdu::FontMap(FontPdu::default()),
+            stream_priority: StreamPriority::Medium,
+            compression_flags: CompressionFlags::empty(),
+            compression_type: ironrdp::pdu::rdp::client_info::CompressionType::K8,
+        });
+        let demand = ShareControlPdu::ServerDemandActive(ServerDemandActive {
+            pdu: DemandActive {
+                source_descriptor: "RDP".into(),
+                capability_sets: Vec::new(),
+            },
+        });
+        let sent = [
+            training(0x51),
+            control(demand),
+            training(0x52),
+            control(font_map),
+        ]
+        .concat();
+
+        let config = build_config(BuildConfigOpts {
+            username: "testuser".into(),
+            password: String::new(),
+            domain: None,
+            width: 1024,
+            height: 768,
+            scale_factor: None,
+            quality: None,
+            audio: Some(true),
+            keyboard_layout: None,
+            enable_server_pointer: None,
+            security: None,
+        });
+        let mut static_channels = ironrdp::svc::StaticChannelSet::new();
+        static_channels.insert(XaxaRdpsndSvc::new(mpsc::channel(8).0));
+        static_channels.attach_channel_id(std::any::TypeId::of::<XaxaRdpsndSvc>(), SOUND);
+        let mut stage = ActiveStageBuilder {
+            static_channels,
+            user_channel_id: USER,
+            io_channel_id: IO,
+            message_channel_id: None,
+            share_id: 1,
+            compression_type: None,
+            enable_server_pointer: true,
+            pointer_software_rendering: false,
+        }
+        .build();
+        let factory = ConnectionActivationFactory::new(config, IO, USER);
+        let mut image = DecodedImage::new(PixelFormat::RgbA32, 800, 600);
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        server.write_all(&sent).await.unwrap();
+        let mut framed = TokioFramed::new(SyncStream::new(client));
+        let mut guard = crate::rdp_guard::ServerGuard::default();
+        let resized = reactivate(&mut framed, &mut stage, &factory, &mut image, &mut guard).await;
+        assert_eq!(resized, Ok(true));
+        assert_eq!((image.width(), image.height()), (1024, 768));
+
+        drop(framed);
+        let mut answers = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut server, &mut answers)
+            .await
+            .unwrap();
+        for stamp in [0x51, 0x52] {
+            let confirm = [6, 0, 4, 0, stamp, 0, 0, 4];
+            assert!(answers.windows(8).any(|w| w == confirm), "{stamp:x}");
+        }
     }
 
     #[test]
