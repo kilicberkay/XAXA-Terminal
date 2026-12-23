@@ -172,32 +172,32 @@
 
 <Modal bind:open title={t("git.newWorktreeTitle")} {onclose}>
   <form id="{uid}-form" class="space-y-4" onsubmit={create} novalidate>
-    {#if availableExistingBranches.length > 0}
-      <div class="segmented w-full text-xs">
-        <button
-          type="button"
-          class="segment flex-1"
-          aria-pressed={!useExisting}
-          onclick={() => {
-            useExisting = false;
-            if (!branchEdited) branch = suggestBranchName(worktrees, branches);
-          }}
-        >
-          {t("git.branchName")}
-        </button>
-        <button
-          type="button"
-          class="segment flex-1"
-          aria-pressed={useExisting}
-          onclick={() => {
-            useExisting = true;
-            branch = availableExistingBranches[0]?.name ?? "";
-          }}
-        >
-          {t("git.existingBranch")}
-        </button>
-      </div>
-    {/if}
+    <!-- This switch and the list below are there before git answers: nothing moves when it does -->
+    <div class="segmented w-full text-xs">
+      <button
+        type="button"
+        class="segment flex-1"
+        aria-pressed={!useExisting}
+        onclick={() => {
+          useExisting = false;
+          if (!branchEdited) branch = suggestBranchName(worktrees, branches);
+        }}
+      >
+        {t("git.branchName")}
+      </button>
+      <button
+        type="button"
+        class="segment flex-1 disabled:pointer-events-none disabled:opacity-40"
+        aria-pressed={useExisting}
+        disabled={!availableExistingBranches.length}
+        onclick={() => {
+          useExisting = true;
+          branch = availableExistingBranches[0]?.name ?? "";
+        }}
+      >
+        {t("git.existingBranch")}
+      </button>
+    </div>
     <div>
       <label class="label" for="{uid}-branch">{useExisting ? t("git.existingBranch") : t("git.branchName")}</label>
       {#if useExisting}
@@ -282,43 +282,41 @@
       </div>
     {/if}
     <p id="{uid}-where" class="text-xs text-muted">{t("git.worktreeWhere", { folder: `${mainRepoName}-worktrees` })}</p>
-    {#if worktrees.length > 1}
-      <div>
-        <h3 class="eyebrow mb-1">{t("git.worktrees")}</h3>
-        <ul class="space-y-1 text-xs">
-          {#each worktrees as w, i (w.path)}
-            <li class="flex items-center gap-1.5 font-mono">
-              <!-- A prunable worktree's folder is gone: nothing to open there, only git's record to remove -->
+    <div>
+      <h3 id="{uid}-worktrees" class="eyebrow mb-1">{t("git.worktrees")}</h3>
+      <ul class="h-24 space-y-1 overflow-auto text-xs" aria-labelledby="{uid}-worktrees">
+        {#each worktrees as w, i (w.path)}
+          <li class="flex items-center gap-1.5 font-mono">
+            <!-- A prunable worktree's folder is gone: nothing to open there, only git's record to remove -->
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start enabled:hover:bg-wash focus-visible:-outline-offset-2"
+              title={w.path}
+              disabled={w.prunable}
+              onclick={() => openExistingWorktree(w.path)}
+            >
+              <span dir="ltr" class="min-w-0 flex-1 truncate {w.prunable ? 'text-muted' : 'text-fg-2'}">{w.path}</span>
+              {#if w.prunable}
+                <span class="shrink-0 font-sans text-muted" data-worktree-missing>{t("sidebar.folderMissing")}</span>
+              {/if}
+              <span dir="ltr" class="max-w-[45%] shrink-0 truncate text-muted" title={w.branch ?? w.sha ?? ""}>{w.branch ?? w.sha ?? ""}</span>
+            </button>
+            {#if i > 0}
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start enabled:hover:bg-wash focus-visible:-outline-offset-2"
-                title={w.path}
-                disabled={w.prunable}
-                onclick={() => openExistingWorktree(w.path)}
+                class="btn-icon h-6 w-6 shrink-0 hover:text-danger focus-visible:-outline-offset-2"
+                title={`${t("git.remove")}: ${w.branch ?? w.path}`}
+                aria-label={`${t("git.remove")}: ${w.branch ?? w.path}`}
+                disabled={busy}
+                onclick={() => void removeExistingWorktree(w)}
               >
-                <span dir="ltr" class="min-w-0 flex-1 truncate {w.prunable ? 'text-muted' : 'text-fg-2'}">{w.path}</span>
-                {#if w.prunable}
-                  <span class="shrink-0 font-sans text-muted" data-worktree-missing>{t("sidebar.folderMissing")}</span>
-                {/if}
-                <span dir="ltr" class="max-w-[45%] shrink-0 truncate text-muted" title={w.branch ?? w.sha ?? ""}>{w.branch ?? w.sha ?? ""}</span>
+                <Icon name="trash" size={12} />
               </button>
-              {#if i > 0}
-                <button
-                  type="button"
-                  class="btn-icon h-6 w-6 shrink-0 hover:text-danger focus-visible:-outline-offset-2"
-                  title={`${t("git.remove")}: ${w.branch ?? w.path}`}
-                  aria-label={`${t("git.remove")}: ${w.branch ?? w.path}`}
-                  disabled={busy}
-                  onclick={() => void removeExistingWorktree(w)}
-                >
-                  <Icon name="trash" size={12} />
-                </button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
   </form>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>

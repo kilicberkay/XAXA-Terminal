@@ -128,7 +128,8 @@
     onclose?.();
   }}
 >
-  <div id="{uid}-body" class="space-y-2 text-fg-2">
+  <!-- The height the comparison needs, from the start: the dialog does not grow when it is there -->
+  <div id="{uid}-body" class="min-h-[min(60vh+7rem,90vh-9rem)] space-y-2 text-fg-2">
     <p dir="auto">{t("history.sum.file", { name: event?.label ?? "" })}</p>
     {#if event?.target}<p class="break-all font-mono text-xs" dir="ltr">{event.target}</p>{/if}
     {#if loading}

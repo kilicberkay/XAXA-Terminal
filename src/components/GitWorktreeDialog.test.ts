@@ -136,6 +136,31 @@ describe("GitWorktreeDialog", () => {
     expect(screen.queryByRole("dialog", { name: "Remove worktree?" })).toBeNull();
   });
 
+  it("has the branch switch and the worktree list in place before git answers", async () => {
+    let answer = (_: unknown): void => {};
+    mockApi({
+      git_worktrees: () => new Promise((r) => (answer = r)),
+      git_branches: () => [
+        { name: "main", current: true, upstream: null },
+        { name: "feat/x", current: false, upstream: null },
+      ],
+    });
+    render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose: () => {} });
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    const existing = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Existing branch" });
+    const list = within(dialog).getByRole("list", { name: "Existing worktrees" });
+    expect(existing.disabled).toBe(true);
+    // jsdom has no layout: a set height, whatever the list holds
+    expect(list.className).toContain("h-24");
+    await settle();
+    answer([{ path: "/r", branch: "main", sha: "1111111", locked: false }]);
+    await settle();
+    expect(within(dialog).getByRole("button", { name: "Existing branch" })).toBe(existing);
+    expect(existing.disabled).toBe(false);
+    expect(within(dialog).getByRole("list", { name: "Existing worktrees" })).toBe(list);
+    within(list).getByTitle("/r");
+  });
+
   it("supports attaching an existing non-checked-out branch to a new worktree", async () => {
     const ipc = mockApi({
       git_worktrees: () => [{ path: "/r", branch: "main", sha: "1111111", locked: false }],

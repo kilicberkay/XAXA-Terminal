@@ -129,6 +129,23 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
+describe("dialog size", () => {
+  it("reserves the comparison's height while the version and the file are read", async () => {
+    let answer = (_: unknown): void => {};
+    await setup({ handlers: { sftp_read_text: () => new Promise((r) => (answer = r)) } });
+    await openRestore();
+    const body = () => document.getElementById(dialog().getAttribute("aria-describedby")!)!;
+    const reserved = body();
+    expect(within(reserved).getByRole("status")).toBeTruthy();
+    // jsdom has no layout: the one element around both states holds the height
+    expect(reserved.className).toContain("min-h-[min(60vh+7rem,90vh-9rem)]");
+    answer("port=2\n");
+    await flush();
+    within(reserved).getByRole("region", { name: "Current" });
+    expect(body()).toBe(reserved);
+  });
+});
+
 describe("history row", () => {
   it("file.edit: label, user@host:/path target, line stats, under the Files filter", async () => {
     const { container } = await setup();
