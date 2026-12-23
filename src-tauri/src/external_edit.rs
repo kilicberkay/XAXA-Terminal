@@ -543,6 +543,11 @@ pub async fn external_edit_open(
             };
             (Some(Arc::new(AsyncMutex::new(review))), Content::default())
         } else if let Some(s) = &s {
+            let meta = s
+                .metadata(&remote_path)
+                .await
+                .map_err(|e| sftp::session_err(&st, &conn_id, s, e))?;
+            sftp::refuse_special(&meta)?;
             let file = s
                 .open(&remote_path)
                 .await
@@ -1181,6 +1186,7 @@ async fn refresh(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<()>
     let content = if info.protocol == Protocol::Sftp {
         let (ssh, st) = (app.state::<SshState>(), app.state::<SftpState>());
         let s = sftp::session(&ssh, &st, &conn_id).await?;
+        sftp::refuse_special(&s.metadata(path).await.map_err(sftp_err)?)?;
         let file = s.open(path).await.map_err(sftp_err)?;
         download(file, &fresh).await
     } else {

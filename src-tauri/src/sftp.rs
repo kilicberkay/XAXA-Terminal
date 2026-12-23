@@ -1520,6 +1520,14 @@ pub async fn sftp_read_text(
     String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
 }
 
+/// Opening a pipe or a device can block the server's SFTP process, and every other file action with it.
+pub(crate) fn refuse_special(meta: &FileAttributes) -> CmdResult<()> {
+    if meta.permissions.is_some() && meta.file_type() == FileType::Other {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(())
+}
+
 async fn read_bytes_capped_session(
     st: &SftpState,
     conn_id: &str,
@@ -1527,12 +1535,12 @@ async fn read_bytes_capped_session(
     path: &str,
 ) -> CmdResult<Vec<u8>> {
     let too_big = || "err.sftp.tooBig".to_string();
-    if s.metadata(path)
+    let meta = s
+        .metadata(path)
         .await
-        .map_err(|e| session_err(st, conn_id, s, e))?
-        .len()
-        > TEXT_LIMIT
-    {
+        .map_err(|e| session_err(st, conn_id, s, e))?;
+    refuse_special(&meta)?;
+    if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
     let mut buf = Vec::new();
@@ -1555,7 +1563,9 @@ async fn read_bytes_capped_session(
 
 async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
     let too_big = || "err.sftp.tooBig".to_string();
-    if s.metadata(path).await.map_err(sftp_err)?.len() > TEXT_LIMIT {
+    let meta = s.metadata(path).await.map_err(sftp_err)?;
+    refuse_special(&meta)?;
+    if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
     let mut buf = Vec::new();
@@ -2349,6 +2359,7 @@ pub(crate) fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 
 /// Size and FNV-1a hash of a remote file; at most `cap + 1` bytes are read (a bigger file differs anyway).
 pub(crate) async fn fingerprint(s: &SftpSession, path: &str, cap: u64) -> CmdResult<(u64, u64)> {
+    refuse_special(&s.metadata(path).await.map_err(sftp_err)?)?;
     let mut file = s
         .open(path)
         .await

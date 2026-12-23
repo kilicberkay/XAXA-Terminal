@@ -5140,6 +5140,40 @@ async fn sftp_part_discarded_while_disconnected_is_deleted_after_the_reconnect()
     disconnect(&new).await;
 }
 
+/// Opening a FIFO blocks the server's SFTP process, and with it every other file action: it is refused instead.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_reading_a_fifo_is_refused_without_opening_it() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.join("pipe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink("pipe", root.join("link")).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    for path in ["/pipe", "/link"] {
+        let text = tokio::time::timeout(Duration::from_secs(3), s.read(path)).await;
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(3),
+            sftp::sftp_read_bytes(app().state(), app().state(), c.clone(), path.into()),
+        )
+        .await;
+        // Lets a server that did open it go on, so a failing test ends
+        let _ = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join("pipe"));
+        assert_eq!(text, Ok(Err("err.fs.invalidPath".into())), "{path}");
+        assert_eq!(bytes, Ok(Err("err.fs.invalidPath".into())), "{path}");
+    }
+    assert_eq!(s.list("/").await.unwrap().len(), 2);
+    disconnect(&c).await;
+}
+
 /// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
 fn open_fds() -> usize {
     std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())
