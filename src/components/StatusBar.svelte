@@ -33,6 +33,7 @@
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
+  import { windowView } from "../lib/windowView.svelte";
   import { agentName, countAgents } from "../lib/agentStatus";
   import { agentNotices } from "../lib/notify";
   import { paneContextName } from "../lib/projects.svelte";
@@ -40,12 +41,14 @@
   import StatusDot from "./StatusDot.svelte";
 
   const live = $derived(liveSessions().length);
-  let visible = $state(document.visibilityState === "visible");
   interface LocalRow {
     termId: string;
     cpu: number | null;
-    rss: number;
+    /** null: never measured */
+    rss: number | null;
     processes: number;
+    /** Samples in a row without an answer for this terminal */
+    missed: number;
   }
   interface LocalPane {
     tab: Tab;
@@ -62,7 +65,7 @@
     }
     return out;
   });
-  let localUsage = $state<{ cpu: number | null; rss: number; processes: number; rows: LocalRow[] } | null>(null);
+  let localUsage = $state<{ cpu: number | null; rss: number | null; processes: number; rows: LocalRow[] } | null>(null);
   /** Below this footer width (the @2xl container query) the usage button is hidden */
   const USAGE_MIN_REM = 42;
   const SAMPLE_MS = 5000;
@@ -70,6 +73,8 @@
   const SETTLE_MS = 300;
   /** CPU over a shorter time is noise: the last value stays */
   const CPU_BASE_MS = 1000;
+  /** A WSL distro that is slow to answer keeps its last CPU value for this many samples */
+  const MAX_MISSED = 3;
   let bar = $state<HTMLElement>();
   let usageFits = $state(true);
   $effect(() => {
@@ -84,7 +89,7 @@
   });
   // A string, so a tab change that leaves the local terminals alone changes nothing here
   const localIds = $derived(localPanes.map((entry) => entry.termId).join("\n"));
-  const sampling = $derived(!!localIds && visible && app.vault === "unlocked" && usageFits);
+  const sampling = $derived(!!localIds && windowView.shown && app.vault === "unlocked" && usageFits);
   /** Per terminal: the counters its CPU is measured from, when they were read, the last CPU value */
   let baseline = new Map<string, { ticks: number; total: number; at: number; cpu: number | null }>();
   let sampleSoon = (): void => {};
@@ -119,21 +124,31 @@
         } else {
           const now = Date.now();
           const next: typeof baseline = new Map();
-          const rows: LocalRow[] = current.terminals.map((term) => {
-            const base = baseline.get(term.termId);
+          const answers = new Map(current.terminals.map((term) => [term.termId, term]));
+          const last = new Map(localUsage?.rows.map((row) => [row.termId, row]));
+          const rows: LocalRow[] = sampled.split("\n").map((termId) => {
+            const term = answers.get(termId);
+            const base = baseline.get(termId);
+            if (!term) {
+              // The baseline stays: the next answer is measured over the whole time since
+              if (base) next.set(termId, base);
+              const row = last.get(termId) ?? { termId, cpu: null, rss: null, processes: 0, missed: 0 };
+              const missed = row.missed + 1;
+              return { ...row, missed, cpu: missed > MAX_MISSED ? null : row.cpu };
+            }
             const total = base ? current.totalTicks - base.total : 0;
             if (base && now - base.at < CPU_BASE_MS) next.set(term.termId, base);
             else {
               const cpu = base && total > 0 && term.cpuTicks >= base.ticks ? (term.cpuTicks - base.ticks) / total : null;
               next.set(term.termId, { ticks: term.cpuTicks, total: current.totalTicks, at: now, cpu });
             }
-            return { termId: term.termId, cpu: next.get(term.termId)!.cpu, rss: term.rss, processes: term.processes };
+            return { termId: term.termId, cpu: next.get(term.termId)!.cpu, rss: term.rss, processes: term.processes, missed: 0 };
           });
           baseline = next;
           const known = rows.flatMap((row) => (row.cpu === null ? [] : [row.cpu]));
           localUsage = {
             cpu: known.length ? known.reduce((sum, cpu) => sum + cpu, 0) : null,
-            rss: rows.reduce((sum, row) => sum + row.rss, 0),
+            rss: rows.some((row) => row.rss !== null) ? rows.reduce((sum, row) => sum + (row.rss ?? 0), 0) : null,
             processes: rows.reduce((sum, row) => sum + row.processes, 0),
             rows,
           };
@@ -163,6 +178,7 @@
     untrack(() => sampleSoon());
   });
   const pctText = (cpu: number | null) => (cpu === null ? "—" : fmtNumber(cpu, { style: "percent", maximumFractionDigits: 1 }));
+  const ramText = (rss: number | null) => (rss === null ? "—" : formatSize(rss, locale()));
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
   /** Props shared by the footer buttons that open a drawer view */
   const toggle = (id: DrawerId) => ({
@@ -211,7 +227,7 @@
       const row = byTerm.get(entry.termId);
       return row ? [{ ...entry, row }] : [];
     });
-    rows.sort((a, b) => (b.row.cpu ?? -1) - (a.row.cpu ?? -1) || b.row.rss - a.row.rss);
+    rows.sort((a, b) => (b.row.cpu ?? -1) - (a.row.cpu ?? -1) || (b.row.rss ?? -1) - (a.row.rss ?? -1));
     if (order) {
       const at = (termId: string): number => (order.includes(termId) ? order.indexOf(termId) : order.length);
       rows.sort((a, b) => at(a.termId) - at(b.termId));
@@ -220,7 +236,7 @@
       {
         label: `${t("status.localTerminals", { count: fmtNumber(rows.length) })} · ${t("status.localProcesses", { count: fmtNumber(usage.processes) })}`,
         icon: "terminal",
-        hint: `CPU ${pctText(usage.cpu)} · ${formatSize(usage.rss, locale())}`,
+        hint: `CPU ${pctText(usage.cpu)} · ${ramText(usage.rss)}`,
         heading: true,
       },
     ];
@@ -228,7 +244,7 @@
       items.push({
         label: paneLabel(tab, pane),
         icon: "terminal",
-        hint: `CPU ${pctText(row.cpu)} · ${formatSize(row.rss, locale())} · ${t("status.localProcesses", { count: fmtNumber(row.processes) })}`,
+        hint: `CPU ${pctText(row.cpu)} · ${ramText(row.rss)}${row.rss === null ? "" : ` · ${t("status.localProcesses", { count: fmtNumber(row.processes) })}`}`,
         run: () => jumpToPane(tab, pane),
       });
     }
@@ -330,8 +346,6 @@
     ].join(" · "),
   );
 </script>
-
-<svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
 
 <!-- Narrow windows (tab windows go down to 480 px): text truncates and secondary buttons hide, nothing spills out -->
 <footer
@@ -482,7 +496,7 @@
       <Icon name="terminal" size={13} class="shrink-0 text-muted" />
       <span class="text-muted" aria-hidden="true">{fmtNumber(localUsage.rows.length)} ·</span>
       <span aria-hidden="true">
-        CPU {pctText(localUsage.cpu)} · RAM {formatSize(localUsage.rss, locale())}
+        CPU {pctText(localUsage.cpu)} · RAM {ramText(localUsage.rss)}
       </span>
     </button>
   {/if}

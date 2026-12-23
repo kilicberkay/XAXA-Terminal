@@ -66,7 +66,7 @@ export type Handler = (args: Record<string, unknown>) => unknown;
  */
 // Core plugin commands that "core:default" already allows (Tauri's core:<plugin>:default sets).
 // shortcut: only the ones the app calls; a new one fails pluginPermissionErrors until listed here or allowed in the capability
-const CORE_DEFAULT_COMMANDS = new Set(["window|is_fullscreen", "path|resolve_directory", "event|listen", "event|unlisten", "event|emit", "event|emit_to"]);
+const CORE_DEFAULT_COMMANDS = new Set(["window|is_fullscreen", "window|is_minimized", "window|is_visible", "path|resolve_directory", "event|listen", "event|unlisten", "event|emit", "event|emit_to"]);
 const CORE_PLUGINS = new Set(["window", "webview", "event", "app", "path", "image", "resources", "menu", "tray"]);
 const permissionErrors: string[] = [];
 

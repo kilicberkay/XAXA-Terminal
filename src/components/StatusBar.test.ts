@@ -254,6 +254,65 @@ describe("StatusBar", () => {
       expect(screen.getByRole("menu")).toBeTruthy();
     });
 
+    it("a terminal without an answer keeps its place, its last numbers for three samples and its baseline", async () => {
+      const miss = (n: number) => stats(n, { a: n / 10 });
+      const answers = [stats(0, { a: 0, w: 0 }), stats(1000, { a: 100, w: 100 }), miss(2000), miss(3000), miss(4000), miss(5000), stats(6000, { a: 600, w: 1100 })];
+      mockApi({ local_stats: () => answers.shift() });
+      app.tabs = [tab("t1", [pane({ termId: "a", name: "one" }), pane({ termId: "w", name: "two" })])];
+      render(StatusBar);
+      const shown: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        await vi.advanceTimersByTimeAsync(i ? 5000 : 0);
+        shown.push(/\d+ · CPU .*? · RAM .*/.exec(text()!.replace(/\s+/g, " "))![0].trim());
+      }
+      // After the third miss two's last value is too old; its return is measured over all five intervals (1000 of 5000)
+      expect(shown).toEqual([
+        "2 · CPU — · RAM 2.0 MiB",
+        ...Array(4).fill("2 · CPU 20% · RAM 2.0 MiB"),
+        "2 · CPU 10% · RAM 2.0 MiB",
+        "2 · CPU 30% · RAM 2.0 MiB",
+      ]);
+    });
+
+    it("a terminal that never answered is counted without made-up numbers", async () => {
+      mockApi({ local_stats: () => stats(100, {}) });
+      app.tabs = [tab("t1", [pane({ termId: "w", name: "two" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(text()!.replace(/\s+/g, " ")).toContain("1 · CPU — · RAM —");
+      await fireEvent.click(screen.getByTitle(/Local terminals in this window/));
+      expect(screen.getByRole("menuitem").textContent!.trim()).toMatch(/two.*CPU — · —$/);
+    });
+
+    it.each(["is_minimized", "is_visible"])("nothing is measured while the window is away (%s), and at once when it is back", async (cmd) => {
+      let away = false;
+      const m = mockApi({
+        local_stats: () => stats(100, { a: 1 }),
+        "plugin:window|is_minimized": () => cmd === "is_minimized" && away,
+        "plugin:window|is_visible": () => !(cmd === "is_visible" && away),
+      });
+      const calls = () => m.argsOf("local_stats").length;
+      app.tabs = [tab("t1", [pane({ termId: "a" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls()).toBe(2);
+      away = true;
+      window.dispatchEvent(new Event("blur"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls()).toBe(2);
+      away = false;
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls()).toBe(3);
+      // Back without any event (shown without the focus): noticed within 5 s
+      away = true;
+      window.dispatchEvent(new Event("blur"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      away = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls()).toBe(4);
+    });
+
     it("nothing is measured while the bar is too narrow for the button", async () => {
       let width = 500;
       let cb = (): void => {};
