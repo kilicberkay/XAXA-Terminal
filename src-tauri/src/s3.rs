@@ -639,6 +639,8 @@ fn extract_s3_error_message(body: &str) -> Option<String> {
                     in_code = true;
                 }
             }
+            // A batch reply can hold hundreds of errors: the first one is the message.
+            Ok(Event::End(e)) if e.local_name().as_ref() == "Error" => break,
             Ok(Event::End(_)) => {
                 in_message = false;
                 in_code = false;
@@ -977,6 +979,12 @@ const PARALLEL_COPIES: usize = 8;
 const PARALLEL_DELETES: usize = 3;
 /// How long a cancelled folder rename waits for the copies the server is making.
 const CANCEL_WAIT: Duration = Duration::from_secs(30);
+
+/// Whether XML 1.0 has a way to write this character.
+fn in_xml10(c: char) -> bool {
+    !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}')
+        || matches!(c, '\t' | '\n' | '\r' | '\u{7f}'..='\u{9f}')
+}
 
 /// Waits before a part (or a single PUT) is sent again after a dropped connection or a 429/5xx reply.
 pub(crate) fn upload_retries() -> [Duration; 5] {
@@ -1585,46 +1593,71 @@ impl S3Connection {
         }
     }
 
+    /// Deletes all it can; the objects left are counted, with the first ones named and the first reason.
     async fn delete_many(&self, bucket: &str, keys: &[String], op: &Op) -> CmdResult<()> {
-        let mut groups = keys.chunks(1000);
-        let Some(first) = groups.next() else {
-            return Ok(());
-        };
-        if !self.delete_batch(bucket, first, op).await? {
-            // This server has no batch delete.
-            let singles: Vec<_> = keys
-                .iter()
-                .map(|key| async move {
-                    self.delete_object(bucket, key).await?;
-                    op.add(1);
-                    Ok::<_, String>(())
-                })
-                .collect();
-            return futures_util::TryStreamExt::try_collect(
-                futures_util::stream::iter(singles).buffer_unordered(PARALLEL_COPIES),
-            )
-            .await;
+        // XML 1.0 cannot carry most control characters: one such key would make the server refuse its whole batch.
+        let (batched, mut singles): (Vec<&String>, Vec<&String>) =
+            keys.iter().partition(|key| key.chars().all(in_xml10));
+        let mut failed = Vec::new();
+        let mut groups = batched.chunks(1000);
+        if let Some(first) = groups.next() {
+            if let Some(left) = self.delete_batch(bucket, first, op).await? {
+                failed = left;
+                let batches: Vec<_> = groups
+                    .map(|group| async move {
+                        let left = self.delete_batch(bucket, group, op).await?;
+                        left.ok_or_else(|| format_http_error(StatusCode::NOT_IMPLEMENTED, ""))
+                    })
+                    .collect();
+                let left: Vec<Vec<_>> = futures_util::TryStreamExt::try_collect(
+                    futures_util::stream::iter(batches).buffer_unordered(PARALLEL_DELETES),
+                )
+                .await?;
+                failed.extend(left.into_iter().flatten());
+            } else {
+                // This server has no batch delete.
+                singles = keys.iter().collect();
+            }
         }
-        let batches: Vec<_> = groups
-            .map(|group| async move {
-                match self.delete_batch(bucket, group, op).await? {
-                    true => Ok(()),
-                    false => Err(format_http_error(StatusCode::NOT_IMPLEMENTED, "")),
+        let singles: Vec<_> = singles
+            .into_iter()
+            .map(|key| async move {
+                match self.delete_object(bucket, key).await {
+                    Ok(()) => {
+                        op.add(1);
+                        Ok(None)
+                    }
+                    // Anything else (connection, busy server, expired keys) would hit the other objects too.
+                    Err(e) if e.starts_with("err.ftp.denied") || e.starts_with("S3 error") => {
+                        Ok(Some((key.clone(), e)))
+                    }
+                    Err(e) => Err(e),
                 }
             })
             .collect();
-        futures_util::TryStreamExt::try_collect(
-            futures_util::stream::iter(batches).buffer_unordered(PARALLEL_DELETES),
+        let left: Vec<Option<_>> = futures_util::TryStreamExt::try_collect(
+            futures_util::stream::iter(singles).buffer_unordered(PARALLEL_COPIES),
         )
-        .await
+        .await?;
+        failed.extend(left.into_iter().flatten());
+        for (key, _) in &mut failed {
+            // A folder's own object is named like the folder.
+            key.truncate(key.trim_end_matches('/').len());
+        }
+        crate::ops::partial("err.fs.removePartial", &failed, "")
     }
 
-    /// Deletes up to 1000 objects in one request; false if the server does not know it.
-    async fn delete_batch(&self, bucket: &str, keys: &[String], op: &Op) -> CmdResult<bool> {
+    /// Deletes up to 1000 objects in one request and returns those it could not; None if the server does not know it.
+    async fn delete_batch(
+        &self,
+        bucket: &str,
+        keys: &[&String],
+        op: &Op,
+    ) -> CmdResult<Option<Vec<(String, String)>>> {
         let mut xml = String::from("<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
         for key in keys {
             xml.push_str("<Object><Key>");
-            xml.push_str(&quick_xml::escape::escape(key).replace('\r', "&#13;"));
+            xml.push_str(&quick_xml::escape::escape(key.as_str()).replace('\r', "&#13;"));
             xml.push_str("</Key></Object>");
         }
         xml.push_str("<Quiet>true</Quiet></Delete>");
@@ -1645,12 +1678,11 @@ impl S3Connection {
             .await?;
         let status = response.status();
         if matches!(status.as_u16(), 405 | 501) {
-            return Ok(false);
+            return Ok(None);
         }
-        let body = read_listing(response, "S3").await?;
-        check_s3_result(status, &body, "DeleteResult")?;
-        op.add(keys.len());
-        Ok(true)
+        let left = delete_failures(status, &read_listing(response, "S3").await?)?;
+        op.add(keys.len().saturating_sub(left.len()));
+        Ok(Some(left))
     }
 
     async fn list_all(&self, bucket: &str, prefix: &str) -> CmdResult<Vec<ListedObject>> {
@@ -2018,6 +2050,64 @@ fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
     Err(format_http_error(status, xml))
 }
 
+/// The objects a batch delete could not delete, each with its error. `Quiet`: the reply names no others.
+fn delete_failures(status: StatusCode, xml: &str) -> CmdResult<Vec<(String, String)>> {
+    let mut reader = Reader::from_str(xml);
+    let mut failed = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let (mut key, mut code, mut message) = (String::new(), String::new(), String::new());
+    let mut found = false;
+    loop {
+        let (text, entity) = match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                path.push(e.local_name().as_ref().to_string());
+                if path[0] != "DeleteResult" {
+                    break;
+                }
+                found = true;
+                continue;
+            }
+            Ok(Event::Empty(e)) => {
+                found |= path.is_empty() && e.local_name().as_ref() == "DeleteResult";
+                continue;
+            }
+            Ok(Event::End(_)) => {
+                if path.pop().as_deref() == Some("Error") {
+                    let status = match code.as_str() {
+                        "AccessDenied" => StatusCode::FORBIDDEN,
+                        "SlowDown" | "ServiceUnavailable" => StatusCode::SERVICE_UNAVAILABLE,
+                        "InternalError" => StatusCode::INTERNAL_SERVER_ERROR,
+                        _ => status,
+                    };
+                    let error = reply_error(status, Some(format!("{code}: {message}")));
+                    failed.push((std::mem::take(&mut key), error));
+                    code.clear();
+                    message.clear();
+                }
+                continue;
+            }
+            Ok(Event::Text(e)) => (Some(e), None),
+            Ok(Event::GeneralRef(e)) => (None, Some(e)),
+            Ok(Event::Eof) if found && path.is_empty() && status.is_success() => return Ok(failed),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => continue,
+        };
+        let field = match path.last().map(String::as_str) {
+            Some("Key") => &mut key,
+            Some("Code") => &mut code,
+            Some("Message") => &mut message,
+            _ => continue,
+        };
+        if let Some(text) = text {
+            field.push_str(&text.xml10_content());
+        }
+        if let Some(entity) = entity {
+            push_xml_ref(field, &entity);
+        }
+    }
+    Err(format_http_error(status, xml))
+}
+
 /// The `<Code>` of an S3 error reply
 fn s3_error_code(message: &str) -> &str {
     message.split(':').next().unwrap_or(message).trim()
@@ -2035,7 +2125,10 @@ fn s3_access_err(code: &str) -> Option<String> {
 }
 
 fn format_http_error(status: StatusCode, body: &str) -> String {
-    let msg = extract_s3_error_message(body);
+    reply_error(status, extract_s3_error_message(body))
+}
+
+fn reply_error(status: StatusCode, msg: Option<String>) -> String {
     if let Some(e) = msg.as_deref().and_then(|m| s3_access_err(s3_error_code(m))) {
         return e;
     }
@@ -5032,6 +5125,86 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// The delete goes on with the other batches and says how many objects are left, one of them and why.
+    #[tokio::test]
+    async fn a_partly_refused_delete_counts_and_names_what_is_left() {
+        let (base, seen) = raw_stub(|request| {
+            let refused: String = (0..2100)
+                .step_by(7)
+                .filter(|i| request.contains(&format!("<Key>d/{i:04}</Key>")))
+                .map(|i| format!("<Error><Key>d/{i:04}</Key><Code>AccessDenied</Code><Message>Access &amp; Denied</Message></Error>"))
+                .collect();
+            reply("200 OK", "", &format!("<DeleteResult>{refused}</DeleteResult>"))
+        })
+        .await;
+        let keys: Vec<_> = (0..2100).map(|i| format!("d/{i:04}")).collect();
+        let e = stub_connection(&base)
+            .delete_many("bucket", &keys, &Op::silent())
+            .await
+            .unwrap_err();
+        let (key, params) = e.split_once('|').expect("a partial result");
+        let params: serde_json::Value = serde_json::from_str(params).unwrap();
+        assert_eq!(key, "err.fs.removePartial");
+        assert_eq!(params["count"], "300");
+        assert!(params["names"].as_str().unwrap().split(", ").count() <= 3);
+        let error = params["error"].as_str().unwrap();
+        assert!(error.starts_with("err.ftp.denied|"), "{error}");
+        assert_eq!(error.matches("AccessDenied: Access & Denied").count(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        // An error of the whole request is still one, and a cut reply is no success.
+        for body in [
+            "<Error><Code>MalformedXML</Code><Message>bad</Message></Error>",
+            "<DeleteResult>",
+        ] {
+            let (base, _) = raw_stub(move |_| reply("200 OK", "", body)).await;
+            let e = stub_connection(&base)
+                .delete_many("bucket", &keys[..1], &Op::silent())
+                .await
+                .unwrap_err();
+            assert!(e.starts_with("S3 error"), "{e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_that_xml_cannot_carry_are_deleted_one_by_one() {
+        let (base, seen) = raw_stub(|request| {
+            if request.starts_with("POST ") {
+                reply("200 OK", "", "<DeleteResult/>")
+            } else if request.starts_with("DELETE /bucket/d/locked%02 ") {
+                let xml = "<Error><Code>AccessDenied</Code><Message>no</Message></Error>";
+                reply("403 X", "", xml)
+            } else {
+                reply("204 X", "", "")
+            }
+        })
+        .await;
+        let keys = [
+            "d/a",
+            "d/b\u{1}",
+            "d/tab\tcr\rnl\n",
+            "d/locked\u{2}",
+            "d/ü😀",
+        ];
+        let e = stub_connection(&base)
+            .delete_many("bucket", &keys.map(String::from), &Op::silent())
+            .await
+            .unwrap_err();
+        assert!(e.starts_with("err.fs.removePartial|"), "{e}");
+        assert!(e.contains(r#""count":"1""#), "{e}");
+        let seen = seen.lock().unwrap();
+        let batches: Vec<_> = seen.iter().filter(|r| r.starts_with("POST ")).collect();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].matches("<Key>").count(), 3);
+        assert!(!batches[0].contains(['\u{1}', '\u{2}']));
+        assert_eq!(
+            seen.iter()
+                .filter(|r| r.starts_with("DELETE /bucket/d/b%01 "))
+                .count(),
+            1
+        );
+        assert_eq!(seen.len(), 3);
     }
 
     /// Only what may go better the next time is tried again.
