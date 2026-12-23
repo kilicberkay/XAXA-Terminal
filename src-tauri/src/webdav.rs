@@ -25,7 +25,7 @@ use crate::s3::{
     SMALL_BODY, Sent, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, last_modified, net_err, open_upload_file, parse_iso8601_mtime,
     progress_body, progress_range, push_xml_ref, range_tag, ranged_body, read_capped_bytes,
-    read_capped_text, read_listing, send_timed, status_err, upload_retries,
+    read_listing, send_timed, status_err, upload_retries,
 };
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::tls::HttpTrust;
@@ -751,6 +751,34 @@ impl WebDavConnection {
         Ok(self.stat(path).await?.0)
     }
 
+    /// How many bytes the file of this GET reply has (0: unknown). Without a length in it the end of the connection looks
+    /// like the end of the file, also when the server broke off.
+    async fn file_size(&self, path: &str, reply: &reqwest::Response) -> CmdResult<u64> {
+        match reply.content_length() {
+            Some(length) => Ok(length),
+            // The size of the unpacked file says nothing about a packed one.
+            None if reply.headers().contains_key(CONTENT_ENCODING) => Ok(0),
+            None => Ok(idle_timeout(self.stat(path)).await??.1),
+        }
+    }
+
+    /// A small file for the editor and the previews, and its ETag
+    async fn read_file(&self, path: &str) -> CmdResult<(Vec<u8>, Option<String>)> {
+        let request = self.client.get(self.url_for(path, false)?);
+        let resp = send_timed(request.headers(self.base_headers()?), false).await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format_status_error("GET", status));
+        }
+        let etag = response_etag(&resp);
+        let size = self.file_size(path, &resp).await?;
+        let buf = read_capped_bytes(resp, "WebDAV").await?;
+        if (buf.len() as u64) < size {
+            return Err(cut_short());
+        }
+        Ok((buf, etag))
+    }
+
     /// Whether `path` is a collection, and a file's size (0 if the server does not say)
     async fn stat(&self, path: &str) -> CmdResult<(bool, u64)> {
         let path = path.trim_end_matches('/');
@@ -796,6 +824,10 @@ fn offers_basic(headers: &HeaderMap) -> bool {
             bare.split(',')
                 .any(|c| c.split_whitespace().next() == Some("basic"))
         })
+}
+
+fn cut_short() -> String {
+    crate::err!("err.http.connection", error = "the file was cut short")
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -1196,19 +1228,9 @@ pub async fn webdav_read_text(
     path: String,
 ) -> CmdResult<(String, Option<String>)> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
-    let resp = send_timed(
-        conn.client.request(Method::GET, url).headers(headers),
-        false,
-    )
-    .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("GET", status));
-    }
-    let etag = response_etag(&resp);
-    Ok((read_capped_text(resp, "WebDAV").await?, etag))
+    let (buf, etag) = conn.read_file(&path).await?;
+    let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText")?;
+    Ok((text, etag))
 }
 
 /// Image/binary preview: the file as base64, capped like `sftp_read_bytes`/`ftp_read_bytes`.
@@ -1219,19 +1241,7 @@ pub async fn webdav_read_bytes(
     path: String,
 ) -> CmdResult<String> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
-    let resp = send_timed(
-        conn.client.request(Method::GET, url).headers(headers),
-        false,
-    )
-    .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("GET", status));
-    }
-    let buf = read_capped_bytes(resp, "WebDAV").await?;
-    Ok(BASE64_STANDARD.encode(&buf))
+    Ok(BASE64_STANDARD.encode(conn.read_file(&path).await?.0))
 }
 
 #[tauri::command]
@@ -1316,13 +1326,7 @@ pub async fn webdav_download<R: Runtime>(
             return Err("err.fs.folderTransfer".into());
         }
 
-        // Without a length the end of the connection looks like the end of the file, also when the server broke off.
-        let total = match resp.content_length() {
-            Some(length) => length,
-            // The size of the unpacked file says nothing about a packed one.
-            None if resp.headers().contains_key(CONTENT_ENCODING) => 0,
-            None => idle_timeout(conn.stat(&remote_path)).await??.1,
-        };
+        let total = conn.file_size(&remote_path, &resp).await?;
         let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         let limit = &transfers.down_limit;
@@ -1331,10 +1335,7 @@ pub async fn webdav_download<R: Runtime>(
             let done = AtomicU64::new(0);
             let whole = futures_util::stream::once(async {
                 match done.load(Ordering::Relaxed) < total {
-                    true => Err(crate::err!(
-                        "err.http.connection",
-                        error = "the file was cut short"
-                    )),
+                    true => Err(cut_short()),
                     false => Ok(Default::default()),
                 }
             });
@@ -3501,6 +3502,24 @@ mod tests {
                 std::fs::read_to_string(&local).unwrap(),
                 if complete { body } else { "old" }
             );
+
+            // The editor would save the half over the whole file.
+            let path = || ("w".to_string(), "/a.txt".to_string());
+            let text = webdav_read_text(app.state(), path().0, path().1).await;
+            let bytes = webdav_read_bytes(app.state(), path().0, path().1).await;
+            if complete {
+                assert_eq!(text, Ok((body.to_string(), None)));
+                assert_eq!(bytes, Ok(BASE64_STANDARD.encode(body)));
+            } else {
+                for error in [text.err(), bytes.err()] {
+                    assert!(
+                        error
+                            .as_ref()
+                            .is_some_and(|e| e.starts_with("err.http.connection|")),
+                        "{error:?}"
+                    );
+                }
+            }
         }
     }
 
