@@ -1799,7 +1799,7 @@ fn a_copy_skips_and_names_what_it_may_not_read() {
         std::fs::write(src.join(name), name).unwrap();
     }
     let deny = |name: &str| {
-        std::fs::set_permissions(src.join(name), std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(src.join(name), std::fs::Permissions::from_mode(0o000)).unwrap();
     };
     deny("secret");
     deny("sub/secret");
