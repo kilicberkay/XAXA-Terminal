@@ -1462,6 +1462,49 @@ impl S3Connection {
         Ok(metadata)
     }
 
+    /// How many bytes the object of this GET reply has. Without a length in it, the end of the connection looks like the
+    /// end of the object, also when the server broke off: then HEAD has to say it. 0: only the reply's end mark tells.
+    async fn object_size(
+        &self,
+        bucket: &str,
+        key: &str,
+        reply: &reqwest::Response,
+    ) -> CmdResult<u64> {
+        if let Some(length) = reply.content_length() {
+            return Ok(length);
+        }
+        let (status, head, _) = self
+            .send_again(Method::HEAD, bucket, key, &[], &[], vec![], &[])
+            .await?;
+        if !status.is_success() {
+            return Err(format_http_error(status, ""));
+        }
+        let length = head.get(reqwest::header::CONTENT_LENGTH);
+        match length.and_then(|v| v.to_str().ok()?.parse().ok()) {
+            Some(length) => Ok(length),
+            None if reply.headers().contains_key("transfer-encoding") => Ok(0),
+            None => Err(cut_short()),
+        }
+    }
+
+    /// A small object for the editor and the previews.
+    async fn read_object(&self, bucket: &str, key: &str) -> CmdResult<Vec<u8>> {
+        let resp = self
+            .send_bytes(Method::GET, Some(bucket), key, &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = read_listing(resp, "S3").await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        let size = self.object_size(bucket, key, &resp).await?;
+        let buf = read_capped_bytes(resp, "S3").await?;
+        if (buf.len() as u64) < size {
+            return Err(cut_short());
+        }
+        Ok(buf)
+    }
+
     /// All that a new PUT of an existing object must send to keep it: metadata, storage class and tags.
     async fn kept_metadata(
         &self,
@@ -2088,6 +2131,10 @@ fn object_metadata(headers: &HeaderMap) -> Vec<(&str, &str)> {
         })
         .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
         .collect()
+}
+
+fn cut_short() -> String {
+    crate::err!("err.http.connection", error = "the file was cut short")
 }
 
 /// The storage class as a header; without one an object gets the standard class.
@@ -2787,15 +2834,8 @@ pub async fn s3_read_text(
         return Err("err.fs.invalidPath".into());
     }
 
-    let resp = conn
-        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = read_listing(resp, "S3").await.unwrap_or_default();
-        return Err(format_http_error(status, &text));
-    }
-    read_capped_text(resp, "S3").await
+    let buf = conn.read_object(&bucket, &key).await?;
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".into())
 }
 
 /// Image/binary preview: the object as base64, capped like `sftp_read_bytes`/`ftp_read_bytes`.
@@ -2811,16 +2851,7 @@ pub async fn s3_read_bytes(
         return Err("err.fs.invalidPath".into());
     }
 
-    let resp = conn
-        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = read_listing(resp, "S3").await.unwrap_or_default();
-        return Err(format_http_error(status, &text));
-    }
-    let buf = read_capped_bytes(resp, "S3").await?;
-    Ok(STANDARD.encode(&buf))
+    Ok(STANDARD.encode(conn.read_object(&bucket, &key).await?))
 }
 
 #[tauri::command]
@@ -3335,14 +3366,26 @@ pub async fn s3_download<R: tauri::Runtime>(
             return Err(format_http_error(status, &text));
         }
 
-        let total = resp.content_length().unwrap_or(0);
+        let total = conn.object_size(&bucket, &key, &resp).await?;
         let mtime = last_modified(&resp);
         let current = key.rsplit('/').next().unwrap_or(&key);
         let limit = &transfers.down_limit;
         let progress = |done, total| emit_progress(&app, &transfer_id, done, total, current);
         let Some(tag) = range_tag(&resp) else {
-            return download_to_file(resp.bytes_stream(), total, mtime, &local, limit, progress)
-                .await;
+            let done = AtomicU64::new(0);
+            let end = futures_util::stream::once(async {
+                match done.load(Ordering::Relaxed) < total {
+                    true => Err(cut_short()),
+                    false => Ok(Default::default()),
+                }
+            });
+            let body = resp.bytes_stream().map(|chunk| {
+                chunk
+                    .map_err(|e| conn_err(&e))
+                    .inspect(|c| _ = done.fetch_add(c.len() as u64, Ordering::Relaxed))
+            });
+            let body = Box::pin(body.chain(end));
+            return download_to_file(body, total, mtime, &local, limit, progress).await;
         };
         let (hash, object) = (sha256_hex(b""), key.clone());
         let body = ranged_body(resp, limit, move |range| {
@@ -5608,6 +5651,65 @@ mod tests {
                 sent.contains("x-amz-tagging: team="),
                 request.contains("huge")
             );
+        }
+    }
+
+    /// Without a length, the end of the connection looks like the end of the object, also when the server broke off.
+    #[tokio::test]
+    async fn an_object_cut_short_is_never_taken_for_the_whole_one() {
+        const PLAIN: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello";
+        const CHUNKED: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        const SHORT: &str =
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nhello";
+        const WHOLE: &str =
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
+        // (reply, size HEAD tells, whole, requests)
+        for (body, size, whole, requests) in [
+            (PLAIN, Some(9), false, 2),
+            (PLAIN, Some(5), true, 2),
+            (PLAIN, None, false, 2),
+            (CHUNKED, Some(9), false, 2),
+            (CHUNKED, Some(5), true, 2),
+            // The end mark of a chunked body says that all of it came.
+            (CHUNKED, None, true, 2),
+            (SHORT, Some(9), false, 1),
+            (WHOLE, Some(5), true, 1),
+        ] {
+            let (base, seen) =
+                raw_stub(move |request| match (request.starts_with("HEAD "), size) {
+                    (false, _) => body.into(),
+                    (true, Some(size)) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                    ),
+                    (true, None) => "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".into(),
+                })
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let app = app_with(stub_connection(&base), dir.path());
+            let local = dir.path().join("a.txt");
+            std::fs::write(&local, "old content").unwrap();
+            let result = s3_download(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                "s".into(),
+                "/bucket/a.txt".into(),
+                local.to_string_lossy().into_owned(),
+                "t".into(),
+            )
+            .await;
+            let case = format!("{body:?} {size:?}");
+            assert_eq!(result.is_ok(), whole, "{case}: {result:?}");
+            assert_eq!(seen.lock().unwrap().len(), requests, "{case}");
+            let saved = std::fs::read_to_string(&local).unwrap();
+            assert_eq!(saved, if whole { "hello" } else { "old content" }, "{case}");
+            assert!(part_files(dir.path()).is_empty());
+            // The editor would save a cut text over the whole object.
+            let path = || "/bucket/a.txt".to_string();
+            let text = s3_read_text(app.state(), "s".into(), path()).await;
+            assert_eq!(text.is_ok(), whole, "{case}: {text:?}");
+            let bytes = s3_read_bytes(app.state(), "s".into(), path()).await;
+            assert_eq!(bytes.is_ok(), whole, "{case}: {bytes:?}");
         }
     }
 }
