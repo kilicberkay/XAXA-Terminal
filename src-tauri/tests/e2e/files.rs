@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use super::server::{DENIED, Gate, GateAt};
+use super::server::{BROKEN, DENIED, Gate, GateAt};
 use super::*;
 use crate::types::EntryKind;
 use tauri::Listener;
@@ -4307,6 +4307,46 @@ impl Drop for Unlimited {
     fn drop(&mut self) {
         sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
     }
+}
+
+/// The error of one file ends a folder transfer while a small one is on its way: no part of that one is left behind,
+/// neither on the server nor on this computer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_a_failed_folder_leaves_no_part_of_its_other_small_files() {
+    let _guard = Unlimited;
+    let b = in_process(server::Opts {
+        reject_fsync: true,
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    // "slow" takes over 3 s, the failure of the other file far less.
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 256 * 1024).unwrap();
+    let slow = pattern(1024 * 1024, 5);
+
+    let up = local_temp();
+    std::fs::write(up.join("slow"), &slow).unwrap();
+    std::fs::write(up.join("tiny"), "x").unwrap();
+    let e = s.upload(&up, "/up", "e2e-sibling-up").await.unwrap_err();
+    assert!(e.starts_with("err.sftp.error|"), "{e}");
+    let left_up = s.names("/up").await;
+
+    let down = root.join("down");
+    std::fs::create_dir(&down).unwrap();
+    std::fs::write(down.join("slow"), &slow).unwrap();
+    std::fs::write(down.join(BROKEN), "x").unwrap();
+    let to = local_temp().join("down");
+    let e = s
+        .download("/down", &to, "e2e-sibling-down")
+        .await
+        .unwrap_err();
+    assert!(e.starts_with("err.sftp.error|"), "{e}");
+    let left_down = std::fs::read_dir(&to).unwrap().count();
+    assert_eq!((left_up, left_down), (vec![], 0));
+    disconnect(&c).await;
 }
 
 /// A speed limit slows the transfer; removing the limit applies to a running transfer immediately.

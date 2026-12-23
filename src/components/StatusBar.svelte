@@ -484,7 +484,7 @@
   {#if localUsage && localUsage.rows.length}
     <button
       type="button"
-      class="hidden h-6 min-w-0 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg @2xl:flex {menu?.kind === 'local' ? 'bg-wash text-fg' : ''}"
+      class="hidden h-6 min-w-0 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {scope ? '@6xl:flex' : '@2xl:flex'} {menu?.kind === 'local' ? 'bg-wash text-fg' : ''}"
       title={t("stats.localShells")}
       dir="ltr"
       aria-haspopup="menu"
@@ -520,10 +520,10 @@
           {t("status.multiExecOffShort")}
         </button>
       </div>
-      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-xl:hidden" aria-label={t("palette.broadcastAll")} title={t("palette.broadcastAll")} onclick={broadcastAll}>
+      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-6xl:hidden" aria-label={t("palette.broadcastAll")} title={t("palette.broadcastAll")} onclick={broadcastAll}>
         {t("status.broadcastAllShort")}
       </button>
-      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-xl:hidden" aria-label={t("palette.broadcastNone")} title={t("palette.broadcastNone")} onclick={broadcastNone}>
+      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-6xl:hidden" aria-label={t("palette.broadcastNone")} title={t("palette.broadcastNone")} onclick={broadcastNone}>
         {t("status.broadcastNoneShort")}
       </button>
     </div>
