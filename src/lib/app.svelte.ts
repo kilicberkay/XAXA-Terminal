@@ -1870,8 +1870,8 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
   app.tabs.push({
     ...src,
     id: uid(),
-    // Like a new pane: with Multi command on here it does not join by itself
-    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec })),
+    // Like a new pane: with Multi command on here it does not join by itself, and a production pane joined there not at all
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec, joinedProd: undefined })),
     focusedPane: fresh(src.focusedPane) ?? "",
     zoomed: fresh(src.zoomed),
     reconnect: null,

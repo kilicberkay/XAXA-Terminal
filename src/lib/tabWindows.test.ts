@@ -163,6 +163,37 @@ describe("hand-off", () => {
     finish(null);
   });
 
+  it("a production pane joined by hand in the other window stays out here until it is joined again", async () => {
+    const profiles = [{ id: "tel1", name: "core", color: "red", protocol: "telnet", host: "192.0.2.1", port: 23 }] as never;
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    const tab = localTab("local");
+    await a.launchInNewPane(tab, { kind: "telnet", profile: a.app.profiles[0] });
+    a.setPaneTerm(tab.panes[1], "prod");
+    a.setMultiExec(true);
+    a.setJoined(tab.panes[1], true);
+    // As it goes over to the other window
+    const moved = JSON.parse(JSON.stringify(a.packTab(tab))) as import("./app.svelte").MovedTab;
+    expect(moved.tab.panes[1].joined).toBe(true);
+
+    // The new window: Multi command is off, and turned on before the profiles are loaded
+    a.setMultiExec(false);
+    a.app.tabs = [];
+    a.app.order = [];
+    Object.assign(a.app, { profiles: [], profilesStatus: "loading" });
+    a.io.handlers.term_attach = () => 1;
+    (await a.adoptTab(moved))({});
+    const [local, prod] = a.app.tabs[0].panes;
+    a.setMultiExec(true);
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    a.sendInput(local, "x");
+    await settle();
+    expect(a.io.of("term_write").map((w) => w.termId)).toEqual(["local"]);
+    expect(prod.joined).toBe(false);
+    a.setJoined(prod, true);
+    await settle();
+    expect(prod.joined).toBe(true);
+  });
+
   it("moves a tab to a new window: the sessions stay open, the text goes once the receiver took the output", async () => {
     const tab = localTab("t1");
     tab.req = { host: "192.0.2.10", port: 22, username: "u", auth: "password", keyPath: null, profileId: null,
