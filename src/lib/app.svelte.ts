@@ -1,7 +1,7 @@
 import { tick, untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
-import { forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
+import { agentNotices, forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
@@ -641,6 +641,7 @@ export async function resetVault(): Promise<void> {
   resetHistory();
   resetVersions();
   clearTransferLog();
+  agentNotices.clear();
   workspaces.splice(0);
   writeStore(WORKSPACES_KEY, null);
   clipboardLocked();
