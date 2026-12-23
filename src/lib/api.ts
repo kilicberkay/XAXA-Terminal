@@ -1705,7 +1705,7 @@ export const api = {
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string>; skipped?: string[] }>("webdav_list", { connId, path }),
   webdavQuota: (connId: string, path: string) => invoke<{ available: number | null; used: number | null }>("webdav_quota", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
@@ -1719,6 +1719,9 @@ export const api = {
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
   webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string, retry?: boolean) =>
     invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag, retry }),
+  /** Whether a stopped upload left an incomplete file at its target */
+  webdavUploadLeft: (connId: string, remotePath: string, transferId: string) =>
+    invoke<boolean>("webdav_upload_left", { connId, remotePath, transferId }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>

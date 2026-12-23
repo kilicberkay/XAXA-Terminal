@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "تعذّر الإلغاء: {error}",
+  "transfers.incompleteLeft": "{name}: ربما بقي ملف غير مكتمل على الخادم",
   "transfers.queueNotSaved": "تعذّر حفظ قائمة انتظار النقل: قد تُعرض قائمة أقدم بعد إعادة التشغيل",
   "transfers.failedMany": {
     "other": "عمليات النقل الفاشلة: {count}"

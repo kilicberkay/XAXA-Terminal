@@ -318,6 +318,7 @@ const cases: Case[] = [
   ["webdavReadBytes", ["w1", "/img.png"], "webdav_read_bytes", { connId: "w1", path: "/img.png" }],
   ["webdavWriteText", ["w1", "/f.txt", "hi"], "webdav_write_text", { connId: "w1", path: "/f.txt", content: "hi" }],
   ["webdavDownload", ["w1", "/r", "/l", "tr"], "webdav_download", { connId: "w1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
+  ["webdavUploadLeft", ["w1", "/r", "tr"], "webdav_upload_left", { connId: "w1", remotePath: "/r", transferId: "tr" }],
   ["webdavUpload", ["w1", "/l", "/r", "tr"], "webdav_upload", { connId: "w1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
   ["sshKeygen", ["id_xaxa"], "ssh_keygen", { name: "id_xaxa", keyType: "ed25519", passphrase: null }],
   ["sshKeygen", ["id_rsa", "pw", "rsa-4096"], "ssh_keygen", { name: "id_rsa", keyType: "rsa-4096", passphrase: "pw" }],

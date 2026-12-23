@@ -1890,6 +1890,50 @@ describe("queue management", () => {
     }
   });
 
+  it("a cancelled or failed WebDAV upload says so when a part of the file is left on the server", async () => {
+    vi.useFakeTimers();
+    try {
+      let left = true;
+      let fail: (e: string) => void = () => {};
+      io.handlers.webdav_upload = () => new Promise<void>((_, reject) => (fail = reject));
+      io.handlers.webdav_upload_left = () => left;
+      io.handlers.transfer_cancel = () => fail("err.sftp.cancelled");
+      const notes = () => toasts.filter((x) => x.message.includes("incomplete")).map((x) => x.message.split(":")[0]);
+      const start = async (name: string) => {
+        const t = m.enqueue({ ...up(name), protocol: "webdav", etag: "" });
+        await vi.advanceTimersByTimeAsync(10);
+        return t;
+      };
+      const a = await start("a");
+      await m.cancelTransfer(a.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toEqual([{ connId: "c1", remotePath: a.to, transferId: a.id }]);
+      expect(notes()).toEqual(["a"]);
+
+      // Only once the retries are over, or when the user ends them
+      await start("b");
+      fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toHaveLength(1);
+      await m.cancelTransfer(byName("b").id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(notes()).toEqual(["a", "b"]);
+      await start("c");
+      fail("err.ftp.denied|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(notes()).toEqual(["a", "b", "c"]);
+
+      left = false;
+      const d = await start("d");
+      await m.cancelTransfer(d.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toHaveLength(4);
+      expect(notes()).toEqual(["a", "b", "c"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a new S3 object is marked as new until an answer is lost or another job has stored it", async () => {
     vi.useFakeTimers();
     try {

@@ -1077,6 +1077,7 @@ pub fn run() {
             webdav::webdav_write_text,
             webdav::webdav_download,
             webdav::webdav_upload,
+            webdav::webdav_upload_left,
             vnc::vnc_connect,
             vnc::vnc_trust_cert,
             vnc::vnc_disconnect,

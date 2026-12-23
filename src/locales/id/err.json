@@ -317,6 +317,7 @@
   "err.s3.copiesLeft": "Folder tidak diganti namanya: {error}. Salinan yang sudah dibuat tidak dapat dihapus; hapus {path} sebelum mencoba lagi.",
   "err.webdav.digestOnly": "Server hanya menerima metode masuk yang tidak didukung aplikasi ini (misalnya Digest). Aktifkan autentikasi Basic di server.",
   "err.webdav.needUsername": "Server meminta masuk. Masukkan nama pengguna di pengaturan sesi.",
+  "err.webdav.moveRefused": "Unggahan sudah lengkap dengan nama sementara, tetapi server menolak memberi nama akhirnya ({reply}). Berkas yang sudah ada di sana tidak diubah.",
   "err.webdav.pathMismatch": "Server menampilkan berkas di jalur yang berbeda dari yang diminta. Periksa jalur dasar sesi atau pengaturan jalur reverse proxy.",
   "err.sftp.archiveUnsafe": "Tidak diekstrak: “{entry}” di arsip dapat menulis di luar folder yang dipilih.",
   "err.fs.moveSpecial": "“{path}” tidak dapat dipindahkan ke disk lain: berisi pipe, socket, atau perangkat ({entry}). Tidak ada yang dipindahkan.",

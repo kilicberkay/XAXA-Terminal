@@ -10,7 +10,7 @@
 use super::*;
 use crate::s3::{S3ConnectRequest, S3ConnectResult};
 use crate::webdav::{WebDavConnectRequest, WebDavConnectResult};
-use crate::{rdp, s3, vnc, webdav};
+use crate::{rdp, s3, sftp, vnc, webdav};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -1642,6 +1642,95 @@ async fn lab_webdav_file_operations_encoding_conflict_cut_and_cleanup() {
             .0,
         "hedef içerik"
     );
+
+    // Servers such as rclone ignore If-Match: a change made since the file was read is found all the same.
+    let (_, read_etag) =
+        webdav::webdav_read_text(app().state(), conn.clone(), conflict_target.clone())
+            .await
+            .unwrap();
+    let save = |text: &str, tag: Option<String>| {
+        let (conn, path, text) = (conn.clone(), conflict_target.clone(), text.to_owned());
+        async move { webdav::webdav_write_text(app().state(), conn, path, text, tag).await }
+    };
+    let saved = save("ilk kayıt", read_etag.clone()).await.unwrap();
+    save("ikinci kayıt", saved).await.unwrap();
+    assert!(read_etag.is_some(), "the server sends ETags");
+    assert_eq!(
+        save("eski", read_etag).await,
+        Err("err.editor.conflict".into())
+    );
+
+    // A cancelled upload leaves no part of the new file and does not touch the old one.
+    std::fs::write(&src, pattern(8_000_000, 3)).unwrap();
+    let new_file = join_remote(&root, "yarım.bin");
+    for (path, etag) in [
+        (new_file.clone(), Some(String::new())),
+        (conflict_target.clone(), None),
+    ] {
+        let start = |id: &str| {
+            webdav::webdav_upload(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                src.to_string_lossy().into_owned(),
+                path.clone(),
+                id.into(),
+                etag.clone(),
+                None,
+            )
+        };
+        sftp::transfer_set_limits(app().state(), 0, 1024 * 1024).unwrap();
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            sftp::transfer_cancel(app().state(), "dav-cancel".into()).unwrap();
+        };
+        let (result, ()) = tokio::join!(start("dav-cancel"), cancel);
+        sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+        assert_eq!(result, Err("err.sftp.cancelled".into()));
+        let left = webdav::webdav_upload_left(
+            app().state(),
+            conn.clone(),
+            path.clone(),
+            "dav-cancel".into(),
+        );
+        assert_eq!(left.await, Ok(false));
+        // The temporary file goes once the server has let go of it.
+        for _ in 0..50 {
+            let names = webdav_names(&conn, &root).await;
+            if !names.iter().any(|n| n.starts_with(".xaxa-")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let names = webdav_names(&conn, &root).await;
+        assert!(!names.iter().any(|n| n.starts_with(".xaxa-")), "{names:?}");
+        assert_eq!(
+            names.contains(&"yarım.bin".to_string()),
+            path != new_file,
+            "{names:?}"
+        );
+        assert_eq!(
+            webdav::webdav_read_text(app().state(), conn.clone(), conflict_target.clone())
+                .await
+                .unwrap()
+                .0,
+            "ikinci kayıt"
+        );
+        start("dav-whole").await.unwrap();
+        let back = local.path().join("geri.bin");
+        webdav::webdav_download(
+            app().clone(),
+            app().state(),
+            app().state(),
+            conn.clone(),
+            path.clone(),
+            back.to_string_lossy().into_owned(),
+            "dav-back".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&src).unwrap());
+    }
 
     // Folder MOVE, then delete everything.
     let folder_moved = join_remote(&root, "Boşluk taşındı");
