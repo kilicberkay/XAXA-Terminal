@@ -736,6 +736,41 @@ describe("pane sources", () => {
     expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
   });
 
+  it("a pane's connection question closes with the last pane that waits for it", async () => {
+    a.openLocal(null);
+    const one = tab();
+    a.openLocal(null);
+    const two = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", hop: "target", kind: "password" });
+    void a.launchInNewPane(one, { kind: "ssh", profile: prof("p1") });
+    void a.launchInNewPane(two, { kind: "ssh", profile: prof("p1") });
+    await settle();
+    expect(a.prompt.current).toMatchObject({ type: "secret" });
+    a.closePane(one, one.panes[1].id);
+    await settle();
+    expect(a.prompt.current).toMatchObject({ type: "secret" }); // the other pane still waits
+    a.closeTab(two.id);
+    await settle();
+    expect(a.prompt.current).toBeNull();
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+  });
+
+  it("a server that asks only after the waiting pane closed gets no dialog; the profile connects again later", async () => {
+    a.openLocal(null);
+    const t = tab();
+    const d = deferred<unknown>();
+    a.io.handlers.ssh_connect = () => d.promise;
+    void a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    await settle();
+    a.closePane(t, t.panes[1].id);
+    d.resolve({ status: "needSecret", hop: "target", kind: "password" });
+    await settle();
+    expect(a.prompt.current).toBeNull();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    expect(t.panes[1].source).toMatchObject({ connId: "c9" });
+  });
+
   it("if the connection fails the new pane closes and an error is reported", async () => {
     a.openLocal(null);
     const t = tab();
