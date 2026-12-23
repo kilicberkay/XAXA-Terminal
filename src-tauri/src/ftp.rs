@@ -167,13 +167,17 @@ fn reply_code(error: &str) -> Option<u16> {
 
 /// Whether the server refuses to set up data connections in the session's mode (a PASV it does not implement, a PORT
 /// it does not allow). The command that failed does not say so itself, so it is asked for one that is not used.
-async fn data_refused(session: &mut FtpSession, closed: &watch::Sender<bool>, error: &str) -> bool {
+async fn data_refused(
+    session: &mut FtpSession,
+    closed: &watch::Sender<bool>,
+    error: &str,
+) -> CmdResult<bool> {
     let code = reply_code(error);
     if code == Some(425) && session.active {
-        return true;
+        return Ok(true);
     }
     if !matches!(code, Some(425 | 500..=504 | 522 | 550)) {
-        return false;
+        return Ok(false);
     }
     async fn ask<T: TokioTlsStream + Send>(
         stream: &mut ImplAsyncFtpStream<T>,
@@ -200,7 +204,11 @@ async fn data_refused(session: &mut FtpSession, closed: &watch::Sender<bool>, er
         }
         .map_err(ftp_err)
     });
-    asked.await.is_err_and(|e| !ends_session(&e))
+    match asked.await {
+        Ok(()) => Ok(false),
+        Err(e) if ends_session(&e) => Err(e),
+        Err(_) => Ok(true),
+    }
 }
 
 /// `run_in_mode`, and the switch to TLS 1.2 for a server that needs it.
@@ -244,7 +252,7 @@ where
     if unreachable && !session.active && noop(session, closed).await.is_err() {
         return Err(crate::err!("err.ftp.connectionLost", error = error));
     }
-    if mode.forced || !(unreachable || data_refused(session, closed, &error).await) {
+    if mode.forced || !(unreachable || data_refused(session, closed, &error).await?) {
         return Err(error);
     }
     if session.active {
@@ -8110,6 +8118,8 @@ mod tests {
         active_delay: Duration,
         /// Listen on ::1 (EPSV/EPRT) instead of 127.0.0.1.
         ipv6: bool,
+        /// After a 425 the next PASV gets no answer: the connection drops.
+        lost_after_425: bool,
     }
 
     /// Scripted FTP server for one control connection. `reply` answers each command line; "150" sends `lines`
@@ -8146,8 +8156,12 @@ mod tests {
         // A refused passive port is bound without listening, so it stays taken: a dropped listener's port is free again
         // and a test running in parallel can listen on it before the client connects (the client then sends LIST).
         let mut refused = Vec::new();
+        let mut got_425 = false;
         write.write_all(b"220 ready\r\n").await.unwrap();
         while let Ok(Some(line)) = lines.next_line().await {
+            if got_425 && data.lost_after_425 && line == "PASV" {
+                return seen;
+            }
             let answer = if data.no_pasv && line == "PASV" {
                 "502 PASV not implemented".to_string()
             } else if line == "PASV" || line == "EPSV" {
@@ -8231,6 +8245,7 @@ mod tests {
                     end.to_string()
                 }
             };
+            got_425 = answer.starts_with("425");
             write
                 .write_all(format!("{answer}\r\n").as_bytes())
                 .await
@@ -9057,6 +9072,24 @@ mod tests {
         };
         let (counts, active) = list_twice_in_mode(data, false, false).await;
         assert_eq!((counts, active), (vec![Ok(1), Ok(1)], true));
+    }
+
+    /// A connection that drops while the mode is asked about is reported as that, not as the refusal before it.
+    #[tokio::test]
+    async fn a_connection_lost_after_a_refusal_is_reported() {
+        let data = Data {
+            lost_after_425: true,
+            ..Data::default()
+        };
+        let reply = |_: &str| ("425 no data connection", vec![]);
+        let (addr, _server) = fake_server_with(data, logged_in(reply)).await;
+        let mode = data_mode(false);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let error = list_in_mode(&mut session, &mode).await.unwrap_err();
+        assert!(ends_session(&error), "{error}");
+        assert!(!mode.active());
     }
 
     /// Without a network the data connection fails like a blocked port, but so does the control connection: that is a
