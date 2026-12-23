@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { app, liveSessions } from "../lib/app.svelte";
   import { fmtDate as fmt, fmtNumber, t } from "../lib/i18n.svelte";
   import { api } from "../lib/api";
   import { settings } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { autoCheck, downloadAndInstall, plainNotes, releaseUrl, restart, startAutoChecks, updates } from "../lib/updates.svelte";
+  import { autoCheck, downloadAndInstall, downloadInBackground, plainNotes, releaseUrl, restart, startAutoChecks, updates } from "../lib/updates.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -14,6 +15,11 @@
 
   $effect(() => {
     if (unlocked) startAutoChecks();
+  });
+
+  // Turned on, in any window: an update that is already known is not found again by the next check
+  $effect(() => {
+    if (settings.autoDownloadUpdates) untrack(() => void downloadInBackground());
   });
 
   function fmtDate(d?: string): string {

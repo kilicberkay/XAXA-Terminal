@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { app } from "../lib/app.svelte";
   import { AVAILABLE, t } from "../lib/i18n.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import { keyLabel, SHORTCUT_LABELS, type ShortcutId } from "../lib/settings.svelte";
@@ -9,12 +10,14 @@
     cursorStyle: "settings.cursor",
     terminalScheme: "settings.scheme",
     bellStyle: "settings.bell",
+    osc52Clipboard: "settings.osc52",
     macOptionSide: "settings.macOptionSide",
     overwriteDownload: "settingsTransfer.policy",
     overwriteUpload: "settingsTransfer.policy",
   };
 
   export function formatSettingValue(key: string, value: unknown): string {
+    if (key === "autoLogPlain") return t(value ? "terminal.logPlain" : "terminal.logRaw");
     // null: not asked yet (checkUpdates), which the switch shows as off
     if (typeof value === "boolean" || value === null) return t(value ? "history.on" : "history.off");
     if (key === "shortcuts") {
@@ -31,6 +34,10 @@
     if (key === "desktopIdleTimeoutMin") {
       const min = Number(value);
       return min === 0 ? t("settings.desktopIdleOff") : t("settings.desktopIdleMinutes", { min });
+    }
+    if (key === "defaultShell") {
+      if (!value) return t("settings.defaultShellSystem");
+      return app.shells.find((s) => s.id === value)?.name ?? t("settings.defaultShellMissing", { id: String(value) });
     }
     if (key === "desktopIdleAction") return t(value === "lock" ? "settings.desktopIdleLock" : "settings.desktopIdleDisconnect");
     if (key === "desktopScrollSpeed") return `${value}×`;

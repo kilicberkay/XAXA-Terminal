@@ -10,7 +10,7 @@
   "settings.terminal": "Terminal",
   "settings.defaultShell": "Shell predeterminado",
   "settings.defaultShellSystem": "Predeterminado del sistema",
-  "settings.defaultShellHelp": "Los nuevos terminales locales (Ctrl+Mayús+T y el botón +) se abren con este shell.",
+  "settings.defaultShellHelp": "Los nuevos terminales locales se abren con este shell.",
   "settings.defaultShellMissing": "No encontrado: {id}",
   "settings.fontSize": "Tamaño de fuente",
   "settings.fontSizeHelp": "{min}–{max} píxeles",

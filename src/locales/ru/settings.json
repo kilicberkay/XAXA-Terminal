@@ -10,7 +10,7 @@
   "settings.terminal": "Терминал",
   "settings.defaultShell": "Оболочка по умолчанию",
   "settings.defaultShellSystem": "Системная по умолчанию",
-  "settings.defaultShellHelp": "Новые локальные терминалы (Ctrl+Shift+T и кнопка +) открываются с этой оболочкой.",
+  "settings.defaultShellHelp": "Новые локальные терминалы открываются с этой оболочкой.",
   "settings.defaultShellMissing": "Не найдено: {id}",
   "settings.fontSize": "Размер шрифта",
   "settings.fontSizeHelp": "{min}–{max} пикселей",
