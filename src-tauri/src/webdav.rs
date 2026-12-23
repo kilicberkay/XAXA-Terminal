@@ -745,7 +745,12 @@ fn offers_basic(headers: &HeaderMap) -> bool {
         .map(str::to_ascii_lowercase)
         .peekable();
     offers.peek().is_none()
-        || offers.any(|v| v.split([' ', ',']).any(|word| word.trim() == "basic"))
+        || offers.any(|v| {
+            // Without the quoted texts: a realm may say "basic" too.
+            let bare: String = v.split('"').step_by(2).collect();
+            bare.split(',')
+                .any(|c| c.split_whitespace().next() == Some("basic"))
+        })
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -753,14 +758,24 @@ fn format_status_error(op: &str, status: StatusCode) -> String {
         .unwrap_or_else(|| format!("WebDAV {op} failed: HTTP {}", status.as_u16()))
 }
 
-/// DELETE and MOVE of a folder answer 207 when members failed, with a status line (`HTTP/1.1 423 Locked`) for each.
+/// DELETE and MOVE of a folder answer 207 (Apache also 424) when members failed, with a status line (`HTTP/1.1 423 Locked`) for each.
 async fn members_result(op: &str, resp: reqwest::Response) -> CmdResult<()> {
+    const DEPENDENT: StatusCode = StatusCode::FAILED_DEPENDENCY;
+    let status = resp.status();
     let xml = read_listing(resp, "WebDAV").await?;
-    let failed = xml
+    let mut failed: Vec<_> = xml
         .split("HTTP/")
         .filter_map(|s| StatusCode::from_bytes(s.split_once(' ')?.1.get(..3)?.as_bytes()).ok())
-        .find(|status| status.is_client_error() || status.is_server_error());
-    failed.map_or(Ok(()), |status| Err(format_status_error(op, status)))
+        .chain((status == DEPENDENT).then_some(status))
+        .filter(|status| status.is_client_error() || status.is_server_error())
+        .collect();
+    // 424 only says that another member failed.
+    failed.sort_by_key(|status| *status == DEPENDENT);
+    match failed.first() {
+        None => Ok(()),
+        Some(&DEPENDENT) => Err(crate::err!("err.webdav.memberFailed", reply = DEPENDENT)),
+        Some(status) => Err(format_status_error(op, *status)),
+    }
 }
 
 // ---------- Tauri Commands ----------
@@ -879,7 +894,17 @@ pub async fn webdav_connect(
             message: format!("Authentication failed (HTTP {})", status.as_u16()),
         });
     }
-    if !status.is_success() && status != StatusCode::MULTI_STATUS {
+    // Mostly http that leads to https; followed redirects do not end here.
+    if status.is_redirection()
+        && let Some(to) = resp.headers().get(reqwest::header::LOCATION)
+        && let Some(mut to) = to.to_str().ok().and_then(|to| resp.url().join(to).ok())
+    {
+        let _ = (to.set_username(""), to.set_password(None));
+        to.set_query(None);
+        to.set_fragment(None);
+        return Err(crate::err!("err.webdav.redirect", url = to));
+    }
+    if !status.is_success() {
         return Err(format_status_error("PROPFIND", status));
     }
 
@@ -887,6 +912,13 @@ pub async fn webdav_connect(
         .headers()
         .get(reqwest::header::SERVER)
         .is_some_and(|v| v.as_bytes().starts_with(b"rclone/"));
+    // A web server that does not know the method may send its page.
+    if status != StatusCode::MULTI_STATUS {
+        let page = read_listing(resp, "WebDAV").await?;
+        if !page.to_ascii_lowercase().contains("multistatus") {
+            return Err("err.webdav.notWebdav".into());
+        }
+    }
 
     if req.save_secret
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
@@ -995,6 +1027,10 @@ pub async fn webdav_mkdir(
     )
     .await?;
     let status = resp.status();
+    // RFC 4918: MKCOL is not allowed where something exists.
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        return Err("err.fs.exists".into());
+    }
     if !status.is_success() {
         return Err(format_status_error("MKCOL", status));
     }
@@ -1020,7 +1056,9 @@ pub async fn webdav_delete(
     )
     .await?;
     match resp.status() {
-        StatusCode::MULTI_STATUS => members_result("DELETE", resp).await,
+        StatusCode::MULTI_STATUS | StatusCode::FAILED_DEPENDENCY => {
+            members_result("DELETE", resp).await
+        }
         status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
         status => Err(format_status_error("DELETE", status)),
     }
@@ -1062,7 +1100,9 @@ impl WebDavConnection {
         .await?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
-            StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
+            StatusCode::MULTI_STATUS | StatusCode::FAILED_DEPENDENCY => {
+                members_result("MOVE", resp).await
+            }
             status if status.is_success() => Ok(()),
             status => Err(format_status_error("MOVE", status)),
         }
@@ -3185,5 +3225,88 @@ mod tests {
         let xml = "<multistatus><response><href>/d/</href><status>HTTP/1.1 403 Forbidden</status></response></multistatus>";
         let error = parse_propfind_xml(xml, "", "/d").err().unwrap();
         assert!(error.starts_with("err.ftp.denied|"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn common_refusals_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let locked = |status: &'static str| {
+            format!(
+                "<multistatus><response><href>/d/</href><status>HTTP/1.1 424 Failed Dependency</status></response>{status}</multistatus>"
+            )
+        };
+        for (status, body, error) in [
+            (
+                424,
+                locked(
+                    "<response><href>/d/x</href><status>HTTP/1.1 423 Locked</status></response>",
+                ),
+                "err.fs.locked|",
+            ),
+            (
+                207,
+                locked(
+                    "<response><href>/d/x</href><status>HTTP/1.1 423 Locked</status></response>",
+                ),
+                "err.fs.locked|",
+            ),
+            (424, locked(""), "err.webdav.memberFailed|"),
+            (424, String::new(), "err.webdav.memberFailed|"),
+        ] {
+            install_rustls_provider();
+            let app = crate::term::testing::mock_app_at(dir.path());
+            app.manage(WebDavManager::default());
+            let base = crate::net::http_stub(move |_| (status, body.clone())).await;
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let result = webdav_delete(app.state(), "w".into(), "/d".into(), true).await;
+            assert!(
+                result.as_ref().is_err_and(|e| e.starts_with(error)),
+                "{status}: {result:?}"
+            );
+        }
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(WebDavManager::default());
+        let base = crate::net::http_stub(|_| (405, String::new())).await;
+        app.state::<WebDavManager>().connect_test("w", &base);
+        assert_eq!(
+            webdav_mkdir(app.state(), "w".into(), "/d".into()).await,
+            Err("err.fs.exists".into())
+        );
+
+        let connect = async |reply: &'static str| {
+            let base = raw_http_stub(move |_| reply.into()).await;
+            let port = Url::parse(&base).unwrap().port();
+            let req = serde_json::json!({"host": "127.0.0.1", "port": port, "protocol": "webdav", "username": "u", "secret": "p"});
+            webdav_connect(app.state(), serde_json::from_value(req).unwrap()).await
+        };
+        let moved = connect("HTTP/1.1 301 X\r\nLocation: https://127.0.0.1:9/dav/?token=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        assert_eq!(
+            moved,
+            Err(crate::err!(
+                "err.webdav.redirect",
+                url = "https://127.0.0.1:9/dav/"
+            ))
+        );
+        let page =
+            connect("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>")
+                .await;
+        assert_eq!(page, Err("err.webdav.notWebdav".into()));
+    }
+
+    #[test]
+    fn a_realm_that_names_basic_is_no_basic_sign_in() {
+        for (value, basic) in [
+            (r#"Digest realm="my basic nas", nonce="1""#, false),
+            (r#"Digest realm="nas, basic access", nonce="1""#, false),
+            (r#"Digest realm="x", nonce="1", Basic realm="digest""#, true),
+            ("Basic", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                reqwest::header::WWW_AUTHENTICATE,
+                HeaderValue::from_str(value).unwrap(),
+            );
+            assert_eq!(offers_basic(&headers), basic, "{value}");
+        }
     }
 }
