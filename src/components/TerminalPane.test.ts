@@ -2710,6 +2710,38 @@ describe("TerminalPane — WebGL contexts", () => {
     expect(owners()).toEqual([0]);
   });
 
+  it("gives the context back when WebGL is turned off or the pane closes, not only when the garbage is collected", async () => {
+    const lost: number[] = [];
+    const activate = vi.mocked(WebglAddon.prototype.activate).getMockImplementation()!;
+    vi.mocked(WebglAddon.prototype.activate).mockImplementation(function (this: WebglAddon, ...args: unknown[]) {
+      (activate as (...a: unknown[]) => void).apply(this, args);
+      const n = created;
+      const canvas = document.createElement("canvas");
+      canvas.getContext = ((kind: string) =>
+        kind === "webgl2" ? { getExtension: () => ({ loseContext: () => lost.push(n) }) } : null) as typeof canvas.getContext;
+      const el = (args[0] as (typeof terms)[number]).textarea!.parentElement!;
+      // The real addon takes its canvas out of the page when it is disposed
+      vi.mocked(WebglAddon.prototype.dispose).mockImplementationOnce(() => canvas.remove());
+      el.append(canvas);
+    });
+    const [a] = await mountTabs(1);
+    expect(lost).toEqual([]);
+    try {
+      settings.terminalWebgl = false;
+      await flush();
+      expect(lost).toEqual([1]);
+    } finally {
+      settings.terminalWebgl = true;
+    }
+    await flush();
+    expect(created).toBe(2);
+    a.unmount();
+    expect(lost).toEqual([1, 2]);
+    // Our own release is not a lost context: nothing is built again
+    await flush();
+    expect(created).toBe(2);
+  });
+
   const show = async (tab: { id: string }) => {
     app.activeId = tab.id;
     await flush();

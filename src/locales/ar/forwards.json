@@ -18,6 +18,7 @@
   "forwards.destHost": "عنوان الوجهة",
   "forwards.destPort": "منفذ الوجهة",
   "forwards.exposedWarning": "<b>{host}</b> ليس عنوان حلقة راجعة: يمكن للأجهزة الأخرى على الشبكة استخدام هذا النفق أيضًا. استخدم 127.0.0.1 لهذا الحاسوب فقط.",
+  "forwards.dynamicLoopback": "لا يعمل نفق SOCKS إلا على هذا الحاسوب. استخدم 127.0.0.1.",
   "forwards.start": "بدء النفق",
   "forwards.active": "الأنفاق النشطة",
   "forwards.refresh": "تحديث",

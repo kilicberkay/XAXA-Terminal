@@ -828,6 +828,31 @@ describe("restore", () => {
     expect(a.autoLogFor(tab(), tab().panes[0])).toMatchObject({ name: "Switch" });
   });
 
+  it.each(["session", "workspace"])("a red server pane of a restored %s stays out of Multi-exec, also when it was turned on while connecting", async (from) => {
+    const saved = [{ kind: "local", profileId: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [null, { kind: "ssh", profileId: "p1" }] }];
+    const connecting = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = () => connecting.promise;
+    if (from === "session") store(saved);
+    await unlock([{ ...prof("p1"), color: "red" }]);
+    if (from === "workspace") {
+      a.workspaces.push({ id: "w1", name: "Ops", session: { tabs: saved, active: 0 } } as never);
+      void a.openWorkspace("w1");
+      await settle();
+    }
+    const [local, server] = tab().panes;
+    expect(server.connecting).toBe(true);
+    a.setMultiExec(true);
+    a.setPaneTerm(local, "local");
+    connecting.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(server.source).toMatchObject({ kind: "ssh", connId: "c1" });
+    a.setPaneTerm(server, "prod");
+    a.sendInput(local, "x");
+    await settle();
+    expect(a.io.of("term_write").map((w) => w.termId)).toEqual(["local"]);
+    expect(server.joined).toBe(false);
+  });
+
   it("connections are made in order: the next dialog/connection doesn't start before the previous finishes", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },

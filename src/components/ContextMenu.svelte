@@ -24,6 +24,12 @@
   }
   /** Only long menus (e.g. the pane launcher with many hosts) get a filter field; short ones use type-ahead */
   const FILTER_MIN = 15;
+
+  /** The menu's button when the current press closed that menu; the next press or key forgets it */
+  let pressedButton: HTMLElement | null = null;
+  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => (pressedButton = null), true);
+  /** Whether the press behind this click already closed the button's menu: the click must not open it again */
+  export const closedByPress = (button: HTMLElement): boolean => pressedButton === button;
 </script>
 
 <script lang="ts">
@@ -37,6 +43,7 @@
     y,
     bottom,
     items,
+    button,
     onclose,
     ondone = onclose,
     nested = false,
@@ -46,6 +53,8 @@
     /** The menu ends above this (its button at the bottom of the window stays free) */
     bottom?: number;
     items: MenuItem[];
+    /** The button that opened the menu: see closedByPress */
+    button?: HTMLElement;
     onclose: () => void;
     /** Called when an action runs (a submenu closes its whole menu tree with it); defaults to onclose */
     ondone?: () => void;
@@ -144,7 +153,9 @@
   }
 
   function onWindowPointer(e: PointerEvent) {
-    if (menu && !menu.contains(e.target as Node)) onclose();
+    if (!menu || menu.contains(e.target as Node)) return;
+    if (button?.contains(e.target as Node)) pressedButton = button;
+    onclose();
   }
 </script>
 

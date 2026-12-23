@@ -85,6 +85,8 @@ export interface Pane {
   opening?: boolean;
   /** Whether it takes part in broadcast input */
   joined: boolean;
+  /** What the pane is joined as (paneKey): the server the user joined by hand, or "ok:" + one that is not production */
+  joinedAs?: string;
   /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
   cwd: string | null;
   /** Folder a local shell reported (OSC 7 or 9;9) or the one it is opened in (session restore, "New tab in this folder") */
@@ -1868,8 +1870,8 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
   app.tabs.push({
     ...src,
     id: uid(),
-    // Like a new pane: with Multi command on here it does not join by itself
-    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec })),
+    // Like a new pane: with Multi command on here it does not join by itself, and a production pane joined there not at all
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec, joinedAs: undefined })),
     focusedPane: fresh(src.focusedPane) ?? "",
     zoomed: fresh(src.zoomed),
     reconnect: null,
@@ -2166,9 +2168,9 @@ export function setTabColor(tab: Tab, color: ProfileColor | null): void {
 /** This tab's own color first, then its profile's */
 export const tabColor = (tab: Tab): ProfileColor | undefined => tab.color ?? tabProfile(tab)?.color ?? undefined;
 
-/** Color tag for a specific pane (its own SSH profile color, falling back to the tab's color) */
+/** Color tag for a specific pane (its own profile's color, falling back to the tab's color) */
 export const paneColor = (tab: Tab, pane: Pane): ProfileColor | undefined => {
-  const pid = pane.source?.kind === "ssh" ? pane.source.profileId : null;
+  const pid = pane.source && pane.source.kind !== "local" ? pane.source.profileId : null;
   const prof = pid ? app.profiles.find((p) => p.id === pid) : null;
   return prof?.color ?? tabColor(tab);
 };
@@ -2812,6 +2814,8 @@ export const setOpening = (pane: Pane): void => {
 };
 export const setJoined = (pane: Pane, joined: boolean): void => {
   pane.joined = joined;
+  const tab = app.tabs.find((t) => t.panes.includes(pane));
+  pane.joinedAs = joined && tab ? paneKey(tab, pane) : undefined;
 };
 export const toggleSidePanel = (tab: Tab): void => {
   tab.sidePanel = !tab.sidePanel;
@@ -3188,6 +3192,35 @@ const visiblePanes = (): Pane[] => app.tabs.flatMap(shownPanes);
 /** Panes drawn in the tab's grid: not in a hidden cell, not behind another pane's zoom */
 const shownPanes = (t: Tab): Pane[] => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed);
 
+/** The saved profile the pane runs on, also when the profiles are not loaded */
+const paneProfileId = (tab: Tab, pane: Pane): string | null =>
+  (pane.source ? (pane.source.kind === "local" ? null : pane.source.profileId) : tabProfileId(tab)) ?? null;
+const paneKey = (tab: Tab, pane: Pane): string => `${pane.source?.kind ?? "tab"}:${paneProfileId(tab, pane) ?? tabProfileId(tab) ?? ""}`;
+/** Its profile is not loaded (vault locked, loading, failed): it may be production */
+const colorUnknown = (tab: Tab, pane: Pane): boolean => app.profilesStatus !== "ready" && !app.profiles.length && !!paneProfileId(tab, pane);
+/** Whether the pane may take part without being joined by hand */
+const autoJoins = (tab: Tab, pane: Pane): boolean => !isProdPane(tab, pane) && !colorUnknown(tab, pane);
+
+/**
+ * A production pane takes part only if the user joined it by hand as that server. Checked here, not where panes change:
+ * a pane becomes production by a split, another source, a move, or a new color of its session or tab.
+ * While its color is unknown it also stays if it was joined as a server that was not production.
+ */
+function guardProduction(): void {
+  if (!app.multiExec) return;
+  for (const t of app.tabs)
+    for (const p of t.panes) {
+      const key = paneKey(t, p);
+      const auto = autoJoins(t, p);
+      if (p.joined && !auto && p.joinedAs !== key && (isProdPane(t, p) || p.joinedAs !== `ok:${key}`)) p.joined = false;
+      const as = !p.joined ? undefined : auto && app.profilesStatus === "ready" ? `ok:${key}` : p.joinedAs;
+      if (p.joinedAs !== as) p.joinedAs = as;
+    }
+}
+$effect.root(() => {
+  $effect(guardProduction);
+});
+
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
   if (on) {
@@ -3196,7 +3229,7 @@ export function setMultiExec(on: boolean): void {
       const isActive = t === active;
       const cap = capacity(t.layout);
       t.panes.forEach((p, i) => {
-        p.joined = isActive && i < cap && !isProdPane(t, p);
+        p.joined = isActive && i < cap && autoJoins(t, p);
       });
     }
   }
@@ -3206,7 +3239,7 @@ export function setMultiExec(on: boolean): void {
 export function broadcastAll(): void {
   app.multiExec = true;
   for (const t of app.tabs) {
-    for (const p of t.panes) p.joined = !isProdPane(t, p);
+    for (const p of t.panes) p.joined = autoJoins(t, p);
   }
 }
 
@@ -3301,6 +3334,7 @@ export function sendDraft(ids: string[], command: string, execute: boolean): boo
  * paste: the data is pasted text, with the paste markers of this pane's mode
  */
 export function sendInput(pane: Pane, data: string, broadcast = true, seen = false, paste = false): void {
+  if (broadcast) guardProduction(); // the effect may not have run yet
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   // The pane typed into counts even if its shell has ended
   if (seen) markAgentSeen(pane);
@@ -3352,8 +3386,9 @@ type ReqField = "req" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq";
 /** The tab's connection request, whichever protocol it is (a tab has at most one) */
 const tabReq = (tab: Pick<Tab, ReqField>) => tab.req ?? tab.ftpReq ?? tab.s3Req ?? tab.webdavReq ?? tab.vncReq ?? tab.rdpReq ?? null;
 
-export const tabProfile = (tab: Pick<Tab, ReqField>): Profile | undefined => {
-  const pid = tabReq(tab)?.profileId;
+const tabProfileId = (tab: Pick<Tab, ReqField | "telnet" | "serial">) => (tabReq(tab) ?? tab.telnet ?? tab.serial)?.profileId;
+export const tabProfile = (tab: Pick<Tab, ReqField | "telnet" | "serial">): Profile | undefined => {
+  const pid = tabProfileId(tab);
   return pid ? app.profiles.find((p) => p.id === pid) : undefined;
 };
 
@@ -4847,7 +4882,8 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
       defaultPath: logFileName(tab.title),
       filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
-    if (!path || !active()) return;
+    if (!path) return;
+    if (!active()) return toast(tr("session.terminalNotOpen"));
     const logId = await api.sessionLogStart(termId, path, plain);
     if (active()) Object.assign(pane, { logging: true, logPath: path, logId, manualLog: { path, plain } });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));

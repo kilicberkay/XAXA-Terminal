@@ -18,6 +18,7 @@
   "forwards.destHost": "Hedef adres",
   "forwards.destPort": "Hedef port",
   "forwards.exposedWarning": "<b>{host}</b> yerel döngü (loopback) adresi değil: ağdaki diğer makineler de bu tüneli kullanabilir. Yalnızca bu bilgisayar için 127.0.0.1 kullan.",
+  "forwards.dynamicLoopback": "SOCKS tüneli yalnızca bu bilgisayarda çalışır. 127.0.0.1 kullan.",
   "forwards.start": "Tüneli başlat",
   "forwards.active": "Etkin tüneller",
   "forwards.refresh": "Yenile",

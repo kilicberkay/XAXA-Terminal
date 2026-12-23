@@ -663,7 +663,14 @@ describe("TabBar — overflow and rename request", () => {
       observers.forEach((cb) => cb());
       await flush();
       expect(scrollIntoView.mock.contexts[0]).toBe(tabGroup("bash"));
-      await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
+      const list = screen.getByRole("button", { name: "All tabs" });
+      await fireEvent.click(list);
+      // A second click closes it: the press comes first and must not be undone by its click
+      await fireEvent.pointerDown(list);
+      await fireEvent.click(list);
+      expect(screen.queryByRole("menu")).toBeNull();
+      await fireEvent.pointerDown(list);
+      await fireEvent.click(list);
       const items = screen.getAllByRole("menuitemradio");
       expect(items.map((m) => m.textContent?.trim())).toEqual(["bash", "web-1", "SFTP: web-1"]);
       // The active tab is the checked radio item, not just an icon
