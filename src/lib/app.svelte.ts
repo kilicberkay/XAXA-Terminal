@@ -2628,10 +2628,12 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
   syncTitle(tab);
 };
 /**
- * Activates the next pane (after the focused one, across tabs, wrapping) whose agent is in the given state.
+ * Activates the next pane (after the focused one, across tabs, then the other windows, wrapping) whose agent is in the
+ * given state.
  * Returns false when there is none.
  */
 export function focusNextAgent(state: AgentState): boolean {
+  const others = [...otherWindows.values()].filter((w) => (state === "idle" ? 0 : state === "blocked" ? w.waiting : w[state])).length;
   const all = app.order.flatMap((id) => {
     const tab = app.tabs.find((t) => t.id === id);
     return tab ? tab.panes.map((pane) => ({ tab, pane })) : [];
@@ -2641,11 +2643,17 @@ export function focusNextAgent(state: AgentState): boolean {
   for (let k = 1; k <= all.length; k++) {
     const { tab, pane } = all[(start + k) % all.length];
     if (pane.agent?.state !== state) continue;
+    // Past the last one here: every other window gets its turn before the round starts again
+    if (start + k >= all.length && elsewhere < others) break;
+    elsewhere = 0;
     jumpToPane(tab, pane);
     return true;
   }
+  elsewhere++;
   return state !== "idle" && focusOtherWaitingWindow(state);
 }
+/** Other windows focusNextAgent showed since the last agent in this one */
+let elsewhere = 0;
 
 /**
  * Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started. zoom (Projects view): true shows
