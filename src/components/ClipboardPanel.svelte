@@ -95,7 +95,14 @@
   }
 
   /** Copying again moves the entry to the top (no duplicate) */
-  const copyBack = (e: ClipEntry) => void copyText(e.text, t("clipboard.copied"), e.source, e.target);
+  const copyBack = (e: ClipEntry) => copyText(e.text, t("clipboard.copied"), e.source, e.target);
+
+  /** A row that moves takes its buttons out of the page for a moment, which drops the focus: it goes back to the button used */
+  async function keepFocus(button: HTMLElement, change: Promise<unknown>): Promise<void> {
+    await change;
+    await tick();
+    if (document.activeElement === document.body) button.focus();
+  }
 
   /** Goes through the terminal's own paste: multi-line and risky-paste confirmations, escape sequences removed */
   function pasteInto(e: ClipEntry): void {
@@ -192,7 +199,7 @@
                 class="min-w-0 flex-1 rounded px-1 text-start"
                 aria-label={t("clipboard.copyFor", { text: label })}
                 title={t("clipboard.copy")}
-                onclick={() => copyBack(e)}
+                onclick={(ev) => void keepFocus(ev.currentTarget, copyBack(e))}
               >
                 <span class="block truncate font-mono text-xs text-fg" dir="auto">{firstLine(e)}</span>
                 <span class="flex min-w-0 items-center gap-1 text-[11px] text-muted">
@@ -242,7 +249,7 @@
                 aria-label={t("clipboard.pinFor", { text: label })}
                 title={t(e.pinned ? "clipboard.unpin" : "clipboard.pin")}
                 disabled={busy}
-                onclick={() => void edit({ pin: { id: e.id, pinned: !e.pinned } })}
+                onclick={(ev) => void keepFocus(ev.currentTarget, edit({ pin: { id: e.id, pinned: !e.pinned } }))}
               >
                 <Icon name="pin" size={13} />
               </button>
