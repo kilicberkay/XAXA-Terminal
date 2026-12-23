@@ -314,6 +314,23 @@ describe("DesktopMonitorWindow", () => {
     expect(container.querySelector("canvas")?.hidden).toBe(true);
   });
 
+  it("draws frames also while its own window reports minimized, and never stops the session's output", async () => {
+    let onFrameId = -1;
+    const m = mockApi({
+      "plugin:window|is_minimized": () => true,
+      rdp_add_mirror: (args) => {
+        onFrameId = (args.onFrame as { id: number }).id;
+      },
+    });
+    const { container } = render(DesktopMonitorWindow, { connId: "c1", idx: 1, ox: 0, oy: 0, vw: 64, vh: 48 });
+    window.dispatchEvent(new Event("blur"));
+    await new Promise((r) => setTimeout(r));
+    internals().runCallback(onFrameId, { index: 0, message: makeRectFrame(0, 0, 1, 1, [1, 2, 3, 255]).buffer });
+    const ctx = getMockCtx(container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement);
+    expect(ctx.drawImage).toHaveBeenCalled();
+    expect(m.called("rdp_set_output_visible")).toBe(false);
+  });
+
   it("a secondary window follows the Unicode, view-only and capture modes of the main window", async () => {
     const m = mockApi();
     const input = { keyboardGrab: false, unicodeInput: true, viewOnly: false };

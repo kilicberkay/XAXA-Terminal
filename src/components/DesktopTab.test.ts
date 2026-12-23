@@ -1947,25 +1947,82 @@ describe("DesktopTab", () => {
       ]);
     });
 
-    it("a hidden VNC session stops asking for updates, and a minimized window stops both kinds", () => {
+    it("a hidden VNC session stops asking for updates", () => {
       const m = mockApi();
       vi.useFakeTimers();
-      const vnc = render(DesktopTab, { tab: makeVncTab() });
+      render(DesktopTab, { tab: makeVncTab() });
       setActive("other-tab");
       vi.advanceTimersByTime(3000);
       setActive("vnc-tab-1");
       expect(m.argsOf("vnc_set_output_visible").map((v) => v.visible)).toEqual([false, true]);
-      vnc.unmount();
+    });
 
+    /** WebView2 keeps document.visibilityState at "visible" for a window that is minimized or in the tray */
+    const windowAway = async (away: boolean) => {
+      windowGone = away;
+      window.dispatchEvent(new Event(away ? "blur" : "focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    let windowGone = false;
+    const awayBy = (cmd: string) => ({
+      "plugin:window|is_minimized": () => cmd === "is_minimized" && windowGone,
+      "plugin:window|is_visible": () => !(cmd === "is_visible" && windowGone),
+    });
+
+    it.each([
+      ["rdp", "is_minimized"],
+      ["rdp", "is_visible"],
+      ["vnc", "is_minimized"],
+      ["vnc", "is_visible"],
+    ])("%s: a window that is away (%s) stops the picture, and one request brings it back at once", async (kind, cmd) => {
+      const m = mockApi(awayBy(cmd));
+      vi.useFakeTimers();
+      render(DesktopTab, { tab: kind === "rdp" ? makeRdpTab() : makeVncTab() });
+      const calls = () => m.argsOf(`${kind}_set_output_visible`).map((v) => v.visible);
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(calls()).toEqual([false]);
+      } finally {
+        await windowAway(false);
+      }
+      expect(calls()).toEqual([false, true]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls()).toEqual([false, true]);
+    });
+
+    it("the windows on the other monitors keep their picture while the main window is minimized", async () => {
+      const { m } = await renderTwoMonitors(awayBy("is_minimized"));
+      vi.useFakeTimers();
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+      } finally {
+        await windowAway(false);
+      }
+      expect(outputCalls(m)).toEqual([]);
+    });
+
+    it("a recording keeps its picture while the window is minimized", async () => {
+      const m = mockApi({
+        ...awayBy("is_minimized"),
+        rdp_set_view_only: () => undefined,
+        desktop_resolve_capture_path: () => "/tmp/test.mp4",
+        rdp_record_start: () => undefined,
+      });
       render(DesktopTab, { tab: makeRdpTab() });
-      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      document.dispatchEvent(new Event("visibilitychange"));
-      flushSync();
-      vi.advanceTimersByTime(3000);
-      hidden.mockRestore();
-      document.dispatchEvent(new Event("visibilitychange"));
-      flushSync();
-      expect(outputCalls(m).map((v) => v.visible)).toEqual([false, true]);
+      await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+      await screen.findByRole("button", { name: "Stop recording" });
+      vi.useFakeTimers();
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+      } finally {
+        await windowAway(false);
+      }
+      expect(outputCalls(m)).toEqual([]);
+      expect(m.called("rdp_record_stop")).toBe(false);
     });
 
     it("resumes output when the hidden view goes away (the tab may move to another window)", async () => {

@@ -78,6 +78,7 @@
     XK_SUPER_L,
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
+  import { windowView } from "../lib/windowView.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
@@ -852,10 +853,8 @@
   const OUTPUT_HIDE_DELAY_MS = 3000;
   const OUTPUT_RETRY_MS = 1000;
   let disposedOutput = false;
-  // Also false while the window is minimized
-  let pageVisible = $state(!document.hidden);
   const outputShown = () =>
-    app.vault !== "locked" && ((app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1);
+    app.vault !== "locked" && ((app.activeId === tab.id && windowView.shown) || recording || multiMonitorCount > 1);
   const sendOutputVisible = (connId: string, visible: boolean) =>
     (isRdp ? api.rdpSetOutputVisible : api.vncSetOutputVisible)(connId, visible);
   let suppressedConn: string | null = null;
@@ -2895,7 +2894,6 @@
   }
 </script>
 
-<svelte:document onvisibilitychange={() => (pageVisible = !document.hidden)} />
 <svelte:window
   onkeydown={onWindowKeyDown}
   onpointerdown={onWindowPointerDown}
