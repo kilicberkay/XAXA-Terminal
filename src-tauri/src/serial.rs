@@ -178,8 +178,25 @@ impl PortConfig {
         }
         s.set_stop_bits(self.stop_bits);
         s.set_flow_control(self.flow_control);
+        #[cfg(windows)]
+        {
+            let flags = &mut s.as_raw_dbc_mut()._bitfield;
+            *flags = windows_lines(*flags, self.flow_control == serial2::FlowControl::RtsCts);
+        }
         Ok(s)
     }
+}
+
+/// The flags of a Windows DCB with DTR and RTS on while the port is open, as Unix has them: many USB boards send nothing
+/// without DTR. With RTS/CTS the driver turns RTS off while its input buffer is full (serial2 has it on only while
+/// sending). `fAbortOnError`, left on by another program, would end the session at the first damaged byte.
+#[cfg(any(windows, test))]
+fn windows_lines(flags: u32, rts_cts: bool) -> u32 {
+    const DTR_CONTROL: u32 = 0b11 << 4;
+    const RTS_CONTROL: u32 = 0b11 << 12;
+    const ABORT_ON_ERROR: u32 = 1 << 14;
+    let rts = if rts_cts { 2 } else { 1 };
+    flags & !(DTR_CONTROL | RTS_CONTROL | ABORT_ON_ERROR) | 1 << 4 | rts << 12
 }
 
 fn validate_open_args(
@@ -489,6 +506,17 @@ mod tests {
         drop((device, pty));
         let exit = wait_event(&app, &exits, "termId", &id);
         assert!(!exit["reason"].is_null(), "{exit}");
+    }
+
+    #[test]
+    fn windows_ports_open_with_dtr_and_rts_on() {
+        // What serial2 sets for no flow control (binary, DTR and RTS off) and for RTS/CTS (CTS checked, RTS toggled)
+        assert_eq!(windows_lines(0x0001, false), 0x1011);
+        assert_eq!(windows_lines(0x3005, true), 0x2015);
+        // Only DTR, RTS and abort-on-error change
+        let others = !(0b11 << 4 | 0b11 << 12 | 1 << 14);
+        assert_eq!(windows_lines(u32::MAX, false), others | 1 << 4 | 1 << 12);
+        assert_eq!(windows_lines(u32::MAX, true), others | 1 << 4 | 2 << 12);
     }
 
     #[test]
