@@ -6,7 +6,7 @@ import { app } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { transfers, type Transfer } from "../../lib/transfers.svelte";
-import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
 const dialogOpen = vi.hoisted(() => vi.fn());
@@ -200,6 +200,7 @@ describe("FilePane: listing", () => {
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await flush();
     expect(more.getAttribute("aria-expanded")).toBe("false");
+    await expectMenuToggles(more);
   });
 
   it("shows 'Loading…' and aria-busy while loading", async () => {

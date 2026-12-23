@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi } from "./test-utils";
 
 // jsdom has no matchMedia; settings.svelte calls it when the module loads
 vi.hoisted(() => {
@@ -273,6 +273,14 @@ describe("Sidebar — context menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(more.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(more);
+  });
+
+  it("a second click on a row's More actions or the selection's Actions closes the menu", async () => {
+    render(Sidebar);
+    await expectMenuToggles(screen.getByRole("button", { name: "More actions: nas" }));
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.keyDown(profileButton("nas"), { key: " ", ctrlKey: true });
+    await expectMenuToggles(screen.getByRole("button", { name: "Actions…" }));
   });
 
   it("Shift+F10 and the ContextMenu key open the menu from the keyboard", async () => {

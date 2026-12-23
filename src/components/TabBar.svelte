@@ -559,7 +559,7 @@
     x={menu.x}
     y={menu.y}
     items={menu.items}
-    button={menu.opener}
+    button={menu.opener === tabListBtn ? tabListBtn : undefined}
     onclose={() => {
       const el = menu?.opener;
       menu = null;
