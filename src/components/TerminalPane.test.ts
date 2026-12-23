@@ -572,6 +572,48 @@ describe("TerminalPane — input and output", () => {
     vi.useRealTimers();
   });
 
+  it("a serial port is connecting, not connected, on every open and reopen; a new reason for failing is shown", async () => {
+    vi.useFakeTimers();
+    const opens: { ok: (id: string) => void; fail: (e: string) => void }[] = [];
+    mockApi({ serial_open: () => new Promise<string>((ok, fail) => opens.push({ ok, fail })) });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs.at(-1)!;
+    tab.serial!.view = { reopen: true, hex: false, echo: false, lineEnd: "CR" };
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await advance();
+    expect(statusText()).toBe("Connecting…");
+    expect(tabStatus(tab)).toBe("connecting");
+    opens[0].ok("ser1");
+    await advance();
+    expect(tabStatus(tab)).toBe("connected");
+    handleTermExit({ termId: "ser1", code: null, reason: null });
+    for (const reason of ["err.serial.busy", "err.serial.busy", "err.serial.denied"]) {
+      await advance(2100);
+      expect(tabStatus(tab)).toBe("connecting");
+      // Trying again in the background does not cover the output
+      expect(screen.queryByText("Connecting…")).toBeNull();
+      opens.at(-1)!.fail(reason);
+      await advance();
+      expect(tabStatus(tab)).toBe("closed");
+    }
+    const text = terms.at(-1)!.text();
+    expect(text.split("in use by another tab")).toHaveLength(2);
+    expect(text.split("No permission to use the serial port")).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("serial local echo starts a new line on Enter; the device still gets the chosen line end", async () => {
+    const ipc = mockApi({ serial_open: () => "ser1" });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs.at(-1)!;
+    tab.serial!.view = { reopen: false, hex: false, echo: true, lineEnd: "LF" };
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    terms.at(-1)!.type("one\r");
+    expect(terms.at(-1)!.text()).toContain("one\r\n");
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["one\n"]);
+  });
+
   it("Telnet: says it is connecting, echoes on request and gives the reason the session ended", async () => {
     let opened = (_: string) => {};
     mockApi({ telnet_open: () => new Promise<string>((done) => (opened = done)) });

@@ -18,7 +18,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
+  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
@@ -174,6 +174,8 @@
   let telnetEcho = $state(false);
   // State: turning auto-reopen off while a retry failed must show the "[exited]" line
   let retryingSerial = $state(false);
+  /** Why the last try to open the port failed: a retry that fails for the same reason says nothing */
+  let openFailure = "";
   $effect(() => {
     if (!serial || !autoReopen || !pane.exited || pane.connecting) return;
     const timer = setTimeout(() => {
@@ -1105,8 +1107,7 @@
       });
       t.onData((data) => {
         if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho)) {
-          const end = serial ? SERIAL_LINE_ENDS[line.lineEnd] : "\r\n";
-          t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", end));
+          t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", "\r\n"));
         }
         const mouseReport = MOUSE_REPORT.test(data);
         // Wheel cursor keys and mouse reports belong to the pane they happened in, not to broadcast input
@@ -1774,7 +1775,7 @@
       }
       return api.localOpen(shell, null, size.cols, size.rows, out);
     };
-    if (telnet) setOpening(pane);
+    if (telnet || (!src && tab.kind === "serial")) setOpening(pane);
     try {
       id =
         src?.kind === "local"
@@ -1798,6 +1799,7 @@
         t.write(`\r\n[${tr("terminal.reconnected")}]\r\n`);
         retryingSerial = false;
       }
+      openFailure = "";
       openedId = id;
       setPaneTerm(pane, id, !!log);
       if (log) {
@@ -1813,7 +1815,9 @@
       refit(); // in case the size changed while opening
     } catch (e) {
       if (!live()) return;
-      if (!retryingSerial) t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
+      const failure = errorText(e);
+      if (!retryingSerial || failure !== openFailure) t.write(`\x1b[31m${failure}\x1b[0m\r\n`);
+      openFailure = failure;
       markExited(pane, null);
     }
   }
@@ -2340,7 +2344,7 @@
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
 
-  {#if pane.connecting || pane.opening}
+  {#if pane.connecting || (pane.opening && !retryingSerial)}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
       <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
     </div>
