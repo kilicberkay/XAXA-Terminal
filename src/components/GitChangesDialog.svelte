@@ -329,8 +329,9 @@
           <div class="flex items-center gap-1.5">
             <Icon name="git-branch" size={13} class="text-muted" />
             <select
-              class="field field-sm h-7 w-auto max-w-[14rem] py-0 font-mono text-xs"
+              class="field field-sm h-7 w-auto max-w-[14rem] truncate py-0 font-mono text-xs"
               dir="ltr"
+              title={currentBranch}
               aria-label={t("git.switchBranch")}
               value={currentBranch}
               disabled={!!busyOp}
