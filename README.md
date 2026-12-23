@@ -36,7 +36,7 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 <img alt="XAXA Terminal v0.9.39 product walkthrough" src="docs/demos/overview.gif" width="100%">
 </details>
 
-<sub>Screenshots and demos show the real v0.9.39 app on Linux, connected to local test servers. Host names, files and agent messages in them are sample data.</sub>
+<sub>Screenshots and demos show the v0.9.39 interface with a simulated backend. Hosts, files, agent messages and the remote desktop in them are sample data, not live connections.</sub>
 
 ---
 
