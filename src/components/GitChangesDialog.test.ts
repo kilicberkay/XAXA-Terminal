@@ -539,4 +539,165 @@ describe("GitChangesDialog", () => {
     await settle();
     expect([...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")].map((r) => r.title)).toEqual(["docs/\u0130ndirme.md"]);
   });
+
+  it("keeps its size in every state: loading, an error, the files, none left", async () => {
+    let answer: () => unknown = () => ({ root: "/r", files: [FILES[0]], truncated: false });
+    mockApi({ git_changed_files: () => answer(), git_file_diff: () => DIFFS["src/a.ts"] });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    const content = dialog.querySelector<HTMLElement>("[data-changes]")!;
+    // jsdom has no layout: the height is set on the one element around all states, whatever it holds
+    expect([...content.classList]).toEqual(expect.arrayContaining(["min-h-[calc(90vh-5rem)]", "md:h-[calc(90vh-5rem)]"]));
+    expect(within(content).getByRole("status").textContent).toBe("Loading…");
+    await settle();
+    expect(within(content).getByRole("list", { name: "Changed files" })).toBeTruthy();
+    answer = () => ({ root: "/r", files: [], truncated: false });
+    await emit("git-changed", { root: "/r", distro: null });
+    await settle();
+    within(content).getByText("No uncommitted changes");
+    answer = () => {
+      throw "err.git.timeout";
+    };
+    await emit("git-changed", { root: "/r", distro: null });
+    await settle();
+    within(content).getByRole("alert");
+    expect(dialog.querySelector("[data-changes]")).toBe(content);
+  });
+
+  it("shows the last diff under its own name until the next one is there; no line of it can be picked", async () => {
+    const files = ["a.ts", "b.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
+    const answers: Record<string, (d: GitFileDiff) => void> = {};
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: false }),
+      git_file_diff: (a) => new Promise<GitFileDiff>((r) => (answers[a.file as string] = r)),
+      git_discard: () => null,
+    });
+    const { app } = await import("../lib/app.svelte");
+    app.tabs = [{ id: "t1", panes: [agentPaneOf("p1", "t-1")] } as never];
+    try {
+      render(GitChangesDialog, {
+        root: "/r",
+        distro: null,
+        name: "app",
+        agentPane: { paneId: "p1", termId: "t-1", label: "Claude Code" },
+        onclose: () => {},
+      });
+      await settle();
+      const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+      const named = () => dialog.querySelector("[data-selected-file-path]")?.textContent?.trim();
+      const line = () => dialog.querySelector<HTMLButtonElement>('[data-diff-line="right:1"]')!;
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
+      answers["a.ts"]({ before: "", after: "in a\n", binary: false, tooLarge: false });
+      await settle();
+      const pane = line().parentElement;
+
+      await fireEvent.click(rows[1]);
+      await settle();
+      expect(rows[1].getAttribute("aria-current")).toBe("true");
+      expect([named(), line().textContent]).toEqual(["a.ts", expect.stringContaining("in a")]);
+      expect(within(dialog).queryByText("Loading…")).toBeNull();
+      await fireEvent.click(line());
+      expect(dialog.querySelector("[data-send-to-agent]")).toBeNull();
+      // Discard belongs to the name beside it
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }));
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes?" }));
+      await settle();
+      expect(ipc.argsOf("git_discard").map((a) => a.file)).toEqual(["a.ts"]);
+
+      answers["b.ts"]({ before: "", after: "in b\n", binary: false, tooLarge: false });
+      await settle();
+      expect([named(), line().textContent]).toEqual(["b.ts", expect.stringContaining("in b")]);
+      // Another file starts at the top (a new pane), the same one read again keeps its place, the picked line and the note
+      const shown = line().parentElement;
+      expect(shown).not.toBe(pane);
+      await fireEvent.click(line());
+      await fireEvent.input(within(dialog).getByRole("textbox", { name: "Note for agent" }), { target: { value: "why?" } });
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Refresh" }));
+      await settle();
+      answers["b.ts"]({ before: "", after: "in b\n", binary: false, tooLarge: false });
+      await settle();
+      expect(line().parentElement).toBe(shown);
+      expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Note for agent" }).value).toBe("why?");
+    } finally {
+      app.tabs = [];
+    }
+  });
+
+  it("a refresh that fails says so and keeps the files, the diff and the commit message", async () => {
+    let fail = false;
+    mockApi({
+      git_changed_files: () => {
+        if (fail) throw "err.git.timeout";
+        return { root: "/r", files: [FILES[0]], truncated: false };
+      },
+      git_file_diff: () => DIFFS["src/a.ts"],
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    const list = within(dialog).getByRole("list", { name: "Changed files" });
+    const msg = within(dialog).getByRole<HTMLInputElement>("textbox", { name: /Commit message/ });
+    await fireEvent.input(msg, { target: { value: "feat: sample" } });
+    fail = true;
+    await emit("git-changed", { root: "/r", distro: null });
+    await settle();
+    within(dialog).getByRole("alert");
+    expect(within(dialog).getByRole("list", { name: "Changed files" })).toBe(list);
+    expect(within(dialog).getByRole("textbox", { name: /Commit message/ })).toBe(msg);
+    within(dialog).getByText("Lines added: 1, removed: 1");
+    fail = false;
+    await emit("git-changed", { root: "/r", distro: null });
+    await settle();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(msg.value).toBe("feat: sample");
+  });
+
+  it("gives the focus back after an action: its button, else the selected file", async () => {
+    let files = ["a.ts", "b.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
+    // A browser takes the focus off a button that gets disabled, jsdom does not
+    const blur = () => (document.activeElement as HTMLElement).blur();
+    mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_stage: () => blur(),
+      git_discard: () => {
+        blur();
+        files = [files[0]];
+      },
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    const click = async (name: string) => {
+      const b = within(dialog).getByRole("button", { name });
+      b.focus();
+      await fireEvent.click(b);
+      await settle();
+      await settle();
+      return b;
+    };
+    const stage = await click("Stage file: b.ts");
+    expect(document.activeElement).toBe(stage);
+    await click("Discard changes: b.ts");
+    await click("Discard changes?: b.ts");
+    expect(document.activeElement).toBe(dialog.querySelector("[data-file-row]"));
+  });
+
+  it("the filter stays while it holds text, also when only a few files are left", async () => {
+    let files = [1, 2, 3, 4, 5, 6].map((n): GitChange => ({ path: `src/${n}.ts`, orig: null, kind: "modified" }));
+    mockApi({ git_changed_files: () => ({ root: "/r", files, truncated: false }), git_file_diff: () => DIFFS["src/a.ts"] });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    const filter = () => within(dialog).queryByRole<HTMLInputElement>("searchbox", { name: /Filter files/ });
+    await fireEvent.input(filter()!, { target: { value: "6.ts" } });
+    files = files.slice(0, 5);
+    await emit("git-changed", { root: "/r", distro: null });
+    await settle();
+    expect(dialog.querySelectorAll("[data-file-row]")).toHaveLength(0);
+    expect(filter()?.value).toBe("6.ts");
+    await fireEvent.input(filter()!, { target: { value: "" } });
+    await settle();
+    expect(dialog.querySelectorAll("[data-file-row]")).toHaveLength(5);
+  });
 });

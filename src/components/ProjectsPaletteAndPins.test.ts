@@ -162,6 +162,17 @@ describe("B2: Command Palette project: category", () => {
     expect(app.tabs[1].panes[0].localCwd).toBe("/work/picked");
   });
 
+  it("a closed project saved on a drive that is a WSL share opens in its distro", async () => {
+    mockApi({ local_folder_target: () => ({ distro: "Ubuntu", path: "/srv/app" }) });
+    app.shells = [{ id: "wsl:Ubuntu", name: "Ubuntu", path: "wsl.exe", args: [] }];
+    pinProject({ path: "L:\\srv\\app", name: "app", shell: "powershell" });
+    render(CommandPalette, { props: { open: true } });
+    const input = screen.getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "app: New terminal" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(app.tabs.map((x) => [x.shell, x.panes[0].localCwd])).toEqual([["wsl:Ubuntu", "/srv/app"]]));
+  });
+
   it("runs Start Codex in project from Command Palette", async () => {
     const writes: unknown[] = [];
     mockApi({ term_write: (a) => void writes.push(a) });

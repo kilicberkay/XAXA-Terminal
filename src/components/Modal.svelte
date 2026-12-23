@@ -55,13 +55,14 @@
 </script>
 
 <!-- Native <dialog>: focus trap, Esc and accessibility come from the browser.
+     No max-height of its own: the browser's one is below the content's 90vh in a very low window and cut the title off.
      Named by the visible heading; aria-label is the fallback while the content (and the heading) is not rendered. -->
 <dialog
   bind:this={dialog}
   aria-label={title}
   aria-labelledby="{uid}-title"
   aria-describedby={describedby}
-  class="modal m-auto w-[calc(100%-2rem)] {width} overflow-hidden whitespace-normal rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  class="modal m-auto max-h-none w-[calc(100%-2rem)] {width} overflow-hidden whitespace-normal rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
   onpointerdown={(e) => (backdropDown = e.target === dialog)}
   onclick={(e) => {
     if (backdropDown && e.target === dialog) requestClose();

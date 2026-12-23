@@ -2,7 +2,7 @@
 import { untrack } from "svelte";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type FolderTarget, type ShellInfo } from "./api";
-import { app, defaultShellId, effectivePaneShell, isLocalPane, jumpToPane, onLocalOpen, openLocalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
+import { app, defaultShellId, effectivePaneShell, isLocalPane, jumpToPane, onLocalOpen, openTerminalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
 import { t } from "./i18n.svelte";
 import { folderHead, groupProjects, missingFolders, paneHead, projectKey, projectTab, shellDistro } from "./projects.svelte";
 import { settings } from "./settings.svelte";
@@ -333,22 +333,47 @@ export function folderShell(target: FolderTarget, shells: readonly ShellInfo[], 
   return { shell: null, path: target.path };
 }
 
-/** Opens a local terminal in a folder picked or dropped in the OS (a WSL folder in its distro); false with a toast if it can't */
-export async function openProjectFolder(folder: string): Promise<boolean> {
+interface OpenSaved {
+  command?: string;
+  /** Brings the project forward when it is open already */
+  show?: boolean;
+}
+
+/**
+ * Opens a local terminal in a folder picked or dropped in the OS (a WSL folder in its distro); false with a toast if it
+ * can't. saved: a project's folder, which opens as it was saved unless it is in a detected distro.
+ */
+export async function openProjectFolder(folder: string, saved?: OpenSaved & { asSaved: () => void }): Promise<boolean> {
   let target: FolderTarget;
   try {
     target = await api.localFolderTarget(folder);
   } catch (e) {
-    toast(errorText(e), "error");
-    return false;
+    if (saved) saved.asSaved();
+    else toast(errorText(e), "error");
+    return !!saved;
   }
   const open = folderShell(target, app.shells, defaultShellId());
+  if (saved && (!open || !target.distro)) {
+    saved.asSaved();
+    return true;
+  }
   if (!open) {
     toast(t("sidebar.unknownDistro", { name: target.distro ?? "" }), "error");
     return false;
   }
-  openLocalIn(open.shell, open.path);
+  if (!saved?.show || !showOpenProject(keyOf(open.path, target.distro)))
+    openTerminalIn(undefined, open.shell, open.path, { command: saved?.command });
   return true;
+}
+
+/**
+ * Opens a terminal in a pinned or recent project's folder. Saved with the letter of a drive that is a WSL share (before
+ * picked folders were mapped, or by a Windows shell there), it opens in its distro; the saved entry stays as it is.
+ */
+export function openSavedProject(path: string, shell: string | null, { command, show }: OpenSaved = {}): void {
+  const asSaved = () => openTerminalIn(undefined, shell, path, { command });
+  if (/^[A-Za-z]:[\\/]/.test(path) && !shellDistro(shell)) void openProjectFolder(path, { asSaved, command, show });
+  else asSaved();
 }
 
 /** Opens the system folder picker dialog (with safe fallback in non-Tauri/test environments) and opens a local terminal there */
@@ -363,6 +388,22 @@ export async function pickAndOpenProjectFolder(title?: string): Promise<string |
   return folder && (await openProjectFolder(folder)) ? folder : null;
 }
 
+/** Switches to an open project's workspace, or to the tab window it is open in; false when it is not open */
+function showOpenProject(key: string): boolean {
+  const orderedTabs = app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t): t is Tab => !!t);
+  const openProj = groupProjects(orderedTabs).projects.find((p) => p.key === key);
+  if (openProj && openProj.rows.length > 0) {
+    const tab = projectTab(openProj) ?? openProj.rows[0].tab;
+    const rows = openProj.rows.filter((r) => r.tab === tab);
+    jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
+    return true;
+  }
+  // Open only in a tab window: that window comes forward, like its row in the sidebar
+  const label = openProj ? undefined : [...otherWindows].find(([, w]) => w.projects?.some((p) => p.key === key))?.[0];
+  if (label) api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
+  return !!label;
+}
+
 /**
  * Jumps to pinned project #slot (1..9). If it has open panes, switches to its project workspace;
  * otherwise opens a new local terminal in its folder. Returns true if a pinned project existed at that slot.
@@ -371,21 +412,9 @@ export function jumpToPinnedProject(slot: number): boolean {
   if (slot < 1 || slot > 9) return false;
   const pin = store.pinned[slot - 1];
   if (!pin) return false;
-  const orderedTabs = app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t): t is Tab => !!t);
-  const { projects } = groupProjects(orderedTabs);
-  const k = keyOf(pin.path, pin.distro);
-  const openProj = projects.find((p) => p.key === k);
-  // Open only in a tab window: that window comes forward, like its row in the sidebar
-  const label = openProj ? undefined : [...otherWindows].find(([, w]) => w.projects?.some((p) => p.key === k))?.[0];
-  if (openProj && openProj.rows.length > 0) {
-    const tab = projectTab(openProj) ?? openProj.rows[0].tab;
-    const rows = openProj.rows.filter((r) => r.tab === tab);
-    jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
-  } else if (label) {
-    api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
-  } else {
+  if (!showOpenProject(keyOf(pin.path, pin.distro))) {
     recordRecentProject(pin);
-    openLocalIn(resolveProjectShell(pin), pin.path);
+    openSavedProject(pin.path, resolveProjectShell(pin), { show: true });
   }
   return true;
 }

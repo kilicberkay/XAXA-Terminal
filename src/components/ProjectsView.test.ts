@@ -1132,11 +1132,23 @@ describe("Projects as workspaces", () => {
     ];
     settings.defaultShell = "wsl:Ubuntu";
     try {
+      let target = { distro: null as string | null, path: "C:\\work\\app", fixedDrive: true };
+      mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], local_folder_target: () => target });
       pinProject({ path: "C:\\work\\app", name: "app" });
       await show(tab("own", [pane({ localCwd: "/w/own" })]));
-      await fireEvent.contextMenu(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
-      await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+      const startClaude = async () => {
+        await fireEvent.contextMenu(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
+        await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+        await settle();
+      };
+      await startClaude();
       expect(app.tabs.at(-1)!.shell).toBe("pwsh");
+      app.tabs.splice(1);
+      flushSync();
+      // The drive is a WSL share: in its distro, like the same folder picked in the dialog
+      target = { distro: "Ubuntu", path: "/srv/app", fixedDrive: false };
+      await startClaude();
+      expect([app.tabs.at(-1)!.shell, app.tabs.at(-1)!.panes[0].localCwd]).toEqual(["wsl:Ubuntu", "/srv/app"]);
     } finally {
       settings.defaultShell = "";
     }
