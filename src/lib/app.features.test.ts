@@ -643,6 +643,7 @@ describe("quick connect", () => {
         kind: "s3",
         title: "s3.example.com/my-bucket",
         s3Req: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "my-bucket", pathStyle: false, accessKey: "AKIDEXAMPLE", profileId: null, secret: null, saveSecret: false },
+        fmPaths: { remote: "/my-bucket/dir" },
       },
     ],
     ["s3://key@minio.lan:9000", { kind: "s3", title: "minio.lan", s3Req: { endpoint: "https://minio.lan:9000", bucket: null } }],
@@ -721,6 +722,49 @@ describe("quick connect", () => {
     draft("rdp://win.lan:3390", { name: "win.lan", protocol: "rdp", host: "win.lan", port: 3390 });
     draft("ftpes://files.lan", { name: "files.lan", protocol: "ftpes", host: "files.lan", port: 21 });
     expect(a.app.tabs).toHaveLength(n);
+  });
+
+  it("an s3:// address opens a saved session of exactly that server, never one that only looks like it", () => {
+    a.io.handlers.s3_connect = () => new Promise(() => {});
+    const s3 = (id: string, endpoint: string, bucket: string | null = null) =>
+      prof(id, { protocol: "s3", host: "", port: 443, username: "KEY", s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } });
+    a.app.profiles = [
+      s3("none", ""),
+      s3("data", "https://data.example.com:9000"),
+      s3("photos", "https://s3.example.net", "photos"),
+      s3("logs", "https://s3.example.net", "logs"),
+      s3("http", "http://nas.example.org"),
+      s3("v6", "https://[2001:db8::5]:9000"),
+    ];
+    for (const [text, id] of [
+      ["s3://DATA.example.com:9000/b", "data"],
+      ["s3://KEY@data.example.com:9000", "data"],
+      ["s3://s3.example.net/logs/2026", "logs"],
+      ["s3://s3.example.net", "photos"],
+      ["s3://nas.example.org:80", "http"],
+      ["s3://[2001:DB8:0::5]:9000", "v6"],
+    ]) {
+      expect(a.quickConnect(text), text).toBe(true);
+      expect(tab().s3Req?.profileId, text).toBe(id);
+    }
+    // Part of a saved host, another port, another bucket, and a bucket name where the server belongs
+    const n = a.app.tabs.length;
+    for (const [text, endpoint] of [
+      ["s3://a.example.com/b", "https://a.example.com"],
+      ["s3://example.com", "https://example.com"],
+      ["s3://data.example.com/b", "https://data.example.com"],
+      ["s3://data.example.com:9001", "https://data.example.com:9001"],
+      ["s3://s3.example.net/other", "https://s3.example.net"],
+      ["s3://photos/2026", "https://photos"],
+    ]) {
+      a.app.editor = null;
+      expect(a.quickConnect(text), text).toBe(true);
+      expect(a.app.editor, text).toMatchObject({ profile: null, draft: { protocol: "s3", s3: { endpoint } } });
+    }
+    expect(a.app.tabs).toHaveLength(n);
+    // With a key typed too, a new unsaved tab asks for the secret: no saved one is used
+    expect(a.quickConnect("s3://KEY@a.example.com/b")).toBe(true);
+    expect(tab()).toMatchObject({ offerSave: true, s3Req: { endpoint: "https://a.example.com", profileId: null } });
   });
 
   it("liveSessions includes SSH, FTP/FTPS, Serial, and Telnet and disconnectSession closes each cleanly", async () => {
