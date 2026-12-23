@@ -1868,8 +1868,8 @@ pub struct RemoteFindResult {
 fn remote_find_result(stdout: &str) -> RemoteFindResult {
     let mut paths: Vec<String> = stdout
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        // The rest of a name with a line break
+        .filter(|l| l.starts_with('/'))
         .map(ToString::to_string)
         .collect();
     let truncated = paths.len() > REMOTE_FIND_LIMIT;
@@ -5066,11 +5066,12 @@ mod tests {
         assert!(res.truncated);
         assert_eq!(res.paths.len(), super::REMOTE_FIND_LIMIT);
         assert_eq!(res.paths.last().unwrap(), "/srv/f99");
-        let res = super::remote_find_result("/srv/a\n\n  /srv/b  \n");
+        // A name may end with a space; the rest of a name with a line break is no path
+        let res = super::remote_find_result("/srv/a\n\n/srv/b  \nrest\n/srv/ c\n");
         assert_eq!(
             res,
             super::RemoteFindResult {
-                paths: vec!["/srv/a".into(), "/srv/b".into()],
+                paths: vec!["/srv/a".into(), "/srv/b  ".into(), "/srv/ c".into()],
                 truncated: false
             }
         );
