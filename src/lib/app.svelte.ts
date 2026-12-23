@@ -4675,6 +4675,8 @@ function pause(tab: Tab, ms: number | null): Promise<void> {
 export const reconnectNow = (tab: Tab): void => wakers.get(tab.id)?.();
 
 export function cancelReconnect(tab: Tab): void {
+  // A running attempt is given up: autoReconnect drops what it still brings
+  if (tab.reconnect) tab.connecting = false;
   tab.reconnect = null;
   wakers.get(tab.id)?.();
 }
@@ -4756,7 +4758,7 @@ async function autoReconnect(tab: Tab, attempt: () => Promise<QuietResult>): Pro
     Object.assign(r, { at: null, offline: false });
     tab.connecting = true;
     const res = await attempt();
-    tab.connecting = false;
+    if (tab.reconnect === r) tab.connecting = false; // else cancelled: the flag may belong to a newer attempt
     if (!alive()) {
       if (typeof res === "object") res.drop();
       return;
