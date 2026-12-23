@@ -88,6 +88,25 @@ describe("ProfileDialog — new session", () => {
     expect(dialogOpen()).toBe(true);
   });
 
+  it("a pasted, percent-encoded WebDAV base path is decoded once; a saved one is left alone", async () => {
+    const saved = prof({ id: "dav", name: "Cloud", protocol: "webdavs", host: "cloud.example.com", port: 443, webdavPath: "/dav/100%25" });
+    const { unmount } = render(ProfileDialog, { profile: saved, onclose: vi.fn() });
+    await type("Name", "Cloud 2");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ name: "Cloud 2", webdavPath: "/dav/100%25" });
+    unmount();
+    for (const [typed, path] of [
+      ["/remote.php/dav/files/ann%40example.com/My%20Files", "/remote.php/dav/files/ann@example.com/My Files"],
+      ["/dav/50%", "/dav/50%"],
+    ]) {
+      const dialog = render(ProfileDialog, { profile: saved, onclose: vi.fn() });
+      await type("Base path (optional)", typed);
+      await submit();
+      expect(api.argsOf("profile_save").at(-1)!.profile).toMatchObject({ webdavPath: path });
+      dialog.unmount();
+    }
+  });
+
   it("whitespace-only fields count as empty; spaces in the host are rejected", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await type("Name", "   ");

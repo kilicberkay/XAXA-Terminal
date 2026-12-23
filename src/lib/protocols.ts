@@ -183,7 +183,7 @@ const URI_PROTOCOLS: Record<string, { protocol: Protocol; sftp: boolean }> = {
 /** `user[:password]@host[:port]`, split at the last @ (`admin@corp.local@host`); a password in an address is matched but never used (like launch.rs) */
 const AUTHORITY_RE = /^(?:([^\s:]+)(?::\S*)?@)?(\[[^\]\s]+\]|[^:\s@[\]]+)(?::(\d{1,5}))?$/;
 
-function safeDecode(value: string): string {
+export function safeDecode(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {

@@ -29,6 +29,7 @@
   import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { safeDecode } from "../lib/protocols";
   import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { clearClipboardLater } from "../lib/clipboard.svelte";
@@ -923,7 +924,10 @@
                 },
               }
             : {}),
-          ...(isWebDav && f.webdavPath.trim() ? { webdavPath: f.webdavPath.trim() } : {}),
+          // A copied address is percent-encoded; an unchanged path is decoded already
+          ...(isWebDav && f.webdavPath.trim()
+            ? { webdavPath: f.webdavPath === src?.webdavPath ? f.webdavPath : safeDecode(f.webdavPath.trim()) }
+            : {}),
           ...(isRdp && f.rdpDomain.trim() ? { rdpDomain: f.rdpDomain.trim() } : {}),
           ...(() => {
             if (!isDesktop) return {};
