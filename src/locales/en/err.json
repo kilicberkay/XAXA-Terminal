@@ -281,6 +281,7 @@
   "err.rdp.typingLimit": "Typing is limited to 32,768 characters at once. Use the clipboard for longer text",
   "err.rdp.monitorLayout": "Could not apply the selected monitor layout",
   "err.rdp.gatewayJump": "An RD Gateway cannot be used together with a jump host",
+  "err.rdp.folderComma": "The FreeRDP window cannot share a folder with a comma in its path. Choose another folder in the profile.",
   "err.rdp.gatewayIron": "The built-in IronRDP engine cannot connect through an RD Gateway. Install FreeRDP 3 or remove the gateway from the profile.",
   "err.rdp.gatewayCert": "The RD Gateway certificate is not trusted. Install its CA certificate on this computer.",
   "err.rdp.timeout": "RDP connection timed out",

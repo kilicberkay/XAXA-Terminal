@@ -3864,6 +3864,16 @@ fn wait_child_bounded(
     }
 }
 
+/// Writes `input` to a clipboard helper and waits for it; true when it succeeded in time. The write has its own
+/// thread: a helper that does not read would otherwise block the caller for good.
+fn feed_child_bounded(child: &mut std::process::Child, input: Vec<u8>) -> bool {
+    use std::io::Write as _;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
+    wait_child_bounded(child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+}
+
 /// Spawns a command with stdout piped, drains stdout on a reader thread so a full pipe cannot
 /// block the helper, and waits at most `timeout` (killing and reaping on timeout). `max_bytes`
 /// rejects oversized output. Err is only a spawn/pipe setup failure; Ok(None) means the child
@@ -3912,7 +3922,6 @@ fn read_command_output_bounded(
 
 #[cfg(target_os = "linux")]
 fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
-    use std::io::Write as _;
     let Ok(mut child) = std::process::Command::new(cmd)
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -3922,10 +3931,7 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     else {
         return false;
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+    feed_child_bounded(&mut child, text.as_bytes().to_vec())
 }
 
 /// Windows PowerShell reads its pipe in the console code page; base64 of the UTF-8 text survives it.
@@ -4116,22 +4122,16 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        use std::io::Write as _;
         let mut child = std::process::Command::new("pbcopy")
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        feed_child_bounded(&mut child, text.as_bytes().to_vec())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(windows)]
     {
-        use std::io::Write as _;
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut child = std::process::Command::new("powershell")
@@ -4140,17 +4140,10 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(
-                    base64::engine::general_purpose::STANDARD
-                        .encode(text)
-                        .as_bytes(),
-                )
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        let input = base64::engine::general_purpose::STANDARD.encode(text);
+        feed_child_bounded(&mut child, input.into_bytes())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -4822,7 +4815,6 @@ pub async fn desktop_record_close(id: String) -> CmdResult<()> {
 pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        use std::io::Write as _;
         let try_cmd = |cmd: &str, args: &[&str]| -> bool {
             let Ok(mut child) = std::process::Command::new(cmd)
                 .args(args)
@@ -4833,10 +4825,7 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
             else {
                 return false;
             };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(bytes);
-            }
-            wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+            feed_child_bounded(&mut child, bytes.to_vec())
         };
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland && try_cmd("wl-copy", &["--type", "image/png"]) {
@@ -5015,6 +5004,22 @@ mod tests {
         // Clipboard text larger than the pipe buffer must not deadlock the helper.
         let big = super::run_helper_cmd("head", &["-c", "300000", "/dev/zero"]).unwrap();
         assert_eq!(big.len(), 300_000);
+    }
+
+    /// More text than fits in the pipe, for a helper that never reads it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_helper_that_does_not_read_is_given_up() {
+        let text = "x".repeat(1_000_000);
+        let start = std::time::Instant::now();
+        assert!(!super::run_write_cmd("sleep", &["6"], &text));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(super::run_write_cmd(
+            "sh",
+            &["-c", "test $(wc -c) = 1000000"],
+            &text
+        ));
+        assert!(!super::run_write_cmd("false", &[], &text));
     }
 
     #[cfg(unix)]

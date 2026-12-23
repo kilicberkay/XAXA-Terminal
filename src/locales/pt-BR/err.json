@@ -281,6 +281,7 @@
   "err.rdp.typingLimit": "Digite até 32.768 caracteres por vez. Use a área de transferência para textos maiores",
   "err.rdp.monitorLayout": "Não foi possível aplicar a disposição de monitores selecionada",
   "err.rdp.gatewayJump": "Um gateway de RD não pode ser usado junto com um host de salto",
+  "err.rdp.folderComma": "A janela do FreeRDP não pode compartilhar uma pasta com vírgula no caminho. Escolha outra pasta no perfil.",
   "err.rdp.gatewayIron": "O mecanismo IronRDP integrado não consegue conectar por um gateway de RD. Instale o FreeRDP 3 ou remova o gateway do perfil.",
   "err.rdp.gatewayCert": "O certificado do gateway de RD não é confiável. Instale o certificado da CA neste computador.",
   "err.rdp.timeout": "Tempo limite da conexão RDP esgotado",

@@ -342,6 +342,14 @@ pub(crate) fn build_freerdp_args(opts: &LaunchArgs) -> Vec<String> {
     args
 }
 
+/// FreeRDP splits `/drive:` at commas and would share another folder than the chosen one.
+fn check_shared_folder(folder: Option<&str>) -> CmdResult<()> {
+    if folder.is_some_and(|f| f.contains(',')) {
+        return Err("err.rdp.folderComma".into());
+    }
+    Ok(())
+}
+
 /// Carries one local connection at a time through the jump host until the sender of `stop` is dropped.
 /// `open` is never cancelled: an SSH connection it is still making would stay open with nobody to close it.
 async fn run_jump_tunnel<S, O, C>(
@@ -415,6 +423,8 @@ pub async fn rdp_native_launch(
     {
         return Err("err.profile.host".into());
     }
+
+    check_shared_folder(req.shared_folder.as_deref())?;
 
     let port = req.port;
     let profile_id = req.profile_id.take().filter(|s| !s.trim().is_empty());
@@ -865,6 +875,16 @@ mod tests {
         // In multimon mode, explicit /w and /h are omitted
         assert!(!args.iter().any(|a| a.starts_with("/w:")));
         assert!(!args.iter().any(|a| a.starts_with("/h:")));
+    }
+
+    #[test]
+    fn a_shared_folder_with_a_comma_is_refused() {
+        assert_eq!(
+            check_shared_folder(Some("/srv/a,b")).unwrap_err(),
+            "err.rdp.folderComma"
+        );
+        check_shared_folder(Some("/srv/a b")).unwrap();
+        check_shared_folder(None).unwrap();
     }
 
     #[test]

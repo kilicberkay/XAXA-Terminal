@@ -281,6 +281,7 @@
   "err.rdp.typingLimit": "Puedes escribir hasta 32 768 caracteres a la vez. Usa el portapapeles para textos más largos",
   "err.rdp.monitorLayout": "No se pudo aplicar la disposición de monitores seleccionada",
   "err.rdp.gatewayJump": "Una puerta de enlace de RD no se puede usar junto con un host de salto",
+  "err.rdp.folderComma": "La ventana de FreeRDP no puede compartir una carpeta con una coma en su ruta. Elige otra carpeta en el perfil.",
   "err.rdp.gatewayIron": "El motor IronRDP integrado no puede conectarse a través de una puerta de enlace de RD. Instala FreeRDP 3 o quita la puerta de enlace del perfil.",
   "err.rdp.gatewayCert": "El certificado de la puerta de enlace de RD no es de confianza. Instala su certificado de CA en este equipo.",
   "err.rdp.timeout": "Se agotó el tiempo de espera de la conexión RDP",

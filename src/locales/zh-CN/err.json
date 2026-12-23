@@ -281,6 +281,7 @@
   "err.rdp.typingLimit": "一次最多输入 32,768 个字符。较长的文本请使用剪贴板",
   "err.rdp.monitorLayout": "无法应用选定的显示器布局",
   "err.rdp.gatewayJump": "远程桌面网关不能与跳板机同时使用",
+  "err.rdp.folderComma": "FreeRDP 窗口无法共享路径中含有逗号的文件夹。请在配置文件中选择其他文件夹。",
   "err.rdp.gatewayIron": "内置 IronRDP 引擎无法通过远程桌面网关连接。请安装 FreeRDP 3，或从配置文件中删除网关。",
   "err.rdp.gatewayCert": "远程桌面网关的证书不受信任。请在此计算机上安装其 CA 证书。",
   "err.rdp.timeout": "RDP 连接超时",
