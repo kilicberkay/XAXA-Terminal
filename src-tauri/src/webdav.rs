@@ -1,6 +1,6 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine as _;
@@ -9,8 +9,8 @@ use futures_util::StreamExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
-    AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, IF_MATCH,
-    RANGE,
+    AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName,
+    HeaderValue, IF_MATCH, RANGE,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -650,16 +650,21 @@ impl WebDavConnection {
 
     /// Whether `path` is a collection (PROPFIND Depth: 0)
     async fn is_collection(&self, path: &str) -> CmdResult<bool> {
+        Ok(self.stat(path).await?.0)
+    }
+
+    /// Whether `path` is a collection, and a file's size (0 if the server does not say)
+    async fn stat(&self, path: &str) -> CmdResult<(bool, u64)> {
         let path = path.trim_end_matches('/');
         if path.is_empty() {
-            return Ok(true);
+            return Ok((true, 0));
         }
         let resp = self
             .propfind(self.url_for(path, false)?, "0", PROPFIND_BODY)
             .await?;
         // A redirect to "dir/" (which the client follows as a GET) marks a collection too
         if resp.url().path().ends_with('/') {
-            return Ok(true);
+            return Ok((true, 0));
         }
         let status = resp.status();
         let text = read_listing(resp, "WebDAV").await?;
@@ -671,7 +676,10 @@ impl WebDavConnection {
             .rsplit_once('/')
             .map_or("/", |(p, _)| if p.is_empty() { "/" } else { p });
         let listing = parse_propfind_xml(&text, &self.base_path, parent)?;
-        Ok(listing.entries.iter().any(|e| e.kind == EntryKind::Dir))
+        Ok((
+            listing.entries.iter().any(|e| e.kind == EntryKind::Dir),
+            listing.entries.first().map_or(0, |e| e.size),
+        ))
     }
 }
 
@@ -1169,14 +1177,35 @@ pub async fn webdav_download<R: Runtime>(
             return Err("err.fs.folderTransfer".into());
         }
 
-        let total = resp.content_length().unwrap_or(0);
+        // Without a length the end of the connection looks like the end of the file, also when the server broke off.
+        let total = match resp.content_length() {
+            Some(length) => length,
+            // The size of the unpacked file says nothing about a packed one.
+            None if resp.headers().contains_key(CONTENT_ENCODING) => 0,
+            None => idle_timeout(conn.stat(&remote_path)).await??.1,
+        };
         let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         let limit = &transfers.down_limit;
         let progress = |done, total| emit_progress(&app, &transfer_id, done, total, current);
         let Some(tag) = range_tag(&resp) else {
-            return download_to_file(resp.bytes_stream(), total, mtime, &local, limit, progress)
-                .await;
+            let done = AtomicU64::new(0);
+            let whole = futures_util::stream::once(async {
+                match done.load(Ordering::Relaxed) < total {
+                    true => Err(crate::err!(
+                        "err.http.connection",
+                        error = "the file was cut short"
+                    )),
+                    false => Ok(Default::default()),
+                }
+            });
+            let body = resp.bytes_stream().map(|chunk| {
+                chunk
+                    .map_err(net_err)
+                    .inspect(|c| _ = done.fetch_add(c.len() as u64, Ordering::Relaxed))
+            });
+            let body = Box::pin(body.chain(whole));
+            return download_to_file(body, total, mtime, &local, limit, progress).await;
         };
         let body = ranged_body(resp, limit, move |range| {
             let request = conn.client.get(url.clone()).headers(headers.clone());
@@ -3013,6 +3042,49 @@ mod tests {
             let ask = || webdav_upload_left(app.state(), "w".into(), "/a.txt".into(), "t".into());
             assert_eq!(ask().await, Ok(left), "{before:?} {after:?}");
             assert_eq!(ask().await, Ok(false));
+        }
+    }
+
+    /// Without a length only the listed size tells that the connection ended too early.
+    #[tokio::test]
+    async fn a_download_without_a_length_that_ends_early_is_not_saved() {
+        install_rustls_provider();
+        for (body, encoding, complete) in [
+            ("half", "", false),
+            ("complete", "", true),
+            ("packed", "Content-Encoding: x\r\n", true),
+        ] {
+            let base = raw_http_stub(move |request| {
+                if request.starts_with("PROPFIND ") {
+                    let xml = "<multistatus><response><href>/a.txt</href><propstat><prop><getcontentlength>8</getcontentlength></prop></propstat></response></multistatus>";
+                    return format!("HTTP/1.1 207 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}", xml.len());
+                }
+                format!("HTTP/1.1 200 OK\r\n{encoding}Connection: close\r\n\r\n{body}")
+            })
+            .await;
+            let dir = tempfile::tempdir().unwrap();
+            let app = crate::term::testing::mock_app_at(dir.path());
+            app.manage(WebDavManager::default());
+            app.manage(SftpState::default());
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let local = dir.path().join("a.txt");
+            std::fs::write(&local, "old").unwrap();
+            let result = webdav_download(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                "w".into(),
+                "/a.txt".into(),
+                local.to_string_lossy().into(),
+                "t".into(),
+            )
+            .await;
+            assert_eq!(result.is_ok(), complete, "{result:?}");
+            assert!(complete || result.unwrap_err().starts_with("err.http.connection|"));
+            assert_eq!(
+                std::fs::read_to_string(&local).unwrap(),
+                if complete { body } else { "old" }
+            );
         }
     }
 }
