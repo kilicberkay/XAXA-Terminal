@@ -185,10 +185,13 @@ describe("DesktopAudioPlayer", () => {
     expect(ctx.sources).toHaveLength(2);
   });
 
-  it("unlock() resumes a suspended AudioContext and close() closes it cleanly", () => {
+  it("unlock() resumes the AudioContext the first sound created, and close() closes it cleanly", () => {
     initialState = "suspended";
     const player = new DesktopAudioPlayer();
 
+    player.unlock();
+    expect(mockCtxInstances).toHaveLength(0);
+    player.enqueue(48000, 2, 16, makeStereoPcm16([[16384, 16384]]));
     player.unlock();
     expect(mockCtxInstances).toHaveLength(1);
     const ctx = mockCtxInstances[0];

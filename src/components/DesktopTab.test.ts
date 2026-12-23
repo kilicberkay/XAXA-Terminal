@@ -611,6 +611,50 @@ describe("DesktopTab", () => {
     }
   });
 
+  it("opens an audio context for RDP only once there is sound", async () => {
+    let contexts = 0;
+    class FakeAudioContext {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(async () => void (this.state = "running"));
+      close = vi.fn(async () => {});
+      constructor() {
+        contexts += 1;
+        created = this;
+      }
+      createGain = () => ({ gain: { value: 1 }, connect: vi.fn() });
+      createBuffer = () => ({ duration: 0.01, getChannelData: () => new Float32Array(1) });
+      createBufferSource = () => ({ connect: vi.fn(), start: vi.fn() });
+    }
+    let created: FakeAudioContext | undefined;
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    try {
+      let channelId = -1;
+      mockApi({
+        rdp_connect: (args) => {
+          channelId = (args.onFrame as { id: number }).id;
+          return { status: "connected", connId: "r1", width: 800, height: 600, name: "Win" };
+        },
+      });
+      await openRdp({ host: "192.0.2.30", port: 3389, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false });
+      const { container } = render(DesktopTab, { tab: app.tabs[0] });
+      const canvas = container.querySelector("canvas")!;
+      await fireEvent.mouseDown(canvas, { buttons: 1 });
+      await fireEvent.keyDown(canvas, { key: "a", code: "KeyA" });
+      expect(contexts).toBe(0);
+      const internals = (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__;
+      internals.runCallback(channelId, { index: 0, message: makeAudioFrame(48000, 1, 16, [0, 0]).buffer });
+      await waitFor(() => expect(contexts).toBe(1));
+      // Sound that came before any click in the app is blocked by the browser: the next key or click starts it
+      expect(created!.resume).not.toHaveBeenCalled();
+      await fireEvent.keyDown(canvas, { key: "b", code: "KeyB" });
+      expect(created!.resume).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not start an RDP recording in a tab closed while the path was being chosen", async () => {
     let finish!: (path: string) => void;
     const pending = new Promise<string>((resolve) => { finish = resolve; });

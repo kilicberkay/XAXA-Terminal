@@ -28,9 +28,12 @@ export class DesktopAudioPlayer {
     return ctx;
   }
 
-  /** Resumes a suspended AudioContext (call from a user gesture). */
+  /**
+   * Resumes a suspended AudioContext (call from a user gesture). The first sound creates the context, not this: a
+   * running one costs processor time also in silence, and most sessions play their sound outside the web view.
+   */
   unlock(): void {
-    const ctx = this.ensureContext();
+    const ctx = this.ctx;
     if (ctx && ctx.state === "suspended") {
       Promise.resolve(ctx.resume()).catch(() => {});
     }
