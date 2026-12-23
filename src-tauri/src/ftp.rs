@@ -1329,7 +1329,7 @@ impl FtpState {
     }
 
     /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
-    pub fn quit(app: &AppHandle) {
+    pub fn quit<R: tauri::Runtime>(app: &AppHandle<R>) {
         Self::close_all(app, true);
         // A file being put in its place is not left halfway. A server that no longer answers ends it within one step.
         // shortcut: one that answers every step only just in time can take longer, wait for the steps if that ever shows.
@@ -3049,6 +3049,21 @@ async fn store_bytes<T: TokioTlsStream + Send>(
             return Err(error);
         }
     }
+    finish_upload(stream, closed, transfer).await
+}
+
+/// Ends an upload. A server that refuses the data connection only after the TLS 1.3 handshake (see `needs_tls12`) resets
+/// it, which can break the closing first; `finish` then reports that instead of the reply that says why.
+async fn finish_upload<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    mut transfer: TransferStream<T>,
+) -> CmdResult<()> {
+    if let Err(e) = ftp_step(closed, async { Ok(transfer.shutdown().await) }).await? {
+        let error = ftp_err(FtpError::ConnectionError(e));
+        abort_transfer(stream, closed, transfer, "").await?;
+        return Err(error);
+    }
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await
 }
 
@@ -3733,7 +3748,7 @@ async fn upload_in_place<T: TokioTlsStream + Send>(
         abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
-    ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    finish_upload(stream, closed, transfer).await?;
     *resume.partial.lock().unwrap() = None;
     Ok(())
 }
@@ -4038,7 +4053,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
             abort_transfer(stream, closed, transfer, &error).await?;
             return Err(error);
         }
-        ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+        finish_upload(stream, closed, transfer).await?;
         // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
         if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size)
         {
@@ -4094,7 +4109,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
         return Err(error);
     }
 
-    ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    finish_upload(stream, closed, transfer).await?;
     // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
     if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size) {
         return Err(crate::err!("err.ftp.resumeMismatch"));
@@ -6584,6 +6599,68 @@ mod tests {
         }
     }
 
+    /// Quitting between the two renames of a swap waits until it is complete, but not for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quit_waits_for_a_file_being_put_in_its_place() {
+        let app = crate::term::testing::mock_app();
+        app.manage(FtpState::default());
+        app.manage(SftpState::default());
+        for answers in [true, false] {
+            let (reached, between) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let wait = StdMutex::new(wait);
+            let complete = Arc::new(AtomicBool::new(false));
+            let done = complete.clone();
+            let renames = AtomicUsize::new(0);
+            let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+                c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+                "RNTO /d/a" if renames.fetch_add(1, Ordering::Relaxed) == 0 => {
+                    ("550 exists", vec![])
+                }
+                "RNTO /d/a" => {
+                    reached.send(()).unwrap();
+                    // Without block_in_place the runtime's timers stand still meanwhile.
+                    let answer = tokio::task::block_in_place(|| {
+                        wait.lock().unwrap().recv_timeout(OP_TIMEOUT * 2)
+                    });
+                    (answer.map_or("", |()| "250 ok"), vec![])
+                }
+                c => {
+                    // The last step: the backup goes.
+                    done.fetch_or(c.starts_with("DELE "), Ordering::Relaxed);
+                    ("250 ok", vec![])
+                }
+            }))
+            .await;
+            let swap = tokio::spawn(async move {
+                let params = test_params(addr, Protocol::Ftp, data_mode(false));
+                let mut session = open_session(&params).await.unwrap();
+                let FtpStream::Plain(s) = &mut session.stream else {
+                    panic!("plain FTP");
+                };
+                let closed = watch::channel(false).0;
+                rename_upload_over(s, &closed, "/d/tmp", "/d/a").await
+            });
+            between.recv_timeout(OP_TIMEOUT).unwrap();
+            // Beside the silent server one that takes longer than a quit may wait.
+            let slow = (!answers).then(|| Waiting::new(&UNFINISHED));
+            let handle = app.handle().clone();
+            let started = Instant::now();
+            let quit = std::thread::spawn(move || FtpState::quit(&handle));
+            std::thread::sleep(Duration::from_millis(300));
+            let waits = !quit.is_finished();
+            if answers {
+                go.send(()).unwrap();
+            }
+            quit.join().unwrap();
+            let complete = complete.load(Ordering::Relaxed);
+            drop((go, slow));
+            assert!(waits && complete == answers, "{waits} {complete}");
+            assert!(started.elapsed() < OP_TIMEOUT * 2);
+            assert_eq!(swap.await.unwrap().is_ok(), answers);
+        }
+    }
+
     /// A folder upload that fails on several sessions at once names every original that is not in its place.
     #[test]
     fn a_failed_upload_names_every_moved_original() {
@@ -7101,8 +7178,9 @@ mod tests {
         session.listing.lock().unwrap().command = ListCommand::Mlsd;
         let app = bench::app();
         let prog = Progress::new(app, "unknown-perms-upload");
+        // Its own: uploads of tests beside it to the same target drop the parts of "c".
         let part = serde_json::json!({ "Remote": {
-            "conn_id": "c", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
+            "conn_id": "unknown-perms", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
             "src_mtime": mtime, "src_size": 3, "old_size": 3,
         } });
         app.state::<SftpState>()
@@ -7113,7 +7191,7 @@ mod tests {
         let partial = StdMutex::new(None);
         let resume = Resume {
             on: true,
-            conn_id: "c",
+            conn_id: "unknown-perms",
             partial: &partial,
             rest: &StdMutex::default(),
         };
@@ -10273,8 +10351,12 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     }
 
     /// Implicit-FTPS server whose control connection presents CONTROL_CERT and whose data connections use `data`
-    /// (a separate TLS server: always a full handshake, nothing to resume).
-    async fn ftps_server(data: tokio_rustls::TlsAcceptor) -> (String, String) {
+    /// (a separate TLS server: always a full handshake, nothing to resume). With `reset` they are reset right after the
+    /// handshake, and that is the reply.
+    async fn ftps_server(
+        data: tokio_rustls::TlsAcceptor,
+        reset: Option<&'static str>,
+    ) -> (String, String) {
         use tokio::io::AsyncBufReadExt;
         let (control, fingerprint) = control_acceptor();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -10290,6 +10372,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
                     "USER" => "331 password please".to_string(),
                     "PASS" => "230 logged in".to_string(),
                     "PBSZ" | "PROT" | "TYPE" => "200 ok".to_string(),
+                    "ABOR" => "226 nothing to abort".to_string(),
                     "PASV" => {
                         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                         let p = l.local_addr().unwrap().port();
@@ -10300,14 +10383,18 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
                             p & 0xff
                         )
                     }
-                    "LIST" => {
+                    "LIST" | "STOR" => {
                         write.write_all(b"150 here\r\n").await.unwrap();
                         let (tcp, _) = pasv.take().unwrap().accept().await.unwrap();
-                        if let Ok(mut tls) = data.accept(tcp).await {
+                        if reset.is_some() {
+                            let tls = data.accept(tcp).await.unwrap();
+                            // Dropped, it sends a reset instead of an orderly end.
+                            tls.get_ref().0.set_zero_linger().unwrap();
+                        } else if let Ok(mut tls) = data.accept(tcp).await {
                             let _ = tls.write_all(format!("{FILE_LINE}\r\n").as_bytes()).await;
                             let _ = tls.shutdown().await;
                         }
-                        "226 done".to_string()
+                        reset.unwrap_or("226 done").to_string()
                     }
                     _ => "500 unknown".to_string(),
                 };
@@ -10329,7 +10416,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     #[tokio::test]
     async fn ftps_data_connection_verifies_its_own_certificate() {
         let list = async |data| {
-            let (addr, control_fp) = ftps_server(data).await;
+            let (addr, control_fp) = ftps_server(data, None).await;
             let mode = data_mode(false);
             let mut params = test_params(addr, Protocol::Ftps, mode.clone());
             params.cert_pin = Some(control_fp);
@@ -10341,6 +10428,64 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
         // A different, untrusted certificate: refused.
         let err = list(crate::rdp::tls_fixture().0).await.unwrap_err();
         assert!(err.contains("UnknownIssuer"), "{err}");
+    }
+
+    /// With TLS 1.3 the client is through the handshake before the server looks whether the session was resumed: its
+    /// refusal is a reset connection first. The reply that follows switches to TLS 1.2; any other changes nothing.
+    #[tokio::test]
+    async fn a_data_connection_reset_after_the_handshake_is_reported_with_its_reply() {
+        for (reply, code) in [
+            ("425 Unable to build data connection", Some(425)),
+            ("522 session reuse required", Some(522)),
+            // A cut connection, which is no refusal.
+            ("426 Connection closed", None),
+            ("226 done", None),
+        ] {
+            let open = async || {
+                let (addr, fingerprint) = ftps_server(control_acceptor().0, Some(reply)).await;
+                let mode = data_mode(false);
+                let mut params = test_params(addr, Protocol::Ftps, mode.clone());
+                params.cert_pin = Some(fingerprint);
+                (open_session(&params).await.unwrap(), mode)
+            };
+            let closed = watch::channel(false).0;
+
+            // The reset is there before the upload ends.
+            let (mut session, _) = open().await;
+            let FtpStream::Tls(s) = &mut session.stream else {
+                panic!("FTPS");
+            };
+            let mut transfer = s.put_with_stream("/d/a").await.unwrap();
+            assert!(transfer.read(&mut [0; 8]).await.is_err());
+            let error = finish_upload(s, &closed, transfer).await.unwrap_err();
+            assert_eq!(reply_code(&error), code, "{error}");
+            assert_eq!(ends_session(&error), code.is_none(), "{error}");
+
+            // Whenever it comes, the server is remembered.
+            let switches = matches!(code, Some(425 | 522));
+            for upload in [true, false] {
+                let (mut session, mode) = open().await;
+                let error = if upload {
+                    in_mode(&mut session, &closed, &mode, || {
+                        async |session: &mut FtpSession, closed: &watch::Sender<bool>| {
+                            let FtpStream::Tls(s) = &mut session.stream else {
+                                panic!("FTPS");
+                            };
+                            store_bytes(s, closed, "/d/a", &[7; 5000]).await
+                        }
+                    })
+                    .await
+                    .err()
+                } else {
+                    list_in_mode(&mut session, &mode).await.err()
+                };
+                let tls12 = mode.server(|s| s.tls12);
+                assert_eq!(tls12, switches.then_some(true), "{upload} {error:?}");
+                if switches {
+                    assert!(error.unwrap().starts_with("err.ftp.connectionLost|"));
+                }
+            }
+        }
     }
 
     #[test]
