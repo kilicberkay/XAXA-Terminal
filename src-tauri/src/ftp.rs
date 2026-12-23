@@ -4758,6 +4758,8 @@ async fn upload<T: TokioTlsStream + Send>(
 
     // Contents of folders that already exist at the target (for the conflict rule); newly created ones are empty (None).
     let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());
+    // Folders whose name is a file or a link on the server, and all below them: left out and reported.
+    let mut blocked = vec![false; dirs.len()];
     while listed.len() < dirs.len() {
         let start = listed.len();
         // The folders whose parent is settled: one level at a time (parents come first in the list).
@@ -4765,13 +4767,20 @@ async fn upload<T: TokioTlsStream + Send>(
         let end = level.iter().position(|d| d.parent >= start);
         let level = &level[..end.unwrap_or(level.len()).max(1)];
         let mut errands = Vec::with_capacity(level.len());
-        for dir in level {
+        for (at, dir) in (start..).zip(level) {
             let exists = if start == 0 {
                 remote_is_dir(stream, closed, &dir.remote).await?
+            } else if blocked[dir.parent] {
+                blocked[at] = true;
+                continue;
             } else {
                 match listed[dir.parent].as_ref().and_then(|m| m.get(&dir.name)) {
                     Some(e) if e.kind == EntryKind::Dir => true,
-                    Some(_) => return Err(not_dir(&dir.remote)),
+                    Some(_) => {
+                        skipped.push((dir.remote.clone(), not_dir(&dir.remote)));
+                        blocked[at] = true;
+                        continue;
+                    }
                     None => false,
                 }
             };
@@ -4782,7 +4791,12 @@ async fn upload<T: TokioTlsStream + Send>(
             });
         }
         let outcomes = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
-        for (errand, entries) in errands.iter().zip(outcomes) {
+        let mut outcomes = errands.iter().zip(outcomes);
+        for blocked in &blocked[start..start + level.len()] {
+            let Some((errand, entries)) = (!blocked).then(|| outcomes.next()).flatten() else {
+                listed.push(None);
+                continue;
+            };
             let entries = entries?.into_iter().map(|e| (e.name.clone(), e));
             listed.push(matches!(errand, Errand::List(_)).then(|| entries.collect()));
         }
@@ -4813,6 +4827,10 @@ async fn upload<T: TokioTlsStream + Send>(
     let mut lower: HashMap<usize, HashMap<String, &FileEntry>> = HashMap::new();
     let mut queue = VecDeque::new();
     for f in &files {
+        if blocked[f.parent] {
+            prog.add(f.size, &f.name);
+            continue;
+        }
         let resumed = resuming.contains(&f.remote);
         let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
         let write = match existing {
