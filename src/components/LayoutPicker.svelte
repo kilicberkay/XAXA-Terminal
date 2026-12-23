@@ -40,6 +40,15 @@
     opener?.focus();
   }
 
+  // The toolbar can wrap and put the button near either edge: the panel is moved back into the window.
+  // 10 px: it is measured while its opening animation still draws it 3% smaller
+  $effect(() => {
+    if (!panel) return;
+    const r = panel.getBoundingClientRect();
+    const by = Math.max(10 - r.left, Math.min(0, window.innerWidth - 10 - r.right));
+    if (by) panel.style.translate = `${by}px`;
+  });
+
   const cells = (): HTMLButtonElement[] => (panel ? [...panel.querySelectorAll<HTMLButtonElement>("button")] : []);
 
   async function focusCell(): Promise<void> {
