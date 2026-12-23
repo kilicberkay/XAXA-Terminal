@@ -10,7 +10,7 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - **Windows: the app stays visible after a restart or an update.** After restarting from the app, after an update, or with a "start minimized" marker left by an older version, it could run without a window. It opens now. If the first picture does not appear, the window repairs itself.
 - **Windows: no white window at the start.** The window has the color of the theme from the beginning and opens when its page is loaded.
-- **FTP: deleting a folder no longer deletes what a link in it points to.** Some servers list such a link as a folder, and its target was emptied, wherever it was on the server. A folder is now entered only with proof that it is one. If the server gives none, nothing inside is deleted and the message names the folder.
+- **FTP: deleting a folder no longer deletes what a link in it points to.** Some servers list such a link as a folder, and its target was emptied, wherever it was on the server. A folder is now entered only with proof that it is one. If the server gives none, nothing inside is deleted and the message names the folder. Full folders on FileZilla Server and BusyBox can be deleted.
 - **FTP: replacing a file** no longer touches the original when the server refuses the data connection or is full. Before, the file could be left empty or cut short.
 - **FTP: stopping an upload that replaces a file** no longer leaves the old file under its backup name. The exchange is finished or undone, and if the connection drops at that moment, the message names every backup.
 - **WebDAV: a file changed by someone else is no longer overwritten** on servers that ignore the condition sent with the upload (rclone and nginx, for example). A cancelled upload keeps the old file, and if the server fails to replace a file, the uploaded copy stays and the message names it.
@@ -37,7 +37,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Auto-respond rules** answer a prompt that is already waiting. Rules that trigger each other stop after 200 answers.
 - **Menus**: a second click on a menu's button closes the menu everywhere: in the RDP and VNC toolbars, the sidebar, the transfer list, the file panes and Projects. A menu never covers its button. In a small RDP window, that second click could send Ctrl+Alt+Del to the server.
 - **Terminal toolbar**: the close button of narrow panes and the layout picker stay reachable, and recording says why it did not start.
-- **Status bar**: agents that wait, failed or finished in other windows are all reachable, and a WSL distribution that answers late no longer disappears from the count.
+- **Status bar**: agents that wait, failed or finished in other windows are all reachable, and a WSL distribution that answers late no longer disappears from the count. With Multi-exec on, its buttons no longer overlap in a narrow window: "All", "None" and the terminal usage show only where there is room.
 - **Settings**: line height and font names can be typed as they are, an import keeps "also apply the settings", and turning on background download fetches an update that is already known.
 - **SSH config import** links a jump host only if its user and port match.
 - **Cut texts**: the flow control names of serial sessions, long shortcuts and the recording mark in the status bar are shown in full.

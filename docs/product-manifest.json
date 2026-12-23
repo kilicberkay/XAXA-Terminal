@@ -305,7 +305,7 @@
       {
         "id": "overview",
         "path": "docs/demos/overview.gif",
-        "durationSec": 20.1,
+        "durationSec": 19.0,
         "platform": "linux",
         "version": "0.9.39",
         "title": "Complete Product Walkthrough"
@@ -313,7 +313,7 @@
       {
         "id": "ssh-sftp-transfer",
         "path": "docs/demos/ssh-sftp-transfer.gif",
-        "durationSec": 18.6,
+        "durationSec": 13.2,
         "platform": "linux",
         "version": "0.9.39",
         "title": "SSH + SFTP Session"
@@ -321,7 +321,7 @@
       {
         "id": "split-multi-exec",
         "path": "docs/demos/split-multi-exec.gif",
-        "durationSec": 10.1,
+        "durationSec": 8.5,
         "platform": "linux",
         "version": "0.9.39",
         "title": "Split Panes & Multi-Exec Broadcast"
@@ -329,7 +329,7 @@
       {
         "id": "command-palette-themes",
         "path": "docs/demos/command-palette-themes.gif",
-        "durationSec": 8.6,
+        "durationSec": 9.6,
         "platform": "linux",
         "version": "0.9.39",
         "title": "Command Palette & Theme Switching"
