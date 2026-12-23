@@ -1493,6 +1493,7 @@ mod tests {
         Ok((id, shown))
     }
 
+    #[cfg(target_os = "linux")]
     async fn shows(shown: &Mutex<Vec<u8>>, text: &[u8]) {
         let shows = async {
             while !shown.lock().unwrap().ends_with(text) {
