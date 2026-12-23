@@ -285,6 +285,8 @@
   "err.rdp.gatewayCert": "Sertifikat RD Gateway tidak tepercaya. Pasang sertifikat CA-nya di komputer ini.",
   "err.rdp.timeout": "Waktu koneksi RDP habis",
   "err.vnc.closed": "Koneksi VNC ditutup",
+  "err.vnc.closedByServer": "Server VNC menutup koneksi",
+  "err.vnc.authFailed": "Server VNC menolak login",
   "err.vnc.connect": "Koneksi VNC gagal: {error}",
   "err.vnc.handshake": "Handshake VNC gagal: {error}",
   "err.vnc.notFound": "Koneksi VNC tidak ditemukan",

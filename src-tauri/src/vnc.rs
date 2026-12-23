@@ -756,16 +756,14 @@ async fn read_security_result<R: AsyncRead + Unpin>(
         return Ok(Ok(()));
     }
     if version == RfbVersion::V38 {
-        let reason = read_reason_string(r)
-            .await
-            .unwrap_or_else(|_| "Authentication failed".to_string());
+        let reason = read_reason_string(r).await.unwrap_or_default();
         Ok(Err(if reason.is_empty() {
-            "Authentication failed".to_string()
+            "err.vnc.authFailed".to_string()
         } else {
             reason
         }))
     } else {
-        Ok(Err("Authentication failed".to_string()))
+        Ok(Err("err.vnc.authFailed".to_string()))
     }
 }
 
@@ -1775,7 +1773,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 match read {
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                        break Some("connection closed by server".to_string());
+                        break Some("err.vnc.closedByServer".to_string());
                     }
                     Err(e) => break Some(e.to_string()),
                 }
@@ -3154,6 +3152,25 @@ mod tests {
         after(&mut r, None);
         assert_eq!(r.update(0, done, High, None), None);
         assert_eq!(r.update(FULL, done, High, None), Some(High));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_without_a_reason_is_translatable() {
+        let refused = |bytes: &'static [u8], version| async move {
+            let mut bytes = bytes;
+            read_security_result(&mut bytes, version).await.unwrap()
+        };
+        let ours = Err("err.vnc.authFailed".to_string());
+        assert_eq!(refused(&[0, 0, 0, 1], RfbVersion::V33).await, ours);
+        assert_eq!(refused(&[0, 0, 0, 1], RfbVersion::V38).await, ours);
+        assert_eq!(
+            refused(&[0, 0, 0, 1, 0, 0, 0, 0], RfbVersion::V38).await,
+            ours
+        );
+        assert_eq!(
+            refused(&[0, 0, 0, 1, 0, 0, 0, 2, b'n', b'o'], RfbVersion::V38).await,
+            Err("no".to_string())
+        );
     }
 
     #[test]

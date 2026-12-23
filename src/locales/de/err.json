@@ -285,6 +285,8 @@
   "err.rdp.gatewayCert": "Dem Zertifikat des RD-Gateways wird nicht vertraut. Installieren Sie das CA-Zertifikat auf diesem Computer.",
   "err.rdp.timeout": "Zeitüberschreitung bei der RDP-Verbindung",
   "err.vnc.closed": "VNC-Verbindung geschlossen",
+  "err.vnc.closedByServer": "Der VNC-Server hat die Verbindung geschlossen",
+  "err.vnc.authFailed": "Der VNC-Server hat die Anmeldung abgelehnt",
   "err.vnc.connect": "VNC-Verbindung fehlgeschlagen: {error}",
   "err.vnc.handshake": "VNC-Handshake fehlgeschlagen: {error}",
   "err.vnc.notFound": "VNC-Verbindung nicht gefunden",

@@ -285,6 +285,8 @@
   "err.rdp.gatewayCert": "شهادة بوابة سطح المكتب البعيد غير موثوقة. ثبّت شهادة المرجع المصدِّق الخاصة بها على هذا الكمبيوتر.",
   "err.rdp.timeout": "انتهت مهلة اتصال RDP",
   "err.vnc.closed": "أُغلق اتصال VNC",
+  "err.vnc.closedByServer": "أغلق خادم VNC الاتصال",
+  "err.vnc.authFailed": "رفض خادم VNC تسجيل الدخول",
   "err.vnc.connect": "فشل اتصال VNC: {error}",
   "err.vnc.handshake": "فشلت مصافحة VNC: {error}",
   "err.vnc.notFound": "لم يتم العثور على اتصال VNC",

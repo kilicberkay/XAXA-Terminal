@@ -285,6 +285,8 @@
   "err.rdp.gatewayCert": "远程桌面网关的证书不受信任。请在此计算机上安装其 CA 证书。",
   "err.rdp.timeout": "RDP 连接超时",
   "err.vnc.closed": "VNC 连接已关闭",
+  "err.vnc.closedByServer": "VNC 服务器关闭了连接",
+  "err.vnc.authFailed": "VNC 服务器拒绝了登录",
   "err.vnc.connect": "VNC 连接失败：{error}",
   "err.vnc.handshake": "VNC 握手失败：{error}",
   "err.vnc.notFound": "未找到 VNC 连接",

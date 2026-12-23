@@ -285,6 +285,8 @@
   "err.rdp.gatewayCert": "Le certificat de la passerelle RD n'est pas approuvé. Installez son certificat d'autorité sur cet ordinateur.",
   "err.rdp.timeout": "Délai de connexion RDP dépassé",
   "err.vnc.closed": "Connexion VNC fermée",
+  "err.vnc.closedByServer": "Le serveur VNC a fermé la connexion",
+  "err.vnc.authFailed": "Le serveur VNC a refusé l'authentification",
   "err.vnc.connect": "Échec de la connexion VNC : {error}",
   "err.vnc.handshake": "Échec de la négociation VNC : {error}",
   "err.vnc.notFound": "Connexion VNC introuvable",
