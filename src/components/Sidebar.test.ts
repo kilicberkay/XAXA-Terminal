@@ -773,6 +773,56 @@ describe("Sidebar — favorites, color and serial port", () => {
     expect(app.tabs.at(-1)?.serial?.baud).toBe(250000);
   });
 
+  it("refreshing the port list keeps a typed device; a preselected one that is gone is replaced", async () => {
+    let ports = ["/dev/ttyUSB0"];
+    ipc = mockApi({ serial_ports: () => ports, profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
+    await flush();
+    const device = () => screen.getByLabelText("Device") as HTMLInputElement;
+    const refresh = async () => {
+      await fireEvent.click(screen.getByRole("button", { name: "Refresh port list" }));
+      await flush();
+    };
+    ports = ["/dev/ttyUSB1"];
+    await refresh();
+    expect(device().value).toBe("/dev/ttyUSB1");
+    // Typed by the user, even the name of a listed port: another device never takes its place
+    for (const typed of ["/dev/ttyAMA0", "/dev/ttyUSB1"]) {
+      await fireEvent.input(device(), { target: { value: typed } });
+      ports = ["/dev/ttyUSB2"];
+      await refresh();
+      expect(device().value).toBe(typed);
+    }
+    await fireEvent.input(device(), { target: { value: "" } });
+    await refresh();
+    expect(device().value).toBe("/dev/ttyUSB2");
+  });
+
+  it("one adapter with two names counts as one serial device", async () => {
+    let ports = ["/dev/serial/by-id/usb-Example_UART-if00", "/dev/ttyUSB0"];
+    ipc = mockApi({ serial_ports: () => ports, profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
+    await flush();
+    expect(screen.getByText("1 serial device found")).toBeTruthy();
+    ports = ["/dev/cu.usbserial-1", "/dev/tty.usbserial-1", "/dev/tty.other"];
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh port list" }));
+    await flush();
+    expect(screen.getByText("2 serial devices found")).toBeTruthy();
+  });
+
+  it("the serial port dialog does not open a baud rate the backend cannot take", async () => {
+    ipc = mockApi({ serial_ports: () => ["/dev/ttyUSB0"], profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
+    await flush();
+    const before = app.tabs.length;
+    await fireEvent.input(screen.getByLabelText("Baud rate"), { target: { value: "4294967296" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(app.tabs).toHaveLength(before);
+  });
+
   it("the serial port dialog opens a tab with the chosen line settings", async () => {
     ipc = mockApi({ serial_ports: () => ["/dev/ttyACM0"], profiles_list: () => saved });
     render(Sidebar);

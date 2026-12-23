@@ -884,7 +884,7 @@
         }
       }
       const line = {
-        baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+        baud: Math.min(4294967295, Math.max(1, Math.trunc(Number(f.serialBaud) || 115200))),
         dataBits: f.serialDataBits,
         parity: f.serialParity,
         stopBits: f.serialStopBits,
@@ -1272,7 +1272,7 @@
       {#if isSerial || (f.protocol === "telnet" && f.rfc2217)}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
-          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" list="pf-bauds" bind:value={f.serialBaud} />
+          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" max="4294967295" list="pf-bauds" bind:value={f.serialBaud} />
           <datalist id="pf-bauds">
             {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000] as b (b)}<option value={b}></option>{/each}
           </datalist>
@@ -1287,7 +1287,7 @@
           <div>
             <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
             <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
-              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{p}</option>{/each}
+              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{t(`sidebar.serialParity_${p}`)}</option>{/each}
             </select>
           </div>
           <div>
@@ -1299,7 +1299,7 @@
           <div>
             <label class="label" for="pf-s-flow">{t("sidebar.serialFlow")}</label>
             <select id="pf-s-flow" class="field" bind:value={f.serialFlowControl}>
-              {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{fc}</option>{/each}
+              {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{t(`sidebar.serialFlow_${fc}`)}</option>{/each}
             </select>
           </div>
         </div>
