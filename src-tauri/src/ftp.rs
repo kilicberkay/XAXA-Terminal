@@ -2659,12 +2659,24 @@ async fn is_folder<T: TokioTlsStream + Send>(
     if reply == " 550 remove directory operation failed " {
         return Ok(Ok(true));
     }
+    // FileZilla Server says the first of a full folder, and on Windows also of a file; BusyBox says the second of
+    // everything. Nothing could be learned from them, but both list links as links.
+    if [" 550 unknown error ", " 550 error "].contains(&reply.as_str()) {
+        return Ok(Ok(false));
+    }
     let refusal = without_names(&reply, dir, real);
     let says = |text: &str| refusal.contains(text);
     let link = says(" not a directory ");
-    let denied = [" denied ", " permission ", " not permitted ", " read only "]
-        .into_iter()
-        .any(says);
+    let denied = [
+        " denied ",
+        " permission ",
+        " not permitted ",
+        " not allowed ",
+        " forbidden ",
+        " read only ",
+    ]
+    .into_iter()
+    .any(says);
     // At the end, as names of unknown folders may come before it; a name with these words may be sent in another encoding.
     let not_empty = refusal.ends_with(" not empty ")
         && ![dir, real]
@@ -2766,6 +2778,7 @@ async fn check_deletable<T: TokioTlsStream + Send>(
         "",
         &format!(".xaxa-{}.tmp", &id[..8]),
     );
+    let moved = |error| crate::err!("err.ftp.originalMoved", path = aside, error = error);
     let mut rename = async |from: &str, to: &str| {
         ftp_step(&steady, async {
             stream.rename(from, to).await.map_err(ftp_err)
@@ -2774,12 +2787,12 @@ async fn check_deletable<T: TokioTlsStream + Send>(
     };
     match rename(dir, &aside).await {
         Ok(()) => {}
-        Err(e) if ends_session(&e) => return Err(e),
+        Err(e) if e.starts_with(FTP_CLOSED_BY_SERVER) => return Err(e),
+        // Without an answer it may have been renamed.
+        Err(e) if ends_session(&e) => return Err(moved(e)),
         Err(_) => return Err(folder_elsewhere(dir)),
     }
-    rename(&aside, dir)
-        .await
-        .map_err(|e| crate::err!("err.ftp.originalMoved", path = aside, error = e))
+    rename(&aside, dir).await.map_err(moved)
 }
 
 /// The words of a text in lower case, each between spaces.
@@ -9728,6 +9741,67 @@ mod tests {
             assert_link_not_entered(on, &seen);
             assert!(sub_is_gone(&seen), "{seen:?}");
             assert!(!seen.iter().any(|c| c.starts_with("MKD ")), "{seen:?}");
+        }
+    }
+
+    /// FileZilla Server and BusyBox say the same of a full folder and of a file (the former on Windows), so nothing could
+    /// be learned: the renaming decides.
+    #[tokio::test]
+    async fn folder_delete_works_where_full_folders_have_no_text() {
+        const FILEZILLA: Beside = Beside {
+            full: "550 Unknown error",
+            file: "550 Unknown error",
+            ..BESIDE
+        };
+        const BUSYBOX: Beside = Beside {
+            full: "550 Error",
+            file: "550 Error",
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            for (on, dele_link, rmd_link, rename_link) in [
+                (FILEZILLA, "250 ok", "250 ok", "250 ok"),
+                (BUSYBOX, "250 ok", "250 ok", "250 ok"),
+                // FileZilla Server on Linux, should the link ever be listed as a folder.
+                (
+                    FILEZILLA,
+                    "550 no",
+                    "550 Couldn't open the directory",
+                    "250 ok",
+                ),
+                (FILEZILLA, "550 no", "550 Permission denied", "553 no"),
+                (FILEZILLA, "550 no", "550 Unknown error", "553 no"),
+                (BUSYBOX, "550 no", "550 Error", "553 no"),
+            ] {
+                let on = Beside {
+                    dele_link,
+                    rmd_link,
+                    rename_link,
+                    ..on
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                assert_eq!(result == Ok(true), dele_link == "250 ok", "{result:?}");
+            }
+        }
+    }
+
+    /// Without an answer the folder may already have its other name, which the error then says.
+    #[tokio::test]
+    async fn folder_delete_names_a_folder_lost_while_renaming() {
+        let on = Beside {
+            rmd_link: "550 Unknown error",
+            rename_link: "",
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            let (result, seen) = delete_beside_link(on, moved).await;
+            assert_link_not_entered(on, &seen);
+            let error = result.unwrap_err();
+            assert!(ends_session(&error), "{error}");
+            assert!(error.starts_with("err.ftp.originalMoved|"), "{error}");
+            assert!(error.contains("/d/link.xaxa-"), "{error}");
         }
     }
 
