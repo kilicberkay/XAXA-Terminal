@@ -1261,11 +1261,12 @@ pub(crate) async fn connect_embedded(
     let c_user = CString::new(username.as_str()).map_err(|_| "err.profile.username".to_string())?;
     let c_pass = CString::new(password.as_str()).map_err(|_| "err.rdp.handshake".to_string())?;
     let host_key = rdp_cert_pin_key(&host, port);
+    let via_gateway = extras.gateway.is_some();
     let pin = crate::tls::cert_pin(host_key.clone()).await;
     let previous = pin.clone().unwrap_or_default();
 
     let (connect_host, connect_port, owned_ssh_conn_id, jump_proxy_task) = if let Some(jump_id) =
-        jump_profile_id
+        jump_profile_id.clone()
     {
         let (mut remote_stream, ssh_conn_id) = ssh::open_direct_tcpip_via_jump(
             app,
@@ -1477,6 +1478,22 @@ pub(crate) async fn connect_embedded(
     let (sess_ptr, cb_raw, actual_w, actual_h) = match hs_res {
         Ok(Ok(Ok(tuple))) => tuple,
         Ok(Ok(Err(out))) => {
+            // Before the jump host's connection is closed. Through a gateway the server cannot be reached directly.
+            let reason = if out.status == XAXA_RDP_CERT_UNTRUSTED && !via_gateway {
+                let probed = crate::rdp_native::probe_target_cert(
+                    app,
+                    ssh,
+                    (&host, port),
+                    &username,
+                    security.as_deref(),
+                    jump_profile_id.as_deref(),
+                    owned_ssh_conn_id.as_deref(),
+                )
+                .await;
+                crate::rdp::probed_reason(probed, &cbuf_to_string(&out.cert_fp))
+            } else {
+                "invalid"
+            };
             cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
             return match out.status {
                 XAXA_RDP_AUTH_FAILED => Ok(RdpConnectResult::AuthFailed {
@@ -1486,7 +1503,7 @@ pub(crate) async fn connect_embedded(
                     host,
                     port,
                     fingerprint: cbuf_to_string(&out.cert_fp),
-                    reason: "unknownCa",
+                    reason,
                     previous,
                 }),
                 XAXA_RDP_GATEWAY_CERT => Err("err.rdp.gatewayCert".into()),

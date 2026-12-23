@@ -1558,6 +1558,19 @@ where
         .map_err(|_| "err.rdp.timeout".to_string())?
 }
 
+/// Why the app's own check (`probe_server_cert`) refuses the certificate another client refused. That client has its
+/// own list of trusted issuers, so the check may also find nothing wrong.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn probed_reason(
+    probed: CmdResult<Result<Result<String, RejectedCert>, String>>,
+    fingerprint: &str,
+) -> &'static str {
+    match probed {
+        Ok(Ok(Err(cert))) if cert.fingerprint == fingerprint => cert.reason,
+        _ => "invalid",
+    }
+}
+
 pub(crate) fn send_primary_frame(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
@@ -5853,6 +5866,31 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert_eq!(
             probe_with_pin(Some(TEST_FP)).await.unwrap().unwrap(),
             TEST_FP
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_certificate_gets_the_reason_of_our_own_check() {
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), TEST_FP),
+            "unknownCa"
+        );
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), "AA:BB"),
+            "invalid"
+        );
+        let expired = RejectedCert {
+            fingerprint: TEST_FP.into(),
+            reason: "expired",
+        };
+        assert_eq!(probed_reason(Ok(Ok(Err(expired))), TEST_FP), "expired");
+        assert_eq!(
+            probed_reason(Ok(Ok(Ok(TEST_FP.into()))), TEST_FP),
+            "invalid"
+        );
+        assert_eq!(
+            probed_reason(Err("err.rdp.timeout".into()), TEST_FP),
+            "invalid"
         );
     }
 
