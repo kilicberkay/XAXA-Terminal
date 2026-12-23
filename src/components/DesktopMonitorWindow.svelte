@@ -5,7 +5,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import { api, grabDesktopKeyboard, onRdpClosed, onRdpCursor, onVaultLocked } from "../lib/api";
   import { cursorEventToCss } from "../lib/desktopCursor";
-  import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
+  import { CONTEXT_RESTORE_MS, DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
   import { codeToRdpScancode, isLocalShortcut, isLockKey, type RdpScancode } from "../lib/rdpScancodes";
   import { desktopWheelSpeed, isMac } from "../lib/settings.svelte";
@@ -98,21 +98,24 @@
   let pendingMove: { clientX: number; clientY: number; buttons: number } | null = null;
   let moveRafId: number | null = null;
 
+  /** This canvas cannot use WebGL (any more): a new one is drawn without it */
+  function fallBackTo2d(): void {
+    force2d = true;
+    void tick().then(() => {
+      if (!canvasEl || closed || disposed) return;
+      canvasEl.width = vw;
+      canvasEl.height = vh;
+      canvasEl.focus();
+      void api.rdpAddMirror(connId, activeMirrorId || mirrorId, applyFrame, mirrorRegion()).catch(() => {});
+    });
+  }
+
   function getGpuRenderer(): DesktopCanvasRenderer | null {
     if (!canvasEl) return null;
     if (rendererOwner !== canvasEl) {
       renderer?.dispose();
       const created = new DesktopCanvasRenderer(canvasEl, force2d);
-      if (created.needsFreshCanvas) {
-        force2d = true;
-        void tick().then(() => {
-          if (!canvasEl || closed || disposed) return;
-          canvasEl.width = vw;
-          canvasEl.height = vh;
-          canvasEl.focus();
-          void api.rdpAddMirror(connId, activeMirrorId || mirrorId, applyFrame, mirrorRegion()).catch(() => {});
-        });
-      }
+      if (created.needsFreshCanvas) fallBackTo2d();
       if (created.mode === "webgl2") {
         created.setCrop(ox, oy, vw, vh);
         renderer = created;
@@ -505,8 +508,14 @@
 
     const attach = () => api.rdpAddMirror(connId, id, applyFrame, mirrorRegion()).catch(() => {});
     void attach();
-    const lost = (e: Event) => e.preventDefault();
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+    const lost = (e: Event) => {
+      e.preventDefault();
+      restoreTimer ??= setTimeout(fallBackTo2d, CONTEXT_RESTORE_MS);
+    };
     const restore = () => {
+      clearTimeout(restoreTimer);
+      restoreTimer = undefined;
       renderer?.dispose();
       renderer = null;
       rendererOwner = null;
@@ -586,6 +595,7 @@
         clearTimeout(repaintTimer);
         repaintTimer = null;
       }
+      clearTimeout(restoreTimer);
       ro?.disconnect();
       canvas?.removeEventListener("webglcontextlost", lost);
       canvas?.removeEventListener("webglcontextrestored", restore);

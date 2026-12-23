@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "截屏键 (Print Screen)",
   "desktop.typeClipboard": "模拟键入剪贴板内容",
   "desktop.clipboardTyped": "已将剪贴板内容键入到远程",
-  "desktop.vncReceiveClipboard": "接收远程剪贴板",
   "desktop.clipboardSync": "剪贴板同步",
   "desktop.clipboardSyncOn": "剪贴板同步已开启",
   "desktop.clipboardSyncOff": "剪贴板同步已暂停",

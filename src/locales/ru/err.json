@@ -286,6 +286,8 @@
   "err.rdp.gatewayCert": "Сертификат шлюза удалённых рабочих столов не является доверенным. Установите сертификат его ЦС на этот компьютер.",
   "err.rdp.timeout": "Время ожидания RDP-подключения истекло",
   "err.vnc.closed": "VNC-подключение закрыто",
+  "err.vnc.closedByServer": "Сервер VNC закрыл подключение",
+  "err.vnc.authFailed": "Сервер VNC отклонил вход",
   "err.vnc.connect": "Не удалось установить VNC-подключение: {error}",
   "err.vnc.handshake": "Ошибка рукопожатия VNC: {error}",
   "err.vnc.notFound": "VNC-подключение не найдено",

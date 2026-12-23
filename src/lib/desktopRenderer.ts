@@ -56,6 +56,9 @@ void main() {
 
 export const desktopPreviews = new Map<string, (target: HTMLCanvasElement) => void>();
 
+/** A browser gives a lost WebGL context back at once or, when it took it away for another canvas, maybe never. */
+export const CONTEXT_RESTORE_MS = 2000;
+
 export class DesktopCanvasRenderer {
   readonly mode: "webgl2" | "2d";
 
@@ -584,38 +587,10 @@ export class DesktopCanvasRenderer {
       }
       if (!this.framebuffer) return;
 
-      // Overlapping scroll copies on the same texture are UB in WebGL2: stage through copyTex.
-      const overlaps =
-        dstX < srcX + w && srcX < dstX + w && dstY < srcY + h && srcY < dstY + h;
-      if (overlaps && this.ensureCopyPipeline(gl) && this.copyProgram && this.copyTex) {
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          gl.TEXTURE_2D,
-          this.texture,
-          0,
-        );
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, this.copyTex);
-        if (this.copyTexSize[0] !== w || this.copyTexSize[1] !== h) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-          this.copyTexSize = [w, h];
-        }
-        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, srcX, srcY, w, h);
-        gl.viewport(dstX, dstY, w, h);
-        gl.useProgram(this.copyProgram);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.width, this.height);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.texture);
-        this.schedulePresent();
-        return;
-      }
-
+      // WebGL2 refuses a copy from a texture into itself, wherever the two areas are: stage through copyTex.
+      if (!this.ensureCopyPipeline(gl)) return;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
       gl.framebufferTexture2D(
         gl.FRAMEBUFFER,
@@ -624,10 +599,20 @@ export class DesktopCanvasRenderer {
         this.texture,
         0,
       );
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.copyTex);
+      if (this.copyTexSize[0] !== w || this.copyTexSize[1] !== h) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        this.copyTexSize = [w, h];
+      }
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, srcX, srcY, w, h);
+      gl.viewport(dstX, dstY, w, h);
+      gl.useProgram(this.copyProgram);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.width, this.height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, dstX, dstY, srcX, srcY, w, h);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.schedulePresent();
       return;
     }
@@ -722,6 +707,8 @@ export class DesktopCanvasRenderer {
         gl.deleteProgram(this.yuvProgram);
         this.yuvProgram = null;
       }
+      // Browsers keep about 16 contexts and take the oldest away; one on a removed canvas counts until it is collected.
+      if (!this.canvas.isConnected) gl.getExtension("WEBGL_lose_context")?.loseContext();
       this.gl = null;
     }
 

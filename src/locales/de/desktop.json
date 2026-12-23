@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Druck (Screenshot)",
   "desktop.typeClipboard": "Zwischenablage eintippen (Tastenanschläge)",
   "desktop.clipboardTyped": "Zwischenablage auf Remote eingetippt",
-  "desktop.vncReceiveClipboard": "Entfernte Zwischenablage empfangen",
   "desktop.clipboardSync": "Zwischenablage synchronisieren",
   "desktop.clipboardSyncOn": "Zwischenablage-Sync aktiviert",
   "desktop.clipboardSyncOff": "Zwischenablage-Sync pausiert",

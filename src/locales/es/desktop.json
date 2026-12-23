@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Imprimir pantalla",
   "desktop.typeClipboard": "Escribir portapapeles (pulsaciones)",
   "desktop.clipboardTyped": "Portapapeles escrito en el equipo remoto",
-  "desktop.vncReceiveClipboard": "Recibir el portapapeles remoto",
   "desktop.clipboardSync": "Sincronización del portapapeles",
   "desktop.clipboardSyncOn": "Sincronización del portapapeles activada",
   "desktop.clipboardSyncOff": "Sincronización del portapapeles pausada",

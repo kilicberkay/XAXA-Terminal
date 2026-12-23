@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Ketik papan klip (tombol)",
   "desktop.clipboardTyped": "Papan klip diketik ke jarak jauh",
-  "desktop.vncReceiveClipboard": "Terima papan klip jarak jauh",
   "desktop.clipboardSync": "Sinkronisasi papan klip",
   "desktop.clipboardSyncOn": "Sinkronisasi papan klip aktif",
   "desktop.clipboardSyncOff": "Sinkronisasi papan klip dijeda",

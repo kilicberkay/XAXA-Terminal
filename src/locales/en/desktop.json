@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Type clipboard (keystrokes)",
   "desktop.clipboardTyped": "Clipboard typed to remote",
-  "desktop.vncReceiveClipboard": "Receive remote clipboard",
   "desktop.clipboardSync": "Clipboard sync",
   "desktop.clipboardSyncOn": "Clipboard sync enabled",
   "desktop.clipboardSyncOff": "Clipboard sync paused",

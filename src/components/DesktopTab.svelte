@@ -34,6 +34,7 @@
   import { DesktopAudioPlayer } from "../lib/desktopAudio";
   import { cursorEventToCss, rgbaToCssCursor, type RdpCursorEvent } from "../lib/desktopCursor";
   import {
+    CONTEXT_RESTORE_MS,
     DesktopCanvasRenderer,
     desktopPreviews,
     FrameTiming,
@@ -66,6 +67,7 @@
     yuvPlanesToRgba,
     domButtonsToVncMask,
     KeyGate,
+    jpegSize,
     keyEventToKeysym,
     mapSlicePoint,
     rdpWheelEvents,
@@ -783,6 +785,25 @@
     rendererOwner = null;
   }
 
+  function repaint(): void {
+    // Unlocking asks for the whole picture itself
+    if (!connected || !tab.connId || app.vault === "locked") return;
+    if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
+    else requestRefresh();
+  }
+
+  /** This canvas cannot use WebGL (any more): a new one is drawn without it */
+  function fallBackTo2d(): void {
+    const connId = tab.connId;
+    const focused = captured;
+    force2d = true;
+    void tick().then(() => {
+      if (!canvasEl || !connId || connId !== tab.connId) return;
+      if (focused) focusRemote();
+      repaint();
+    });
+  }
+
   function getRenderer(): DesktopCanvasRenderer | null {
     if (!canvasEl) {
       disposeRenderer();
@@ -792,13 +813,7 @@
       disposeRenderer();
       renderer = new DesktopCanvasRenderer(canvasEl, force2d);
       if (renderer.needsFreshCanvas) {
-        const connId = tab.connId;
-        force2d = true;
-        void tick().then(() => {
-          if (!canvasEl || !connected || !connId || connId !== tab.connId) return;
-          if (isRdp) void api.rdpRepaint(connId).catch((e) => toast(errorText(e), "error"));
-          else requestRefresh();
-        });
+        fallBackTo2d();
         return null;
       }
       renderer.setVisible(app.activeId === tab.id || recording);
@@ -839,7 +854,8 @@
   let disposedOutput = false;
   // Also false while the window is minimized
   let pageVisible = $state(!document.hidden);
-  const outputShown = () => (app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1;
+  const outputShown = () =>
+    app.vault !== "locked" && ((app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1);
   const sendOutputVisible = (connId: string, visible: boolean) =>
     (isRdp ? api.rdpSetOutputVisible : api.vncSetOutputVisible)(connId, visible);
   let suppressedConn: string | null = null;
@@ -869,6 +885,11 @@
         });
       }
       suppressedConn = null;
+      return;
+    }
+    if (app.vault === "locked") {
+      // The backend stopped the output when it locked, and takes no such command until it is unlocked
+      suppressedConn = connId;
       return;
     }
     outputTimer = setTimeout(() => {
@@ -922,16 +943,21 @@
       ctx.drawImage(canvas, (target.width - w) / 2, (target.height - h) / 2, w, h);
       revisions.set(target, previewRevision);
     });
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
     const restore = () => {
+      clearTimeout(restoreTimer);
+      restoreTimer = undefined;
       disposeRenderer();
-      if (!tab.connId) return;
-      if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
-      else requestRefresh();
+      repaint();
     };
-    const lost = (e: Event) => e.preventDefault();
+    const lost = (e: Event) => {
+      e.preventDefault();
+      restoreTimer ??= setTimeout(fallBackTo2d, CONTEXT_RESTORE_MS);
+    };
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", restore);
     return () => {
+      clearTimeout(restoreTimer);
       desktopPreviews.delete(id);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", restore);
@@ -1158,6 +1184,8 @@
     if (typeof createImageBitmap !== "function") return null;
     const frame = decodeVncFrame(data);
     if (!frame || frame.op !== 8) return null;
+    const size = jpegSize(frame.jpeg);
+    if (size?.w !== frame.w || size.h !== frame.h) throw new Error("JPEG size mismatch");
     const blob = new Blob([frame.jpeg as Uint8Array<ArrayBuffer>], { type: "image/jpeg" });
     return createImageBitmap(blob).then((bitmap) => {
       if (frame.w !== bitmap.width || frame.h !== bitmap.height) {
@@ -1405,6 +1433,7 @@
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = mapPointerToRemote(clientX, clientY, dragging);
     const connId = tab.connId;
+    if (buttons) pressOption(connId);
     sendInput(() => (isRdp ? api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined) : api.vncPointer(connId, x, y, buttons)));
   }
 
@@ -1482,6 +1511,7 @@
       }
       return;
     }
+    pressOption(connId);
     const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, 1);
     for (const [count, negBit, posBit] of [
       [steps.y, 8, 16],
@@ -1539,7 +1569,43 @@
     }
   }
 
+  /** macOS: Option keys held but not sent yet, because Option also types characters (Option+L is "@" on a German layout) */
+  const heldOption = new Map<string, number>();
+  let optionTyped = false;
+
+  /** Option acts as Alt with the key or click that follows */
+  function pressOption(connId: string): void {
+    for (const [code, sym] of heldOption) {
+      heldKeys.set(code, sym);
+      sendInput(() => api.vncKey(connId, sym, true));
+    }
+    heldOption.clear();
+  }
+
+  /** Sends Option as Alt only when it does not type a character: with Alt held, the server takes "@" for a shortcut */
+  function holdOption(e: KeyboardEvent, connId: string): boolean {
+    const sym = e.key === "Alt" ? keyEventToKeysym(e) : null;
+    if (sym !== null) {
+      if (!heldKeys.has(e.code)) heldOption.set(e.code, sym);
+      optionTyped = false;
+      return true;
+    }
+    const char = e.key === "Dead" || ([...e.key].length === 1 && !/[a-z0-9 ]/i.test(e.key));
+    if (e.altKey && !e.ctrlKey && !e.metaKey && char) {
+      optionTyped = true;
+      for (const code of ["AltLeft", "AltRight"]) {
+        const alt = heldKeys.get(code);
+        if (alt === undefined) continue;
+        heldKeys.delete(code);
+        heldOption.set(code, alt);
+        sendInput(() => api.vncKey(connId, alt, false));
+      }
+    } else if (!/^(Shift|Control|Meta|CapsLock)$/.test(e.key)) pressOption(connId);
+    return false;
+  }
+
   function releaseHeldKeys(notifyRdp = false): void {
+    heldOption.clear();
     if (!tab.connId) {
       heldKeys.clear();
       heldRdpKeys.clear();
@@ -1633,6 +1699,11 @@
       sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, true));
       return;
     }
+    if (isMac() && holdOption(e, connId)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     // Being composed: the text arrives in the hidden field (flushComposed)
     if (e.isComposing || e.keyCode === 229 || e.key === "Dead") return;
     if (onWindows()) {
@@ -1683,6 +1754,10 @@
       heldRdpKeys.delete(e.code);
       sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
       return;
+    }
+    if (heldOption.has(e.code)) {
+      if (optionTyped) heldOption.delete(e.code);
+      else pressOption(connId);
     }
     const sym = heldKeys.get(e.code || e.key);
     if (sym === undefined) return;
@@ -2696,7 +2771,7 @@
   function openClipboardMenu(el: HTMLElement): void {
     const items: MenuItem[] = [
       {
-        label: t(isRdp ? "desktop.clipboardSync" : "desktop.vncReceiveClipboard"),
+        label: t("desktop.clipboardSync"),
         icon: "clipboard",
         checked: clipboardSync,
         run: () => void toggleClipboardSync(),

@@ -286,6 +286,8 @@
   "err.rdp.gatewayCert": "El certificado de la puerta de enlace de RD no es de confianza. Instala su certificado de CA en este equipo.",
   "err.rdp.timeout": "Se agotó el tiempo de espera de la conexión RDP",
   "err.vnc.closed": "Conexión VNC cerrada",
+  "err.vnc.closedByServer": "El servidor VNC cerró la conexión",
+  "err.vnc.authFailed": "El servidor VNC rechazó el inicio de sesión",
   "err.vnc.connect": "Error de conexión VNC: {error}",
   "err.vnc.handshake": "Error en la negociación VNC: {error}",
   "err.vnc.notFound": "Conexión VNC no encontrada",

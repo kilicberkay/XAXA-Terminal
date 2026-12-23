@@ -545,6 +545,7 @@ describe("DesktopMonitorWindow", () => {
       viewport: vi.fn(),
       bindFramebuffer: vi.fn(),
       drawArrays: vi.fn(),
+      getExtension: vi.fn(() => null),
     };
     ctxSpy.mockImplementation((kind: string) => (kind === "webgl2" ? (mockGl as unknown as WebGL2RenderingContext) : null));
 
@@ -568,5 +569,31 @@ describe("DesktopMonitorWindow", () => {
 
     expect(texImageCalls).toEqual([[3200, 720]]);
     expect(mockGl.texSubImage2D).toHaveBeenCalledOnce();
+  });
+
+  it("draws on a new canvas, attached again once, when a lost WebGL context does not come back", async () => {
+    const m = mockApi({ rdp_add_mirror: () => undefined, rdp_remove_mirror: () => undefined });
+    vi.useFakeTimers();
+    try {
+      const { container } = render(DesktopMonitorWindow, { connId: "rdp-gl", idx: 1, ox: 1920, oy: 0, vw: 1280, vh: 720 });
+      const canvas = () => container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+      const first = canvas();
+      const attached = m.argsOf("rdp_add_mirror").length;
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(500);
+      first.dispatchEvent(new Event("webglcontextrestored"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).toBe(first);
+      expect(m.argsOf("rdp_add_mirror")).toHaveLength(attached + 1);
+
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).not.toBe(first);
+      expect([canvas().width, canvas().height]).toEqual([1280, 720]);
+      expect(m.argsOf("rdp_add_mirror")).toHaveLength(attached + 2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

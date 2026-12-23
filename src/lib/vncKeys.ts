@@ -79,8 +79,8 @@ export function mapCanvasPoint(
   fbHeight: number,
 ): { x: number; y: number } {
   if (fbWidth <= 0 || fbHeight <= 0 || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-  const x = Math.round(((clientX - rect.left) / rect.width) * fbWidth);
-  const y = Math.round(((clientY - rect.top) / rect.height) * fbHeight);
+  const x = Math.floor(((clientX - rect.left) * fbWidth) / rect.width);
+  const y = Math.floor(((clientY - rect.top) * fbHeight) / rect.height);
   return {
     x: Math.max(0, Math.min(fbWidth - 1, x)),
     y: Math.max(0, Math.min(fbHeight - 1, y)),
@@ -115,8 +115,8 @@ export function mapSlicePoint(
   }
   // shortcut: outside the slice this uses the source window's scale, so with mixed-DPI monitors the
   // point drifts until the button is released; map through each window's screen rect if that bites.
-  const x = slice.ox + Math.round(((clientX - rect.left) / rect.width) * slice.vw);
-  const y = slice.oy + Math.round(((clientY - rect.top) / rect.height) * slice.vh);
+  const x = slice.ox + Math.floor(((clientX - rect.left) * slice.vw) / rect.width);
+  const y = slice.oy + Math.floor(((clientY - rect.top) * slice.vh) / rect.height);
   const maxX = Math.max(slice.ox + slice.vw, desktopW) - 1;
   const maxY = Math.max(slice.oy + slice.vh, desktopH) - 1;
   return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) };
@@ -252,6 +252,28 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
       chromaW,
       chromaH,
     };
+  }
+  return null;
+}
+
+/** Size in a JPEG's frame header (SOF); null when it is missing or malformed. Read before decoding: a tiny file can claim gigabytes. */
+export function jpegSize(data: Uint8Array): { w: number; h: number } | null {
+  const u16 = (i: number) => (data[i] << 8) | data[i + 1];
+  if (data.length < 2 || u16(0) !== 0xffd8) return null;
+  let at = 2;
+  while (at + 9 <= data.length && data[at] === 0xff) {
+    const marker = data[at + 1];
+    if (marker === 0xff) {
+      at += 1; // fill byte
+      continue;
+    }
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { w: u16(at + 7), h: u16(at + 5) };
+    }
+    const length = u16(at + 2);
+    // Without a frame header before the picture data (SOS) or the end there is no size
+    if (length < 2 || marker < 0xc0 || (marker >= 0xd0 && marker <= 0xda)) return null;
+    at += 2 + length;
   }
   return null;
 }

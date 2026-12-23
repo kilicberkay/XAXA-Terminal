@@ -286,6 +286,8 @@
   "err.rdp.gatewayCert": "RD Ağ Geçidi sertifikası güvenilir değil. Sertifikayı veren CA'yı bu bilgisayara yükle.",
   "err.rdp.timeout": "RDP bağlantısı zaman aşımına uğradı",
   "err.vnc.closed": "VNC bağlantısı kapandı",
+  "err.vnc.closedByServer": "VNC sunucusu bağlantıyı kapattı",
+  "err.vnc.authFailed": "VNC sunucusu oturum açmayı reddetti",
   "err.vnc.connect": "VNC bağlantısı kurulamadı: {error}",
   "err.vnc.handshake": "VNC el sıkışması başarısız: {error}",
   "err.vnc.notFound": "VNC bağlantısı bulunamadı",

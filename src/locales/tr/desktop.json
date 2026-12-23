@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Ekran Görüntüsü (PrtSc)",
   "desktop.typeClipboard": "Panoyu tuşlayarak yapıştır",
   "desktop.clipboardTyped": "Pano uzak ekrana tuşlandı",
-  "desktop.vncReceiveClipboard": "Uzaktaki pano içeriğini al",
   "desktop.clipboardSync": "Pano senkronizasyonu",
   "desktop.clipboardSyncOn": "Pano senkronizasyonu açık",
   "desktop.clipboardSyncOff": "Pano senkronizasyonu kapalı",

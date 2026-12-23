@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Digitar área de transferência (teclas)",
   "desktop.clipboardTyped": "Área de transferência digitada no remoto",
-  "desktop.vncReceiveClipboard": "Receber a área de transferência remota",
   "desktop.clipboardSync": "Sincronização da área de transferência",
   "desktop.clipboardSyncOn": "Sincronização da área de transferência ativada",
   "desktop.clipboardSyncOff": "Sincronização da área de transferência pausada",

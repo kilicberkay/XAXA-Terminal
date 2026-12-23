@@ -286,6 +286,8 @@
   "err.rdp.gatewayCert": "The RD Gateway certificate is not trusted. Install its CA certificate on this computer.",
   "err.rdp.timeout": "RDP connection timed out",
   "err.vnc.closed": "VNC connection closed",
+  "err.vnc.closedByServer": "The VNC server closed the connection",
+  "err.vnc.authFailed": "The VNC server refused the sign-in",
   "err.vnc.connect": "VNC connection failed: {error}",
   "err.vnc.handshake": "VNC handshake failed: {error}",
   "err.vnc.notFound": "VNC connection not found",

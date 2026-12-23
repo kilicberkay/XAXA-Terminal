@@ -286,6 +286,8 @@
   "err.rdp.gatewayCert": "O certificado do gateway de RD não é confiável. Instale o certificado da CA neste computador.",
   "err.rdp.timeout": "Tempo limite da conexão RDP esgotado",
   "err.vnc.closed": "Conexão VNC encerrada",
+  "err.vnc.closedByServer": "O servidor VNC encerrou a conexão",
+  "err.vnc.authFailed": "O servidor VNC recusou o login",
   "err.vnc.connect": "Falha na conexão VNC: {error}",
   "err.vnc.handshake": "Falha no handshake VNC: {error}",
   "err.vnc.notFound": "Conexão VNC não encontrada",
