@@ -162,10 +162,18 @@ fn pinned_verifier(pin: Option<String>) -> PinnedCertVerifier {
 pub(crate) fn build_tls_config(
     pin: Option<String>,
 ) -> CmdResult<(rustls::ClientConfig, RejectedSlot)> {
+    build_tls_config_for(pin, rustls::DEFAULT_VERSIONS)
+}
+
+/// `build_tls_config` offering only the given TLS versions.
+pub(crate) fn build_tls_config_for(
+    pin: Option<String>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> CmdResult<(rustls::ClientConfig, RejectedSlot)> {
     let verifier = pinned_verifier(pin);
     let rejected = verifier.rejected.clone();
     let mut config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| crate::err!("err.ftp.tls", error = e))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))

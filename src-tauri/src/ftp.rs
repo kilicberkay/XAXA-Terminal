@@ -32,7 +32,7 @@ use crate::sftp::{
     io_err, too_many,
 };
 use crate::tls::{
-    RejectedSlot, build_tls_config, cert_pin, cert_pin_key, is_cert_fingerprint, pin_cert,
+    RejectedSlot, build_tls_config_for, cert_pin, cert_pin_key, is_cert_fingerprint, pin_cert,
 };
 use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
@@ -204,10 +204,29 @@ async fn data_refused(session: &mut FtpSession, closed: &watch::Sender<bool>, er
     asked.await.is_err_and(|e| !ends_session(&e))
 }
 
+/// `run_in_mode`, and the switch to TLS 1.2 for a server that needs it.
+async fn in_mode<T, Op>(
+    session: &mut FtpSession,
+    closed: &watch::Sender<bool>,
+    mode: &DataMode,
+    make: impl Fn() -> Op,
+) -> CmdResult<T>
+where
+    Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+{
+    match run_in_mode(session, closed, mode, make).await {
+        // Reported as a lost connection, which every caller logs in again after.
+        Err(e) if mode.needs_tls12(session, &e) => {
+            Err(crate::err!("err.ftp.connectionLost", error = e))
+        }
+        result => result,
+    }
+}
+
 /// Runs the operation in the connection's current data mode. If its data connection fails, unless the profile forces
 /// active mode, it runs once more in the other mode: FileZilla's "transfer mode fallback". A connection goes over to
 /// active mode only if that worked, as it needs a network that lets the server in; it goes back to passive at once.
-async fn in_mode<T, Op>(
+async fn run_in_mode<T, Op>(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
     mode: &DataMode,
@@ -416,6 +435,8 @@ struct FtpSession {
     passive: Mode,
     /// Data connections in active mode (PORT/EPRT).
     active: bool,
+    /// Encrypted, and TLS 1.3 was offered for it.
+    tls13: bool,
 }
 
 /// What the sessions of a connection know about its folder listings.
@@ -527,6 +548,8 @@ struct Server {
     active: Option<bool>,
     /// Transfer connections the server accepted before it refused another login, and when (see Pool::grow).
     transfer_sessions: Option<(usize, Instant)>,
+    /// Some(true): log in with TLS 1.2 only, see `needs_tls12`; Some(false): that did not work, never tried again.
+    tls12: Option<bool>,
 }
 
 /// Data connection mode of one connection. Its sessions (browsing and transfer) apply it before each operation, so a
@@ -577,6 +600,14 @@ impl DataMode {
             .unwrap()
             .entry(self.addr.clone())
             .or_default())
+    }
+
+    /// Servers that want the control connection's TLS session on every data connection (ProFTPD by default, vsftpd)
+    /// refuse the ones that come without it: 425 or 522. A TLS 1.3 session resumes once per ticket, and an upload
+    /// brings no new one; a TLS 1.2 session resumes as often as needed. So the server is logged in to again with
+    /// TLS 1.2, with the same certificate check, never less and never without TLS.
+    fn needs_tls12(&self, session: &FtpSession, error: &str) -> bool {
+        session.tls13 && no_data_connection(error) && self.server(|s| *s.tls12.get_or_insert(true))
     }
 
     /// Whether to probe now: an unknown server right after connecting, or after a slow passive connection.
@@ -897,8 +928,11 @@ impl Pool {
             };
             drop(until_closed(stop, async { Ok(self.checking.lock().await) }).await?);
             // The server or a NAT may have dropped an idle session: check it before reuse.
+            let tls12 = mode.server(|s| s.tls12) == Some(true);
             let idle = self.idle.lock().unwrap().pop();
-            if let Some((mut session, since)) = idle {
+            if let Some((mut session, since)) = idle
+                && !(tls12 && session.tls13)
+            {
                 let unchecked = since.elapsed() < FRESH_SESSION && quiet(&session).await;
                 if unchecked
                     || !noop(&mut session, stop)
@@ -959,14 +993,17 @@ impl<'a> Lease<'a> {
 
     /// Whether `error` only shows that the session was already gone when it was taken: the work can start again on
     /// another one.
-    fn was_gone(&self, error: Option<&String>) -> bool {
-        matches!(
-            self,
+    /// Also one that has to log in with TLS 1.2 instead.
+    fn was_gone(&self, mode: &DataMode, error: Option<&String>) -> bool {
+        let old_tls =
+            |session: &FtpSession| session.tls13 && mode.server(|s| s.tls12) == Some(true);
+        let gone = match self {
             Lease::Pool {
-                unchecked: true,
-                ..
-            }
-        ) && error.is_some_and(|e| server_closed(e))
+                session, unchecked, ..
+            } => *unchecked || session.as_deref().is_some_and(old_tls),
+            Lease::Browsing(session) => old_tls(session),
+        };
+        gone && error.is_some_and(|e| server_closed(e))
     }
 
     fn session(&mut self) -> &mut FtpSession {
@@ -1232,7 +1269,8 @@ impl FtpState {
                     }
                 })
                 .await;
-                let again = !*cancel.borrow() && lease.was_gone(result.as_ref().err());
+                let again =
+                    !*cancel.borrow() && lease.was_gone(&conn.params.mode, result.as_ref().err());
                 if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
                     lease.discard();
                 }
@@ -1371,7 +1409,7 @@ impl FtpState {
                     }
                 })
                 .await;
-                let again = held.was_gone(result.as_ref().err())
+                let again = held.was_gone(&conn.params.mode, result.as_ref().err())
                     && !*cancel.borrow()
                     && partial.lock().unwrap().is_none()
                     && rest.lock().unwrap().is_empty();
@@ -1599,8 +1637,16 @@ struct FtpClosed<'a> {
 // ---------- TLS configuration ----------
 
 /// The connector and the slot its verifier reports a refused certificate in.
-fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
-    let (config, rejected) = build_tls_config(pin)?;
+fn build_tls_connector(
+    pin: Option<String>,
+    tls12: bool,
+) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
+    let versions = if tls12 {
+        &[&rustls::version::TLS12][..]
+    } else {
+        rustls::DEFAULT_VERSIONS
+    };
+    let (config, rejected) = build_tls_config_for(pin, versions)?;
     let connector = TokioRustlsConnector::from(Arc::new(config));
     Ok((AsyncRustlsConnector::from(connector), rejected))
 }
@@ -3075,7 +3121,7 @@ async fn download_from<T: TokioTlsStream + Send>(
                 .map_err(ftp_err)?;
             match stream.retr_as_stream(remote_path).await.map_err(ftp_err) {
                 // The server refused REST: the whole file is downloaded again.
-                Err(e) if refused(&e) => offset = 0,
+                Err(e) if refused(&e) && !no_data_connection(&e) => offset = 0,
                 result => return result,
             }
         }
@@ -3719,7 +3765,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 .map_err(ftp_err)
             {
                 // The server refused APPE: the whole file is uploaded again.
-                Err(e) if refused(&e) => offset = 0,
+                Err(e) if refused(&e) && !no_data_connection(&e) => offset = 0,
                 result => return result,
             }
         }
@@ -3883,7 +3929,7 @@ async fn download_queue<T: TokioTlsStream + Send>(
         )
         .await
         {
-            Err(e) if refused(&e) => {
+            Err(e) if refused(&e) && !no_data_connection(&e) => {
                 // A part kept for a resume would be left behind: the next file takes its place (like download_more)
                 let part = resume.partial.lock().unwrap().take();
                 if let Some(Part::Local { path, .. }) = part {
@@ -3964,7 +4010,9 @@ async fn download_on_extra(
         }
         match result {
             Ok(()) => {}
-            Err(e) if refused(&e) => files.skipped.lock().unwrap().push((f.remote.clone(), e)),
+            Err(e) if refused(&e) && !no_data_connection(&e) => {
+                files.skipped.lock().unwrap().push((f.remote.clone(), e))
+            }
             Err(e) => return files.fail_extra(lease, f, e, *closed.borrow()),
         }
     }
@@ -4273,7 +4321,7 @@ async fn download<T: TokioTlsStream + Send>(
         let this = parent;
         parent += 1;
         let entries = match entries {
-            Err(e) if this > 0 && refused(&e) => {
+            Err(e) if this > 0 && refused(&e) && !no_data_connection(&e) => {
                 skipped.push((rdir, e));
                 unlisted.insert(this);
                 continue;
@@ -4460,6 +4508,11 @@ fn refused(error: &str) -> bool {
                 | "err.ftp.cannotResume"
         )
     )
+}
+
+/// The server did not open the data connection: every other file would fail the same way (see `needs_tls12`).
+fn no_data_connection(error: &str) -> bool {
+    matches!(reply_code(error), Some(425 | 522))
 }
 
 /// The server refused this one file (no permission, bad name, busy): a folder upload skips it and goes on. Space,
@@ -4965,6 +5018,17 @@ async fn negotiate<T: TokioTlsStream + Send>(
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
 async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
+    let tls12 = params.mode.server(|s| s.tls12) == Some(true);
+    match log_in(params, tls12).await {
+        Err(e) if tls12 && e.starts_with("err.ftp.tls|") => {
+            params.mode.server(|s| s.tls12 = Some(false));
+            log_in(params, false).await
+        }
+        result => result,
+    }
+}
+
+async fn log_in(params: &FtpParams, tls12: bool) -> CmdResult<FtpSession> {
     // Happy Eyeballs: a host whose first address is dropped would otherwise wait out CONNECT_TIMEOUT on it.
     let tcp = async || {
         crate::net::connect(&params.host, params.port)
@@ -5002,12 +5066,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: false,
                     broken: false,
                 })
             }
             Protocol::Ftpes => {
                 let accepted = Arc::new(AtomicBool::new(false));
-                let (connector, rejected) = build_tls_connector(params.cert_pin.clone())?;
+                let (connector, rejected) = build_tls_connector(params.cert_pin.clone(), tls12)?;
                 let ctx = AuthTlsAccepted(connector, accepted.clone());
                 let stream = AsyncRustlsFtpStream::connect_with_stream(tcp().await?)
                     .await
@@ -5039,11 +5104,12 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: !tls12,
                     broken: false,
                 })
             }
             Protocol::Ftps => {
-                let (ctx, rejected) = build_tls_connector(params.cert_pin.clone())?;
+                let (ctx, rejected) = build_tls_connector(params.cert_pin.clone(), tls12)?;
                 let mut stream = AsyncRustlsFtpStream::connect_secure_implicit_with_stream(
                     tcp().await?,
                     ctx,
@@ -5088,6 +5154,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: !tls12,
                     broken: false,
                 })
             }
@@ -8428,7 +8495,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(!lease.was_gone(None));
+            assert!(!lease.was_gone(&data_mode(false), None));
         }
         let old = Instant::now() - FRESH_SESSION;
         pool.idle.lock().unwrap()[0].1 = old;
@@ -9460,7 +9527,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     #[test]
     fn tls_connector_builds_for_system_and_pinned_paths() {
         for pin in [None, Some(cert_fingerprint(b"x"))] {
-            assert!(build_tls_connector(pin).is_ok());
+            assert!(build_tls_connector(pin, false).is_ok());
         }
     }
 }
