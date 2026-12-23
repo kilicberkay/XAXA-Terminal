@@ -2,7 +2,7 @@
 import { untrack } from "svelte";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type FolderTarget, type ShellInfo } from "./api";
-import { app, defaultShellId, effectivePaneShell, isLocalPane, jumpToPane, onLocalOpen, openTerminalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
+import { app, defaultShellId, effectivePaneShell, isLocalPane, jumpToPane, onLocalOpen, openLocalIn, openTerminalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
 import { t } from "./i18n.svelte";
 import { folderHead, groupProjects, missingFolders, paneHead, projectKey, projectTab, shellDistro } from "./projects.svelte";
 import { settings } from "./settings.svelte";
@@ -333,6 +333,11 @@ export function folderShell(target: FolderTarget, shells: readonly ShellInfo[], 
   return { shell: null, path: target.path };
 }
 
+function openTerminal(shell: string | null, path: string, command?: string): void {
+  if (command) openTerminalIn(undefined, shell, path, { command });
+  else openLocalIn(shell, path);
+}
+
 interface OpenSaved {
   command?: string;
   /** Brings the project forward when it is open already */
@@ -362,7 +367,7 @@ export async function openProjectFolder(folder: string, saved?: OpenSaved & { as
     return false;
   }
   if (!saved?.show || !showOpenProject(keyOf(open.path, target.distro)))
-    openTerminalIn(undefined, open.shell, open.path, { command: saved?.command });
+    openTerminal(open.shell, open.path, saved?.command);
   return true;
 }
 
@@ -371,7 +376,7 @@ export async function openProjectFolder(folder: string, saved?: OpenSaved & { as
  * picked folders were mapped, or by a Windows shell there), it opens in its distro; the saved entry stays as it is.
  */
 export function openSavedProject(path: string, shell: string | null, { command, show }: OpenSaved = {}): void {
-  const asSaved = () => openTerminalIn(undefined, shell, path, { command });
+  const asSaved = () => openTerminal(shell, path, command);
   if (/^[A-Za-z]:[\\/]/.test(path) && !shellDistro(shell)) void openProjectFolder(path, { asSaved, command, show });
   else asSaved();
 }
