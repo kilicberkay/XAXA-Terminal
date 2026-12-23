@@ -404,10 +404,14 @@ impl VncManager {
 
     /// Fixes the quality (sent to the server at once) or, with `None`, goes back to following the link.
     fn set_quality(&self, conn_id: &str, quality: Option<VncQuality>) -> CmdResult<()> {
-        let (tx, lock) = {
+        let (tx, lock, recover) = {
             let map = self.sessions.lock().unwrap();
             let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
-            (s.write_tx.clone(), s.quality_lock.clone())
+            (
+                s.write_tx.clone(),
+                s.quality_lock.clone(),
+                s.recover.clone(),
+            )
         };
         let mut current = lock.lock().unwrap();
         if let Some(q) = quality {
@@ -415,6 +419,10 @@ impl VncManager {
                 .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"))?;
         }
         *current = quality;
+        // The server sends a still screen again only when asked: without this its JPEG pixels stay blurred.
+        if quality.is_some_and(|q| q != VncQuality::Low) {
+            recover.notify_one();
+        }
         Ok(())
     }
 
@@ -1353,12 +1361,15 @@ impl LosslessRefresh {
         let [left, top, right, bottom] = self.lossy?;
         let (w, h) = (right - left, bottom - top);
         // On a slow link the lossless screen would hold back the reply to the next key press for seconds.
-        let start = quality != VncQuality::Low
-            && self.start(now, quality, fixed, u64::from(w) * u64::from(h));
-        start.then_some([left, top, w, h])
+        if quality == VncQuality::Low || self.pending.is_some() {
+            return None;
+        }
+        self.start(now, quality, fixed, u64::from(w) * u64::from(h));
+        Some([left, top, w, h])
     }
 
-    /// Whether one lossless update of `area` pixels can start now; its lossy quality comes back when it is in.
+    /// Expects one lossless update of `area` pixels; a lossy quality comes back when it is in. False when the server
+    /// needs no other encodings for it: another one is on its way, or the quality is lossless already.
     fn start(
         &mut self,
         now: std::time::Instant,
@@ -1366,7 +1377,7 @@ impl LosslessRefresh {
         fixed: Option<VncQuality>,
         area: u64,
     ) -> bool {
-        if quality == VncQuality::Lossless || self.pending.is_some() {
+        if self.pending.is_some() {
             return false;
         }
         self.pending = Some(PendingRefresh {
@@ -1375,7 +1386,7 @@ impl LosslessRefresh {
             deadline: now + Self::TIMEOUT,
             area,
         });
-        true
+        quality != VncQuality::Lossless
     }
 
     /// Called after each FramebufferUpdate with its changed `area` (`u64::MAX` on resize). Returns the lossy quality to
@@ -1396,7 +1407,8 @@ impl LosslessRefresh {
             if refreshed || now >= p.deadline {
                 // A quality the user fixed meanwhile was already sent to the server; restoring would override it.
                 let user_changed = fixed.is_some() && fixed != p.fixed;
-                restore = (!user_changed && quality == p.quality).then_some(p.quality);
+                let lossy = p.quality != VncQuality::Lossless;
+                restore = (lossy && !user_changed && quality == p.quality).then_some(p.quality);
                 self.pending = None;
             }
             if refreshed {
@@ -1737,7 +1749,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         (start, [0, 0, w, h])
                     } else {
                         match refresh.idle(now, current, *fixed) {
-                            Some(rect) => (true, rect),
+                            Some(rect) => (current != VncQuality::Lossless, rect),
                             None => continue,
                         }
                     };
@@ -1755,7 +1767,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             permits.next().unwrap().send(request);
                         }
                         // A full write queue means the screen is not idle; skip this period.
-                        _ if start => refresh.pending = None,
+                        _ if start || current == VncQuality::Lossless => refresh.pending = None,
                         _ => {}
                     }
                     continue;
@@ -3033,11 +3045,16 @@ mod tests {
         assert!(r.idle(at(4500), High, None).is_some());
         assert_eq!(r.update(FULL + 1, at(4600), High, None), Some(High));
 
-        // No-op in lossless mode, and the timer is disarmed so it cannot spin.
+        // The quality rose to Lossless with JPEG pixels still on the screen: they are asked for again, once, and there
+        // are no lossy encodings to restore.
         busy(&mut r, at(5000), Lossless, None);
-        assert!(r.idle(at(6500), Lossless, None).is_none());
+        assert_eq!(r.idle(at(6500), Lossless, None), Some([0, 0, 1920, 1080]));
         assert_eq!(r.due_at(), None);
         assert_eq!(r.update(FULL, at(7000), Lossless, None), None);
+        // Without JPEG pixels nothing is asked for, and the timer is disarmed so it cannot spin.
+        r.update(BUSY, at(8000), Lossless, None);
+        assert!(r.idle(at(9500), Lossless, None).is_none());
+        assert_eq!(r.due_at(), None);
     }
 
     #[test]
@@ -3392,6 +3409,24 @@ mod tests {
         mgr.set_output_visible("v1", true).unwrap();
         assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
         assert_eq!(rx.try_recv().unwrap(), full);
+
+        // A better quality also applies to what is already on the screen.
+        let recover = mgr.sessions.lock().unwrap()["v1"].recover.clone();
+        let woken = async || {
+            tokio::time::timeout(Duration::from_millis(10), recover.notified())
+                .await
+                .is_ok()
+        };
+        for (quality, wakes) in [
+            (Some(VncQuality::Low), false),
+            (Some(VncQuality::High), true),
+            (Some(VncQuality::Lossless), true),
+            (None, false),
+        ] {
+            mgr.set_quality("v1", quality).unwrap();
+            assert_eq!(woken().await, wakes, "{quality:?}");
+        }
+        while rx.try_recv().is_ok() {}
 
         // Locking the vault stops the output here: the window's commands are refused while it is locked.
         mgr.lock_desktops();
