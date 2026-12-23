@@ -471,8 +471,8 @@
   {/if}
 
   {#if session && (session.target || session.recording)}
-    <span class="flex min-w-0 items-center gap-1.5" data-session-info>
-      {#if session.target}<span class="truncate font-mono" dir="auto" title={session.target}>{session.target}</span>{/if}
+    <span class="contents" data-session-info>
+      {#if session.target}<span class="shrink-2 truncate font-mono" dir="auto" title={session.target}>{session.target}</span>{/if}
       {#if session.recording}
         <span class="flex shrink-0 items-center gap-1 text-danger">
           <span class="size-1.5 rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}

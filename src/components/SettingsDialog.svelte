@@ -1546,7 +1546,7 @@
                     <button
                       type="button"
                       id="scb-{id}"
-                      class="kbd w-32 cursor-pointer justify-center text-center {recording === id ? 'ring-2 ring-primary-500' : ''}"
+                      class="kbd w-36 cursor-pointer justify-center text-center {recording === id ? 'ring-2 ring-primary-500' : ''}"
                       dir="ltr"
                       data-shortcut-recorder
                       aria-labelledby="sc-{id} scb-{id}"

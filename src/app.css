@@ -653,6 +653,7 @@
   /* The fields' own padding would put the text under the chevron */
   select.field {
     padding-inline-end: 1.75rem;
+    text-overflow: ellipsis;
   }
   .label {
     @apply mb-1.5 block text-xs font-medium text-fg-3;
