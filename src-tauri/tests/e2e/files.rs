@@ -888,7 +888,8 @@ async fn ftp_folder_trees_use_parallel_sessions() {
     )
     .await
     .unwrap();
-    assert_eq!(server.count("RMD"), 1 + 12 * 4);
+    // Each one is tried twice: as it is, in case it is a link, and again once it is empty.
+    assert_eq!(server.count("RMD"), 2 * (1 + 12 * 4));
     assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
@@ -1021,6 +1022,46 @@ async fn ftp_the_end_of_a_move_keeps_what_was_not_transferred() {
     );
     assert_eq!(end_move(&["/logs/new"]).await, Ok(true));
     assert!(!fs.lock().unwrap().contains_key("/logs"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A folder whose name is something else on the server (a file, a link) is left out with all below it and reported,
+/// like over SFTP; the rest is uploaded.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_upload_skips_a_folder_that_is_something_else() {
+    let fs = mem_tree(&[("/", None), ("/site", None), ("/site/storage", Some(b"x"))]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("site");
+    std::fs::create_dir_all(src.join("storage/deep")).unwrap();
+    std::fs::create_dir_all(src.join("public/deep")).unwrap();
+    std::fs::write(src.join("storage/deep/a"), "a").unwrap();
+    std::fs::write(src.join("public/deep/b"), "b").unwrap();
+    let error = ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        src.to_string_lossy().into_owned(),
+        "/site".into(),
+        "ftp-linked".into(),
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.starts_with("err.ftp.skipped|")
+            && error.contains("targetNotDir")
+            && error.contains(r#""names":"storage""#),
+        "{error}"
+    );
+    let fs = fs.lock().unwrap().clone();
+    assert_eq!(fs["/site/public/deep/b"].as_deref(), Some(&b"b"[..]));
+    assert_eq!(fs["/site/storage"].as_deref(), Some(&b"x"[..]));
+    assert!(!fs.keys().any(|k| k.starts_with("/site/storage/")));
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
