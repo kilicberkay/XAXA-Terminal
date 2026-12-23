@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Seek as _, Write as _};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -46,6 +47,8 @@ pub struct Opts {
     /// After the key is accepted, a password is also requested (`AuthenticationMethods publickey,password`).
     pub key_then_password: bool,
     pub reject_shell: bool,
+    /// Commands print this and fail (Windows' cmd.exe, a router: no POSIX shell).
+    pub exec_output: Option<&'static str>,
     /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
@@ -149,6 +152,9 @@ fn x11_setup(proto: &str, cookie: &[u8]) -> Vec<u8> {
     pad(&mut v);
     v
 }
+
+/// Opening a file with this name fails with an error that ends a folder transfer.
+pub const BROKEN: &str = "broken";
 
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
 pub struct Gate {
@@ -534,6 +540,15 @@ impl server::Handler for Conn {
         let Some(ch) = self.channels.remove(&channel) else {
             return session.channel_failure(channel);
         };
+        if let Some(out) = self.opts.exec_output {
+            session.channel_success(channel)?;
+            tokio::spawn(async move {
+                let _ = ch.data_bytes(out.as_bytes()).await;
+                let _ = ch.exit_status(1).await;
+                let _ = ch.close().await;
+            });
+            return Ok(());
+        }
         if cmd.contains("@@host") {
             session.channel_success(channel)?;
             let out = stats_output(self.stats_calls.fetch_add(1, Ordering::Relaxed));
@@ -571,7 +586,20 @@ impl server::Handler for Conn {
         let shell = std::process::Command::new("sh");
         session.channel_success(channel)?;
         let root = self.root.clone();
+        let mut ch = ch;
         tokio::spawn(async move {
+            let mut input = tempfile::tempfile().unwrap();
+            // Only a command that reads names gets its input; the others are never sent an EOF.
+            if cmd.contains(".names") {
+                while let Some(msg) = ch.wait().await {
+                    match msg {
+                        ChannelMsg::Data { data } => input.write_all(&data).unwrap(),
+                        ChannelMsg::Eof => break,
+                        _ => {}
+                    }
+                }
+                input.rewind().unwrap();
+            }
             let out = tokio::task::spawn_blocking(move || {
                 let mut process = shell;
                 process
@@ -579,6 +607,7 @@ impl server::Handler for Conn {
                     .arg(cmd)
                     .env("HOME", &root)
                     .current_dir(&root)
+                    .stdin(input)
                     .output()
             })
             .await;
@@ -774,10 +803,16 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
             let out: Vec<u8> = if let Some(rest) = text.strip_prefix("echo ") {
                 format!("\r\n{rest}\r\n").into_bytes()
             } else if let Some(n) = text.strip_prefix("seq 1 ") {
+                // Sent as it is made: a long one takes many seconds and up to 1 GB, and would block the runtime
                 let n: u32 = n.parse().unwrap_or(0);
-                (1..=n)
-                    .flat_map(|i| format!("{i}\r\n").into_bytes())
-                    .collect()
+                let mut lines = (1..=n).flat_map(|i| format!("{i}\r\n").into_bytes());
+                loop {
+                    let some: Vec<u8> = lines.by_ref().take(32 * 1024).collect();
+                    if some.is_empty() || ch.data_bytes(some).await.is_err() {
+                        break;
+                    }
+                }
+                continue;
             } else if text == "bytes" {
                 onlcr(&(0..=255u8).collect::<Vec<_>>())
             } else if text == "stty size" {
@@ -1015,6 +1050,9 @@ impl russh_sftp::server::Handler for SftpFs {
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
         let path = self.path(&filename)?;
+        if path.ends_with(BROKEN) {
+            return Err(StatusCode::Failure);
+        }
         let file = fs::OpenOptions::from(pflags).open(&path).map_err(io)?;
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;
@@ -1153,9 +1191,13 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
-        match self.dirs.get_mut(&key(&handle)).and_then(Option::take) {
-            Some(files) => Ok(Name { id, files }),
-            None => Err(StatusCode::Eof),
+        // 100 entries at a time like OpenSSH: a big folder does not fit into one packet
+        match self.dirs.get_mut(&key(&handle)) {
+            Some(Some(files)) if !files.is_empty() => {
+                let files = files.drain(..files.len().min(100)).collect();
+                Ok(Name { id, files })
+            }
+            _ => Err(StatusCode::Eof),
         }
     }
 

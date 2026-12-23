@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio } from "./desktopRenderer";
 
-import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
+import { decodeVncFrame, jpegSize, mapCanvasPoint, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
 it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
@@ -12,6 +12,28 @@ it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   expect(second).toBe(first);
   expect([...second.slice(8, 12)]).toEqual([255, 82, 0, 255]);
   expect(yuvPlanesToRgba(1, 1, y, neutral, neutral, 1, 1, first)).toHaveLength(4);
+});
+
+it("reads the size of a JPEG from its frame header", () => {
+  const app0 = [0xff, 0xe0, 0, 4, 0xff, 0xc0];
+  const sof = (marker: number) => [0xff, marker, 0, 11, 8, 0x01, 0x02, 0x03, 0x04, 1, 1, 0x11, 0];
+  const jpeg = (...bytes: number[]) => jpegSize(Uint8Array.of(0xff, 0xd8, ...bytes));
+  // The marker inside APP0 is data; fill bytes may stand before a marker; C2 is progressive
+  expect(jpeg(...app0, ...sof(0xc0))).toEqual({ w: 0x304, h: 0x102 });
+  expect(jpeg(...app0, 0xff, 0xff, ...sof(0xc2))).toEqual({ w: 0x304, h: 0x102 });
+  // C4 is a Huffman table, not a frame header
+  expect(jpeg(0xff, 0xc4, 0, 4, 1, 1, ...sof(0xc1))).toEqual({ w: 0x304, h: 0x102 });
+  for (const bad of [
+    jpeg(),
+    jpeg(0xff, 0xd9),
+    jpeg(0xff, 0xda, 0, 2, ...sof(0xc0)), // picture data before the frame header
+    jpeg(0xff, 0xe0, 0, 0, ...sof(0xc0)), // a segment shorter than its own length field
+    jpeg(0xff, 0xe0, 0xff, 0xff, ...sof(0xc0)), // a segment past the end
+    jpeg(0, ...sof(0xc0)),
+    jpeg(...sof(0xc0).slice(0, 8)),
+    jpegSize(Uint8Array.of(...sof(0xc0))),
+    jpegSize(new Uint8Array(0)),
+  ]) expect(bad).toBeNull();
 });
 
 it("rejects an odd-width YUV420 tile with missing chroma samples", () => {
@@ -71,12 +93,17 @@ interface MockWebGL2 {
   drawArrays: ReturnType<typeof vi.fn>;
   clearColor: ReturnType<typeof vi.fn>;
   clear: ReturnType<typeof vi.fn>;
+  getExtension: (name: string) => { loseContext(): void } | null;
 }
 
 function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): MockWebGL2 {
   const compileOk = opts?.compileOk ?? true;
   const linkOk = opts?.linkOk ?? true;
   let shaderSeq = 0;
+  // Like a real WebGL2, a copy into the texture that is also the framebuffer source is refused.
+  let unit = 0;
+  const bound = new Map<number, unknown>();
+  let attached: unknown = null;
 
   return {
     VERTEX_SHADER: 0x8b31,
@@ -112,9 +139,13 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
     useProgram: vi.fn(),
     getUniformLocation: vi.fn(() => ({ id: "u_tex" })),
     uniform1i: vi.fn(),
-    activeTexture: vi.fn(),
+    activeTexture: vi.fn((next: number) => {
+      unit = next;
+    }),
     createTexture: vi.fn(() => ({ id: "tex-1" })),
-    bindTexture: vi.fn(),
+    bindTexture: vi.fn((_target: number, texture: unknown) => {
+      bound.set(unit, texture);
+    }),
     texParameteri: vi.fn(),
     pixelStorei: vi.fn(),
     texImage2D: vi.fn(),
@@ -122,13 +153,18 @@ function createMockWebGL2(opts?: { compileOk?: boolean; linkOk?: boolean }): Moc
     deleteTexture: vi.fn(),
     createFramebuffer: vi.fn(() => ({ id: "fbo-1" })),
     bindFramebuffer: vi.fn(),
-    framebufferTexture2D: vi.fn(),
-    copyTexSubImage2D: vi.fn(),
+    framebufferTexture2D: vi.fn((_target: number, _attachment: number, _texTarget: number, texture: unknown) => {
+      attached = texture;
+    }),
+    copyTexSubImage2D: vi.fn(() => {
+      if (attached && bound.get(unit) === attached) throw new Error("INVALID_OPERATION: feedback loop");
+    }),
     deleteFramebuffer: vi.fn(),
     viewport: vi.fn(),
     drawArrays: vi.fn(),
     clearColor: vi.fn(),
     clear: vi.fn(),
+    getExtension: vi.fn(() => null),
   };
 }
 
@@ -412,7 +448,9 @@ describe("DesktopCanvasRenderer", () => {
       sized.width = 800;
       sized.height = 600;
       new DesktopCanvasRenderer(sized).copyRect(0, 0, 100, 100, 40, 50);
-      expect(gl2.copyTexSubImage2D).toHaveBeenCalledWith(gl2.TEXTURE_2D, 0, 100, 100, 0, 0, 40, 50);
+      // Staged although the areas do not overlap: WebGL2 refuses a copy from a texture into itself anywhere.
+      expect(gl2.copyTexSubImage2D).toHaveBeenCalledWith(gl2.TEXTURE_2D, 0, 0, 0, 0, 0, 40, 50);
+      expect(gl2.viewport).toHaveBeenCalledWith(100, 100, 40, 50);
     });
 
     it("copies a rectangle via framebuffer + copyTexSubImage2D and schedules present", () => {
@@ -467,6 +505,17 @@ describe("DesktopCanvasRenderer", () => {
       expect(cancelAnimationFrameMock).toHaveBeenCalledWith(1);
       expect(gl.clearColor).toHaveBeenCalledWith(0, 0, 0, 1);
       expect(gl.clear).toHaveBeenCalledWith(gl.COLOR_BUFFER_BIT);
+    });
+
+    it("gives the WebGL context back on dispose once its canvas has left the page", () => {
+      for (const [isConnected, times] of [[true, 0], [false, 1]] as const) {
+        const loseContext = vi.fn();
+        const gl = { ...createMockWebGL2(), getExtension: () => ({ loseContext }) };
+        const { canvas } = createMockCanvas(gl);
+        const renderer = new DesktopCanvasRenderer(Object.assign(canvas, { isConnected }));
+        renderer.dispose();
+        expect(loseContext).toHaveBeenCalledTimes(times);
+      }
     });
 
     it("cancels pending rAF and deletes WebGL resources on dispose", () => {
@@ -802,6 +851,24 @@ describe("tekerlek birikimi", () => {
   });
 });
 
+describe("mapCanvasPoint", () => {
+  it("gives the remote pixel under the pointer, up to both edges, at any scale", () => {
+    for (const [shown, remote] of [[1600, 800], [1200, 800], [800, 800], [533, 800], [1, 800], [777, 1023]]) {
+      const rect = { left: 10, top: 20, width: shown, height: shown };
+      const at = (px: number) => mapCanvasPoint(10 + px, 20 + px, rect, remote, remote);
+      for (let px = 0; px < shown; px += 1) {
+        // Integer division: no rounding of its own
+        const want = Number((BigInt(px) * BigInt(remote)) / BigInt(shown));
+        expect(at(px)).toEqual({ x: want, y: want });
+      }
+      expect(at(0)).toEqual({ x: 0, y: 0 });
+      expect(at(shown - 0.001)).toEqual({ x: remote - 1, y: remote - 1 });
+      expect(at(shown)).toEqual({ x: remote - 1, y: remote - 1 });
+      expect(at(-3)).toEqual({ x: 0, y: 0 });
+    }
+  });
+});
+
 describe("mapSlicePoint", () => {
   // Right monitor: remote slice x 1920..3839 shown in a 960 CSS px wide window (2x DPR).
   const rect = { left: 0, top: 0, width: 960, height: 540 };
@@ -810,6 +877,15 @@ describe("mapSlicePoint", () => {
   it("hover stays inside its own monitor", () => {
     expect(mapSlicePoint(-200, 100, rect, slice, 3840, 1080, false)).toEqual({ x: 1920, y: 200 });
     expect(mapSlicePoint(480, 270, rect, slice, 3840, 1080, false)).toEqual({ x: 2880, y: 540 });
+  });
+
+  it("a drag gives the same pixels as the hover before it", () => {
+    const zoomed = { left: 0, top: 0, width: 3840, height: 2160 };
+    for (const px of [0, 1, 2, 3, 3839]) {
+      const hover = mapSlicePoint(px, 1, zoomed, slice, 3840, 1080, false);
+      expect(hover).toEqual({ x: 1920 + (px >> 1), y: 0 });
+      expect(mapSlicePoint(px, 1, zoomed, slice, 3840, 1080, true)).toEqual(hover);
+    }
   });
 
   it("a drag continues into the left monitor", () => {

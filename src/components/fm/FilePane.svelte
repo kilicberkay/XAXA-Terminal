@@ -29,7 +29,7 @@
   import Modal from "../Modal.svelte";
   import { capturePointer } from "../pointerDrag";
   import ChmodDialog from "./ChmodDialog.svelte";
-  import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "../ContextMenu.svelte";
   import RemoteFind from "./RemoteFind.svelte";
   import TextEditor from "./TextEditor.svelte";
   import OpenWithDialog from "./OpenWithDialog.svelte";
@@ -1101,6 +1101,7 @@
   }
 
   function openMoreMenu(e: MouseEvent) {
+    if (closedByPress(e.currentTarget as HTMLElement)) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items: MenuItem[] = [];
     if (remote && caps.canRemoteFind) items.push({ label: t("fm.remoteFind"), icon: "search", run: openFind });
@@ -1256,7 +1257,8 @@
   async function commitRename(keep: boolean) {
     const r = renaming;
     if (!r) return;
-    const name = r.value.trim();
+    // Not typed in: a name with outer spaces stays as it is
+    const name = r.value === r.entry.name ? r.value : r.value.trim();
     const baseDir = path;
     const error = name === r.entry.name ? null : validateName(name, baseDir, r.entry.name);
     if (error) {
@@ -2311,7 +2313,7 @@
 </section>
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} button={menu.opener} onclose={closeMenu} />
 {/if}
 
 {#if drag}

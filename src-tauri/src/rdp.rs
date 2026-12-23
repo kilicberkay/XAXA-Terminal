@@ -21,7 +21,7 @@ use ironrdp::connector::connection_activation::{
 use ironrdp::connector::sspi::generator::NetworkRequest;
 use ironrdp::connector::{
     self, AudioPlaybackMode, BitmapConfig, ClientConnector, ConnectionOutcome, ConnectionResult,
-    ConnectorErrorKind, Credentials, DesktopSize, ServerName,
+    ConnectorErrorKind, Credentials, DesktopSize, Sequence as _, ServerName,
 };
 use ironrdp::core::{WriteBuf, impl_as_any};
 use ironrdp::displaycontrol::client::DisplayControlClient;
@@ -35,9 +35,11 @@ use ironrdp::graphics::pointer::DecodedPointer;
 use ironrdp::input::{
     Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations, synchronize_event,
 };
+use ironrdp::pdu::Action;
 use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp::pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
+use ironrdp::pdu::mcs::decode_send_data_indication;
 use ironrdp::pdu::rdp::capability_sets::{
     MajorPlatformType, RailSupportLevel, client_codecs_capabilities,
 };
@@ -265,6 +267,8 @@ pub(crate) struct RdpCapabilitiesEvent<'a> {
 pub(crate) struct RdpClipboardEvent<'a> {
     pub(crate) conn_id: &'a str,
     pub(crate) text: String,
+    /// Asked for before the tab was left: the only text a background tab may still take over.
+    pub(crate) late: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -348,7 +352,11 @@ pub(crate) enum RdpControl {
     SetMonitors(Vec<RdpMonitorInput>),
     ClipboardSend(String),
     ClipboardSyncIfChanged(String),
-    SetClipboard(bool),
+    SetClipboard {
+        enabled: bool,
+        /// The tab was left: text already asked for may still arrive for a moment.
+        leaving: bool,
+    },
     SetAudioMuted(bool),
     /// Only the FreeRDP 3 engine reads it (not built on Windows).
     #[cfg_attr(windows, allow(dead_code))]
@@ -497,6 +505,8 @@ pub(crate) struct RdpSessionHandle {
     pub(crate) mirrors: MirrorMap,
     pub(crate) view_only: bool,
     pub(crate) clipboard: bool,
+    /// The local clipboard has an image that was copied in this session.
+    pub(crate) server_image: bool,
     pub(crate) session_task: JoinHandle<()>,
     pub(crate) owned_ssh_conn_id: Option<String>,
     /// `rdp_cert_pin_key` of the host the session connected to: a stored password is typed only into its own host.
@@ -547,22 +557,28 @@ impl RdpManager {
         }
     }
 
+    /// Nothing goes in or out while the vault is locked; the window asks for the picture again after unlocking.
+    fn lock_session(&self, conn_id: &str) {
+        let _ = self.send_input(conn_id, RdpInput::ReleaseAll);
+        let _ = self.send_control(
+            conn_id,
+            RdpControl::SetClipboard {
+                enabled: false,
+                leaving: false,
+            },
+        );
+        let _ = self.send_control(conn_id, RdpControl::SetOutputVisible(false));
+    }
+
     pub(crate) fn lock_desktops(app: &AppHandle) {
-        let captures = std::mem::take(&mut *CAPTURE_FILES.lock().unwrap());
-        for (_, file) in captures {
-            tauri::async_runtime::spawn(async move {
-                let mut file = file.lock().await;
-                let _ = file.flush().await;
-                let _ = file.sync_all().await;
-            });
-        }
+        let captures: Vec<_> = CAPTURE_FILES.lock().unwrap().keys().cloned().collect();
+        tauri::async_runtime::spawn(close_captures(captures, CAPTURE_LOCK_GRACE));
         let Some(mgr) = app.try_state::<RdpManager>() else {
             return;
         };
         let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
-            let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
-            let _ = mgr.send_control(&id, RdpControl::SetClipboard(false));
+            mgr.lock_session(&id);
             close_monitor_windows_for(app, &id);
         }
     }
@@ -658,14 +674,28 @@ impl RdpManager {
             RdpControl::ClipboardSyncIfChanged(text) => {
                 RdpControl::ClipboardSyncIfChanged(clipboard_text(&text)?)
             }
-            RdpControl::SetClipboard(enabled) => {
+            RdpControl::SetClipboard { enabled, leaving } => {
                 s.clipboard = enabled;
-                RdpControl::SetClipboard(enabled && !s.view_only)
+                RdpControl::SetClipboard {
+                    enabled: enabled && !s.view_only,
+                    leaving: leaving && !s.view_only,
+                }
             }
             _ => ctrl,
         };
         slot.send(ctrl);
         Ok(())
+    }
+
+    /// Whether what is on the local clipboard cannot be pasted in the session. `other`: it is not text.
+    /// shortcut: an image copied here right after one from the server is not told apart, compare the images if that matters.
+    fn unpastable(&self, conn_id: &str, other: bool) -> bool {
+        let mut map = self.sessions.lock().unwrap();
+        let Some(s) = map.get_mut(conn_id) else {
+            return other;
+        };
+        s.server_image &= other;
+        other && !s.server_image
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
@@ -682,7 +712,10 @@ impl RdpManager {
                     .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             }
             s.control_tx
-                .try_send(RdpControl::SetClipboard(s.clipboard && !view_only))
+                .try_send(RdpControl::SetClipboard {
+                    enabled: s.clipboard && !view_only,
+                    leaving: false,
+                })
                 .map_err(|e| queue_error(e, "err.rdp.closed"))?;
             s.view_only = view_only;
         }
@@ -1558,6 +1591,19 @@ where
         .map_err(|_| "err.rdp.timeout".to_string())?
 }
 
+/// Why the app's own check (`probe_server_cert`) refuses the certificate another client refused. That client has its
+/// own list of trusted issuers, so the check may also find nothing wrong.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn probed_reason(
+    probed: CmdResult<Result<Result<String, RejectedCert>, String>>,
+    fingerprint: &str,
+) -> &'static str {
+    match probed {
+        Ok(Ok(Err(cert))) if cert.fingerprint == fingerprint => cert.reason,
+        _ => "invalid",
+    }
+}
+
 pub(crate) fn send_primary_frame(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
@@ -1985,6 +2031,11 @@ impl SyncedText {
         self.text.clone().or_else(|| self.once.take())
     }
 
+    /// Whether the server is told about the text when its clipboard channel opens.
+    fn announced_on_open(&self, synced: bool) -> bool {
+        (synced && self.text.is_some()) || self.once.is_some()
+    }
+
     pub(crate) fn pause(&mut self) {
         if let Some(text) = self.text.take() {
             self.paused = Some(text);
@@ -1998,6 +2049,66 @@ impl SyncedText {
             self.text = self.paused.take();
         }
         self.text.as_deref() != Some(text)
+    }
+}
+
+/// How long after a tab switch the answer to an open clipboard request is still taken over.
+pub(crate) const LATE_CLIPBOARD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether text from the server may go to the local clipboard: never while the vault is locked, and with the sync off
+/// only in the time after the tab was left. This uses that time up.
+pub(crate) fn may_take_text(
+    unlocked: bool,
+    enabled: bool,
+    late_until: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    let late = late_until.take().is_some_and(|until| now < until);
+    unlocked && (enabled || late)
+}
+
+/// Text copied on the server while the tab that may write it to the local clipboard comes and goes.
+#[derive(Default)]
+struct RemoteText {
+    /// Requests the server has not answered yet.
+    open: u32,
+    /// The newest text was not taken over: it is asked for when the user is back and copied nothing here meanwhile.
+    missed: bool,
+    /// The tab was left with a request open: its answer is still taken over until then, once.
+    late_until: Option<std::time::Instant>,
+}
+
+impl RemoteText {
+    /// Something was copied on the server; true: ask for its text now.
+    fn copied(&mut self, text: bool, enabled: bool) -> bool {
+        // An open request would now be answered with something copied after the tab was left.
+        self.late_until = None;
+        self.missed = text && !enabled;
+        self.ask(text && enabled)
+    }
+
+    fn ask(&mut self, now: bool) -> bool {
+        self.open += u32::from(now);
+        now
+    }
+
+    /// The sync goes off. `was_on`: only leaving the tab itself starts the time, not a later switch between other tabs.
+    fn pause(&mut self, was_on: bool, leaving: bool, now: std::time::Instant) {
+        if was_on || !leaving {
+            self.late_until = (leaving && self.open > 0).then(|| now + LATE_CLIPBOARD);
+        }
+    }
+
+    /// An answer arrived; whether it may be taken over.
+    fn answered(&mut self, enabled: bool, unlocked: bool, now: std::time::Instant) -> bool {
+        self.open = self.open.saturating_sub(1);
+        // Of several late answers only the last one is the newest text.
+        let take = (enabled || self.open == 0)
+            && may_take_text(unlocked, enabled, &mut self.late_until, now);
+        if !take || !enabled {
+            self.missed = !take;
+        }
+        take
     }
 }
 
@@ -2022,6 +2133,7 @@ async fn reactivate<S>(
     active_stage: &mut ActiveStage,
     factory: &ConnectionActivationFactory,
     image: &mut DecodedImage,
+    guard: &mut crate::rdp_guard::ServerGuard,
 ) -> Result<bool, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -2030,11 +2142,46 @@ where
     let mut buf = WriteBuf::new();
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
-        let step = ironrdp_tokio::single_sequence_step(framed, &mut cas, &mut buf);
+        let step = async {
+            let Some(hint) = cas.next_pdu_hint() else {
+                return ironrdp_tokio::single_sequence_step(framed, &mut cas, &mut buf)
+                    .await
+                    .map_err(|e| e.to_string());
+            };
+            let pdu = framed.read_by_hint(hint).await.map_err(|e| e.to_string())?;
+            // Sound, clipboard and network messages go on meanwhile. The sequence only knows its own channel and
+            // would end the session with a decode error.
+            let other = decode_send_data_indication(&pdu)
+                .is_ok_and(|ctx| ctx.channel_id != factory.io_channel_id());
+            if other {
+                guard.check((image.width(), image.height()), Action::X224, &pdu)?;
+                let outputs = active_stage
+                    .process(image, Action::X224, &pdu, framed.last_read_at())
+                    .map_err(|e| e.to_string())?;
+                for out in outputs {
+                    if let ActiveStageOutput::ResponseFrame(frame) = out
+                        && !frame.is_empty()
+                    {
+                        framed.write_all(&frame).await.map_err(|e| e.to_string())?;
+                    }
+                }
+                return Ok(());
+            }
+            buf.clear();
+            let written = cas
+                .step(&pdu, framed.last_read_at(), &mut buf)
+                .map_err(|e| e.to_string())?;
+            if written.size().is_some() {
+                framed
+                    .write_all(buf.filled())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
         tokio::time::timeout_at(deadline, step)
             .await
-            .map_err(|_| "err.rdp.timeout")?
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "err.rdp.timeout")??;
         let ConnectionActivationState::Finalized {
             desktop_size: DesktopSize { width, height },
             share_id,
@@ -2073,7 +2220,7 @@ async fn handle_stage_outputs<S>(
     active_stage: &mut ActiveStage,
     activation_factory: &ConnectionActivationFactory,
     image: &mut DecodedImage,
-    changed: &[InclusiveRectangle],
+    guard: &mut crate::rdp_guard::ServerGuard,
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
     mirrors: &MirrorMap,
@@ -2099,7 +2246,7 @@ where
                     image.width(),
                     image.height(),
                     &region,
-                    changed,
+                    &guard.changed,
                 ) && !broadcast_frame(ws_tx, on_frame, mirrors, frame)
                 {
                     return Ok(Some("frame channel closed".to_string()));
@@ -2113,7 +2260,7 @@ where
             }
             ActiveStageOutput::DeactivateAll => {
                 *record_dirty = true;
-                if reactivate(framed, active_stage, activation_factory, image).await? {
+                if reactivate(framed, active_stage, activation_factory, image, guard).await? {
                     let resize = encode_resize_frame(image.width(), image.height());
                     let _ = broadcast_frame(ws_tx, on_frame, mirrors, resize);
                 }
@@ -2368,6 +2515,9 @@ where
         let mut local_clipboard = SyncedText::default();
         // The server's clipboard currently is the text this session announced.
         let mut clipboard_owner = false;
+        // Set while the channel was opening, after the list of formats was sent: announced once it is ready.
+        let mut unannounced = false;
+        let mut remote_text = RemoteText::default();
         let mut recorder: Option<RdpRecorder> = None;
         let mut record_dirty = true;
         let mut record_tick = tokio::time::interval(Duration::from_millis(66));
@@ -2404,7 +2554,7 @@ where
                         &mut active_stage,
                         &activation_factory,
                         &mut image,
-                        &guard.changed,
+                        &mut guard,
                         &task_ws_tx,
                         &task_on_frame,
                         &task_mirrors,
@@ -2449,6 +2599,7 @@ where
                             Ok(o) => o,
                             Err(e) => break 'session Some(e.to_string()),
                         };
+                        guard.changed.clear();
                         match handle_stage_outputs(
                             outputs,
                             &mut record_dirty,
@@ -2456,7 +2607,7 @@ where
                             &mut active_stage,
                             &activation_factory,
                             &mut image,
-                            &[],
+                            &mut guard,
                             &task_ws_tx,
                             &task_on_frame,
                             &task_mirrors,
@@ -2502,11 +2653,24 @@ where
                                     clipboard: clipboard_ready,
                                 },
                             );
+                            if std::mem::take(&mut unannounced) {
+                                let text = [ClipboardFormat::new(CF_UNICODETEXT)];
+                                let formats = if clipboard_owner { &text[..] } else { &[] };
+                                let msgs = active_stage
+                                    .get_svc_processor_mut::<CliprdrClient>()
+                                    .and_then(|c| c.initiate_copy(formats).ok());
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
                         }
                         ClipEvent::RequestFormatList => {
-                            // Text synced while the channel was still opening is announced now.
+                            // Text synced or sent while the channel was still opening is announced now.
                             let text = [ClipboardFormat::new(CF_UNICODETEXT)];
-                            clipboard_owner = clipboard_enabled && local_clipboard.text.is_some();
+                            unannounced = false;
+                            clipboard_owner = local_clipboard.announced_on_open(clipboard_enabled);
                             if !clipboard_owner {
                                 // Paused before the channel opened, so never announced.
                                 local_clipboard.set(None);
@@ -2523,7 +2687,8 @@ where
                         }
                         ClipEvent::RemoteCopy { text } => {
                             clipboard_owner = false;
-                            if text && clipboard_enabled && crate::vault::is_unlocked() {
+                            unannounced = false;
+                            if remote_text.copied(text, clipboard_enabled && crate::vault::is_unlocked()) {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
@@ -2552,14 +2717,23 @@ where
                             }
                         }
                         ClipEvent::FormatDataResponse { is_error, data } => {
-                            if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
+                            let take = remote_text.answered(
+                                clipboard_enabled,
+                                crate::vault::is_unlocked(),
+                                std::time::Instant::now(),
+                            );
+                            if !is_error && take {
                                 let text = decode_utf16le_nul(&data);
                                 local_clipboard.text = Some(to_crlf(&text));
+                                if !clipboard_enabled {
+                                    local_clipboard.pause();
+                                }
                                 let _ = task_app.emit(
                                     "rdp-clipboard",
                                     RdpClipboardEvent {
                                         conn_id: &task_conn_id,
                                         text: local_line_ends(text),
+                                        late: !clipboard_enabled,
                                     },
                                 );
                             }
@@ -2625,9 +2799,12 @@ where
                             }
                         }
                         RdpControl::ClipboardSend(text) => {
-                            if clipboard_ready {
-                                clipboard_owner = true;
-                                local_clipboard.send(text, clipboard_enabled);
+                            clipboard_owner = true;
+                            remote_text.missed = false;
+                            local_clipboard.send(text, clipboard_enabled);
+                            if !clipboard_ready {
+                                unannounced = true;
+                            } else {
                                 let msgs = active_stage
                                     .get_svc_processor_mut::<CliprdrClient>()
                                     .and_then(|c| {
@@ -2647,10 +2824,26 @@ where
                             } else {
                                 local_clipboard.differs(&text)
                             };
+                            if clipboard_enabled && !changed && !text.is_empty() {
+                                let missed = std::mem::take(&mut remote_text.missed);
+                                if remote_text.ask(missed) {
+                                    let msgs = active_stage
+                                        .get_svc_processor_mut::<CliprdrClient>()
+                                        .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
+                                    if let Some(msgs) = msgs
+                                        && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                    {
+                                        break Some(e);
+                                    }
+                                }
+                            }
                             if clipboard_enabled && changed {
+                                // What was copied here is newer than what was missed.
+                                remote_text.missed = false;
                                 clipboard_owner = !text.is_empty();
                                 local_clipboard.set(clipboard_owner.then_some(text));
                                 if !clipboard_ready {
+                                    unannounced = true;
                                     continue;
                                 }
                                 let text = [ClipboardFormat::new(CF_UNICODETEXT)];
@@ -2665,9 +2858,12 @@ where
                                 }
                             }
                         }
-                        RdpControl::SetClipboard(enabled) => {
+                        RdpControl::SetClipboard { enabled, leaving } => {
+                            if !enabled {
+                                local_clipboard.pause();
+                                remote_text.pause(clipboard_enabled, leaving, std::time::Instant::now());
+                            }
                             clipboard_enabled = enabled;
-                            if !enabled { local_clipboard.pause(); }
                         }
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
@@ -2761,6 +2957,7 @@ where
         mirrors: mirrors_shared,
         view_only,
         clipboard,
+        server_image: false,
         session_task,
         owned_ssh_conn_id,
         target,
@@ -3367,8 +3564,10 @@ pub fn rdp_set_clipboard(
     state: State<'_, RdpManager>,
     conn_id: String,
     enabled: bool,
+    leaving: Option<bool>,
 ) -> CmdResult<()> {
-    state.send_control(&conn_id, RdpControl::SetClipboard(enabled))
+    let leaving = !enabled && leaving.unwrap_or(false);
+    state.send_control(&conn_id, RdpControl::SetClipboard { enabled, leaving })
 }
 
 #[tauri::command]
@@ -3673,6 +3872,8 @@ pub async fn desktop_open_monitor_window(
             .decorations(false)
             .content_protected(protected);
     #[cfg(windows)]
+    let builder = builder.background_color(crate::show::background());
+    #[cfg(windows)]
     let builder = match app
         .config()
         .app
@@ -3864,6 +4065,16 @@ fn wait_child_bounded(
     }
 }
 
+/// Writes `input` to a clipboard helper and waits for it; true when it succeeded in time. The write has its own
+/// thread: a helper that does not read would otherwise block the caller for good.
+fn feed_child_bounded(child: &mut std::process::Child, input: Vec<u8>) -> bool {
+    use std::io::Write as _;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
+    wait_child_bounded(child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+}
+
 /// Spawns a command with stdout piped, drains stdout on a reader thread so a full pipe cannot
 /// block the helper, and waits at most `timeout` (killing and reaping on timeout). `max_bytes`
 /// rejects oversized output. Err is only a spawn/pipe setup failure; Ok(None) means the child
@@ -3912,7 +4123,6 @@ fn read_command_output_bounded(
 
 #[cfg(target_os = "linux")]
 fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
-    use std::io::Write as _;
     let Ok(mut child) = std::process::Command::new(cmd)
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -3922,10 +4132,7 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     else {
         return false;
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+    feed_child_bounded(&mut child, text.as_bytes().to_vec())
 }
 
 /// Windows PowerShell reads its pipe in the console code page; base64 of the UTF-8 text survives it.
@@ -4116,22 +4323,16 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        use std::io::Write as _;
         let mut child = std::process::Command::new("pbcopy")
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        feed_child_bounded(&mut child, text.as_bytes().to_vec())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(windows)]
     {
-        use std::io::Write as _;
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut child = std::process::Command::new("powershell")
@@ -4140,17 +4341,10 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(
-                    base64::engine::general_purpose::STANDARD
-                        .encode(text)
-                        .as_bytes(),
-                )
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
-        Ok(())
+        let input = base64::engine::general_purpose::STANDARD.encode(text);
+        feed_child_bounded(&mut child, input.into_bytes())
+            .then_some(())
+            .ok_or_else(|| "clipboard helper failed".into())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -4309,10 +4503,11 @@ pub async fn rdp_sync_os_clipboard(
         }
     }
     let (text, other) = read_os_clipboard_kind(&app).await.unwrap_or_default();
+    let unpastable = state.unpastable(&conn_id, other);
     if !text.is_empty() || other {
         state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
     }
-    Ok(other)
+    Ok(unpastable)
 }
 
 #[cfg(target_os = "linux")]
@@ -4475,7 +4670,11 @@ fn fit_recording_frame(
 }
 
 impl RdpRecorder {
-    pub(crate) fn check(slot: &mut Option<Self>, app: &AppHandle, conn_id: &str) -> bool {
+    pub(crate) fn check<R: tauri::Runtime>(
+        slot: &mut Option<Self>,
+        app: &AppHandle<R>,
+        conn_id: &str,
+    ) -> bool {
         let Some(rec) = slot.as_ref() else {
             return false;
         };
@@ -4483,8 +4682,13 @@ impl RdpRecorder {
             return true;
         }
         if let Some(rec) = slot.take() {
-            tokio::task::spawn_blocking(move || rec.stop());
-            let _ = app.emit("rdp-record-failed", conn_id);
+            if rec.frame_tx.is_closed() {
+                tokio::task::spawn_blocking(move || rec.stop());
+                let _ = app.emit("rdp-record-failed", conn_id);
+            } else {
+                // Locked: the video ends here, complete; the window asks how it went
+                app.state::<RdpManager>().finish_recording(conn_id, rec);
+            }
         }
         false
     }
@@ -4647,6 +4851,8 @@ pub async fn rdp_record_start(
     if !std::path::Path::new(&trimmed).is_absolute() || !trimmed.to_lowercase().ends_with(".mp4") {
         return Err("err.common.invalidPath".into());
     }
+    // A result nobody asked for belongs to an older recording
+    state.ended_recordings.lock().unwrap().remove(&conn_id);
     let (reply, result) = tokio::sync::oneshot::channel();
     state.send_control(
         &conn_id,
@@ -4660,15 +4866,19 @@ pub async fn rdp_record_start(
 
 #[tauri::command]
 pub async fn rdp_record_stop(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
-    let ended = state.ended_recordings.lock().unwrap().remove(&conn_id);
-    let result = if let Some(result) = ended {
-        result
-    } else {
-        let (reply, result) = oneshot::channel();
-        state.send_control(&conn_id, RdpControl::StopRecord(reply))?;
-        result
+    let (reply, result) = oneshot::channel();
+    let stopped = match state.send_control(&conn_id, RdpControl::StopRecord(reply)) {
+        Ok(()) => result
+            .await
+            .unwrap_or_else(|_| Err("err.rdp.closed".into())),
+        Err(e) => Err(e),
     };
-    result.await.map_err(|_| "err.rdp.closed")?
+    // Looked up last: the session may have ended the recording itself (closed, or the vault locked) just before
+    let ended = state.ended_recordings.lock().unwrap().remove(&conn_id);
+    match ended {
+        Some(result) => result.await.map_err(|_| "err.rdp.closed")?,
+        None => stopped,
+    }
 }
 
 pub(crate) fn sanitize_capture_filename(filename: &str) -> Result<String, String> {
@@ -4755,6 +4965,17 @@ fn capture_file(id: &str) -> CmdResult<CaptureFile> {
         .ok_or_else(|| "err.rdp.recordFailed".into())
 }
 
+/// The lock ends browser recordings, but their last chunk only arrives after it: without that the file may not play.
+const CAPTURE_LOCK_GRACE: Duration = Duration::from_secs(10);
+
+/// Closes the files that their window has not closed by itself after `grace`.
+async fn close_captures(ids: Vec<String>, grace: Duration) {
+    tokio::time::sleep(grace).await;
+    for id in ids {
+        let _ = desktop_record_close(id).await;
+    }
+}
+
 /// Opens a new `.webm`/`.mp4` file for a browser recording; never overwrites an existing file.
 #[tauri::command]
 pub async fn desktop_record_open(path: String) -> CmdResult<String> {
@@ -4822,7 +5043,6 @@ pub async fn desktop_record_close(id: String) -> CmdResult<()> {
 pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        use std::io::Write as _;
         let try_cmd = |cmd: &str, args: &[&str]| -> bool {
             let Ok(mut child) = std::process::Command::new(cmd)
                 .args(args)
@@ -4833,10 +5053,7 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
             else {
                 return false;
             };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(bytes);
-            }
-            wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
+            feed_child_bounded(&mut child, bytes.to_vec())
         };
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland && try_cmd("wl-copy", &["--type", "image/png"]) {
@@ -4958,6 +5175,148 @@ mod tests {
     }
 
     #[test]
+    fn text_sent_before_the_channel_is_open_is_announced_when_it_opens() {
+        let mut clip = SyncedText::default();
+        assert!(!clip.announced_on_open(true));
+        clip.send("a".into(), true);
+        assert!(clip.announced_on_open(true));
+        clip.send("b".into(), false);
+        assert!(clip.announced_on_open(false));
+        assert_eq!(clip.fetch().as_deref(), Some("b"));
+        // Only synced text: not announced while the sync is off.
+        clip.set(Some("c".into()));
+        assert!(!clip.announced_on_open(false));
+    }
+
+    #[test]
+    fn an_answer_asked_for_before_the_tab_was_left_is_taken_over_once_and_soon() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        assert!(remote.copied(true, true));
+        remote.pause(true, true, now);
+        // Switching on between other tabs does not start the time again.
+        remote.pause(false, true, now + LATE_CLIPBOARD / 2);
+        assert_eq!(remote.late_until, Some(now + LATE_CLIPBOARD));
+        assert!(remote.answered(false, true, now + LATE_CLIPBOARD / 2));
+        assert!(!remote.missed);
+        assert!(!remote.answered(false, true, now), "only once");
+
+        // Too late, or the sync was turned off instead: fetched when the user is back.
+        for (leaving, after) in [(true, LATE_CLIPBOARD), (false, LATE_CLIPBOARD / 2)] {
+            let mut remote = RemoteText::default();
+            remote.copied(true, true);
+            remote.pause(true, leaving, now);
+            assert!(!remote.answered(false, true, now + after));
+            assert!(remote.missed);
+        }
+
+        // Two copies right before leaving: only the newest counts.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(!remote.answered(false, true, now));
+        assert!(remote.answered(false, true, now));
+        assert!(!remote.missed);
+    }
+
+    #[test]
+    fn nothing_is_taken_over_while_the_vault_is_locked() {
+        let now = std::time::Instant::now();
+        for leave in [false, true] {
+            let mut remote = RemoteText::default();
+            remote.copied(true, true);
+            if leave {
+                remote.pause(true, true, now);
+            }
+            assert!(!remote.answered(!leave, false, now));
+            assert!(remote.missed, "fetched when the user is back");
+            assert_eq!(remote.late_until, None);
+        }
+        // The FreeRDP engine asks this directly.
+        let until = now + LATE_CLIPBOARD;
+        assert!(!may_take_text(false, true, &mut Some(until), now));
+        assert!(!may_take_text(false, false, &mut Some(until), now));
+        assert!(may_take_text(true, false, &mut Some(until), now));
+        assert!(!may_take_text(true, false, &mut Some(until), until));
+        assert!(!may_take_text(true, false, &mut None, now));
+    }
+
+    #[test]
+    fn turning_the_sync_off_ends_the_time_for_a_late_answer() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        // View only, a locked vault or the menu: the tab is already in the background.
+        remote.pause(false, false, now);
+        assert!(!remote.answered(false, true, now));
+    }
+
+    #[tokio::test]
+    async fn view_only_gets_no_time_for_a_late_answer() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, mut ctrl_rx) = mpsc::channel(32);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: MirrorMap::default(),
+                view_only: false,
+                clipboard: true,
+                server_image: false,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
+            },
+        );
+        let leave = || RdpControl::SetClipboard {
+            enabled: false,
+            leaving: true,
+        };
+        let mut sent = || match ctrl_rx.try_recv() {
+            Ok(RdpControl::SetClipboard { enabled, leaving }) => (enabled, leaving),
+            _ => panic!("no clipboard setting queued"),
+        };
+        mgr.send_control("r1", leave()).unwrap();
+        assert_eq!(sent(), (false, true));
+        mgr.set_view_only("r1", true).unwrap();
+        assert_eq!(sent(), (false, false), "ends the time that is running");
+        mgr.send_control("r1", leave()).unwrap();
+        assert_eq!(sent(), (false, false));
+    }
+
+    #[test]
+    fn a_background_tab_takes_over_nothing_that_was_copied_later() {
+        let now = std::time::Instant::now();
+        let mut remote = RemoteText::default();
+        remote.pause(true, true, now);
+        assert!(!remote.copied(true, false), "nothing is asked for");
+        assert!(remote.missed);
+        remote.copied(false, false);
+        assert!(!remote.missed, "an image replaced the text");
+
+        // The open request is answered with what was copied after leaving.
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        remote.copied(true, false);
+        assert!(!remote.answered(false, true, now));
+        assert!(remote.missed);
+        // Back in time: the answer counts again.
+        let mut remote = RemoteText::default();
+        remote.copied(true, true);
+        remote.pause(true, true, now);
+        assert!(remote.answered(true, true, now));
+    }
+
+    #[test]
     fn hidden_output_is_suppressed_and_shown_for_the_whole_desktop() {
         let encode = |visible| {
             let ShareDataPdu::SuppressOutput(pdu) = suppress_output(visible, 1920, 1080) else {
@@ -5015,6 +5374,22 @@ mod tests {
         // Clipboard text larger than the pipe buffer must not deadlock the helper.
         let big = super::run_helper_cmd("head", &["-c", "300000", "/dev/zero"]).unwrap();
         assert_eq!(big.len(), 300_000);
+    }
+
+    /// More text than fits in the pipe, for a helper that never reads it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_helper_that_does_not_read_is_given_up() {
+        let text = "x".repeat(1_000_000);
+        let start = std::time::Instant::now();
+        assert!(!super::run_write_cmd("sleep", &["6"], &text));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(super::run_write_cmd(
+            "sh",
+            &["-c", "test $(wc -c) = 1000000"],
+            &text
+        ));
+        assert!(!super::run_write_cmd("false", &[], &text));
     }
 
     #[cfg(unix)]
@@ -5123,7 +5498,31 @@ mod tests {
         desktop_record_close(id.clone()).await.unwrap();
         assert!(desktop_record_close(id).await.is_err());
         assert_eq!(std::fs::read(&ok).unwrap(), b"chunk");
+        // After a lock: open for the last chunk, then closed also when the window never answers
+        let late = dir.join("b.webm").to_string_lossy().into_owned();
+        let id = desktop_record_open(late).await.unwrap();
+        let closing = tokio::spawn(close_captures(vec![id.clone()], Duration::from_millis(200)));
+        tokio::task::yield_now().await;
+        assert!(capture_file(&id).is_ok());
+        closing.await.unwrap();
+        assert!(capture_file(&id).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Without a vault the recorder sees a locked one
+    #[tokio::test]
+    async fn a_lock_ends_the_recording_and_the_window_gets_its_result() {
+        let app = tauri::test::mock_builder()
+            .manage(RdpManager::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let (frame_tx, mut frame_rx) = mpsc::channel::<RecordingFrame>(2);
+        let worker = std::thread::spawn(move || frame_rx.blocking_recv().is_none());
+        let mut slot = Some(RdpRecorder { frame_tx, worker });
+        assert!(!RdpRecorder::check(&mut slot, app.handle(), "r1"));
+        assert!(slot.is_none(), "no frame can reach the file any more");
+        rdp_record_stop(app.state(), "r1".into()).await.unwrap();
+        assert!(rdp_record_stop(app.state(), "r1".into()).await.is_err());
     }
 
     #[test]
@@ -5249,6 +5648,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5278,6 +5678,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5297,6 +5698,17 @@ mod tests {
             };
             assert_eq!(sent, "a\r\nb");
         }
+        // An image from the server can be pasted there; one copied here later, after some text, cannot.
+        assert!(mgr.unpastable("r1", true));
+        mgr.sessions
+            .lock()
+            .unwrap()
+            .get_mut("r1")
+            .unwrap()
+            .server_image = true;
+        assert!(!mgr.unpastable("r1", true));
+        assert!(!mgr.unpastable("r1", false));
+        assert!(mgr.unpastable("r1", true));
         // Grows past the limit only with CRLF
         assert!(
             mgr.send_control(
@@ -5307,6 +5719,19 @@ mod tests {
         );
         #[cfg(not(windows))]
         assert_eq!(local_line_ends("a\r\nb".into()), "a\nb");
+
+        mgr.lock_session("r1");
+        assert!(matches!(
+            ctrl_rx.try_recv(),
+            Ok(RdpControl::SetClipboard {
+                enabled: false,
+                leaving: false
+            })
+        ));
+        assert!(matches!(
+            ctrl_rx.try_recv(),
+            Ok(RdpControl::SetOutputVisible(false))
+        ));
     }
 
     #[tokio::test]
@@ -5327,6 +5752,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5851,6 +6277,31 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         );
     }
 
+    #[tokio::test]
+    async fn a_refused_certificate_gets_the_reason_of_our_own_check() {
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), TEST_FP),
+            "unknownCa"
+        );
+        assert_eq!(
+            probed_reason(Ok(probe_with_pin(None).await), "AA:BB"),
+            "invalid"
+        );
+        let expired = RejectedCert {
+            fingerprint: TEST_FP.into(),
+            reason: "expired",
+        };
+        assert_eq!(probed_reason(Ok(Ok(Err(expired))), TEST_FP), "expired");
+        assert_eq!(
+            probed_reason(Ok(Ok(Ok(TEST_FP.into()))), TEST_FP),
+            "invalid"
+        );
+        assert_eq!(
+            probed_reason(Err("err.rdp.timeout".into()), TEST_FP),
+            "invalid"
+        );
+    }
+
     #[test]
     fn rdp_cert_pins_do_not_collide_with_ftps_pins() {
         assert_eq!(
@@ -6296,6 +6747,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: mirrors.clone(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -6334,6 +6786,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -6457,11 +6910,12 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 username: var("XAXA_E2E_RDP_USER").expect("user"),
                 password,
                 domain: None,
-                width: 800,
-                height: 600,
+                // Not the server's own size: it sets the session up again while its sound starts.
+                width: 1024,
+                height: 768,
                 scale_factor: None,
                 quality: None,
-                audio: Some(false),
+                audio: Some(true),
                 keyboard_layout: None,
                 enable_server_pointer: None,
                 security: Some(&security),
@@ -6523,7 +6977,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                             pictures += 1;
                         }
                         ActiveStageOutput::DeactivateAll => {
-                            reactivate(&mut framed, &mut stage, &factory, &mut image)
+                            reactivate(&mut framed, &mut stage, &factory, &mut image, &mut guard)
                                 .await
                                 .unwrap();
                         }
@@ -6543,6 +6997,108 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             .iter()
             .filter(|p| p[..3] != [0; 3]);
         assert!(lit.count() > image.data().len() / 8, "the picture is black");
+    }
+
+    /// Sound does not wait for the server to finish a new desktop size.
+    #[tokio::test]
+    async fn sound_between_the_steps_of_a_reactivation_is_answered() {
+        use ironrdp::core::encode_vec;
+        use ironrdp::pdu::mcs::SendDataIndication;
+        use ironrdp::pdu::rdp::capability_sets::{DemandActive, ServerDemandActive};
+        use ironrdp::pdu::rdp::finalization_messages::FontPdu;
+        use ironrdp::pdu::rdp::headers::{
+            CompressionFlags, ShareControlHeader, ShareControlPdu, ShareDataHeader, StreamPriority,
+        };
+        const USER: u16 = 1007;
+        const IO: u16 = 1003;
+        const SOUND: u16 = 1005;
+        let frame = |channel_id, data: &[u8]| {
+            encode_vec(&ironrdp::pdu::x224::X224(SendDataIndication {
+                initiator_id: 1002,
+                channel_id,
+                user_data: data.into(),
+            }))
+            .unwrap()
+        };
+        let control = |pdu| {
+            let header = ShareControlHeader {
+                share_control_pdu: pdu,
+                pdu_source: 1002,
+                share_id: 1,
+            };
+            frame(IO, &encode_vec(&header).unwrap())
+        };
+        // Channel PDU header (length, first and last chunk), then an RDPSND training message.
+        let training = |stamp: u8| {
+            let data = [8, 0, 0, 0, 3, 0, 0, 0, 6, 0, 4, 0, stamp, 0, 0, 4];
+            frame(SOUND, &data)
+        };
+        let font_map = ShareControlPdu::Data(ShareDataHeader {
+            share_data_pdu: ShareDataPdu::FontMap(FontPdu::default()),
+            stream_priority: StreamPriority::Medium,
+            compression_flags: CompressionFlags::empty(),
+            compression_type: ironrdp::pdu::rdp::client_info::CompressionType::K8,
+        });
+        let demand = ShareControlPdu::ServerDemandActive(ServerDemandActive {
+            pdu: DemandActive {
+                source_descriptor: "RDP".into(),
+                capability_sets: Vec::new(),
+            },
+        });
+        let sent = [
+            training(0x51),
+            control(demand),
+            training(0x52),
+            control(font_map),
+        ]
+        .concat();
+
+        let config = build_config(BuildConfigOpts {
+            username: "testuser".into(),
+            password: String::new(),
+            domain: None,
+            width: 1024,
+            height: 768,
+            scale_factor: None,
+            quality: None,
+            audio: Some(true),
+            keyboard_layout: None,
+            enable_server_pointer: None,
+            security: None,
+        });
+        let mut static_channels = ironrdp::svc::StaticChannelSet::new();
+        static_channels.insert(XaxaRdpsndSvc::new(mpsc::channel(8).0));
+        static_channels.attach_channel_id(std::any::TypeId::of::<XaxaRdpsndSvc>(), SOUND);
+        let mut stage = ActiveStageBuilder {
+            static_channels,
+            user_channel_id: USER,
+            io_channel_id: IO,
+            message_channel_id: None,
+            share_id: 1,
+            compression_type: None,
+            enable_server_pointer: true,
+            pointer_software_rendering: false,
+        }
+        .build();
+        let factory = ConnectionActivationFactory::new(config, IO, USER);
+        let mut image = DecodedImage::new(PixelFormat::RgbA32, 800, 600);
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        server.write_all(&sent).await.unwrap();
+        let mut framed = TokioFramed::new(SyncStream::new(client));
+        let mut guard = crate::rdp_guard::ServerGuard::default();
+        let resized = reactivate(&mut framed, &mut stage, &factory, &mut image, &mut guard).await;
+        assert_eq!(resized, Ok(true));
+        assert_eq!((image.width(), image.height()), (1024, 768));
+
+        drop(framed);
+        let mut answers = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut server, &mut answers)
+            .await
+            .unwrap();
+        for stamp in [0x51, 0x52] {
+            let confirm = [6, 0, 4, 0, stamp, 0, 0, 4];
+            assert!(answers.windows(8).any(|w| w == confirm), "{stamp:x}");
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, Runtime};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, watch};
@@ -159,6 +159,16 @@ fn com_settings(c: crate::profiles::SerialProfileConfig) -> [Vec<u8>; 5] {
     ]
 }
 
+/// Whether a NEW-ENVIRON SEND (RFC 1572) wants USER: it lists nothing, VAR without a name (all of them) or VAR USER.
+/// VAR (0) and USERVAR (3) start a name, ESC (2) makes the next byte part of it.
+fn asks_for_user(request: &[u8]) -> bool {
+    request.is_empty()
+        || request.iter().enumerate().any(|(i, &b)| {
+            let name = request[i + 1..].split(|&b| b == 0 || b == 3).next();
+            b == 0 && (i == 0 || request[i - 1] != 2) && matches!(name, Some(b"" | b"USER"))
+        })
+}
+
 struct TelnetParser {
     com_enabled: bool,
     binary_in: bool,
@@ -172,6 +182,8 @@ struct TelnetParser {
     size: Arc<Mutex<(u16, u16)>>,
     naws_enabled: Arc<AtomicBool>,
     echo_remote: bool,
+    /// Told when the server starts or stops echoing
+    on_echo: Box<dyn FnMut(bool) + Send>,
     sga_remote: bool,
     sga_local: bool,
     ttype_local: bool,
@@ -193,6 +205,7 @@ impl TelnetParser {
             size,
             naws_enabled,
             echo_remote: false,
+            on_echo: Box::new(|_| {}),
             sga_remote: false,
             sga_local: false,
             ttype_local: false,
@@ -203,6 +216,10 @@ impl TelnetParser {
 
     fn feed(&mut self, input: &[u8], out_data: &mut Vec<u8>, out_reply: &mut Vec<u8>) {
         for &b in input {
+            // A command other than SE ends an unfinished subnegotiation, which is dropped
+            if self.state == ParseState::SubnegIac && !matches!(b, IAC | SE) {
+                self.state = ParseState::Iac;
+            }
             match self.state {
                 ParseState::Data => {
                     if b == IAC {
@@ -311,6 +328,7 @@ impl TelnetParser {
                         OPT_ECHO => {
                             if !self.echo_remote {
                                 self.echo_remote = true;
+                                (self.on_echo)(true);
                                 out_reply.extend_from_slice(&[IAC, DO, OPT_ECHO]);
                             }
                         }
@@ -332,6 +350,7 @@ impl TelnetParser {
                         OPT_ECHO => {
                             if self.echo_remote {
                                 self.echo_remote = false;
+                                (self.on_echo)(false);
                                 out_reply.extend_from_slice(&[IAC, DONT, OPT_ECHO]);
                             }
                         }
@@ -356,12 +375,9 @@ impl TelnetParser {
                         }
                         self.state = ParseState::Subneg;
                     }
-                    SE => {
-                        self.handle_subneg(out_reply);
-                        self.subneg.clear();
-                        self.state = ParseState::Data;
-                    }
+                    // SE
                     _ => {
+                        self.handle_subneg(out_reply);
                         self.subneg.clear();
                         self.state = ParseState::Data;
                     }
@@ -400,13 +416,7 @@ impl TelnetParser {
             && let Some(request) = self.subneg.strip_prefix(&[OPT_NEW_ENVIRON, 1])
         {
             out_reply.extend_from_slice(&[IAC, SB, OPT_NEW_ENVIRON, 0]);
-            if request.is_empty()
-                || request.strip_prefix(&[0]).is_some_and(|names| {
-                    names
-                        .split(|&b| b == 0 || b == 3)
-                        .any(|name| name.is_empty() || name == b"USER")
-                })
-            {
+            if asks_for_user(request) {
                 out_reply.extend_from_slice(b"\0USER\x01");
                 out_reply.extend_from_slice(self.options.user.as_bytes());
             }
@@ -560,8 +570,22 @@ async fn telnet_writer(
     let _ = close_tx.send(true);
 }
 
+/// `read` that waits only once the socket is empty. A read ends early at urgent data (Telnet Synch); tokio's own `read`
+/// takes that for an empty socket, and what follows would show only with the server's next output.
+async fn read_some(reader: &OwnedReadHalf, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        // `readable` and `try_read` take nothing from the task's budget: a flood would keep the thread
+        tokio::task::consume_budget().await;
+        reader.readable().await?;
+        match reader.try_read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            result => return result,
+        }
+    }
+}
+
 async fn telnet_reader<F, S>(
-    mut reader: OwnedReadHalf,
+    reader: OwnedReadHalf,
     mut parser: TelnetParser,
     ctrl_tx: mpsc::Sender<Vec<u8>>,
     close_tx: watch::Sender<bool>,
@@ -576,6 +600,7 @@ async fn telnet_reader<F, S>(
     let mut clean = Vec::new();
     let mut reply = Vec::new();
     let mut reason = None;
+    let mut turn = 0;
 
     loop {
         if *close_rx.borrow() {
@@ -588,7 +613,7 @@ async fn telnet_reader<F, S>(
                     break;
                 }
             }
-            res = reader.read(&mut buf) => match res {
+            res = read_some(&reader, &mut buf) => match res {
                 Ok(0) => break,
                 Err(e) => {
                     reason = Some(e.to_string());
@@ -613,6 +638,12 @@ async fn telnet_reader<F, S>(
                         if !on_chunk(chunk).await {
                             break;
                         }
+                    }
+                    // The budget alone allows 128 reads, which is 8 MiB
+                    turn += n;
+                    if turn >= READ_BUF_SIZE {
+                        turn = 0;
+                        tokio::task::yield_now().await;
                     }
                 }
             },
@@ -649,7 +680,9 @@ impl SessionParts {
         let mut early = Vec::new();
         let mut buf = [0; 4096];
         loop {
-            let n = self.read_half.read(&mut buf).await.map_err(|_| error)?;
+            let n = read_some(&self.read_half, &mut buf)
+                .await
+                .map_err(|_| error)?;
             if n == 0 {
                 return Err(error.into());
             }
@@ -725,6 +758,13 @@ fn prepare_session(stream: TcpStream, cols: u16, rows: u16) -> (Arc<TelnetTerm>,
     (handle, parts)
 }
 
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TermEcho<'a> {
+    term_id: &'a str,
+    remote: bool,
+}
+
 fn validate_open_args(host: &str, port: u16) -> CmdResult<()> {
     if !crate::ssh::valid_host(host) {
         return Err("err.ssh.invalidHost".to_string());
@@ -753,7 +793,8 @@ pub async fn telnet_open<R: Runtime>(
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
     let _ = stream.set_nodelay(true);
-    let log = crate::session_log::open_auto(&app, log).await?;
+    // Keeps the DM of a Synch, sent as urgent data, in its place after the IAC
+    let _ = socket2::SockRef::from(&stream).set_out_of_band_inline(true);
 
     let id = Terminals::new_id();
     let (mut handle, mut parts) = prepare_session(stream, screen.cols, screen.rows);
@@ -764,7 +805,21 @@ pub async fn telnet_open<R: Runtime>(
             .await
             .map_err(|_| "err.serial.rfc2217")??;
         Arc::get_mut(&mut handle).expect("sole owner").rfc2217 = true;
+    } else {
+        // Not for RFC 2217: its servers offer ECHO whether or not the device behind the port echoes.
+        let (app, id) = (app.clone(), id.clone());
+        parts.parser.on_echo = Box::new(move |remote| {
+            let _ = app.emit(
+                "term-echo",
+                TermEcho {
+                    term_id: &id,
+                    remote,
+                },
+            );
+        });
     }
+    // After the negotiation: a refused session leaves no empty log
+    let log = crate::session_log::open_auto(&app, log).await?;
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
         log.start(id.clone());
@@ -821,6 +876,7 @@ pub async fn telnet_open<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
     #[test]
@@ -857,6 +913,52 @@ mod tests {
         assert_eq!(reply, b"\xff\xfa\x18\x00VT100\xff\xf0");
         parser.options.user.push('\r');
         assert!(parser.options.validate().is_err());
+    }
+
+    #[test]
+    fn telnet_user_is_sent_wherever_the_request_asks_for_it() {
+        for (request, sent) in [
+            (&b""[..], true),
+            (b"\0\x03", true),
+            (b"\x03\0", true),
+            (b"\0USER", true),
+            (b"\x03X\0USER", true),
+            // IBM i (RFC 4777), with a seed that contains an escaped VAR
+            (b"\x03IBMRSEEDabc\x02\0efgh\0\x03", true),
+            (b"\x03IBMRSEEDabc\x02\0", false),
+            (b"\x03", false),
+            (b"\0DISPLAY", false),
+            (b"\x03USER", false),
+        ] {
+            let (mut parser, _) = make_parser(80, 24);
+            parser.options.user = "alice".into();
+            let mut input = vec![IAC, DO, OPT_NEW_ENVIRON, IAC, SB, OPT_NEW_ENVIRON, 1];
+            input.extend(request);
+            input.extend([IAC, SE]);
+            let mut reply = vec![];
+            parser.feed(&input, &mut vec![], &mut reply);
+            let answer: &[u8] = if sent {
+                b"\xff\xfb\x27\xff\xfa\x27\0\0USER\x01alice\xff\xf0"
+            } else {
+                b"\xff\xfb\x27\xff\xfa\x27\0\xff\xf0"
+            };
+            assert_eq!(reply, answer, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_ends_an_unfinished_subnegotiation() {
+        let (mut parser, _) = make_parser(80, 24);
+        let (mut data, mut reply) = (vec![], vec![]);
+        let input = [
+            &[IAC, SB, OPT_TTYPE, 1, IAC, WILL, OPT_ECHO][..],
+            b"ok",
+            &[IAC, SB, 99, IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+        ]
+        .concat();
+        parser.feed(&input, &mut data, &mut reply);
+        assert_eq!(data, b"ok");
+        assert_eq!(reply, b"\xff\xfd\x01\xff\xfa\x18\0xterm-256color\xff\xf0");
     }
 
     #[test]
@@ -1368,6 +1470,228 @@ mod tests {
         }
         assert!(*got.lock().unwrap() == data);
         term::term_close(app.state(), id).unwrap();
+    }
+
+    /// Opens a session on a mock server; returns its id and what it shows.
+    async fn open_on(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        port: u16,
+        options: Option<TelnetOptions>,
+        log: Option<crate::session_log::AutoLog>,
+    ) -> CmdResult<(String, Arc<Mutex<Vec<u8>>>)> {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = shown.clone();
+        let id = telnet_open(
+            app.handle().clone(),
+            "127.0.0.1".into(),
+            port,
+            TelnetScreen {
+                cols: 80,
+                rows: 24,
+                options,
+            },
+            Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Raw(chunk) = body {
+                    sink.lock().unwrap().extend(chunk);
+                }
+                Ok(())
+            }),
+            log,
+        )
+        .await?;
+        Ok((id, shown))
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn shows(shown: &Mutex<Vec<u8>>, text: &[u8]) {
+        let shows = async {
+            while !shown.lock().unwrap().ends_with(text) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(3), shows).await;
+        assert!(waited.is_ok(), "{:?}", shown.lock().unwrap());
+    }
+
+    /// netkit and inetutils telnetd send IAC normally and DM as urgent data. What follows is shown at once, not with
+    /// the server's next output, and the IAC does not take a byte of it.
+    // Linux only: where a read stops at urgent data differs between systems.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn text_after_urgent_data_is_complete_and_not_held_back() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (next_tx, mut next_rx) = mpsc::channel::<()>(1);
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.set_nodelay(true).unwrap();
+            for text in [&b"^C\r\n$ "[..], b"\xff\xfb\x01Password: "] {
+                sock.write_all(&[IAC]).await.unwrap();
+                socket2::SockRef::from(&sock)
+                    .send_out_of_band(&[242])
+                    .unwrap();
+                sock.write_all(text).await.unwrap();
+                next_rx.recv().await;
+            }
+            let mut reply = [0; 3];
+            sock.read_exact(&mut reply).await.unwrap();
+            reply
+        });
+        let (id, shown) = open_on(&app, port, None, None).await.unwrap();
+        shows(&shown, b"^C\r\n$ ").await;
+        next_tx.send(()).await.unwrap();
+        shows(&shown, b"^C\r\n$ Password: ").await;
+        next_tx.send(()).await.unwrap();
+        assert_eq!(server.await.unwrap(), [IAC, DO, OPT_ECHO]);
+        term::term_close(app.state(), id).unwrap();
+    }
+
+    /// A flood that shows next to nothing gives the turn back after a bounded number of bytes, and closing ends it at
+    /// once. Counted in bytes, not time: a slow machine changes nothing.
+    #[tokio::test]
+    async fn a_silent_flood_does_not_starve_other_tasks() {
+        const BLOCK: usize = 4096;
+        const CLOSE_AT: usize = 4 * 1024 * 1024 / BLOCK;
+        for (head, fill, tail) in [
+            (&[IAC, SB, 24][..], *b"zz", &[IAC, SE, b'x'][..]),
+            (b"", [IAC, 241], b"x"),
+        ] {
+            // The `x` is shown and counts the block
+            let mut block = head.to_vec();
+            block.extend(fill.repeat((BLOCK - head.len() - tail.len()) / 2));
+            block.extend(tail);
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            // Its own thread: the session's thread must cope alone. The end is for a reader that never gives way.
+            let server = std::thread::spawn(move || {
+                use std::io::Write;
+                let (mut sock, _) = listener.accept().unwrap();
+                let flood = block.repeat(64);
+                (0..128).all(|_| sock.write_all(&flood).is_ok())
+            });
+            let stream = TcpStream::connect(address).await.unwrap();
+            let (term, parts) = prepare_session(stream, 80, 24);
+            let blocks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (count, (done_tx, mut done)) = (blocks.clone(), tokio::sync::oneshot::channel());
+            parts.spawn(
+                move |chunk| {
+                    count.fetch_add(chunk.len(), Ordering::Relaxed);
+                    std::future::ready(true)
+                },
+                |_| _ = done_tx.send(()),
+            );
+
+            let other = tokio::spawn(async move {
+                let (mut seen, mut longest, mut closed_at) = (0, 0, None);
+                while done.try_recv().is_err() {
+                    let now = blocks.load(Ordering::Relaxed);
+                    longest = longest.max(now - seen);
+                    seen = now;
+                    if seen >= CLOSE_AT && closed_at.is_none() {
+                        term.close();
+                        closed_at = Some(seen);
+                    }
+                    tokio::task::yield_now().await;
+                }
+                let end = blocks.load(Ordering::Relaxed);
+                (longest.max(end - seen), closed_at, end)
+            });
+            // The time limits are only against a hang
+            let (longest, closed_at, end) = tokio::time::timeout(Duration::from_secs(60), other)
+                .await
+                .unwrap()
+                .unwrap();
+            // Less than two buffers a turn, and the reader may have two turns in a row
+            assert!(longest <= 4 * READ_BUF_SIZE / BLOCK + 1, "{longest} blocks");
+            assert_eq!(closed_at, Some(end), "read on after closing");
+            let cut_off = async {
+                while !server.is_finished() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(60), cut_off)
+                .await
+                .unwrap();
+            assert!(!server.join().unwrap(), "the server sent everything");
+        }
+    }
+
+    /// Without it a flood during the RFC 2217 negotiation would hold off its time limit too.
+    #[tokio::test]
+    async fn reading_what_is_there_takes_from_the_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        server.write_all(&[0; 200]).await.unwrap();
+        while stream.peek(&mut [0; 200]).await.unwrap() < 200 {
+            tokio::task::yield_now().await;
+        }
+        let (reader, _writer) = stream.into_split();
+        let mut reads = std::pin::pin!(async {
+            for _ in 0..200 {
+                assert_eq!(read_some(&reader, &mut [0]).await.unwrap(), 1);
+            }
+        });
+        let gave_way =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(reads.as_mut().poll(cx).is_pending()));
+        assert!(gave_way.await);
+        reads.await;
+    }
+
+    /// The local echo of the UI pauses while the server echoes (or hides a password).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_ui_is_told_when_the_server_starts_and_stops_echoing() {
+        let app = crate::term::testing::mock_app();
+        let events = crate::term::testing::collect(&app, "term-echo");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            for command in [WILL, WILL, WONT] {
+                sock.write_all(&[IAC, command, OPT_ECHO]).await.unwrap();
+            }
+            let _ = sock.read_to_end(&mut Vec::new()).await;
+        });
+        let (id, _) = open_on(&app, port, None, None).await.unwrap();
+        crate::term::testing::wait_until(&app, "both changes", || {
+            events.lock().unwrap().len() == 2
+        });
+        let events = events.lock().unwrap().clone();
+        crate::types::api_ts::assert_matches("TermEchoEvent", &events[0]);
+        assert_eq!(
+            events,
+            [true, false].map(|remote| serde_json::json!({"termId": id, "remote": remote}))
+        );
+        term::term_close(app.state(), id).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_rfc2217_session_leaves_no_log_file() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(&[IAC, DONT, COM_PORT]).await.unwrap();
+            let _ = sock.read_to_end(&mut Vec::new()).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log = serde_json::from_value(serde_json::json!({
+            "name": "sw", "dir": dir.path(), "plain": true, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let options = TelnetOptions {
+            rfc2217: Some(Default::default()),
+            ..Default::default()
+        };
+        let err = open_on(&app, port, Some(options), Some(log))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "err.serial.rfc2217");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.

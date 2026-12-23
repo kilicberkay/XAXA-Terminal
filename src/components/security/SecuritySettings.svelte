@@ -29,6 +29,8 @@
   const uid = $props.id();
   let action = $state<Action>("change");
   let dlgOpen = $state(false);
+  /** Counts the opened forms: a request that ends later must not close or fill the next one */
+  let opened = 0;
   let resetOpen = $state(false);
   let path = $state("");
   // change: current = current master password; import: current = file password
@@ -117,6 +119,7 @@
     action = a;
     path = p;
     withSettings = false;
+    opened++;
     dlgOpen = true;
   }
 
@@ -152,7 +155,7 @@
     const errs = newPasswordErrors(next, confirm);
     if (action !== "export" && !current) return;
     if (action !== "import" && (errs.password || errs.confirm)) return;
-    const [a, cur, nw] = [action, current, next];
+    const [a, cur, nw, file, applySettings, form] = [action, current, next, path, withSettings, opened];
     clear(); // passwords are cleared from state as soon as the request is sent
     busy = true;
     try {
@@ -165,24 +168,27 @@
           toast(t("security.changedNotRemembered", { setting: t("security.remember"), error: errorText(keychainError) }), "error");
         }
       } else if (a === "export") {
-        await api.vaultExport(path, nw, portableSettings());
+        await api.vaultExport(file, nw, portableSettings());
         toast(t("security.exported"), "success");
-        record("vault.export", fileName(path));
+        record("vault.export", fileName(file));
       } else {
-        const res = await api.vaultImport(path, cur);
+        const res = await api.vaultImport(file, cur);
         toast(t("security.imported", { count: res.added }), "success");
-        record("vault.import", fileName(path), { count: res.added });
+        record("vault.import", fileName(file), { count: res.added });
         await Promise.all([loadProfiles(), loadSnippets()]);
-        if (withSettings && res.settings != null) {
+        if (applySettings && res.settings != null) {
           importPreview = previewVaultSettings(res.settings);
           if (!importPreview) toast(t("settings.importInvalid"), "error");
         }
       }
-      dlgOpen = false;
+      if (form === opened) dlgOpen = false;
     } catch (err) {
-      error = errorText(err);
       // Closed while it ran: the dialog can't show it any more
-      if (!dlgOpen) toast(error, "error");
+      if (!dlgOpen || form !== opened) {
+        toast(errorText(err), "error");
+        return;
+      }
+      error = errorText(err);
       await tick();
       document.getElementById(`${uid}-form`)?.querySelector("input")?.focus();
     } finally {

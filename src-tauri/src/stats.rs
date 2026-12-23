@@ -1,5 +1,5 @@
 //! Server status: runs a fixed command over an exec channel on the connection and parses the /proc output.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -134,11 +134,27 @@ struct Sample {
 #[derive(Default)]
 pub struct StatsState {
     prev: Mutex<HashMap<String, Sample>>,
+    /// Connections whose last answer came from something else than the command (no `@@` marker)
+    foreign: Mutex<HashSet<String>>,
+}
+
+impl StatsState {
+    /// The server cannot run the command (cmd.exe, a router). Once is not enough to say so: a busy server may fail to
+    /// start it. A server that sent its status before can run it.
+    fn unsupported(&self, conn_id: &str, out: &CmdResult<Vec<u8>>) -> bool {
+        let mut foreign = self.foreign.lock().unwrap();
+        if !matches!(out, Ok(out) if !out.windows(2).any(|w| w == b"@@")) {
+            foreign.remove(conn_id);
+            return false;
+        }
+        !foreign.insert(conn_id.to_string()) && !self.prev.lock().unwrap().contains_key(conn_id)
+    }
 }
 
 /// Called by ssh.rs when the connection closes.
 pub fn drop_conn(state: &StatsState, conn_id: &str) {
     state.prev.lock().unwrap().remove(conn_id);
+    state.foreign.lock().unwrap().remove(conn_id);
 }
 
 async fn run_ssh_cmd(
@@ -175,9 +191,12 @@ pub async fn ssh_stats(
     conn_id: String,
     ports: bool,
 ) -> CmdResult<ServerStats> {
-    let out = run_ssh_cmd(&ssh, &conn_id, &stats_cmd(ports), TIMEOUT, OUTPUT_LIMIT).await?;
+    let out = run_ssh_cmd(&ssh, &conn_id, &stats_cmd(ports), TIMEOUT, OUTPUT_LIMIT).await;
+    if st.unsupported(&conn_id, &out) {
+        return Err("err.stats.unsupported".into());
+    }
 
-    let (mut stats, sample) = decode_stats(&out)?;
+    let (mut stats, sample) = decode_stats(&out?)?;
     let mut prev = st.prev.lock().unwrap();
     if let Some(p) = prev.get(&conn_id) {
         apply_rates(&mut stats, p, &sample);
@@ -231,7 +250,7 @@ fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
     parse_stats(&text).ok_or_else(|| FAILED.into())
 }
 
-/// Only stdout is read; stderr is skipped.
+/// Only stdout is read; stderr is skipped. An answer cut off by a lost connection is an error.
 async fn read_output(ch: &mut Channel<Msg>, limit: usize) -> CmdResult<Vec<u8>> {
     let mut out = Vec::new();
     while let Some(msg) = ch.wait().await {
@@ -243,11 +262,11 @@ async fn read_output(ch: &mut Channel<Msg>, limit: usize) -> CmdResult<Vec<u8>> 
                 }
             }
             ChannelMsg::Failure => return Err(FAILED.into()),
-            ChannelMsg::Eof | ChannelMsg::Close => break,
+            ChannelMsg::Eof | ChannelMsg::Close => return Ok(out),
             _ => {}
         }
     }
-    Ok(out)
+    Err(FAILED.into())
 }
 
 fn section<'a>(out: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
@@ -565,16 +584,14 @@ page=$(getconf PAGESIZE 2>/dev/null || echo 4096)
 echo "R $hz $page"
 declare -A ticks rss count
 shopt -s nullglob
-for d in /proc/[0-9]*; do
-  f="$d/environ"
-  [[ -r "$f" ]] || continue
-  tid=""
-  while IFS= read -r -d '' item; do
-    case "$item" in
-      XAXA_TERM_ID=*) tid="${item#XAXA_TERM_ID=}"; break ;;
-    esac
-  done < "$f"
-  [[ -n "$tid" ]] || continue
+# One grep finds the tagged processes: reading every environment in bash took a second. BusyBox grep has no -z and
+# ends lines at NUL as it is.
+z=z delim=
+grep -qz x <<< x 2>/dev/null || { z= delim=$'\n'; }
+while IFS= read -r -d "$delim" item; do
+  [[ "$item" == /proc/*/environ:XAXA_TERM_ID=?* ]] || continue
+  d="${item%%/environ:*}"
+  tid="${item#*:XAXA_TERM_ID=}"
   st=""
   IFS= read -r st < "$d/stat" || continue
   rest="${st##*) }"
@@ -588,7 +605,7 @@ for d in /proc/[0-9]*; do
   ticks["$tid"]=$(( ${ticks["$tid"]:-0} + ct ))
   rss["$tid"]=$(( ${rss["$tid"]:-0} + pages ))
   count["$tid"]=$(( ${count["$tid"]:-0} + 1 ))
-done
+done < <(grep -"$z"Hs '^XAXA_TERM_ID=' /proc/[0-9]*/environ 2>/dev/null)
 for tid in "${!ticks[@]}"; do
   printf 'T %s %s %s %s\n' "$tid" "${ticks[$tid]}" "${rss[$tid]}" "${count[$tid]}"
 done
@@ -1643,33 +1660,32 @@ mod tests {
         assert!(parse_wsl_stats("T t1 1 1 1").is_none());
     }
 
+    /// Runs the probe while a tagged shell and its child live; `path` goes in front of PATH.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn wsl_probe_script_reads_tagged_processes() {
+    fn probe_tagged(tag: &str, path: Option<&std::path::Path>) -> Option<WslProbe> {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
-        let Some(bash) = ["/bin/bash", "/usr/bin/bash"]
+        let bash = ["/bin/bash", "/usr/bin/bash"]
             .into_iter()
-            .find(|p| std::path::Path::new(p).is_file())
-        else {
-            return;
-        };
-        let tag = "00000000-0000-4000-8000-000000000033";
-        let Ok(mut child) = Command::new("/bin/sh")
-            .args(["-c", "sleep 5 & wait"])
+            .find(|p| std::path::Path::new(p).is_file())?;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & wait"])
             .env("XAXA_TERM_ID", tag)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-        else {
-            return;
-        };
+            .ok()?;
+        std::thread::sleep(Duration::from_millis(200));
         let pid = child.id();
-        let out = Command::new(bash)
-            .args(["--noprofile", "--norc", "-c", WSL_STATS_SCRIPT])
-            .output();
+        let mut cmd = Command::new(bash);
+        cmd.args(["--noprofile", "--norc", "-c", WSL_STATS_SCRIPT]);
+        if let Some(path) = path {
+            let rest = std::env::var("PATH").unwrap_or_default();
+            cmd.env("PATH", format!("{}:{rest}", path.display()));
+        }
+        let out = cmd.output();
         unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
         let _ = child.wait();
         let out = out.unwrap();
@@ -1678,11 +1694,50 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let probe = parse_wsl_stats(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        parse_wsl_stats(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wsl_probe_script_reads_tagged_processes() {
+        let tag = "00000000-0000-4000-8000-000000000033";
+        let Some(probe) = probe_tagged(tag, None) else {
+            return;
+        };
         let usage = probe.terms.get(tag).expect("tagged process");
-        assert!(usage.processes >= 2, "{usage:?}");
+        assert_eq!(usage.processes, 2, "{usage:?}");
         assert!(usage.pages > 0);
         assert!(probe.hz > 0 && probe.page > 0);
+    }
+
+    /// BusyBox grep has no -z and ends lines at NUL. One grep finds the tagged processes: reading every environment
+    /// in bash took a second.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wsl_probe_script_works_with_busybox_grep() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let grep = dir.path().join("grep");
+        std::fs::write(
+            &grep,
+            r##"#!/bin/sh
+case $1 in -*z*) echo "grep: unrecognized option: z" >&2; exit 1 ;; esac
+echo x >> "$0.calls"
+shift
+pattern=$1
+shift
+for f; do tr '\0' '\n' 2>/dev/null < "$f" | sed -n "s|$pattern|$f:&|p"; done 2>/dev/null
+"##,
+        )
+        .unwrap();
+        std::fs::set_permissions(&grep, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tag = "00000000-0000-4000-8000-000000000034";
+        let Some(probe) = probe_tagged(tag, Some(dir.path())) else {
+            return;
+        };
+        assert_eq!(probe.terms.get(tag).expect("tagged process").processes, 2);
+        let calls = std::fs::read_to_string(dir.path().join("grep.calls")).unwrap();
+        assert_eq!(calls.lines().count(), 1);
     }
 
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
@@ -1864,6 +1919,26 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
         );
         assert!(sample.rx > 0 || sample.tx > 0);
         assert!(String::from_utf8_lossy(&out.stdout).contains("\n@@ports\n"));
+    }
+
+    /// Two answers in a row without the command's markers mean "cannot run it"; one of them, a timeout or a server that
+    /// sent its status before do not.
+    #[test]
+    fn unsupported_needs_two_foreign_answers() {
+        let state = StatsState::default();
+        let silent = Ok(Vec::new());
+        assert!(!state.unsupported("c", &silent));
+        assert!(state.unsupported("c", &silent));
+        assert!(!state.unsupported("d", &silent));
+        assert!(!state.unsupported("d", &Err("err.stats.timeout".into())));
+        assert!(!state.unsupported("d", &silent));
+        assert!(!state.unsupported("d", &Ok(b"@@host\nweb".to_vec())));
+        assert!(!state.unsupported("d", &silent));
+        let sample = parse_stats(OUT).unwrap().1;
+        state.prev.lock().unwrap().insert("d".into(), sample);
+        assert!(!state.unsupported("d", &silent));
+        drop_conn(&state, "d");
+        assert!(state.foreign.lock().unwrap().len() == 1);
     }
 
     #[test]

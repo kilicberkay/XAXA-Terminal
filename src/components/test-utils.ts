@@ -1,6 +1,6 @@
 // Shared helpers for component tests (not part of the app bundle; only *.test.ts files import it).
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { queryAllByRole } from "@testing-library/svelte";
+import { fireEvent, queryAllByRole, screen } from "@testing-library/svelte";
 import { expect } from "vitest";
 import mainCapability from "../../src-tauri/capabilities/default.json";
 
@@ -66,7 +66,7 @@ export type Handler = (args: Record<string, unknown>) => unknown;
  */
 // Core plugin commands that "core:default" already allows (Tauri's core:<plugin>:default sets).
 // shortcut: only the ones the app calls; a new one fails pluginPermissionErrors until listed here or allowed in the capability
-const CORE_DEFAULT_COMMANDS = new Set(["window|is_fullscreen", "path|resolve_directory", "event|listen", "event|unlisten", "event|emit", "event|emit_to"]);
+const CORE_DEFAULT_COMMANDS = new Set(["window|is_fullscreen", "window|is_minimized", "window|is_visible", "path|resolve_directory", "event|listen", "event|unlisten", "event|emit", "event|emit_to"]);
 const CORE_PLUGINS = new Set(["window", "webview", "event", "app", "path", "image", "resources", "menu", "tray"]);
 const permissionErrors: string[] = [];
 
@@ -143,6 +143,16 @@ export function expectAccessibleNames(container: HTMLElement): void {
     for (const el of all) if (!named.has(el)) unnamed.push(`${role}: ${el.outerHTML.slice(0, 160)}`);
   }
   expect(unnamed, "controls without an accessible name").toEqual([]);
+}
+
+/** A second press on a menu's button closes the menu, and its click does not open it again; a third opens it */
+export async function expectMenuToggles(button: HTMLElement): Promise<void> {
+  for (const open of [true, false, true, false]) {
+    await fireEvent.pointerDown(button);
+    await fireEvent.pointerUp(button);
+    await fireEvent.click(button);
+    expect(!!screen.queryByRole("menu")).toBe(open);
+  }
 }
 
 /** Flushes pending promises and Svelte updates */

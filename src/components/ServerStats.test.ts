@@ -267,6 +267,21 @@ describe("ServerStats", () => {
     }
   });
 
+  it("stops polling while the window is minimized and measures at once when it is back", async () => {
+    let minimized = false;
+    const m = mockApi({ ssh_stats: () => sample(), "plugin:window|is_minimized": () => minimized });
+    render(ServerStats, { connId: "c1", active: true });
+    await step();
+    minimized = true;
+    window.dispatchEvent(new Event("blur"));
+    await step(20_000);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    minimized = false;
+    window.dispatchEvent(new Event("focus"));
+    await step();
+    expect(m.argsOf("ssh_stats")).toHaveLength(2);
+  });
+
   it("recovers on the same connection after three transient timeouts", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let attempts = 0;

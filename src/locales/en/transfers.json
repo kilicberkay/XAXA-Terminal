@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "Couldn't cancel: {error}",
+  "transfers.incompleteLeft": "{name}: an incomplete file may be left on the server",
   "transfers.queueNotSaved": "The transfer queue could not be saved: after a restart, an older one may be offered",
   "transfers.failedMany": {
     "other": "{count} transfers failed"

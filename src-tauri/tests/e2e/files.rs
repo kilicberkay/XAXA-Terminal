@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use super::server::{DENIED, Gate, GateAt};
+use super::server::{BROKEN, DENIED, Gate, GateAt};
 use super::*;
 use crate::types::EntryKind;
 use tauri::Listener;
@@ -496,6 +496,7 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                             fs.lock().unwrap().remove(&arg);
                             "250 OK\r\n".into()
                         }
+                        "RMD" if is_dir(&arg) => "550 Directory not empty.\r\n".into(),
                         "SIZE" => match fs.lock().unwrap().get(&arg) {
                             Some(Some(bytes)) => format!("213 {}\r\n", bytes.len()),
                             _ => "550 Not found\r\n".into(),
@@ -888,7 +889,8 @@ async fn ftp_folder_trees_use_parallel_sessions() {
     )
     .await
     .unwrap();
-    assert_eq!(server.count("RMD"), 1 + 12 * 4);
+    // Each one is tried twice: as it is, in case it is a link, and again once it is empty.
+    assert_eq!(server.count("RMD"), 2 * (1 + 12 * 4));
     assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
@@ -1021,6 +1023,46 @@ async fn ftp_the_end_of_a_move_keeps_what_was_not_transferred() {
     );
     assert_eq!(end_move(&["/logs/new"]).await, Ok(true));
     assert!(!fs.lock().unwrap().contains_key("/logs"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A folder whose name is something else on the server (a file, a link) is left out with all below it and reported,
+/// like over SFTP; the rest is uploaded.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_upload_skips_a_folder_that_is_something_else() {
+    let fs = mem_tree(&[("/", None), ("/site", None), ("/site/storage", Some(b"x"))]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("site");
+    std::fs::create_dir_all(src.join("storage/deep")).unwrap();
+    std::fs::create_dir_all(src.join("public/deep")).unwrap();
+    std::fs::write(src.join("storage/deep/a"), "a").unwrap();
+    std::fs::write(src.join("public/deep/b"), "b").unwrap();
+    let error = ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        src.to_string_lossy().into_owned(),
+        "/site".into(),
+        "ftp-linked".into(),
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.starts_with("err.ftp.skipped|")
+            && error.contains("targetNotDir")
+            && error.contains(r#""names":"storage""#),
+        "{error}"
+    );
+    let fs = fs.lock().unwrap().clone();
+    assert_eq!(fs["/site/public/deep/b"].as_deref(), Some(&b"b"[..]));
+    assert_eq!(fs["/site/storage"].as_deref(), Some(&b"x"[..]));
+    assert!(!fs.keys().any(|k| k.starts_with("/site/storage/")));
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
@@ -4267,6 +4309,46 @@ impl Drop for Unlimited {
     }
 }
 
+/// The error of one file ends a folder transfer while a small one is on its way: no part of that one is left behind,
+/// neither on the server nor on this computer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_a_failed_folder_leaves_no_part_of_its_other_small_files() {
+    let _guard = Unlimited;
+    let b = in_process(server::Opts {
+        reject_fsync: true,
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    // "slow" takes over 3 s, the failure of the other file far less.
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 256 * 1024).unwrap();
+    let slow = pattern(1024 * 1024, 5);
+
+    let up = local_temp();
+    std::fs::write(up.join("slow"), &slow).unwrap();
+    std::fs::write(up.join("tiny"), "x").unwrap();
+    let e = s.upload(&up, "/up", "e2e-sibling-up").await.unwrap_err();
+    assert!(e.starts_with("err.sftp.error|"), "{e}");
+    let left_up = s.names("/up").await;
+
+    let down = root.join("down");
+    std::fs::create_dir(&down).unwrap();
+    std::fs::write(down.join("slow"), &slow).unwrap();
+    std::fs::write(down.join(BROKEN), "x").unwrap();
+    let to = local_temp().join("down");
+    let e = s
+        .download("/down", &to, "e2e-sibling-down")
+        .await
+        .unwrap_err();
+    assert!(e.starts_with("err.sftp.error|"), "{e}");
+    let left_down = std::fs::read_dir(&to).unwrap().count();
+    assert_eq!((left_up, left_down), (vec![], 0));
+    disconnect(&c).await;
+}
+
 /// A speed limit slows the transfer; removing the limit applies to a running transfer immediately.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
@@ -5064,6 +5146,166 @@ async fn remote_find_archive_extract() {
             Err("err.fs.invalidPath".into())
         );
 
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+/// The SFTP channel ended while the connection lives (a server may end an idle one): the save that finds out fails and
+/// leaves the file as it was, the next one works.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_editor_save_recovers_from_a_closed_channel() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    s.write("/a.txt", "one").await.unwrap();
+    let save = async || {
+        let baseline = Some("one".to_string());
+        let (conn, path, text) = (c.clone(), "/a.txt".into(), "two".into());
+        sftp::sftp_write_text(app().state(), app().state(), conn, path, text, baseline).await
+    };
+    let session = sftp::session(&app().state(), &app().state(), &c)
+        .await
+        .unwrap();
+    session.close().await.unwrap();
+    save().await.unwrap_err();
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    save().await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two");
+    assert_eq!(s.names("/").await, ["a.txt"]);
+    disconnect(&c).await;
+}
+
+/// A paused upload cancelled while its connection is down: the part is deleted once the connection is back, and only
+/// the part, not a file the user has there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_part_discarded_while_disconnected_is_deleted_after_the_reconnect() {
+    let data = pattern(4 * 1024 * 1024, 31);
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let old = connect_ok(&req(&b)).await;
+    let part = paused_upload(&old, &gate, &root, &src, &data, "e2e-offline").await;
+    std::fs::write(root.join("target.bin"), "someone else's").unwrap();
+    std::fs::write(root.join(".xaxa-other.part"), "not ours").unwrap();
+    disconnect(&old).await;
+    let discard = async || {
+        let id = "e2e-offline".to_string();
+        sftp::transfer_discard(app().state(), app().state(), app().state(), id, None)
+            .await
+            .unwrap()
+    };
+    discard().await;
+    assert!(part.exists());
+    let new = connect_ok(&req(&b)).await;
+    sftp::transfer_rebind_conn(
+        app().clone(),
+        app().state(),
+        app().state(),
+        old,
+        new.clone(),
+    )
+    .unwrap();
+    wait_until("the part is deleted", || !part.exists()).await;
+    let mut left = Sftp(new.clone()).names("/").await;
+    left.sort();
+    assert_eq!(left, [".xaxa-other.part", "target.bin"]);
+    disconnect(&new).await;
+}
+
+/// Opening a FIFO blocks the server's SFTP process, and with it every other file action: it is refused instead.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_reading_a_fifo_is_refused_without_opening_it() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.join("pipe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink("pipe", root.join("link")).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    for path in ["/pipe", "/link"] {
+        let text = tokio::time::timeout(Duration::from_secs(3), s.read(path)).await;
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(3),
+            sftp::sftp_read_bytes(app().state(), app().state(), c.clone(), path.into()),
+        )
+        .await;
+        // Lets a server that did open it go on, so a failing test ends
+        let _ = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join("pipe"));
+        assert_eq!(text, Ok(Err("err.fs.invalidPath".into())), "{path}");
+        assert_eq!(bytes, Ok(Err("err.fs.invalidPath".into())), "{path}");
+    }
+    assert_eq!(s.list("/").await.unwrap().len(), 2);
+    disconnect(&c).await;
+}
+
+/// More names than fit into one command go to the input of tar (GNU here, BusyBox in the lab) and zip; no command,
+/// however long, ends the connection.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn remote_archive_of_more_names_than_a_command_holds() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let dir = exec_path(&b, &base);
+        let long = "n".repeat(200);
+        let mut names: Vec<String> = ["-rf", "--checkpoint=1", " lead", "trail ", "*", "it's"]
+            .map(String::from)
+            .into();
+        names.extend((0..1400).map(|i| format!("{long}{i}")));
+        for name in &names {
+            s.write(&format!("{base}/{name}"), "x").await.unwrap();
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let packed = remote_archive(&c, &dir, &refs, "all.tar.gz").await;
+        assert_eq!(packed, Ok(()), "{}", b.name);
+        s.mkdir(&format!("{base}/out")).await.unwrap();
+        let (archive, out) = (format!("{dir}/all.tar.gz"), format!("{dir}/out"));
+        remote_extract(&c, &archive, &out).await.unwrap();
+        let mut unpacked = s.names(&format!("{base}/out")).await;
+        unpacked.sort();
+        let mut packed = names.clone();
+        packed.sort();
+        assert!(unpacked == packed, "{}: {}", b.name, unpacked.len());
+
+        // zip, and a tar without --null, read one name per line
+        let mut refs = refs;
+        refs.push("a\nb");
+        let refused = Err(crate::err!("err.sftp.archiveLineBreak", name = "a b"));
+        assert_eq!(remote_archive(&c, &dir, &refs, "b.zip").await, refused);
+        if b.server.is_none() {
+            assert_eq!(remote_archive(&c, &dir, &refs, "b.tar").await, refused);
+        }
+        assert_eq!(
+            remote_find(&c, &format!("/{}", "d".repeat(300_000)), "x").await,
+            Err("err.sftp.commandTooLong".into())
+        );
+        assert_eq!(remote_find(&c, &dir, "no such name").await, Ok(vec![]));
+        let left = s.names(&base).await;
+        assert!(
+            !left
+                .iter()
+                .any(|n| n.contains(".part") || n.starts_with("b."))
+        );
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
     }

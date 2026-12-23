@@ -18,6 +18,7 @@
   "forwards.destHost": "目标地址",
   "forwards.destPort": "目标端口",
   "forwards.exposedWarning": "<b>{host}</b> 不是回环地址：网络中的其他设备也可以使用此隧道。如仅供本机使用，请使用 127.0.0.1。",
+  "forwards.dynamicLoopback": "SOCKS 隧道仅供本机使用。请使用 127.0.0.1。",
   "forwards.start": "启动隧道",
   "forwards.active": "活动隧道",
   "forwards.refresh": "刷新",

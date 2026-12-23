@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { ready } from "../../lib/i18n.svelte";
 import { ipc } from "../../lib/test-utils";
+import { toasts } from "../../lib/toast.svelte";
 import {
   canChmod,
   canCompress,
@@ -154,6 +156,18 @@ describe("file protocol capabilities", () => {
       { cmd: "webdav_read_bytes", args: { connId: "w1", path: "/docs/b.png" } },
       { cmd: "webdav_write_text", args: { connId: "w1", path: "/docs/b", content: "updated", etag: '"v1"'  } },
     ]);
+  });
+
+  it("WebDAV names that cannot be addressed are left out with one notice", async () => {
+    await ready;
+    toasts.length = 0;
+    io.handlers.webdav_list = () => ({ entries: [], etags: {}, skipped: ["a", "b", "c", "d"] });
+    await remoteFs("webdav", "w1").list("/");
+    expect(toasts.map((x) => x.message)).toEqual(["Skipped invalid name: a, b, c, …"]);
+    toasts.length = 0;
+    io.handlers.webdav_list = () => ({ entries: [], etags: {} });
+    await remoteFs("webdav", "w1").list("/");
+    expect(toasts).toHaveLength(0);
   });
 
   it("WebDAV binary read leaves the last read text ETag untouched", async () => {

@@ -235,6 +235,10 @@
     --term-bg: var(--color-zinc-900);
   }
 
+  html {
+    /* Until the app is mounted */
+    background-color: var(--page);
+  }
   html,
   body {
     height: 100%;
@@ -417,7 +421,7 @@
     background-size: 0.875rem;
     cursor: pointer;
   }
-  [dir="rtl"] select {
+  [dir="rtl"] select:not([dir="ltr"]) {
     background-position: left 0.5rem center;
   }
   select:disabled {
@@ -645,6 +649,11 @@
   }
   .field-sm {
     @apply h-7 rounded-md px-2 text-xs;
+  }
+  /* The fields' own padding would put the text under the chevron */
+  select.field {
+    padding-inline-end: 1.75rem;
+    text-overflow: ellipsis;
   }
   .label {
     @apply mb-1.5 block text-xs font-medium text-fg-3;

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLocale } from "../../lib/i18n.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { dropConnTransfers, enqueue, pauseConnTransfers, transferLog, transfers, type Transfer } from "../../lib/transfers.svelte";
-import { clearMocks, expectAccessibleNames, mockApi } from "../test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, mockApi } from "../test-utils";
 import TransferList from "./TransferList.svelte";
 
 const NOW = 1_700_000_000_000;
@@ -228,6 +228,8 @@ describe("TransferList", { shuffle: false }, () => {
     // Nothing finished is left to clear
     await openMore();
     expect(menuItems()).toEqual(["Transfer log"]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await expectMenuToggles(moreBtn());
   });
 
   it("queue controls: pause, resume, retry, move and pause/resume all", async () => {

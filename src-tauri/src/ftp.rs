@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
-use suppaftp::list::{File as FtpListFile, ListParser};
+use suppaftp::list::ListParser;
 use suppaftp::tokio::{
     AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream,
     AsyncTlsConnector, ImplAsyncFtpStream, TokioTlsStream, TransferStream,
@@ -32,7 +31,7 @@ use crate::sftp::{
     io_err, too_many,
 };
 use crate::tls::{
-    RejectedSlot, build_tls_config, cert_pin, cert_pin_key, is_cert_fingerprint, pin_cert,
+    RejectedSlot, build_tls_config_for, cert_pin, cert_pin_key, is_cert_fingerprint, pin_cert,
 };
 use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
@@ -98,14 +97,19 @@ const DELETE_SESSIONS: usize = 4;
 /// Folders listed in one go while a tree is walked: keeps the wait between two progress reports short.
 const SCAN_BATCH: usize = 256;
 
-/// The inner error of an `err.ftp.originalMoved` failure, if there is one.
-fn original_moved_cause(error: &str) -> Option<String> {
+/// The backup's path and the inner error of an `err.ftp.originalMoved` failure.
+fn original_moved(error: &str) -> Option<(String, String)> {
     let (key, params) = error.split_once('|')?;
     if key != "err.ftp.originalMoved" {
         return None;
     }
     let params: serde_json::Value = serde_json::from_str(params).ok()?;
-    params.get("error")?.as_str().map(str::to_owned)
+    let param = |name| params.get(name)?.as_str().map(str::to_owned);
+    Some((param("path")?, param("error")?))
+}
+
+fn original_moved_cause(error: &str) -> Option<String> {
+    original_moved(error).map(|(_, cause)| cause)
 }
 
 /// Whether the error requires closing the session (timeout, closed or network-dropped connection)
@@ -155,34 +159,59 @@ async fn quiet(session: &FtpSession) -> bool {
     seen.is_none()
 }
 
-/// The data connection could not be established: unless the profile forces active mode, the connection switches to
-/// the other mode. A failed passive connection (usually a server firewall blocks the passive ports) leaves the control
-/// connection clean, so if it answers NOOP the session switches too and the operation is repeated: FileZilla's "transfer
-/// mode fallback". After a failed active one the server may still owe a reply, so that session is not reused.
-async fn switch_mode(
-    session: &mut FtpSession,
-    closed: &watch::Sender<bool>,
-    mode: &DataMode,
-    error: &str,
-) -> bool {
-    if mode.forced || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
-        return false;
-    }
-    // The session's mode, not the connection's: another session may have switched the connection already.
-    if session.active {
-        mode.set_active(false);
-        return false;
-    }
-    if noop(session, closed).await.is_err() {
-        return false;
-    }
-    session.set_active(true);
-    mode.set_active(true);
-    true
+/// The code of the server's reply in an error, if it is one.
+fn reply_code(error: &str) -> Option<u16> {
+    let params: serde_json::Value = serde_json::from_str(error.split_once('|')?.1).ok()?;
+    params.get("code")?.as_str()?.parse().ok()
 }
 
-/// Runs the operation in the connection's current data mode; if its data connection fails, switches modes
-/// (see switch_mode) and runs it once more.
+/// Whether the server refuses to set up data connections in the session's mode (a PASV it does not implement, a PORT
+/// it does not allow). The command that failed does not say so itself, so it is asked for one that is not used.
+async fn data_refused(
+    session: &mut FtpSession,
+    closed: &watch::Sender<bool>,
+    error: &str,
+) -> CmdResult<bool> {
+    let code = reply_code(error);
+    if code == Some(425) && session.active {
+        return Ok(true);
+    }
+    if !matches!(code, Some(425 | 500..=504 | 522 | 550)) {
+        return Ok(false);
+    }
+    async fn ask<T: TokioTlsStream + Send>(
+        stream: &mut ImplAsyncFtpStream<T>,
+        mode: Option<Mode>,
+    ) -> FtpResult<()> {
+        let own = stream.get_ref().await.local_addr();
+        let (command, status) = match (mode, own.map_err(FtpError::ConnectionError)?) {
+            (Some(Mode::ExtendedPassive), _) => ("EPSV".into(), Status::ExtendedPassiveMode),
+            (Some(_), _) => ("PASV".into(), Status::PassiveMode),
+            (None, std::net::SocketAddr::V4(own)) => {
+                let (ip, [high, low]) = (own.ip().to_string(), own.port().to_be_bytes());
+                let command = format!("PORT {},{high},{low}", ip.replace('.', ","));
+                (command, Status::CommandOk)
+            }
+            (None, own) => return stream.eprt(own).await,
+        };
+        stream.custom_command(command, &[status]).await.map(drop)
+    }
+    let mode = (!session.active).then_some(session.passive);
+    let asked = ftp_step(closed, async {
+        match &mut session.stream {
+            FtpStream::Plain(s) => ask(s, mode).await,
+            FtpStream::Tls(s) => ask(s, mode).await,
+        }
+        .map_err(ftp_err)
+    });
+    match asked.await {
+        Ok(()) => Ok(false),
+        Err(e) if ends_session(&e) => Err(e),
+        Err(_) => Ok(true),
+    }
+}
+
+/// `run_in_mode`, and the switch to TLS 1.2 for a server that needs it.
 async fn in_mode<T, Op>(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
@@ -192,11 +221,57 @@ async fn in_mode<T, Op>(
 where
     Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
 {
-    session.set_active(mode.active());
-    match make()(session, closed).await {
-        Err(e) if switch_mode(session, closed, mode, &e).await => make()(session, closed).await,
+    match run_in_mode(session, closed, mode, make).await {
+        // Reported as a lost connection, which every caller logs in again after.
+        Err(e) if mode.needs_tls12(session, &e) => {
+            Err(crate::err!("err.ftp.connectionLost", error = e))
+        }
         result => result,
     }
+}
+
+/// Runs the operation in the connection's current data mode. If its data connection fails, unless the profile forces
+/// active mode, it runs once more in the other mode: FileZilla's "transfer mode fallback". A connection goes over to
+/// active mode only if that worked, as it needs a network that lets the server in; it goes back to passive at once.
+async fn run_in_mode<T, Op>(
+    session: &mut FtpSession,
+    closed: &watch::Sender<bool>,
+    mode: &DataMode,
+    make: impl Fn() -> Op,
+) -> CmdResult<T>
+where
+    Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+{
+    session.set_active(mode.active());
+    let error = match make()(session, closed).await {
+        Err(e) if !*closed.borrow() => e,
+        result => return result,
+    };
+    let unreachable = error.split('|').next() == Some(FTP_DATA_UNREACHABLE);
+    // Without a network the control connection fails the same way: its own NOOP tells.
+    if unreachable && !session.active && noop(session, closed).await.is_err() {
+        return Err(crate::err!("err.ftp.connectionLost", error = error));
+    }
+    if mode.forced || !(unreachable || data_refused(session, closed, &error).await?) {
+        return Err(error);
+    }
+    if session.active {
+        mode.set_active(false);
+        // The server may still owe the reply to a command it could not connect back for: not on this session.
+        if unreachable {
+            return Err(error);
+        }
+        session.set_active(false);
+        return make()(session, closed).await;
+    }
+    session.set_active(true);
+    let result = make()(session, closed).await;
+    if result.is_ok() {
+        mode.set_active(true);
+    } else {
+        session.set_active(mode.active());
+    }
+    result
 }
 
 /// Opens the passive data connection within DATA_CONNECT_TIMEOUT; a timeout maps to FTP_DATA_UNREACHABLE (active
@@ -367,6 +442,8 @@ struct FtpSession {
     passive: Mode,
     /// Data connections in active mode (PORT/EPRT).
     active: bool,
+    /// Encrypted, and TLS 1.3 was offered for it.
+    tls13: bool,
 }
 
 /// What the sessions of a connection know about its folder listings.
@@ -377,6 +454,8 @@ struct Listing {
     /// Seconds the server's LIST times are ahead of UTC (they carry no time zone); None until measured.
     shift: Option<i64>,
     recent: Option<RecentListing>,
+    /// The server's words for a refused RMD of a folder that holds something, see `not_empty_words`.
+    not_empty: Option<String>,
     /// The server has no SITE CHMOD: an existing file is overwritten in place without trying it again.
     no_chmod: bool,
 }
@@ -395,6 +474,7 @@ impl Listing {
             latin1,
             shift: None,
             recent: None,
+            not_empty: None,
             no_chmod: false,
         }
     }
@@ -478,6 +558,8 @@ struct Server {
     active: Option<bool>,
     /// Transfer connections the server accepted before it refused another login, and when (see Pool::grow).
     transfer_sessions: Option<(usize, Instant)>,
+    /// Some(true): log in with TLS 1.2 only, see `needs_tls12`; Some(false): that did not work, never tried again.
+    tls12: Option<bool>,
 }
 
 /// Data connection mode of one connection. Its sessions (browsing and transfer) apply it before each operation, so a
@@ -528,6 +610,14 @@ impl DataMode {
             .unwrap()
             .entry(self.addr.clone())
             .or_default())
+    }
+
+    /// Servers that want the control connection's TLS session on every data connection (ProFTPD by default, vsftpd)
+    /// refuse the ones that come without it: 425 or 522. A TLS 1.3 session resumes once per ticket, and an upload
+    /// brings no new one; a TLS 1.2 session resumes as often as needed. So the server is logged in to again with
+    /// TLS 1.2, with the same certificate check, never less and never without TLS.
+    fn needs_tls12(&self, session: &FtpSession, error: &str) -> bool {
+        session.tls13 && no_data_connection(error) && self.server(|s| *s.tls12.get_or_insert(true))
     }
 
     /// Whether to probe now: an unknown server right after connecting, or after a slow passive connection.
@@ -681,6 +771,9 @@ impl FtpConnection {
         self.shutdown();
         if let Ok(mut session) = idle {
             quit(&mut session).await;
+        } else {
+            // What still runs after the shutdown is a text save putting its file in place (see swap_in).
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.session.lock()).await;
         }
         for (mut session, _) in idle_transfers {
             quit(&mut session).await;
@@ -730,6 +823,9 @@ struct Pool {
     /// Callers waiting for a place: extra sessions of a folder download give theirs back (see download_more).
     waiting: AtomicUsize,
 }
+
+/// Steps under way that no cancel interrupts, as names on the server are changed until they end; a quit waits for them.
+static UNFINISHED: AtomicUsize = AtomicUsize::new(0);
 
 /// Counts a caller waiting for a place in the pool while it lives.
 struct Waiting<'a>(&'a AtomicUsize);
@@ -845,8 +941,11 @@ impl Pool {
             };
             drop(until_closed(stop, async { Ok(self.checking.lock().await) }).await?);
             // The server or a NAT may have dropped an idle session: check it before reuse.
+            let tls12 = mode.server(|s| s.tls12) == Some(true);
             let idle = self.idle.lock().unwrap().pop();
-            if let Some((mut session, since)) = idle {
+            if let Some((mut session, since)) = idle
+                && !(tls12 && session.tls13)
+            {
                 let unchecked = since.elapsed() < FRESH_SESSION && quiet(&session).await;
                 if unchecked
                     || !noop(&mut session, stop)
@@ -907,14 +1006,17 @@ impl<'a> Lease<'a> {
 
     /// Whether `error` only shows that the session was already gone when it was taken: the work can start again on
     /// another one.
-    fn was_gone(&self, error: Option<&String>) -> bool {
-        matches!(
-            self,
+    /// Also one that has to log in with TLS 1.2 instead.
+    fn was_gone(&self, mode: &DataMode, error: Option<&String>) -> bool {
+        let old_tls =
+            |session: &FtpSession| session.tls13 && mode.server(|s| s.tls12) == Some(true);
+        let gone = match self {
             Lease::Pool {
-                unchecked: true,
-                ..
-            }
-        ) && error.is_some_and(|e| server_closed(e))
+                session, unchecked, ..
+            } => *unchecked || session.as_deref().is_some_and(old_tls),
+            Lease::Browsing(session) => old_tls(session),
+        };
+        gone && error.is_some_and(|e| server_closed(e))
     }
 
     fn session(&mut self) -> &mut FtpSession {
@@ -1079,10 +1181,9 @@ impl FtpState {
         let mut result = in_mode(&mut session, &connection.closed, mode, &make).await;
         // The server dropped the (usually idle) control connection, or a failed active data connection switched the
         // connection to passive mode but left this session unusable: log in again and repeat the command once.
+        let switched = session.active != mode.active();
         let retry = |e: &String| {
-            server_closed(e)
-                || (e.split('|').next() == Some(FTP_DATA_UNREACHABLE)
-                    && session.active != mode.active())
+            server_closed(e) || (e.split('|').next() == Some(FTP_DATA_UNREACHABLE) && switched)
         };
         if result.as_ref().is_err_and(retry)
             && !*connection.closed.borrow()
@@ -1091,7 +1192,11 @@ impl FtpState {
                 .await
                 .is_ok()
         {
-            result = in_mode(&mut session, &connection.closed, mode, &make).await;
+            result = if switched {
+                make()(&mut session, &connection.closed).await
+            } else {
+                in_mode(&mut session, &connection.closed, mode, &make).await
+            };
         }
         // One command took too long: only the browsing session is lost with it. Transfers run on their own sessions and
         // go on if the server still lets us in.
@@ -1177,7 +1282,8 @@ impl FtpState {
                     }
                 })
                 .await;
-                let again = !*cancel.borrow() && lease.was_gone(result.as_ref().err());
+                let again =
+                    !*cancel.borrow() && lease.was_gone(&conn.params.mode, result.as_ref().err());
                 if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
                     lease.discard();
                 }
@@ -1223,8 +1329,18 @@ impl FtpState {
     }
 
     /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
-    pub fn quit(app: &AppHandle) {
+    pub fn quit<R: tauri::Runtime>(app: &AppHandle<R>) {
         Self::close_all(app, true);
+        // A file being put in its place is not left halfway. A server that no longer answers ends it within one step.
+        // shortcut: one that answers every step only just in time can take longer, wait for the steps if that ever shows.
+        let _ = tauri::async_runtime::block_on(async {
+            let settled = async {
+                while UNFINISHED.load(Ordering::Relaxed) > 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(OP_TIMEOUT, settled).await
+        });
         // The process ends right after this: the list of parts must be on disk by then.
         let _ = tauri::async_runtime::block_on(app.state::<SftpState>().persist_parts());
     }
@@ -1316,7 +1432,7 @@ impl FtpState {
                     }
                 })
                 .await;
-                let again = held.was_gone(result.as_ref().err())
+                let again = held.was_gone(&conn.params.mode, result.as_ref().err())
                     && !*cancel.borrow()
                     && partial.lock().unwrap().is_none()
                     && rest.lock().unwrap().is_empty();
@@ -1336,7 +1452,8 @@ impl FtpState {
             }
         }
         let result = match result {
-            Err(_) if *cancel.borrow() => Err(stopped()),
+            // Where a file of the user's is now is said even then
+            Err(e) if *cancel.borrow() && original_moved_cause(&e).is_none() => Err(stopped()),
             result => result,
         };
         // A connection closed on purpose (disconnect, quit) cleans up like a cancel; one that dropped keeps its parts.
@@ -1543,8 +1660,16 @@ struct FtpClosed<'a> {
 // ---------- TLS configuration ----------
 
 /// The connector and the slot its verifier reports a refused certificate in.
-fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
-    let (config, rejected) = build_tls_config(pin)?;
+fn build_tls_connector(
+    pin: Option<String>,
+    tls12: bool,
+) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
+    let versions = if tls12 {
+        &[&rustls::version::TLS12][..]
+    } else {
+        rustls::DEFAULT_VERSIONS
+    };
+    let (config, rejected) = build_tls_config_for(pin, versions)?;
     let connector = TokioRustlsConnector::from(Arc::new(config));
     Ok((AsyncRustlsConnector::from(connector), rejected))
 }
@@ -1705,8 +1830,33 @@ fn ftp_secure_err(e: FtpError, auth_accepted: bool) -> String {
     }
 }
 
+/// Only a refused login is a wrong user or password. The rest (a dropped connection, "500 OOPS: ...") must not ask
+/// for another password.
 fn ftp_auth_err(e: FtpError) -> String {
-    crate::err!("err.ftp.auth", error = e)
+    match &e {
+        FtpError::UnexpectedResponse(r) if matches!(r.status.code(), 332 | 430 | 530..=539) => {
+            crate::err!("err.ftp.auth", error = e)
+        }
+        FtpError::ConnectionError(_) => ftp_connect_err(e),
+        _ => ftp_err(e),
+    }
+}
+
+/// `ftp_login_err` on an unencrypted connection: some servers refuse the login there whatever the password, with
+/// different codes ("530 Non-anonymous sessions must use encryption.", "550 SSL/TLS required ...", "421 ... TLS").
+fn ftp_plain_login_err(e: FtpError) -> String {
+    if let FtpError::UnexpectedResponse(r) = &e {
+        let (code, reply) = reply_parts(r);
+        let words = reply.to_ascii_lowercase();
+        let words: Vec<_> = words.split(|c: char| !c.is_ascii_alphabetic()).collect();
+        if ["tls", "ssl", "ftps", "ftpes", "encryption", "encrypted"]
+            .iter()
+            .any(|w| words.contains(w))
+        {
+            return crate::err!("err.ftp.tlsRequired", reply = format!("{code} {reply}"));
+        }
+    }
+    ftp_login_err(e, ftp_auth_err)
 }
 
 /// A 421 to connecting or logging in, or a 530 that says so, is the server's limit of connections per user or
@@ -1952,6 +2102,14 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
         rest = &rest[end..];
     }
     let name = rest.trim_start();
+    let is_date = |s: &str| {
+        let sep = |c: char| matches!(c, '-' | '/' | '.');
+        s.split(sep).count() == 3 && s.chars().all(|c| c.is_ascii_digit() || sep(c))
+    };
+    // Any other text (an error message, a banner) is not an entry.
+    if !is_date(cols[0]) || !cols[1].contains(':') {
+        return None;
+    }
     if name.is_empty() || name == "." || name == ".." {
         return None;
     }
@@ -1968,7 +2126,7 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             target: None,
         });
     }
-    if let Ok(size) = cols[2].parse::<u64>() {
+    if let Ok(size) = cols[2].replace(',', "").parse::<u64>() {
         return Some(FileEntry {
             name: name.to_string(),
             path: join_remote(dir, name),
@@ -1992,7 +2150,15 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
         return None;
     }
 
-    if let Ok(f) = FtpListFile::from_str(trimmed) {
+    // A mark for an ACL or SELinux context after the mode: `drwxr-xr-x+`.
+    let unmarked = trimmed
+        .get(..11)
+        .filter(|mode| mode.ends_with(['+', '.', '@']) && parse_posix_mode_str(mode).is_some())
+        .map(|mode| format!("{}{}", &mode[..10], &trimmed[11..]));
+    let trimmed = unmarked.as_deref().unwrap_or(trimmed);
+
+    // Not FtpListFile::from_str: it takes any other text for an MLST line, a file with that text as its name.
+    if let Ok(f) = ListParser::parse_posix(trimmed).or_else(|_| ListParser::parse_dos(trimmed)) {
         let mode = trimmed
             .split_whitespace()
             .next()
@@ -2165,10 +2331,35 @@ async fn list_dir<T: TokioTlsStream + Send>(
     let initial = listing.lock().unwrap().command;
     let mut command = initial;
     let result = list_with(stream, listing, closed, &mut command, path).await;
-    if command != initial {
+    // A refused PASV or PORT looks like a refused listing command: only one that worked is remembered.
+    if command != initial && result.is_ok() {
         listing.lock().unwrap().command = command;
     }
     result
+}
+
+/// vsftpd answers the listing of a missing or unreadable folder, or of a file, like that of an empty folder. CWD
+/// tells them apart; an Err is its refusal.
+async fn check_empty<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<()> {
+    let home = match ftp_step(closed, async { stream.pwd().await.map_err(ftp_err) }).await {
+        Ok(home) => home,
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Ok(()),
+    };
+    ftp_step(closed, async {
+        match stream.cwd(path).await {
+            Err(e) if matches!(&e, FtpError::UnexpectedResponse(r) if !matches!(r.status.code(), 421 | 550)) => {
+                Ok(())
+            }
+            Err(e) => Err(ftp_err(e)),
+            Ok(()) => stream.cwd(&home).await.map_err(ftp_err),
+        }
+    })
+    .await
 }
 
 async fn list_with<T: TokioTlsStream + Send>(
@@ -2200,6 +2391,19 @@ async fn list_with<T: TokioTlsStream + Send>(
     Ok(entries)
 }
 
+/// The entries of a plain LIST.
+async fn listed<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+    lines: &[String],
+) -> CmdResult<Vec<FileEntry>> {
+    if lines.is_empty() {
+        check_empty(stream, closed, path).await?;
+    }
+    Ok(parse_list_output(path, lines))
+}
+
 async fn list_lines<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &StdMutex<Listing>,
@@ -2222,10 +2426,19 @@ async fn list_lines<T: TokioTlsStream + Send>(
                 // folder's plain LIST with 450/550 "no files": that is still the empty folder.
                 let entries = match data_lines(stream, listing, closed, plain).await? {
                     Ok(lines) => parse_list_output(path, &lines),
-                    Err(FtpError::UnexpectedResponse(_)) => return Ok(entries),
-                    Err(e) => return Err(ftp_err(e)),
+                    Err(e) => {
+                        let refused = matches!(e, FtpError::UnexpectedResponse(_));
+                        let e = ftp_err(e);
+                        if !refused || no_data_connection(&e) {
+                            return Err(e);
+                        }
+                        check_empty(stream, closed, path).await?;
+                        return Ok(entries);
+                    }
                 };
-                if !entries.is_empty() {
+                if entries.is_empty() {
+                    check_empty(stream, closed, path).await?;
+                } else {
                     *mode = ListCommand::List;
                 }
                 return Ok(entries);
@@ -2237,7 +2450,7 @@ async fn list_lines<T: TokioTlsStream + Send>(
                     .await?
                     .map_err(ftp_err)?;
                 *mode = ListCommand::List;
-                return Ok(parse_list_output(path, &lines));
+                return listed(stream, closed, path, &lines).await;
             }
             Err(e) => return Err(ftp_err(e)),
         }
@@ -2245,7 +2458,7 @@ async fn list_lines<T: TokioTlsStream + Send>(
     let lines = data_lines(stream, listing, closed, plain)
         .await?
         .map_err(ftp_err)?;
-    Ok(parse_list_output(path, &lines))
+    listed(stream, closed, path, &lines).await
 }
 
 /// LIST times are in the server's time zone, which it does not report: the difference to UTC is measured once per
@@ -2312,25 +2525,304 @@ async fn remove_moved<T: TokioTlsStream + Send>(
     extra: Option<Extra<'_>>,
 ) -> CmdResult<bool> {
     let mut failed: Vec<(String, String)> = Vec::new();
+    let mut gone = false;
+    let real_root = real_path(stream, closed, root).await?;
+    let levels = deepest_first(dirs.to_vec());
+    let mut entered = HashSet::new();
+    let parent_in = |path: &str, dirs: &HashSet<String>| {
+        path.rsplit_once('/')
+            .is_some_and(|(dir, _)| dirs.contains(dir))
+    };
+    for level in levels.iter().rev() {
+        let open: Vec<_> = level
+            .iter()
+            .filter(|d| *d == root || parent_in(d, &entered))
+            .map(|d| {
+                let below = d.strip_prefix(root).unwrap_or_default();
+                (d.clone(), format!("{real_root}{below}"))
+            })
+            .collect();
+        let listed = enter_folders(stream, listing, closed, extra, &open, |_| ()).await?;
+        for ((dir, _), listed) in open.into_iter().zip(listed) {
+            match listed {
+                None => gone |= dir == root,
+                Some(Ok(_)) => {
+                    entered.insert(dir);
+                }
+                Some(Err(e))
+                    if e.starts_with("err.ftp.folderElsewhere")
+                        || original_moved_cause(&e).is_some() =>
+                {
+                    failed.push((dir, e));
+                }
+                // Not there any more, or not readable: like any folder that stays.
+                Some(Err(_)) => {}
+            }
+        }
+    }
+    let files: Vec<_> = files.iter().filter(|f| parent_in(f, &entered)).collect();
     let errands: Vec<_> = files.iter().map(|f| Errand::Rm(f)).collect();
     let removed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
-    for (file, outcome) in files.iter().zip(removed) {
+    for (file, outcome) in files.into_iter().zip(removed) {
         if let Err(e) = outcome {
             failed.push((file.clone(), e));
         }
     }
-    let mut gone = false;
-    for level in deepest_first(dirs.to_vec()) {
+    for mut level in levels {
+        level.retain(|d| entered.contains(d));
         let errands: Vec<_> = level.iter().map(|d| Errand::Rmdir(d)).collect();
         let removed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
         // One that stays holds something that was not moved.
-        gone = level
+        gone |= level
             .iter()
             .zip(removed)
             .any(|(d, r)| d == root && r.is_ok());
     }
     crate::ops::partial("err.fs.removePartial", &failed, root)?;
     Ok(gone)
+}
+
+/// Where the server says `path` is once the links above it are resolved; `path` itself must not be one.
+async fn real_path<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<String> {
+    let (dir, name) = path
+        .trim_end_matches('/')
+        .rsplit_once('/')
+        .unwrap_or((".", path));
+    let dir = if dir.is_empty() { "/" } else { dir };
+    let real = real_dir(stream, closed, dir, true).await?;
+    Ok(join_remote(real.as_deref().unwrap_or(dir), name))
+}
+
+fn folder_elsewhere(path: &str) -> String {
+    crate::err!("err.ftp.folderElsewhere", path = path)
+}
+
+/// Opens folders (path, `real_path`) to delete what is in them. Some servers list a link to a folder as a folder
+/// (pyftpdlib's MLSD, ProFTPD with ShowSymlinks off) and list what it points to, which may be anywhere on the server.
+/// So each one is first deleted as it is, which removes a link and refuses a folder that holds something, and only
+/// a folder that is really in its place is listed. None: it is gone; Err: nothing in it may be touched.
+async fn enter_folders<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    extra: Option<Extra<'_>>,
+    dirs: &[(String, String)],
+    done: impl Fn(&Outcome),
+) -> CmdResult<Vec<Option<Outcome>>> {
+    let errands: Vec<_> = dirs.iter().map(|(dir, _)| Errand::Unlink(dir)).collect();
+    let removed = run_errands(stream, listing, closed, extra, &errands, done).await?;
+    let mut tried = HashSet::new();
+    let mut found = Vec::with_capacity(dirs.len());
+    for (dir, removed) in dirs.iter().zip(removed) {
+        found.push(match removed {
+            Ok(_) => None,
+            Err(e) => Some(is_folder(stream, listing, closed, dir, e, &mut tried).await?),
+        });
+    }
+    let errands: Vec<_> = dirs
+        .iter()
+        .zip(&found)
+        .filter_map(|((dir, real), found)| match found {
+            Some(Ok(sure)) => Some(Errand::ListReal(dir, real, *sure)),
+            _ => None,
+        })
+        .collect();
+    let listed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
+    let mut listed = listed.into_iter();
+    Ok(found
+        .into_iter()
+        .map(|found| match found? {
+            Ok(_) => listed.next(),
+            Err(e) => Some(Err(e)),
+        })
+        .collect())
+}
+
+/// Whether the refused RMD (`error`) proves that `dir` (path, `real_path`) is a folder and no link: Ok(false) if only
+/// together with `check_deletable`; Err: it is not entered, and why. The real path is not enough: ProFTPD shows a link
+/// as entered in PWD. But a folder that holds something is "not empty" and a link is "not a directory"; permissions
+/// come before both, so without them it may be either. `tried`: folders in which nothing could be created.
+async fn is_folder<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    (dir, real): &(String, String),
+    error: String,
+    tried: &mut HashSet<String>,
+) -> CmdResult<CmdResult<bool>> {
+    let reply = refusal_words(&error);
+    // vsftpd says this whatever the reason is. But it lists links as links, and its PWD resolves them.
+    if reply == " 550 remove directory operation failed " {
+        return Ok(Ok(true));
+    }
+    // FileZilla Server says the first of a full folder, and on Windows also of a file; BusyBox says the second of
+    // everything. Nothing could be learned from them, but both list links as links, except junctions on Windows, where
+    // RMD deletes the junction itself.
+    if [" 550 unknown error ", " 550 error "].contains(&reply.as_str()) {
+        return Ok(Ok(false));
+    }
+    let refusal = without_names(&reply, dir, real);
+    let says = |text: &str| refusal.contains(text);
+    let link = says(" not a directory ");
+    let denied = [
+        " denied ",
+        " permission ",
+        " not permitted ",
+        " not allowed ",
+        " forbidden ",
+        " read only ",
+    ]
+    .into_iter()
+    .any(says);
+    // At the end, as names of unknown folders may come before it; a name with these words may be sent in another encoding.
+    let not_empty = refusal.ends_with(" not empty ")
+        && ![dir, real]
+            .into_iter()
+            .any(|p| words(p).contains(" not empty "));
+    match (not_empty, link, denied) {
+        (true, false, false) => return Ok(Ok(true)),
+        (false, true, _) => return Ok(Err(folder_elsewhere(dir))),
+        (false, false, true) => return Ok(Err(error)),
+        _ => {}
+    }
+    // Another language: the server's own words are learned.
+    let learned = || {
+        let words = listing.lock().unwrap().not_empty.clone();
+        words.map(|words| without_names(&words, dir, real) == refusal)
+    };
+    if learned() == Some(true) {
+        return Ok(Ok(false));
+    }
+    if real_dir(stream, closed, dir, false).await?.is_none() {
+        // Not there any more, or not readable.
+        return Ok(Err(error));
+    }
+    let parent = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+    if learned().is_none() && tried.insert(parent.to_string()) {
+        let words = not_empty_words(stream, listing, dir.trim_end_matches('/'), real).await?;
+        listing.lock().unwrap().not_empty = words;
+        if learned() == Some(true) {
+            return Ok(Ok(false));
+        }
+    }
+    Ok(Err(folder_elsewhere(dir)))
+}
+
+/// What the server answers to the RMD of a folder that holds something, asked of a temporary one beside `dir`; without
+/// names, and empty if it says the same of a file, so that its words do not tell a folder from a link. None: it could
+/// not be asked here.
+/// shortcut: if the connection drops meanwhile the hidden folder stays, delete it over a new login if that ever shows.
+async fn not_empty_words<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    dir: &str,
+    real: &str,
+) -> CmdResult<Option<String>> {
+    // A cancel does not stop it before the folder is deleted again.
+    let _unfinished = Waiting::new(&UNFINISHED);
+    let steady = watch::channel(false).0;
+    let id = Uuid::new_v4().simple().to_string();
+    let suffix = format!(".xaxa-{}.tmp", &id[..8]);
+    let tmp = crate::sftp::sibling(dir, ".", &suffix);
+    let real_tmp = crate::sftp::sibling(real, ".", &suffix);
+    let file = join_remote(&tmp, file_name_of(&tmp));
+    match run_errand(stream, listing, &steady, &Errand::Mkdir(&tmp)).await {
+        Ok(_) => {}
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    }
+    let stored = store_bytes(stream, &steady, &file, b"").await;
+    if let Err(e) = &stored
+        && ends_session(e)
+        // The server's data port was not reached, which its control connection survives.
+        && !e.starts_with(FTP_DATA_UNREACHABLE)
+    {
+        return Err(e.clone());
+    }
+    let mut said = Vec::new();
+    let mut errands = vec![Errand::Rm(&file), Errand::Rmdir(&tmp)];
+    if stored.is_ok() {
+        errands.splice(..0, [Errand::Rmdir(&tmp), Errand::Rmdir(&file)]);
+    }
+    for errand in &errands {
+        match run_errand(stream, listing, &steady, errand).await {
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(e) => said.push(without_names(&refusal_words(&e), &tmp, &real_tmp)),
+            Ok(_) => said.push(String::new()),
+        }
+    }
+    match stored {
+        Ok(()) if said[0] != said[1] => Ok(Some(said.swap_remove(0))),
+        Ok(()) => Ok(Some(String::new())),
+        // Another data mode may work: the caller tries again with it.
+        Err(e) if ends_session(&e) || no_data_connection(&e) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Renames the folder and back: a server that says "cannot delete" both of a full folder and of one that may not be
+/// deleted would otherwise pass off somebody else's link in a shared folder (sticky bit) as a full folder. Renaming
+/// needs the same right as deleting.
+async fn check_deletable<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    dir: &str,
+) -> CmdResult<()> {
+    let _unfinished = Waiting::new(&UNFINISHED);
+    let steady = watch::channel(false).0;
+    let id = Uuid::new_v4().simple().to_string();
+    let aside = crate::sftp::sibling(
+        dir.trim_end_matches('/'),
+        "",
+        &format!(".xaxa-{}.tmp", &id[..8]),
+    );
+    let moved = |error| crate::err!("err.ftp.originalMoved", path = aside, error = error);
+    let mut rename = async |from: &str, to: &str| {
+        ftp_step(&steady, async {
+            stream.rename(from, to).await.map_err(ftp_err)
+        })
+        .await
+    };
+    match rename(dir, &aside).await {
+        Ok(()) => {}
+        Err(e) if e.starts_with(FTP_CLOSED_BY_SERVER) => return Err(e),
+        // Without an answer it may have been renamed.
+        Err(e) if ends_session(&e) => return Err(moved(e)),
+        Err(_) => return Err(folder_elsewhere(dir)),
+    }
+    rename(&aside, dir).await.map_err(moved)
+}
+
+/// The words of a text in lower case, each between spaces.
+fn words(text: &str) -> String {
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    format!(" {} ", words.join(" ").to_lowercase())
+}
+
+/// The words of the reply in an error of `ftp_err`.
+fn refusal_words(error: &str) -> String {
+    let params = error.split_once('|').map_or("", |(_, params)| params);
+    let params: serde_json::Value = serde_json::from_str(params).unwrap_or_default();
+    let reply = params["reply"].as_str().or(params["error"].as_str());
+    words(reply.unwrap_or(error))
+}
+
+/// `text` (of `words`) without the folder's name in it, which may be any words.
+fn without_names(text: &str, path: &str, real: &str) -> String {
+    let mut text = text.to_string();
+    for name in [real, path, file_name_of(path)] {
+        let name = words(name);
+        while !name.trim().is_empty() && text.contains(&name) {
+            text = text.replace(&name, " ");
+        }
+    }
+    text
 }
 
 /// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
@@ -2344,14 +2836,14 @@ async fn remove_path<T: TokioTlsStream + Send>(
     op: &Op,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
-    // Try deleting as a file first; done if it succeeds.
-    let rm_err = match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
-        Ok(()) => return Ok(()),
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(e) => e,
-    };
-
     if !recursive {
+        // Try deleting as a file first; done if it succeeds.
+        let rm_err = match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await
+        {
+            Ok(()) => return Ok(()),
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(e) => e,
+        };
         match ftp_step(closed, async { stream.rmdir(path).await.map_err(ftp_err) }).await {
             Ok(()) => return Ok(()),
             Err(e) if ends_session(&e) => return Err(e),
@@ -2364,20 +2856,6 @@ async fn remove_path<T: TokioTlsStream + Send>(
         };
     }
 
-    // Folders breadth-first, their files deleted on the way; then the folders, children before parents.
-    let initial_entries = match list_dir(stream, listing, closed, path).await {
-        Ok(entries) => entries,
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(_) => {
-            return ftp_step(closed, async { stream.rmdir(path).await.map_err(ftp_err) })
-                .await
-                .map_err(|e| if ends_session(&e) { e } else { rm_err });
-        }
-    };
-
-    let mut dirs = vec![path.to_string()];
-    let mut i = 0usize;
-    let mut listings = vec![Ok(initial_entries)];
     // Entries the server refuses to delete are reported at the end; the rest is deleted.
     let mut failed: Vec<(String, String)> = Vec::new();
     let step = |outcome: &Outcome| {
@@ -2385,21 +2863,30 @@ async fn remove_path<T: TokioTlsStream + Send>(
             op.step();
         }
     };
+    // Folders breadth-first, their files deleted on the way; then the folders, children before parents.
+    let mut dirs = vec![(path.to_string(), real_path(stream, closed, path).await?)];
+    let mut i = 0usize;
+    let mut entered = Vec::new();
     while i < dirs.len() {
+        let batch = &dirs[i..dirs.len().min(i + SCAN_BATCH)];
+        let listings = enter_folders(stream, listing, closed, extra, batch, step).await?;
         let (mut files, mut inner) = (Vec::new(), Vec::new());
-        for (dir, entries) in dirs[i..].iter().zip(std::mem::take(&mut listings)) {
+        for ((dir, real), entries) in batch.iter().zip(listings) {
             i += 1;
             let entries = match entries {
-                Ok(entries) => entries,
-                Err(e) => {
+                None => continue,
+                Some(Ok(entries)) => entries,
+                Some(Err(e)) if dir == path => return Err(e),
+                Some(Err(e)) => {
                     failed.push((dir.clone(), e));
                     continue;
                 }
             };
+            entered.push(dir.clone());
             // Never delete outside the folder; a skipped entry makes its folder's RMD fail ("not empty").
             for entry in entries.into_iter().filter(|e| listed_name_ok(&e.name)) {
                 if entry.kind == EntryKind::Dir {
-                    inner.push(entry.path);
+                    inner.push((entry.path, join_remote(real, &entry.name)));
                 } else {
                     files.push(entry.path);
                 }
@@ -2413,12 +2900,9 @@ async fn remove_path<T: TokioTlsStream + Send>(
                 failed.push((file.clone(), e));
             }
         }
-        let batch = &dirs[i..dirs.len().min(i + SCAN_BATCH)];
-        let errands: Vec<_> = batch.iter().map(|d| Errand::List(d)).collect();
-        listings = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
     }
 
-    for level in deepest_first(dirs) {
+    for level in deepest_first(entered) {
         let errands: Vec<_> = level.iter().map(|d| Errand::Rmdir(d)).collect();
         let removed = run_errands(stream, listing, closed, extra, &errands, step).await?;
         for (d, outcome) in level.iter().zip(removed) {
@@ -2565,6 +3049,21 @@ async fn store_bytes<T: TokioTlsStream + Send>(
             return Err(error);
         }
     }
+    finish_upload(stream, closed, transfer).await
+}
+
+/// Ends an upload. A server that refuses the data connection only after the TLS 1.3 handshake (see `needs_tls12`) resets
+/// it, which can break the closing first; `finish` then reports that instead of the reply that says why.
+async fn finish_upload<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    mut transfer: TransferStream<T>,
+) -> CmdResult<()> {
+    if let Err(e) = ftp_step(closed, async { Ok(transfer.shutdown().await) }).await? {
+        let error = ftp_err(FtpError::ConnectionError(e));
+        abort_transfer(stream, closed, transfer, "").await?;
+        return Err(error);
+    }
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await
 }
 
@@ -2585,7 +3084,7 @@ async fn remote_entry<T: TokioTlsStream + Send>(
             listing.lock().unwrap().remember(dir, &entries);
             Ok(entries.into_iter().find(|e| e.name == name))
         }
-        Err(e) if ends_session(&e) => Err(e),
+        Err(e) if ends_session(&e) || no_data_connection(&e) => Err(e),
         Err(_) => Ok(None),
     }
 }
@@ -2686,41 +3185,10 @@ async fn write_text_to<T: TokioTlsStream + Send>(
         Err(e) => e,
     };
 
-    let backup = crate::sftp::sibling(path, ".", &format!(".xaxa-{}.bak", &id[..8]));
-    match ftp_step(closed, async {
-        stream.rename(path, backup.as_str()).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {}
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(_) => fail!(rename_err),
-    }
-    match ftp_step(closed, async {
-        stream.rename(tmp.as_str(), path).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {
-            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
-            Ok(())
-        }
-        Err(e) => {
-            let restored = !ends_session(&e)
-                && ftp_step(closed, async {
-                    stream.rename(backup.as_str(), path).await.map_err(ftp_err)
-                })
-                .await
-                .is_ok();
-            if restored {
-                fail!(e);
-            }
-            Err(crate::err!(
-                "err.ftp.originalMoved",
-                path = backup,
-                error = e
-            ))
-        }
+    match swap_in(stream, closed, &tmp, path, rename_err).await {
+        // The temp file holds the only copy under a name of this folder until the user has put the original back.
+        Err(e) if original_moved_cause(&e).is_none() => fail!(e),
+        result => result,
     }
 }
 
@@ -2955,7 +3423,7 @@ async fn download_from<T: TokioTlsStream + Send>(
                 .map_err(ftp_err)?;
             match stream.retr_as_stream(remote_path).await.map_err(ftp_err) {
                 // The server refused REST: the whole file is downloaded again.
-                Err(e) if refused(&e) => offset = 0,
+                Err(e) if refused(&e) && !no_data_connection(&e) => offset = 0,
                 result => return result,
             }
         }
@@ -3172,47 +3640,47 @@ async fn rename_upload_over<T: TokioTlsStream + Send>(
         Err(e) if ends_session(&e) => return Err(e),
         Err(e) => e,
     };
+    swap_in(stream, closed, tmp, target, rename_err).await
+}
+
+/// Puts `tmp` in the place of a `target` the server would not rename over (`refusal`): the target is moved aside, and
+/// put back if that fails. From there on the file has no copy under its name, so a cancel, pause, disconnect or quit
+/// no longer interrupts: every step runs to its end or its time limit. If the connection drops, the error names the
+/// backup, which stays.
+async fn swap_in<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    tmp: &str,
+    target: &str,
+    refusal: String,
+) -> CmdResult<()> {
+    if *closed.borrow() {
+        return Err(FTP_CLOSED.into());
+    }
+    let _unfinished = Waiting::new(&UNFINISHED);
     let id = Uuid::new_v4().simple().to_string();
     let backup = crate::sftp::sibling(target, ".", &format!(".xaxa-{}.bak", &id[..8]));
-    match ftp_step(closed, async {
-        stream.rename(target, &backup).await.map_err(ftp_err)
-    })
-    .await
-    {
+    let moved = |error| crate::err!("err.ftp.originalMoved", path = backup, error = error);
+    let steady = watch::channel(false).0;
+    let mut rename = async |from: &str, to: &str| {
+        ftp_step(&steady, async {
+            stream.rename(from, to).await.map_err(ftp_err)
+        })
+        .await
+    };
+    match rename(target, &backup).await {
         Ok(()) => {}
-        Err(e) if ends_session(&e) => return Err(e),
-        Err(_) => return Err(rename_err),
+        // Refused with a 421: not moved. Without an answer it may have been.
+        Err(e) if e.starts_with(FTP_CLOSED_BY_SERVER) => return Err(e),
+        Err(e) if ends_session(&e) => return Err(moved(e)),
+        Err(_) => return Err(refusal),
     }
-    match ftp_step(closed, async {
-        stream.rename(tmp, target).await.map_err(ftp_err)
-    })
-    .await
-    {
-        Ok(()) => {
-            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
-            Ok(())
-        }
-        Err(e) => {
-            let restored = !ends_session(&e)
-                && ftp_step(closed, async {
-                    stream
-                        .rename(backup.as_str(), target)
-                        .await
-                        .map_err(ftp_err)
-                })
-                .await
-                .is_ok();
-            if restored {
-                Err(e)
-            } else {
-                Err(crate::err!(
-                    "err.ftp.originalMoved",
-                    path = backup,
-                    error = e
-                ))
-            }
-        }
+    if let Err(e) = rename(tmp, target).await {
+        let restored = !ends_session(&e) && rename(&backup, target).await.is_ok();
+        return Err(if restored { e } else { moved(e) });
     }
+    let _ = ftp_step(&steady, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
+    Ok(())
 }
 
 /// Makes the temp copy as private as the target before any content is written into it.
@@ -3280,7 +3748,7 @@ async fn upload_in_place<T: TokioTlsStream + Send>(
         abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
-    ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    finish_upload(stream, closed, transfer).await?;
     *resume.partial.lock().unwrap() = None;
     Ok(())
 }
@@ -3556,7 +4024,11 @@ async fn upload_to<T: TokioTlsStream + Send>(
         .await
         {
             Ok(transfer) => transfer,
-            Err(e) if ends_session(&e) => return Err(e),
+            // Only a server without APPE is worth writing over the original: STOR empties it first, and without a data
+            // connection or space nothing would follow.
+            Err(e) if !reply_code(&e).is_some_and(|c| c >= 500 && c != 522 && c != 552) => {
+                return Err(e);
+            }
             Err(_) => {
                 remove_temp_path(stream, closed, &transfer_path).await?;
                 return upload_in_place(
@@ -3581,7 +4053,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
             abort_transfer(stream, closed, transfer, &error).await?;
             return Err(error);
         }
-        ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+        finish_upload(stream, closed, transfer).await?;
         // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
         if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size)
         {
@@ -3600,7 +4072,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 .map_err(ftp_err)
             {
                 // The server refused APPE: the whole file is uploaded again.
-                Err(e) if refused(&e) => offset = 0,
+                Err(e) if refused(&e) && !no_data_connection(&e) => offset = 0,
                 result => return result,
             }
         }
@@ -3637,7 +4109,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
         return Err(error);
     }
 
-    ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    finish_upload(stream, closed, transfer).await?;
     // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
     if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size) {
         return Err(crate::err!("err.ftp.resumeMismatch"));
@@ -3712,8 +4184,21 @@ impl<T: Copy> Files<T> {
         queue.iter().any(|(size, _)| *size <= SMALL_FILE)
     }
 
+    /// The first error is reported, except that every original that is not in its place is named.
     fn fail(&self, error: String) {
-        self.failed.lock().unwrap().get_or_insert(error);
+        let mut failed = self.failed.lock().unwrap();
+        *failed = Some(match failed.take() {
+            None => error,
+            Some(first) => match (original_moved(&first), original_moved(&error)) {
+                (Some((a, cause)), Some((b, _))) => crate::err!(
+                    "err.ftp.originalMoved",
+                    path = format!("{a}, {b}"),
+                    error = cause
+                ),
+                (None, Some(_)) => error,
+                _ => first,
+            },
+        });
     }
 
     /// An extra session failed on `file`. True if only the session is lost: another one may take its place.
@@ -3721,7 +4206,7 @@ impl<T: Copy> Files<T> {
         if ends_session(&error) {
             // A cancel can leave an unread reply on the control connection.
             lease.discard();
-            if !closed {
+            if !closed && original_moved_cause(&error).is_none() {
                 // Whatever its size: the main session picks it up.
                 self.queue.lock().unwrap().push_front((u64::MAX, file));
                 return true;
@@ -3751,7 +4236,7 @@ async fn download_queue<T: TokioTlsStream + Send>(
         )
         .await
         {
-            Err(e) if refused(&e) => {
+            Err(e) if refused(&e) && !no_data_connection(&e) => {
                 // A part kept for a resume would be left behind: the next file takes its place (like download_more)
                 let part = resume.partial.lock().unwrap().take();
                 if let Some(Part::Local { path, .. }) = part {
@@ -3832,7 +4317,9 @@ async fn download_on_extra(
         }
         match result {
             Ok(()) => {}
-            Err(e) if refused(&e) => files.skipped.lock().unwrap().push((f.remote.clone(), e)),
+            Err(e) if refused(&e) && !no_data_connection(&e) => {
+                files.skipped.lock().unwrap().push((f.remote.clone(), e))
+            }
             Err(e) => return files.fail_extra(lease, f, e, *closed.borrow()),
         }
     }
@@ -3842,6 +4329,11 @@ async fn download_on_extra(
 /// A command of a folder scan, upload or delete; any session can run it.
 enum Errand<'a> {
     List(&'a str),
+    /// Lists the folder only if it is really at the second path; without `true` only if it could also be deleted, see
+    /// `enter_folders`.
+    ListReal(&'a str, &'a str, bool),
+    /// Deletes what is listed as a folder, but nothing inside it: a link or an empty folder.
+    Unlink(&'a str),
     Mkdir(&'a str),
     Rm(&'a str),
     Rmdir(&'a str),
@@ -3859,12 +4351,31 @@ async fn run_errand<T: TokioTlsStream + Send>(
     if let Errand::List(path) = errand {
         return list_dir(stream, listing, closed, path).await;
     }
+    if let Errand::ListReal(path, real, sure) = errand {
+        // Some servers end it with a slash, and most double a quote in the name.
+        let same = |at: &str| at.trim_end_matches('/') == real.trim_end_matches('/');
+        match real_dir(stream, closed, path, true).await? {
+            Some(at) if same(&at) || same(&at.replace("\"\"", "\"")) => {
+                if !sure {
+                    check_deletable(stream, path).await?;
+                }
+                return list_dir(stream, listing, closed, path).await;
+            }
+            Some(_) => return Err(folder_elsewhere(path)),
+            // Not opened: the refused RMD below says why.
+            None => {}
+        }
+    }
     ftp_step(closed, async {
         match errand {
             Errand::List(_) => Ok(()),
+            Errand::Unlink(path) => match stream.rm(path).await {
+                Err(FtpError::UnexpectedResponse(_)) => stream.rmdir(path).await,
+                result => result,
+            },
             Errand::Mkdir(path) => stream.mkdir(path).await,
             Errand::Rm(path) => stream.rm(path).await,
-            Errand::Rmdir(path) => stream.rmdir(path).await,
+            Errand::Rmdir(path) | Errand::ListReal(path, ..) => stream.rmdir(path).await,
         }
         .map_err(ftp_err)
     })
@@ -3879,9 +4390,11 @@ async fn was_done<T: TokioTlsStream + Send>(
     errand: &Errand<'_>,
 ) -> CmdResult<bool> {
     match errand {
-        Errand::List(_) => Ok(false),
+        Errand::List(_) | Errand::ListReal(..) => Ok(false),
         Errand::Mkdir(path) => remote_is_dir(stream, closed, path).await,
-        Errand::Rmdir(path) => Ok(!remote_is_dir(stream, closed, path).await?),
+        Errand::Rmdir(path) | Errand::Unlink(path) => {
+            Ok(!remote_is_dir(stream, closed, path).await?)
+        }
         Errand::Rm(path) => {
             ftp_step(closed, async {
                 match stream.size(path).await {
@@ -3920,7 +4433,7 @@ async fn run_errands<T: TokioTlsStream + Send>(
     };
     // A listing takes about four round trips, the other commands one; a login up to eight.
     let per_login = match errands.first() {
-        Some(Errand::List(_)) => 2,
+        Some(Errand::List(_) | Errand::ListReal(..)) => 2,
         _ => 8,
     };
     let worth = errands.len() / per_login;
@@ -4120,7 +4633,7 @@ async fn download<T: TokioTlsStream + Send>(
         let this = parent;
         parent += 1;
         let entries = match entries {
-            Err(e) if this > 0 && refused(&e) => {
+            Err(e) if this > 0 && refused(&e) && !no_data_connection(&e) => {
                 skipped.push((rdir, e));
                 unlisted.insert(this);
                 continue;
@@ -4309,6 +4822,11 @@ fn refused(error: &str) -> bool {
     )
 }
 
+/// The server did not open the data connection: every other file would fail the same way (see `needs_tls12`).
+fn no_data_connection(error: &str) -> bool {
+    matches!(reply_code(error), Some(425 | 522))
+}
+
 /// The server refused this one file (no permission, bad name, busy): a folder upload skips it and goes on. Space,
 /// quota, login, data connection and other replies would fail every file the same way, so the upload stops.
 fn file_refused(error: &str) -> bool {
@@ -4470,6 +4988,8 @@ async fn upload<T: TokioTlsStream + Send>(
 
     // Contents of folders that already exist at the target (for the conflict rule); newly created ones are empty (None).
     let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());
+    // Folders whose name is a file or a link on the server, and all below them: left out and reported.
+    let mut blocked = vec![false; dirs.len()];
     while listed.len() < dirs.len() {
         let start = listed.len();
         // The folders whose parent is settled: one level at a time (parents come first in the list).
@@ -4477,13 +4997,20 @@ async fn upload<T: TokioTlsStream + Send>(
         let end = level.iter().position(|d| d.parent >= start);
         let level = &level[..end.unwrap_or(level.len()).max(1)];
         let mut errands = Vec::with_capacity(level.len());
-        for dir in level {
+        for (at, dir) in (start..).zip(level) {
             let exists = if start == 0 {
                 remote_is_dir(stream, closed, &dir.remote).await?
+            } else if blocked[dir.parent] {
+                blocked[at] = true;
+                continue;
             } else {
                 match listed[dir.parent].as_ref().and_then(|m| m.get(&dir.name)) {
                     Some(e) if e.kind == EntryKind::Dir => true,
-                    Some(_) => return Err(not_dir(&dir.remote)),
+                    Some(_) => {
+                        skipped.push((dir.remote.clone(), not_dir(&dir.remote)));
+                        blocked[at] = true;
+                        continue;
+                    }
                     None => false,
                 }
             };
@@ -4494,7 +5021,12 @@ async fn upload<T: TokioTlsStream + Send>(
             });
         }
         let outcomes = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
-        for (errand, entries) in errands.iter().zip(outcomes) {
+        let mut outcomes = errands.iter().zip(outcomes);
+        for blocked in &blocked[start..start + level.len()] {
+            let Some((errand, entries)) = (!blocked).then(|| outcomes.next()).flatten() else {
+                listed.push(None);
+                continue;
+            };
             let entries = entries?.into_iter().map(|e| (e.name.clone(), e));
             listed.push(matches!(errand, Errand::List(_)).then(|| entries.collect()));
         }
@@ -4525,6 +5057,10 @@ async fn upload<T: TokioTlsStream + Send>(
     let mut lower: HashMap<usize, HashMap<String, &FileEntry>> = HashMap::new();
     let mut queue = VecDeque::new();
     for f in &files {
+        if blocked[f.parent] {
+            prog.add(f.size, &f.name);
+            continue;
+        }
         let resumed = resuming.contains(&f.remote);
         let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
         let write = match existing {
@@ -4812,6 +5348,17 @@ async fn negotiate<T: TokioTlsStream + Send>(
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
 async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
+    let tls12 = params.mode.server(|s| s.tls12) == Some(true);
+    match log_in(params, tls12).await {
+        Err(e) if tls12 && e.starts_with("err.ftp.tls|") => {
+            params.mode.server(|s| s.tls12 = Some(false));
+            log_in(params, false).await
+        }
+        result => result,
+    }
+}
+
+async fn log_in(params: &FtpParams, tls12: bool) -> CmdResult<FtpSession> {
     // Happy Eyeballs: a host whose first address is dropped would otherwise wait out CONNECT_TIMEOUT on it.
     let tcp = async || {
         crate::net::connect(&params.host, params.port)
@@ -4833,7 +5380,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
-                    .map_err(|e| ftp_login_err(e, ftp_auth_err))?;
+                    .map_err(ftp_plain_login_err)?;
                 stream
                     .transfer_type(FileType::Binary)
                     .await
@@ -4849,12 +5396,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: false,
                     broken: false,
                 })
             }
             Protocol::Ftpes => {
                 let accepted = Arc::new(AtomicBool::new(false));
-                let (connector, rejected) = build_tls_connector(params.cert_pin.clone())?;
+                let (connector, rejected) = build_tls_connector(params.cert_pin.clone(), tls12)?;
                 let ctx = AuthTlsAccepted(connector, accepted.clone());
                 let stream = AsyncRustlsFtpStream::connect_with_stream(tcp().await?)
                     .await
@@ -4886,11 +5434,12 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: !tls12,
                     broken: false,
                 })
             }
             Protocol::Ftps => {
-                let (ctx, rejected) = build_tls_connector(params.cert_pin.clone())?;
+                let (ctx, rejected) = build_tls_connector(params.cert_pin.clone(), tls12)?;
                 let mut stream = AsyncRustlsFtpStream::connect_secure_implicit_with_stream(
                     tcp().await?,
                     ctx,
@@ -4935,6 +5484,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     hash,
                     passive,
                     active: false,
+                    tls13: !tls12,
                     broken: false,
                 })
             }
@@ -5994,6 +6544,141 @@ mod tests {
         );
     }
 
+    /// Swaps an upload in on a server that refuses to rename over a file. The transfer is cancelled while the original
+    /// is being moved aside; `rnto_target` answers the RNTO onto it after that, `aside` the one to the backup.
+    async fn cancelled_swap(
+        aside: &'static str,
+        rnto_target: Vec<&'static str>,
+    ) -> (CmdResult<()>, Vec<String>) {
+        let closed = watch::channel(false).0;
+        let cancel = closed.clone();
+        let rnto = StdMutex::new(rnto_target.into_iter());
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+            "RNTO /d/a" if !*cancel.borrow() => ("550 exists", vec![]),
+            "RNTO /d/a" => (rnto.lock().unwrap().next().unwrap(), vec![]),
+            c if c.starts_with("RNTO ") => {
+                cancel.send_replace(true);
+                (aside, vec![])
+            }
+            _ => ("250 ok", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = rename_upload_over(s, &closed, "/d/tmp", "/d/a").await;
+        drop(session);
+        let seen = server.await.unwrap();
+        (result, seen.into_iter().skip(4).collect())
+    }
+
+    /// Once the original has been moved aside, a cancel no longer interrupts the swap: it ends or is undone. If the
+    /// connection drops in between, the error names the backup, which is not deleted.
+    #[tokio::test]
+    async fn a_cancel_never_leaves_the_original_moved_aside() {
+        let (result, seen) = cancelled_swap("250 ok", vec!["250 ok"]).await;
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert_eq!(seen[5], "RNTO /d/a");
+        assert!(seen[6].starts_with("DELE /d/.a.xaxa-") && seen[6].ends_with(".bak"));
+
+        let (result, seen) = cancelled_swap("250 ok", vec!["550 no", "250 ok"]).await;
+        assert!(result.unwrap_err().starts_with("err.ftp.unavailable"));
+        assert!(seen[6].starts_with("RNFR /d/.a.xaxa-") && seen[6].ends_with(".bak"));
+        assert_eq!(seen[7..], ["RNTO /d/a"]);
+
+        for (aside, then) in [("", vec![]), ("250 ok", vec![""])] {
+            let (result, seen) = cancelled_swap(aside, then).await;
+            let error = result.unwrap_err();
+            assert!(original_moved_cause(&error).is_some(), "{error}");
+            assert!(error.contains("/d/.a.xaxa-") && error.contains(".bak"));
+            assert!(!seen.iter().any(|c| c.starts_with("DELE")), "{seen:?}");
+        }
+    }
+
+    /// Quitting between the two renames of a swap waits until it is complete, but not for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quit_waits_for_a_file_being_put_in_its_place() {
+        let app = crate::term::testing::mock_app();
+        app.manage(FtpState::default());
+        app.manage(SftpState::default());
+        for answers in [true, false] {
+            let (reached, between) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let wait = StdMutex::new(wait);
+            let complete = Arc::new(AtomicBool::new(false));
+            let done = complete.clone();
+            let renames = AtomicUsize::new(0);
+            let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+                c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+                "RNTO /d/a" if renames.fetch_add(1, Ordering::Relaxed) == 0 => {
+                    ("550 exists", vec![])
+                }
+                "RNTO /d/a" => {
+                    reached.send(()).unwrap();
+                    // Without block_in_place the runtime's timers stand still meanwhile.
+                    let answer = tokio::task::block_in_place(|| {
+                        wait.lock().unwrap().recv_timeout(OP_TIMEOUT * 2)
+                    });
+                    (answer.map_or("", |()| "250 ok"), vec![])
+                }
+                c => {
+                    // The last step: the backup goes.
+                    done.fetch_or(c.starts_with("DELE "), Ordering::Relaxed);
+                    ("250 ok", vec![])
+                }
+            }))
+            .await;
+            let swap = tokio::spawn(async move {
+                let params = test_params(addr, Protocol::Ftp, data_mode(false));
+                let mut session = open_session(&params).await.unwrap();
+                let FtpStream::Plain(s) = &mut session.stream else {
+                    panic!("plain FTP");
+                };
+                let closed = watch::channel(false).0;
+                rename_upload_over(s, &closed, "/d/tmp", "/d/a").await
+            });
+            between.recv_timeout(OP_TIMEOUT).unwrap();
+            // Beside the silent server one that takes longer than a quit may wait.
+            let slow = (!answers).then(|| Waiting::new(&UNFINISHED));
+            let handle = app.handle().clone();
+            let started = Instant::now();
+            let quit = std::thread::spawn(move || FtpState::quit(&handle));
+            std::thread::sleep(Duration::from_millis(300));
+            let waits = !quit.is_finished();
+            if answers {
+                go.send(()).unwrap();
+            }
+            quit.join().unwrap();
+            let complete = complete.load(Ordering::Relaxed);
+            drop((go, slow));
+            assert!(waits && complete == answers, "{waits} {complete}");
+            assert!(started.elapsed() < OP_TIMEOUT * 2);
+            assert_eq!(swap.await.unwrap().is_ok(), answers);
+        }
+    }
+
+    /// A folder upload that fails on several sessions at once names every original that is not in its place.
+    #[test]
+    fn a_failed_upload_names_every_moved_original() {
+        let files = Files::<()>::new(VecDeque::new(), Vec::new());
+        files.fail(FTP_LOST.into());
+        for backup in ["/d/.a.bak", "/d/.b.bak"] {
+            files.fail(crate::err!(
+                "err.ftp.originalMoved",
+                path = backup,
+                error = FTP_LOST
+            ));
+        }
+        files.fail(FTP_LOST.into());
+        let error = files.failed.into_inner().unwrap().unwrap();
+        assert!(error.contains("/d/.a.bak, /d/.b.bak"), "{error}");
+        assert!(ends_session(&error));
+    }
+
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single
     /// refused file fails with the reply's key.
     #[cfg(target_os = "linux")]
@@ -6388,6 +7073,38 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_without_chmod -- --ignored"]
     async fn existing_upload_falls_back_when_appe_is_refused() {
+        let (result, kept, seen) = upload_with_appe("502 APPE not implemented").await;
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(!kept);
+        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
+        assert_eq!(stores.len(), 2, "{seen:?}");
+        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
+        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
+        let deletes = seen
+            .iter()
+            .filter(|c| c.starts_with("DELE /.old.txt.xaxa-"))
+            .count();
+        assert_eq!(deletes, 1, "{seen:?}");
+        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+    }
+
+    /// Without a data connection or space for the temp's content, the original is not touched and the temp is kept.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_keeps_the_original -- --ignored"]
+    async fn existing_upload_keeps_the_original_without_a_data_connection() {
+        for appe in ["425 no data connection", "522 use EPSV", "452 disk full"] {
+            let (result, kept, seen) = upload_with_appe(appe).await;
+            assert_eq!(reply_code(&result.unwrap_err()), appe[..3].parse().ok());
+            assert!(kept);
+            assert!(!seen.iter().any(|c| c == "STOR /old.txt"), "{seen:?}");
+            assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+        }
+    }
+
+    /// Uploads over /old.txt, whose temp copy's APPE gets `appe`; also tells whether the part is still recorded.
+    #[cfg(target_os = "linux")]
+    async fn upload_with_appe(appe: &'static str) -> (CmdResult<()>, bool, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("local.bin");
         std::fs::write(&local, b"new").unwrap();
@@ -6397,7 +7114,7 @@ mod tests {
             "LIST -a /" => ("150", vec![old]),
             c if c.starts_with("SITE CHMOD 600 /.old.txt.xaxa-") => ("200 ok", vec![]),
             c if c.starts_with("STOR /.old.txt.xaxa-") || c == "STOR /old.txt" => ("150", vec![]),
-            c if c.starts_with("APPE /.old.txt.xaxa-") => ("502 APPE not implemented", vec![]),
+            c if c.starts_with("APPE /.old.txt.xaxa-") => (appe, vec![]),
             c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
             _ => ("500 unknown", vec![]),
         }))
@@ -6432,18 +7149,8 @@ mod tests {
         .await;
         drop(session);
         let seen = server.await.unwrap();
-        assert_eq!(result, Ok(()), "{seen:?}");
-        assert!(partial.lock().unwrap().is_none());
-        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
-        assert_eq!(stores.len(), 2, "{seen:?}");
-        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
-        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
-        let deletes = seen
-            .iter()
-            .filter(|c| c.starts_with("DELE /.old.txt.xaxa-"))
-            .count();
-        assert_eq!(deletes, 1, "{seen:?}");
-        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+        let kept = partial.lock().unwrap().is_some();
+        (result, kept, seen)
     }
 
     /// A target whose mode is unknown (e.g. MLSD without unix.mode) is overwritten in place, never renamed over with
@@ -6471,8 +7178,9 @@ mod tests {
         session.listing.lock().unwrap().command = ListCommand::Mlsd;
         let app = bench::app();
         let prog = Progress::new(app, "unknown-perms-upload");
+        // Its own: uploads of tests beside it to the same target drop the parts of "c".
         let part = serde_json::json!({ "Remote": {
-            "conn_id": "c", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
+            "conn_id": "unknown-perms", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
             "src_mtime": mtime, "src_size": 3, "old_size": 3,
         } });
         app.state::<SftpState>()
@@ -6483,7 +7191,7 @@ mod tests {
         let partial = StdMutex::new(None);
         let resume = Resume {
             on: true,
-            conn_id: "c",
+            conn_id: "unknown-perms",
             partial: &partial,
             rest: &StdMutex::default(),
         };
@@ -7673,6 +8381,12 @@ mod tests {
     struct Data {
         /// PASV names a closed port, like a firewall rejecting the passive ports.
         passive_refused: bool,
+        /// Only the first passive port is closed.
+        passive_refused_once: bool,
+        /// PASV itself is refused.
+        no_pasv: bool,
+        /// Answers to PORT and to a data command after it, instead of connecting back.
+        active_refused: Option<(&'static str, &'static str)>,
         /// Wait before a passive data command is answered.
         passive_delay: Duration,
         /// PORT is accepted, but data commands after it are never answered: the server cannot connect back (NAT).
@@ -7681,6 +8395,8 @@ mod tests {
         active_delay: Duration,
         /// Listen on ::1 (EPSV/EPRT) instead of 127.0.0.1.
         ipv6: bool,
+        /// After a 425 the next PASV gets no answer: the connection drops.
+        lost_after_425: bool,
     }
 
     /// Scripted FTP server for one control connection. `reply` answers each command line; "150" sends `lines`
@@ -7717,10 +8433,17 @@ mod tests {
         // A refused passive port is bound without listening, so it stays taken: a dropped listener's port is free again
         // and a test running in parallel can listen on it before the client connects (the client then sends LIST).
         let mut refused = Vec::new();
+        let mut got_425 = false;
         write.write_all(b"220 ready\r\n").await.unwrap();
         while let Ok(Some(line)) = lines.next_line().await {
-            let answer = if line == "PASV" || line == "EPSV" {
-                let p = if data.passive_refused {
+            if got_425 && data.lost_after_425 && line == "PASV" {
+                return seen;
+            }
+            let answer = if data.no_pasv && line == "PASV" {
+                "502 PASV not implemented".to_string()
+            } else if line == "PASV" || line == "EPSV" {
+                let once = data.passive_refused_once && refused.is_empty();
+                let p = if data.passive_refused || once {
                     let s = match control_ip {
                         std::net::IpAddr::V4(_) => tokio::net::TcpSocket::new_v4(),
                         std::net::IpAddr::V6(_) => tokio::net::TcpSocket::new_v6(),
@@ -7753,7 +8476,9 @@ mod tests {
                 seen.push("PORT".to_string());
                 let n: Vec<u16> = arg.split(',').map(|n| n.parse().unwrap()).collect();
                 (pasv, port) = (None, Some(format!("127.0.0.1:{}", n[4] << 8 | n[5])));
-                "200 ok".to_string()
+                data.active_refused
+                    .map_or("200 ok", |(to_port, _)| to_port)
+                    .to_string()
             } else {
                 seen.push(line.clone());
                 let (code, body) = reply(&line);
@@ -7762,6 +8487,9 @@ mod tests {
                     Some(end) => ("150", end),
                     None => (code, "226 done"),
                 };
+                if code.is_empty() {
+                    return seen; // the connection drops instead of an answer
+                }
                 if code != "150" {
                     code.to_string()
                 } else {
@@ -7772,6 +8500,14 @@ mod tests {
                             l.accept().await.unwrap().0
                         }
                         (None, Some(_)) if data.active_silent => continue,
+                        (None, Some(_)) if data.active_refused.is_some() => {
+                            let answer = data.active_refused.unwrap().1;
+                            write
+                                .write_all(format!("{answer}\r\n").as_bytes())
+                                .await
+                                .unwrap();
+                            continue;
+                        }
                         (None, Some(target)) => {
                             tokio::time::sleep(data.active_delay).await;
                             write.write_all(b"150 here\r\n").await.unwrap();
@@ -7786,6 +8522,7 @@ mod tests {
                     end.to_string()
                 }
             };
+            got_425 = answer.starts_with("425");
             write
                 .write_all(format!("{answer}\r\n").as_bytes())
                 .await
@@ -7804,6 +8541,25 @@ mod tests {
             "TYPE" => ("200 binary", vec![]),
             "FEAT" => ("500 unknown", vec![]),
             "NOOP" => ("200 ok", vec![]),
+            _ => reply(cmd),
+        }
+    }
+
+    /// `reply` with CWD into every folder; PWD then answers `real(folder)`.
+    fn with_folders(
+        real: impl Fn(&str) -> String + Send + Sync + 'static,
+        reply: impl Fn(&str) -> (&'static str, Vec<&'static str>) + Send + Sync + 'static,
+    ) -> impl Fn(&str) -> (&'static str, Vec<&'static str>) + Send + Sync + 'static {
+        let cwd = StdMutex::new("/".to_string());
+        move |cmd| match cmd.split_once(' ').unwrap_or((cmd, "")) {
+            ("CWD", dir) => {
+                *cwd.lock().unwrap() = real(dir);
+                ("250 ok", vec![])
+            }
+            ("PWD", _) => {
+                let at = format!("257 \"{}\"", cwd.lock().unwrap());
+                (at.leak(), vec![])
+            }
             _ => reply(cmd),
         }
     }
@@ -8161,7 +8917,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(!lease.was_gone(None));
+            assert!(!lease.was_gone(&data_mode(false), None));
         }
         let old = Instant::now() - FRESH_SESSION;
         pool.idle.lock().unwrap()[0].1 = old;
@@ -8533,6 +9289,109 @@ mod tests {
         assert_eq!(seen[4..], ["NOOP", "PORT", "LIST -a /d", "MDTM /d/a.txt"]);
     }
 
+    /// Lists "/d" twice on one session of a connection that starts in active mode or not.
+    async fn list_twice_in_mode(
+        data: Data,
+        forced: bool,
+        active: bool,
+    ) -> (Vec<CmdResult<usize>>, bool) {
+        let list = |cmd: &str| match cmd {
+            "LIST -a /d" => ("150", vec![FILE_LINE]),
+            _ => ("500 unknown", vec![]),
+        };
+        let (addr, _server) = fake_server_with(data, logged_in(list)).await;
+        let mode = data_mode(forced);
+        mode.set_active(active);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            counts.push(list_in_mode(&mut session, &mode).await);
+        }
+        assert_eq!(remembered(&mode), Some(mode.active()));
+        (counts, mode.active())
+    }
+
+    /// A client behind NAT whose passive connection failed once must not stay in active mode, which cannot work there.
+    #[tokio::test]
+    async fn a_refused_active_mode_goes_back_to_passive() {
+        for active_refused in [
+            ("500 Illegal PORT command.", "425 Use PORT or PASV first."),
+            ("200 ok", "425 Failed to establish connection."),
+        ] {
+            let data = Data {
+                active_refused: Some(active_refused),
+                ..Data::default()
+            };
+            let once = Data {
+                passive_refused_once: true,
+                ..data
+            };
+            let (counts, active) = list_twice_in_mode(once, false, false).await;
+            assert!(counts[0].is_err() && !active, "{counts:?}");
+            assert_eq!(counts[1], Ok(1), "{active_refused:?}");
+            // Learned earlier, on another network: passive again at once.
+            let (counts, active) = list_twice_in_mode(data, false, true).await;
+            assert_eq!((counts, active), (vec![Ok(1), Ok(1)], false));
+            // Chosen by the user: never changed.
+            let (counts, active) = list_twice_in_mode(data, true, true).await;
+            assert!(counts.iter().all(Result::is_err) && active, "{counts:?}");
+        }
+    }
+
+    /// A server without PASV is used in active mode, with the listing command it had.
+    #[tokio::test]
+    async fn a_refused_pasv_switches_to_active() {
+        let data = Data {
+            no_pasv: true,
+            ..Data::default()
+        };
+        let (counts, active) = list_twice_in_mode(data, false, false).await;
+        assert_eq!((counts, active), (vec![Ok(1), Ok(1)], true));
+    }
+
+    /// A connection that drops while the mode is asked about is reported as that, not as the refusal before it.
+    #[tokio::test]
+    async fn a_connection_lost_after_a_refusal_is_reported() {
+        let data = Data {
+            lost_after_425: true,
+            ..Data::default()
+        };
+        let reply = |_: &str| ("425 no data connection", vec![]);
+        let (addr, _server) = fake_server_with(data, logged_in(reply)).await;
+        let mode = data_mode(false);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let error = list_in_mode(&mut session, &mode).await.unwrap_err();
+        assert!(ends_session(&error), "{error}");
+        assert!(!mode.active());
+    }
+
+    /// Without a network the data connection fails like a blocked port, but so does the control connection: that is a
+    /// lost connection, to log in again for, not a firewall.
+    #[tokio::test]
+    async fn a_dead_control_connection_is_not_a_blocked_data_port() {
+        let data = Data {
+            passive_refused: true,
+            ..Data::default()
+        };
+        let login = logged_in(|_| ("500 unknown", vec![]));
+        let (addr, _server) = fake_server_with(data, move |cmd| match cmd {
+            "NOOP" => ("", vec![]),
+            _ => login(cmd),
+        })
+        .await;
+        let mode = data_mode(false);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let error = list_in_mode(&mut session, &mode).await.unwrap_err();
+        assert!(error.starts_with(FTP_LOST), "{error}");
+        assert!(!mode.active());
+    }
+
     #[tokio::test]
     async fn passive_mode_after_active_keeps_epsv_on_ipv6() {
         if std::net::TcpListener::bind("[::1]:0").is_err() {
@@ -8571,6 +9430,8 @@ mod tests {
     ) -> (Vec<usize>, ListCommand, Vec<String>) {
         let reply = move |cmd: &str| match cmd {
             c if c.starts_with("MDTM ") => ("500 unknown", vec![]),
+            "PWD" => ("257 \"/\"", vec![]),
+            c if c.starts_with("CWD ") => ("250 ok", vec![]),
             c => reply(c),
         };
         let (addr, server) = fake_server(reply).await;
@@ -8585,7 +9446,11 @@ mod tests {
         drop(stream);
         let mode = listing.lock().unwrap().command;
         let mut seen = server.await.unwrap();
-        seen.retain(|c| !c.starts_with("MDTM "));
+        seen.retain(|c| {
+            !["MDTM ", "PWD", "CWD "]
+                .iter()
+                .any(|own| c.starts_with(own))
+        });
         (counts, mode, seen)
     }
 
@@ -8653,23 +9518,428 @@ mod tests {
         assert_eq!(seen.iter().filter(|c| *c == "SIZE /p").count(), 4);
     }
 
+    /// How the fake server of `delete_beside_link` answers. `{}` in a reply is the last name of the command's path.
+    #[derive(Clone, Copy)]
+    struct Beside {
+        /// The link in /d that is listed as a folder.
+        link: &'static str,
+        dele_link: &'static str,
+        rmd_link: &'static str,
+        /// PWD shows where the link leads.
+        resolves: bool,
+        /// PWD ends with a slash.
+        slash: bool,
+        /// RMD of a folder that holds something, and of a file.
+        full: &'static str,
+        file: &'static str,
+        /// MKD and STOR beside the folders, and the renaming of the link.
+        mkd: &'static str,
+        stor: &'static str,
+        rename_link: &'static str,
+    }
+
+    const BESIDE: Beside = Beside {
+        link: "link",
+        dele_link: "550 no",
+        rmd_link: "550 no",
+        resolves: false,
+        slash: false,
+        full: "550 {}: Directory not empty",
+        file: "550 {}: Not a directory",
+        mkd: "257 created",
+        stor: "150",
+        rename_link: "553 no",
+    };
+
+    /// Deletes /d (or what was moved out of it), which holds the folder `sub` and a link listed as a folder. Every
+    /// temporary folder must be gone at the end.
+    async fn delete_beside_link(on: Beside, moved: bool) -> (CmdResult<bool>, Vec<String>) {
+        let gone = StdMutex::new(HashSet::new());
+        let renaming = StdMutex::new(String::new());
+        let link = format!("/d/{}", on.link);
+        let at_link = link.clone();
+        let real = move |dir: &str| match dir {
+            dir if dir == at_link && on.resolves => "/precious".into(),
+            dir if on.slash && dir != "/" => format!("{dir}/"),
+            _ => dir.to_string(),
+        };
+        let at_link = link.clone();
+        let reply = move |cmd: &str| {
+            let (verb, path) = cmd.split_once(' ').unwrap_or((cmd, ""));
+            let mut gone = gone.lock().unwrap();
+            let is_link = path == at_link;
+            let is_temp = path.contains(".xaxa-");
+            let is_file =
+                path.rsplit('/').next() == Some("x") || path.matches(".xaxa-").count() > 1;
+            let (code, lines) = match verb {
+                "LIST" if path == "-a /d" => {
+                    let link = format!("drwxr-xr-x 1 a a 1 Jan 15 10:30 {}", on.link);
+                    let sub = "drwxr-xr-x 1 a a 1 Jan 15 10:30 sub";
+                    ("150", vec![&*link.leak(), sub])
+                }
+                "LIST" => ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"]),
+                "DELE" if is_link => (on.dele_link, vec![]),
+                "RMD" if is_link => (on.rmd_link, vec![]),
+                "RMD" if is_file => (on.file, vec![]),
+                "DELE" if !is_file => ("550 Is a directory", vec![]),
+                "RMD" => {
+                    let inside: &[&str] = match path {
+                        "/d" if on.dele_link == "250 ok" => &["/d/sub"],
+                        "/d" => &["/d/sub", "never"],
+                        "/d/sub" => &["/d/sub/x"],
+                        // Holds the file the client stored, until that is deleted.
+                        _ if !gone
+                            .iter()
+                            .any(|p: &String| p.starts_with(&format!("{path}/"))) =>
+                        {
+                            &["never"]
+                        }
+                        _ => &[],
+                    };
+                    if inside.iter().all(|p| gone.contains(*p)) {
+                        ("250 ok", vec![])
+                    } else {
+                        (on.full, vec![])
+                    }
+                }
+                "DELE" => ("250 ok", vec![]),
+                "MKD" if is_temp => (on.mkd, vec![]),
+                "STOR" if is_temp => (on.stor, vec![]),
+                "RNFR" => {
+                    *renaming.lock().unwrap() = path.to_string();
+                    ("350 ready", vec![])
+                }
+                "RNTO" if *renaming.lock().unwrap() == at_link => (on.rename_link, vec![]),
+                "RNTO" => ("250 ok", vec![]),
+                _ => ("550 no", vec![]),
+            };
+            if code.starts_with("250") {
+                gone.insert(path.to_string());
+            }
+            let name = path.rsplit('/').next().unwrap_or_default();
+            (&*code.replace("{}", name).leak(), lines)
+        };
+        let (addr, server) = fake_server(logged_in(with_folders(real, reply))).await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let (listing, closed) = (session.listing.clone(), watch::channel(false).0);
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = if moved {
+            let files = [format!("{link}/x"), "/d/sub/x".to_string()];
+            let dirs = ["/d".to_string(), link, "/d/sub".to_string()];
+            remove_moved(s, &listing, &closed, "/d", &files, &dirs, None).await
+        } else {
+            let op = Op::silent();
+            let removed = remove_path(s, &listing, &closed, "/d", true, &op, None).await;
+            removed.map(|()| true)
+        };
+        drop(session);
+        let seen = server.await.unwrap();
+        for made in seen.iter().filter_map(|c| c.strip_prefix("MKD ")) {
+            let last = seen.iter().rfind(|c| c.contains(made)).unwrap();
+            let refused = on.mkd != BESIDE.mkd;
+            assert!(refused || *last == format!("RMD {made}"), "{seen:?}");
+        }
+        (result, seen)
+    }
+
+    /// Nothing behind the link was listed or deleted.
+    fn assert_link_not_entered(on: Beside, seen: &[String]) {
+        let link = format!("/d/{}", on.link);
+        let inside = |c: &&String| {
+            c.contains(&format!("{link}/")) || c.starts_with(&format!("LIST -a {link}"))
+        };
+        assert_eq!(seen.iter().find(inside), None, "{seen:?}");
+    }
+
+    /// `sub` was emptied and removed.
+    fn sub_is_gone(seen: &[String]) -> bool {
+        let deleted = seen.iter().position(|c| c == "DELE /d/sub/x");
+        deleted.is_some_and(|at| seen[at..].iter().any(|c| c == "RMD /d/sub"))
+    }
+
+    /// What a link listed as a folder points to is never listed or deleted: only the link goes, or nothing. The folder
+    /// beside it is emptied.
+    #[tokio::test]
+    async fn folder_delete_never_goes_through_a_link_listed_as_a_folder() {
+        const NOT_EMPTY: Beside = Beside {
+            link: "not empty",
+            ..BESIDE
+        };
+        for (on, dele_link, rmd_link, resolves) in [
+            (BESIDE, "250 ok", "550 no", false),
+            (BESIDE, "550 no", "550 Not a directory", false),
+            (BESIDE, "550 no", "550 no", true),
+            (BESIDE, "550 no", "550 link: Permission denied", false),
+            (BESIDE, "550 no", "550 link: Operation not permitted", false),
+            (BESIDE, "550 no", "550 no", false),
+            (BESIDE, "550 no", "550 link: Keine Berechtigung", false),
+            (BESIDE, "550 no", "550 Zugriff verweigert", false),
+            (NOT_EMPTY, "550 no", "550 not empty: Not a directory", false),
+            (
+                NOT_EMPTY,
+                "550 no",
+                "550 not empty: Keine Berechtigung",
+                false,
+            ),
+            (
+                NOT_EMPTY,
+                "550 no",
+                "550 Keine Berechtigung: /srv/d/not empty",
+                false,
+            ),
+        ] {
+            let on = Beside {
+                dele_link,
+                rmd_link,
+                resolves,
+                ..on
+            };
+            // The folder's owner lets others create files, but not delete those of somebody else (sticky bit); or not
+            // even that.
+            for (moved, mkd) in [
+                (false, BESIDE.mkd),
+                (true, BESIDE.mkd),
+                (false, "550 no"),
+                (true, "550 no"),
+            ] {
+                let (result, seen) = delete_beside_link(Beside { mkd, ..on }, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(seen.contains(&format!("DELE /d/{}", on.link)), "{seen:?}");
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                let denied =
+                    rmd_link.contains("ermi") && rmd_link.contains(':') && on.link == "link";
+                if dele_link == "250 ok" {
+                    assert_eq!(result, Ok(true));
+                } else if moved && denied {
+                    // Kept like any folder that cannot be removed.
+                    assert_eq!(result, Ok(false));
+                } else {
+                    let error = result.unwrap_err();
+                    let named = format!(r#""names":"{}""#, on.link);
+                    assert!(error.contains(&named), "{error}");
+                    let elsewhere = error.contains("err.ftp.folderElsewhere");
+                    assert_eq!(elsewhere, !denied, "{error}");
+                }
+            }
+        }
+    }
+
+    /// Servers whose words for a full folder are not known in advance: their own words, taken from a temporary folder,
+    /// tell a folder from a link.
+    #[tokio::test]
+    async fn folder_delete_learns_the_servers_words() {
+        for moved in [false, true] {
+            for (full, file, rmd_link) in [
+                (
+                    "550 {}: Das Verzeichnis ist nicht leer",
+                    "550 {}: Ist kein Verzeichnis",
+                    "550 link: Keine Berechtigung",
+                ),
+                (
+                    "550 Das Verzeichnis ist nicht leer.",
+                    "550 Der Verzeichnisname ist ungültig.",
+                    "550 Zugriff verweigert",
+                ),
+                // The same words without the right to delete the folder, which the renaming shows.
+                (
+                    "450 Can't remove directory.",
+                    "550 Not a valid directory.",
+                    "450 Can't remove directory.",
+                ),
+            ] {
+                let on = Beside {
+                    full,
+                    file,
+                    rmd_link,
+                    ..BESIDE
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                // Learned once for all folders.
+                let made = seen.iter().filter(|c| c.starts_with("MKD ")).count();
+                assert_eq!(made, 1, "{seen:?}");
+                let error = result.unwrap_err();
+                assert!(error.contains(r#""names":"link""#), "{error}");
+                // The link can go: so does everything.
+                let on = Beside {
+                    dele_link: "250 ok",
+                    ..on
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_eq!(result, Ok(true), "{seen:?}");
+            }
+        }
+    }
+
+    /// The same words for every refusal prove nothing, and neither does a server that lets nothing be created: no
+    /// folder is entered.
+    #[tokio::test]
+    async fn folder_delete_stops_where_the_server_tells_nothing() {
+        let same = Beside {
+            full: "550 {}: failed",
+            file: "550 {}: failed",
+            rmd_link: "550 link: failed",
+            ..BESIDE
+        };
+        let no_stor = Beside {
+            full: "550 voll",
+            stor: "553 no",
+            ..BESIDE
+        };
+        for on in [same, no_stor] {
+            for moved in [false, true] {
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(
+                    !seen.iter().any(|c| c.starts_with("DELE /d/sub/")),
+                    "{seen:?}"
+                );
+                assert!(result.unwrap_err().contains("err.ftp.folderElsewhere"));
+            }
+        }
+    }
+
+    /// vsftpd has one text for every refused RMD, but its listing shows links as such and its PWD resolves them.
+    #[tokio::test]
+    async fn folder_delete_works_on_vsftpd() {
+        const FAILED: &str = "550 Remove directory operation failed.";
+        let on = Beside {
+            full: FAILED,
+            file: FAILED,
+            rmd_link: FAILED,
+            resolves: true,
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            let (_, seen) = delete_beside_link(on, moved).await;
+            assert_link_not_entered(on, &seen);
+            assert!(sub_is_gone(&seen), "{seen:?}");
+            assert!(!seen.iter().any(|c| c.starts_with("MKD ")), "{seen:?}");
+        }
+    }
+
+    /// FileZilla Server and BusyBox say the same of a full folder and of a file (the former on Windows), so nothing could
+    /// be learned: the renaming decides.
+    #[tokio::test]
+    async fn folder_delete_works_where_full_folders_have_no_text() {
+        const FILEZILLA: Beside = Beside {
+            full: "550 Unknown error",
+            file: "550 Unknown error",
+            ..BESIDE
+        };
+        const BUSYBOX: Beside = Beside {
+            full: "550 Error",
+            file: "550 Error",
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            for (on, dele_link, rmd_link, rename_link) in [
+                (FILEZILLA, "250 ok", "250 ok", "250 ok"),
+                (BUSYBOX, "250 ok", "250 ok", "250 ok"),
+                // FileZilla Server on Linux, should the link ever be listed as a folder.
+                (
+                    FILEZILLA,
+                    "550 no",
+                    "550 Couldn't open the directory",
+                    "250 ok",
+                ),
+                (FILEZILLA, "550 no", "550 Permission denied", "553 no"),
+                (FILEZILLA, "550 no", "550 Unknown error", "553 no"),
+                (BUSYBOX, "550 no", "550 Error", "553 no"),
+            ] {
+                let on = Beside {
+                    dele_link,
+                    rmd_link,
+                    rename_link,
+                    ..on
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                assert_eq!(result == Ok(true), dele_link == "250 ok", "{result:?}");
+            }
+        }
+    }
+
+    /// Without an answer the folder may already have its other name, which the error then says.
+    #[tokio::test]
+    async fn folder_delete_names_a_folder_lost_while_renaming() {
+        let on = Beside {
+            rmd_link: "550 Unknown error",
+            rename_link: "",
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            let (result, seen) = delete_beside_link(on, moved).await;
+            assert_link_not_entered(on, &seen);
+            let error = result.unwrap_err();
+            assert!(ends_session(&error), "{error}");
+            assert!(error.starts_with("err.ftp.originalMoved|"), "{error}");
+            assert!(error.contains("/d/link.xaxa-"), "{error}");
+        }
+    }
+
+    /// `sub` in the same tree is emptied and removed as before, without anything created beside it.
+    #[tokio::test]
+    async fn folder_delete_empties_a_real_subfolder() {
+        for (moved, slash) in [(false, false), (true, false), (false, true), (true, true)] {
+            let on = Beside {
+                dele_link: "250 ok",
+                slash,
+                ..BESIDE
+            };
+            let (result, seen) = delete_beside_link(on, moved).await;
+            assert_eq!(result, Ok(true), "{seen:?}");
+            let deletes = seen.iter().rev().take(3).rev().collect::<Vec<_>>();
+            assert_eq!(deletes, ["DELE /d/sub/x", "RMD /d/sub", "RMD /d"]);
+            assert!(!seen.iter().any(|c| c.starts_with("MKD ")), "{seen:?}");
+        }
+    }
+
+    /// The probe needs a data connection. One the server refuses changes the mode of the connection, as everywhere, and
+    /// leaves no temporary folder.
+    #[tokio::test]
+    async fn folder_delete_reports_a_refused_data_connection() {
+        let on = Beside {
+            full: "550 voll",
+            stor: "425 Cannot open data connection.",
+            ..BESIDE
+        };
+        let (result, seen) = delete_beside_link(on, false).await;
+        assert_eq!(reply_code(&result.unwrap_err()), Some(425), "{seen:?}");
+    }
+
     /// A folder delete goes on past an entry the server refuses and names it at the end.
     #[tokio::test]
     async fn folder_delete_reports_what_it_could_not_delete() {
-        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
-            "LIST -a /d" => (
-                "150",
-                vec![
-                    "-rw-r--r-- 1 a a 1 Jan 15 10:30 locked",
-                    "-rw-r--r-- 1 a a 1 Jan 15 10:30 free",
-                    "drwxr-xr-x 1 a a 1 Jan 15 10:30 sub",
-                ],
-            ),
-            "LIST -a /d/sub" => ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"]),
-            "DELE /d/free" | "DELE /d/sub/x" => ("250 ok", vec![]),
-            "RMD /d/sub" => ("250 ok", vec![]),
-            _ => ("550 no", vec![]),
-        }))
+        let emptied = AtomicBool::new(false);
+        let (addr, server) = fake_server(logged_in(with_folders(
+            str::to_string,
+            move |cmd| match cmd {
+                "LIST -a /d" => (
+                    "150",
+                    vec![
+                        "-rw-r--r-- 1 a a 1 Jan 15 10:30 locked",
+                        "-rw-r--r-- 1 a a 1 Jan 15 10:30 free",
+                        "drwxr-xr-x 1 a a 1 Jan 15 10:30 sub",
+                    ],
+                ),
+                "LIST -a /d/sub" => ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"]),
+                "DELE /d/free" => ("250 ok", vec![]),
+                "DELE /d/sub/x" => {
+                    emptied.store(true, Ordering::Relaxed);
+                    ("250 ok", vec![])
+                }
+                "RMD /d/sub" if emptied.load(Ordering::Relaxed) => ("250 ok", vec![]),
+                "RMD /d" | "RMD /d/sub" => ("550 Directory not empty", vec![]),
+                _ => ("550 no", vec![]),
+            },
+        )))
         .await;
         let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
             .await
@@ -8718,6 +9988,185 @@ mod tests {
         // A really empty folder keeps `LIST -a`.
         let (counts, mode, _) = list_twice(|_| ("150", vec![]), ListCommand::ListAll).await;
         assert_eq!((counts, mode), (vec![0, 0], ListCommand::ListAll));
+    }
+
+    /// Without a data connection a folder is not empty, and a file in it is not unknown.
+    #[tokio::test]
+    async fn a_refused_data_connection_is_never_an_answer() {
+        for refused in ["425 no data connection", "522 use EPSV"] {
+            let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+                "LIST -a /d" => ("150", vec![]),
+                "PWD" => ("257 \"/\"", vec![]),
+                c if c.starts_with("CWD ") => ("250 ok", vec![]),
+                _ => (refused, vec![]),
+            }))
+            .await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+                .await
+                .unwrap();
+            let (listing, closed) = (session.listing.clone(), watch::channel(false).0);
+            let FtpStream::Plain(s) = &mut session.stream else {
+                panic!("plain FTP");
+            };
+            let code = refused[..3].parse().ok();
+            let listed = list_dir(s, &listing, &closed, "/d").await;
+            assert_eq!(reply_code(&listed.unwrap_err()), code);
+            let entry = remote_entry(s, &listing, &closed, "/e/a").await;
+            assert_eq!(reply_code(&entry.unwrap_err()), code);
+        }
+    }
+
+    /// vsftpd lists a folder that is missing or not readable, and a file, like an empty folder: the refused CWD is
+    /// reported instead. A folder that is really empty still opens.
+    #[tokio::test]
+    async fn an_empty_listing_is_checked_with_cwd() {
+        for (command, cwd, expected) in [
+            (ListCommand::ListAll, "250 ok", None),
+            (ListCommand::List, "250 ok", None),
+            (ListCommand::List, "500 unknown", None),
+            (
+                ListCommand::ListAll,
+                "550 Failed to change directory.",
+                Some("err.ftp.unavailable"),
+            ),
+            (
+                ListCommand::List,
+                "550 Failed to change directory.",
+                Some("err.ftp.unavailable"),
+            ),
+        ] {
+            let (addr, _server) = fake_server(move |cmd| match cmd {
+                "PWD" => ("257 \"/\"", vec![]),
+                "CWD /" => ("250 ok", vec![]),
+                c if c.starts_with("CWD ") => (cwd, vec![]),
+                _ => ("150", vec![]),
+            })
+            .await;
+            let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+            let listing = StdMutex::new(Listing::new(command, false));
+            let closed = watch::channel(false).0;
+            let result = list_dir(&mut stream, &listing, &closed, "/d").await;
+            let error = result.as_ref().err().and_then(|e| e.split('|').next());
+            assert_eq!(error, expected, "{command:?} {cwd}: {result:?}");
+            assert!(result.is_err() || result.unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn list_lines_of_other_servers_and_text_that_is_no_entry() {
+        let parse = |line| parse_list_line("/d", line).map(|e| (e.kind, e.name, e.size));
+        for (line, kind, name, size) in [
+            (
+                "drwxr-xr-x+ 2 alice users 4096 Nov 5 2018 acl dir",
+                EntryKind::Dir,
+                "acl dir",
+                4096,
+            ),
+            (
+                "drwxr-xr-x. 2 alice users 4096 Nov 5 2018 selinux",
+                EntryKind::Dir,
+                "selinux",
+                4096,
+            ),
+            (
+                "lrwxrwxrwx+ 1 alice users 4 Nov 5 2018 ln -> dest",
+                EntryKind::Symlink,
+                "ln",
+                4,
+            ),
+            (
+                "drwxr-xr-x 1 ftp 0 Jan 01 12:00 no group",
+                EntryKind::Dir,
+                "no group",
+                0,
+            ),
+            (
+                "drwxr-xr-x 2 alice users 4096 2024-01-01 00:00 iso",
+                EntryKind::Dir,
+                "iso",
+                4096,
+            ),
+            (
+                "drwxr-xr-x 2 alice users 4096 Mai 5 2018 german",
+                EntryKind::Dir,
+                "german",
+                4096,
+            ),
+            (
+                "04-08-2014  03:09PM       <DIR>          docs",
+                EntryKind::Dir,
+                "docs",
+                0,
+            ),
+            (
+                "04-08-2014  03:09PM                 8192 a b.txt",
+                EntryKind::File,
+                "a b.txt",
+                8192,
+            ),
+            (
+                "04-08-14  15:09       <DIR>          day",
+                EntryKind::Dir,
+                "day",
+                0,
+            ),
+            (
+                "2024-01-31  15:09                 1,234 n.txt",
+                EntryKind::File,
+                "n.txt",
+                1234,
+            ),
+        ] {
+            assert_eq!(parse(line), Some((kind, name.to_string(), size)), "{line}");
+        }
+        // The date is read behind the mark too.
+        let marked = parse_list_line("/d", "-rw-r--r--+ 1 a users 1 Nov 5 2018 f").unwrap();
+        assert!(marked.mtime.is_some() && marked.perms == Some(0o644));
+        for line in [
+            "ftpd: /d/x: Permission denied",
+            "some banner text",
+            "ftpd: error 550 not a file",
+            "+i8388621.48594,m825718503,r,s280,\teplf.txt",
+            "226 files: 12 listed here",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
+    }
+
+    /// Only a refused login asks for another password (and ends the automatic reconnect, so that no account gets
+    /// locked): not a connection that drops, a server that wants TLS, or one with another problem.
+    #[tokio::test]
+    async fn login_failures_are_told_apart() {
+        for (reply, key) in [
+            ("530 Login incorrect.", "err.ftp.auth"),
+            ("430 Invalid username or password", "err.ftp.auth"),
+            ("", "err.ftp.connect"),
+            (
+                "530 Non-anonymous sessions must use encryption.",
+                "err.ftp.tlsRequired",
+            ),
+            (
+                "550 SSL/TLS required on the control channel",
+                "err.ftp.tlsRequired",
+            ),
+            (
+                "421 Cleartext sessions are not accepted. Use TLS.",
+                "err.ftp.tlsRequired",
+            ),
+            ("530 Too many connections", "err.ftp.tooManyConnections"),
+            ("500 OOPS: cannot change directory", "err.ftp.error"),
+        ] {
+            for at in ["USER", "PASS"] {
+                let (addr, _server) = fake_server(move |cmd| match cmd {
+                    c if c.starts_with(at) => (reply, vec![]),
+                    _ => ("331 password please", vec![]),
+                })
+                .await;
+                let params = test_params(addr, Protocol::Ftp, data_mode(false));
+                let error = open_session(&params).await.err().unwrap();
+                assert_eq!(error.split('|').next(), Some(key), "{at}: {reply}: {error}");
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -8902,8 +10351,12 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     }
 
     /// Implicit-FTPS server whose control connection presents CONTROL_CERT and whose data connections use `data`
-    /// (a separate TLS server: always a full handshake, nothing to resume).
-    async fn ftps_server(data: tokio_rustls::TlsAcceptor) -> (String, String) {
+    /// (a separate TLS server: always a full handshake, nothing to resume). With `reset` they are reset right after the
+    /// handshake, and that is the reply.
+    async fn ftps_server(
+        data: tokio_rustls::TlsAcceptor,
+        reset: Option<&'static str>,
+    ) -> (String, String) {
         use tokio::io::AsyncBufReadExt;
         let (control, fingerprint) = control_acceptor();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8919,6 +10372,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
                     "USER" => "331 password please".to_string(),
                     "PASS" => "230 logged in".to_string(),
                     "PBSZ" | "PROT" | "TYPE" => "200 ok".to_string(),
+                    "ABOR" => "226 nothing to abort".to_string(),
                     "PASV" => {
                         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                         let p = l.local_addr().unwrap().port();
@@ -8929,14 +10383,18 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
                             p & 0xff
                         )
                     }
-                    "LIST" => {
+                    "LIST" | "STOR" => {
                         write.write_all(b"150 here\r\n").await.unwrap();
                         let (tcp, _) = pasv.take().unwrap().accept().await.unwrap();
-                        if let Ok(mut tls) = data.accept(tcp).await {
+                        if reset.is_some() {
+                            let tls = data.accept(tcp).await.unwrap();
+                            // Dropped, it sends a reset instead of an orderly end.
+                            tls.get_ref().0.set_zero_linger().unwrap();
+                        } else if let Ok(mut tls) = data.accept(tcp).await {
                             let _ = tls.write_all(format!("{FILE_LINE}\r\n").as_bytes()).await;
                             let _ = tls.shutdown().await;
                         }
-                        "226 done".to_string()
+                        reset.unwrap_or("226 done").to_string()
                     }
                     _ => "500 unknown".to_string(),
                 };
@@ -8958,7 +10416,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     #[tokio::test]
     async fn ftps_data_connection_verifies_its_own_certificate() {
         let list = async |data| {
-            let (addr, control_fp) = ftps_server(data).await;
+            let (addr, control_fp) = ftps_server(data, None).await;
             let mode = data_mode(false);
             let mut params = test_params(addr, Protocol::Ftps, mode.clone());
             params.cert_pin = Some(control_fp);
@@ -8970,6 +10428,64 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
         // A different, untrusted certificate: refused.
         let err = list(crate::rdp::tls_fixture().0).await.unwrap_err();
         assert!(err.contains("UnknownIssuer"), "{err}");
+    }
+
+    /// With TLS 1.3 the client is through the handshake before the server looks whether the session was resumed: its
+    /// refusal is a reset connection first. The reply that follows switches to TLS 1.2; any other changes nothing.
+    #[tokio::test]
+    async fn a_data_connection_reset_after_the_handshake_is_reported_with_its_reply() {
+        for (reply, code) in [
+            ("425 Unable to build data connection", Some(425)),
+            ("522 session reuse required", Some(522)),
+            // A cut connection, which is no refusal.
+            ("426 Connection closed", None),
+            ("226 done", None),
+        ] {
+            let open = async || {
+                let (addr, fingerprint) = ftps_server(control_acceptor().0, Some(reply)).await;
+                let mode = data_mode(false);
+                let mut params = test_params(addr, Protocol::Ftps, mode.clone());
+                params.cert_pin = Some(fingerprint);
+                (open_session(&params).await.unwrap(), mode)
+            };
+            let closed = watch::channel(false).0;
+
+            // The reset is there before the upload ends.
+            let (mut session, _) = open().await;
+            let FtpStream::Tls(s) = &mut session.stream else {
+                panic!("FTPS");
+            };
+            let mut transfer = s.put_with_stream("/d/a").await.unwrap();
+            assert!(transfer.read(&mut [0; 8]).await.is_err());
+            let error = finish_upload(s, &closed, transfer).await.unwrap_err();
+            assert_eq!(reply_code(&error), code, "{error}");
+            assert_eq!(ends_session(&error), code.is_none(), "{error}");
+
+            // Whenever it comes, the server is remembered.
+            let switches = matches!(code, Some(425 | 522));
+            for upload in [true, false] {
+                let (mut session, mode) = open().await;
+                let error = if upload {
+                    in_mode(&mut session, &closed, &mode, || {
+                        async |session: &mut FtpSession, closed: &watch::Sender<bool>| {
+                            let FtpStream::Tls(s) = &mut session.stream else {
+                                panic!("FTPS");
+                            };
+                            store_bytes(s, closed, "/d/a", &[7; 5000]).await
+                        }
+                    })
+                    .await
+                    .err()
+                } else {
+                    list_in_mode(&mut session, &mode).await.err()
+                };
+                let tls12 = mode.server(|s| s.tls12);
+                assert_eq!(tls12, switches.then_some(true), "{upload} {error:?}");
+                if switches {
+                    assert!(error.unwrap().starts_with("err.ftp.connectionLost|"));
+                }
+            }
+        }
     }
 
     #[test]
@@ -8996,7 +10512,7 @@ lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
     #[test]
     fn tls_connector_builds_for_system_and_pinned_paths() {
         for pin in [None, Some(cert_fingerprint(b"x"))] {
-            assert!(build_tls_connector(pin).is_ok());
+            assert!(build_tls_connector(pin, false).is_ok());
         }
     }
 }

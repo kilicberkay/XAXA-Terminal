@@ -47,7 +47,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onSshSign: vi.fn(async () => removeSign), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onTermEcho: on(), onSshClosed: on(), onSshWarning: on(), onSshSign: vi.fn(async () => removeSign), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -118,6 +118,7 @@ describe("App", () => {
     expect(appMod.initVault).toHaveBeenCalledOnce();
     expect(appMod.loadShells).toHaveBeenCalledOnce();
     expect(apiMod.onTermExit).toHaveBeenCalledWith(appMod.handleTermExit);
+    expect(apiMod.onTermEcho).toHaveBeenCalledWith(appMod.handleTermEcho);
     expect(apiMod.onSshClosed).toHaveBeenCalledWith(appMod.handleSshClosed);
     expect(apiMod.onSshSign).toHaveBeenCalledWith(appMod.handleSshSign);
     expect(apiMod.onSshWarning).toHaveBeenCalledWith(appMod.handleSshWarning);
@@ -133,7 +134,7 @@ describe("App", () => {
     unlisten.count = 0;
     unmount();
     expect(removeSign).toHaveBeenCalledTimes(1);
-    expect(unlisten.count).toBe(8);
+    expect(unlisten.count).toBe(9);
   });
 
   it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
@@ -158,7 +159,7 @@ describe("App", () => {
     unlisten.count = 0;
     unmount();
     expect(removeSign).toHaveBeenCalledTimes(1);
-    expect(unlisten.count).toBe(7);
+    expect(unlisten.count).toBe(8);
     errSpy.mockRestore();
   });
 
@@ -443,6 +444,49 @@ describe("App", () => {
     expect(document.querySelector("input[type=password]")).not.toBeNull();
   });
 
+  // The backend does this when the page of a shown window renders nothing (show.rs)
+  it.each(["locked", "unlocked"] as const)("switching the webview off and on keeps the vault %s and the focus", async (vault) => {
+    vi.useFakeTimers();
+    app.vault = vault;
+    app.paletteOpen = vault === "unlocked";
+    render(App);
+    await vi.advanceTimersByTimeAsync(1000);
+    const focused = document.activeElement as HTMLInputElement;
+    expect(focused.tagName).toBe("INPUT");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      window.dispatchEvent(new Event("blur"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(50);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(20_000);
+    } finally {
+      visibility.mockRestore();
+    }
+    expect(document.activeElement).toBe(focused);
+    expect(app.vault).toBe(vault);
+    expect(appMod.lockVault).not.toHaveBeenCalled();
+  });
+
+  it("on Windows the native background follows the theme", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const before = settings.theme;
+    try {
+      settings.theme = "dark";
+      render(App);
+      await flush();
+      expect(ipc.argsOf("set_window_background")).toEqual([{ dark: true }]);
+      settings.theme = "light";
+      await flush();
+      expect(ipc.argsOf("set_window_background").at(-1)).toEqual({ dark: false });
+    } finally {
+      settings.theme = before;
+      platform.mockRestore();
+    }
+  });
+
   it("locks automatically when idle; activity resets the timer; 0 minutes is off", async () => {
     vi.useFakeTimers();
     settings.autoLockMinutes = 5;
@@ -686,14 +730,15 @@ describe("App", () => {
     }
   });
 
-  it("without a tray prevents a hidden start and reports the write error", async () => {
+  // The Linux panel may start after the app at login. The backend opens the window when there is no tray.
+  it("a tray that is missing at this start does not change the setting for the next login; a write error is reported", async () => {
     const before = { startMinimized: settings.startMinimized, closeToTray: settings.closeToTray };
     try {
       Object.assign(settings, { startMinimized: true, closeToTray: true });
       ipc = mockApi({ set_close_to_tray: () => false, set_start_minimized: () => Promise.reject("denied") });
       render(App);
       await flush();
-      expect(ipc.argsOf("set_start_minimized")).toEqual([{ enabled: false }]);
+      expect(ipc.argsOf("set_start_minimized")).toEqual([{ enabled: true }]);
       expect(platformState.trayAvailable).toBe(false);
       expect(platformState.startMinimizedError).toBe(true);
     } finally {

@@ -88,6 +88,25 @@ describe("ProfileDialog — new session", () => {
     expect(dialogOpen()).toBe(true);
   });
 
+  it("a pasted, percent-encoded WebDAV base path is decoded once; a saved one is left alone", async () => {
+    const saved = prof({ id: "dav", name: "Cloud", protocol: "webdavs", host: "cloud.example.com", port: 443, webdavPath: "/dav/100%25" });
+    const { unmount } = render(ProfileDialog, { profile: saved, onclose: vi.fn() });
+    await type("Name", "Cloud 2");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ name: "Cloud 2", webdavPath: "/dav/100%25" });
+    unmount();
+    for (const [typed, path] of [
+      ["/remote.php/dav/files/ann%40example.com/My%20Files", "/remote.php/dav/files/ann@example.com/My Files"],
+      ["/dav/50%", "/dav/50%"],
+    ]) {
+      const dialog = render(ProfileDialog, { profile: saved, onclose: vi.fn() });
+      await type("Base path (optional)", typed);
+      await submit();
+      expect(api.argsOf("profile_save").at(-1)!.profile).toMatchObject({ webdavPath: path });
+      dialog.unmount();
+    }
+  });
+
   it("whitespace-only fields count as empty; spaces in the host are rejected", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await type("Name", "   ");
@@ -544,6 +563,15 @@ describe("ProfileDialog — new session", () => {
     expect(box.closest("details")?.open).toBe(true);
     await fireEvent.change(screen.getAllByLabelText("Protocol").at(-1)!, { target: { value: "telnet" } });
     expect(screen.queryByLabelText(LABEL)).toBeNull();
+  });
+
+  it("Telnet: the user name of an older import is shown as the one to send, and saved only with the form", async () => {
+    const api = mockApi({ profiles_list: () => [], profile_save: (a) => a.profile });
+    render(ProfileDialog, { profile: prof({ id: "t1", protocol: "telnet", port: 23, username: "alice" }), onclose: vi.fn() });
+    expect((screen.getByLabelText(/NEW-ENVIRON USER/) as HTMLInputElement).value).toBe("alice");
+    expect(api.called("profile_save")).toBe(false);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ username: "", telnet: { ttype: "", user: "alice" } });
   });
 
   it("expect / auto-respond rules: translated heading, every field named by its rule", async () => {
@@ -1488,6 +1516,19 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     expect((screen.getByRole("checkbox", { name: "Redirect printers" }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it("imports sound and microphone from a .rdp file and flags the microphone", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    const fileInput = document.querySelector('input[type="file"][accept=".rdp"]') as HTMLInputElement;
+    const rdp = "full address:s:192.0.2.30\r\naudiomode:i:2\r\naudiocapturemode:i:1\r\n";
+    Object.defineProperty(fileInput, "files", { value: [new File([rdp], "x.rdp")], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+    expect((screen.getByRole("checkbox", { name: "Redirect remote audio" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Redirect microphone" }) as HTMLInputElement).checked).toBe(true);
+    expect(toasts.some((t) => t.kind === "info" && t.message.includes("Review them before saving"))).toBe(true);
+  });
+
   it("refuses an RD Gateway together with a jump host before saving", async () => {
     app.profiles = [prof({ id: "bastion", name: "Bastion" })];
     api = mockApi({ profile_save: () => savedProfile });
@@ -1897,5 +1938,21 @@ describe("ProfileDialog — linked identity, group defaults, transfer limit", ()
     expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull();
     expect(dialogOpen()).toBe(false);
     expect(onclose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ProfileDialog — serial port", () => {
+  it("names parity and flow control like the open dialog, and saves a baud rate the backend takes", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await tick();
+    await fireEvent.change(screen.getAllByLabelText("Protocol").at(-1)!, { target: { value: "serial" } });
+    const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.text);
+    expect(options("Parity")).toEqual(["None", "Odd", "Even", "Mark (1)", "Space (0)"]);
+    expect(options("Flow control")).toEqual(["None", "Software (XON/XOFF)", "Hardware (RTS/CTS)"]);
+    await type("Name", "Console");
+    await type("Device", "COM3");
+    await type("Baud rate", "5000000000");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "serial", serial: { baud: 4294967295, parity: "none" } });
   });
 });

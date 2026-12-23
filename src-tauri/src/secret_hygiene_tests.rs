@@ -1305,7 +1305,7 @@ fn external_edit_cleanup_purges_stale_secret_temp_copies_and_rejects_bad_editors
 #[test]
 #[ignore = "live global vault e2e: needs a display (DISPLAY/WAYLAND_DISPLAY) and --test-threads=1"]
 fn live_vault_lifecycle_zero_knowledge_lock_tamper_and_permissions() {
-    use tauri::Manager;
+    use tauri::{Listener, Manager};
 
     let work = tempfile::tempdir().unwrap();
     let work_path = work.path().to_path_buf();
@@ -1514,7 +1514,13 @@ fn live_vault_lifecycle_zero_knowledge_lock_tamper_and_permissions() {
         assert!(vault::is_unlocked());
 
         // Reset cleanly before exit (reset_and_close_sessions avoids failing on Linux hosts without org.freedesktop.secrets).
+        // Every window is told, not only the one that asked: the others hold the old owner's tabs too.
+        let (reset_tx, reset_rx) = std::sync::mpsc::channel();
+        app.listen_any("vault-reset", move |_| reset_tx.send(()).unwrap());
         vault::reset_and_close_sessions().unwrap();
+        reset_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         assert!(!vault::is_unlocked());
         assert!(!vault_path.exists());
     });

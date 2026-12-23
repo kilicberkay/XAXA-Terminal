@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Impr. écran",
   "desktop.typeClipboard": "Saisir le presse-papiers (frappes)",
   "desktop.clipboardTyped": "Presse-papiers saisi sur l’hôte distant",
-  "desktop.vncReceiveClipboard": "Recevoir le presse-papiers distant",
   "desktop.clipboardSync": "Synchronisation du presse-papiers",
   "desktop.clipboardSyncOn": "Synchronisation du presse-papiers activée",
   "desktop.clipboardSyncOff": "Synchronisation du presse-papiers en pause",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "Ces réglages utilisent le moteur intégré",
   "desktop.ironLimits": "Le moteur IronRDP intégré ignore la redirection de périphériques, l'ancien TLS et les options de session, et ne peut pas se connecter via une passerelle RD.",
   "desktop.lockRequested": "Demande de verrouillage envoyée",
-  "desktop.clipboardTextOnly": "Seul du texte peut être collé sur l'ordinateur distant. Les images et fichiers copiés ici ne sont pas envoyés."
+  "desktop.clipboardTextOnly": "Seul du texte peut être collé sur l'ordinateur distant. Les images et fichiers copiés ici ne sont pas envoyés.",
+  "desktop.resizeUnsupported": "Ce serveur ne peut pas modifier la taille du bureau pendant une session.",
+  "desktop.clipboardUnsupported": "Cette session n’a pas de presse-papiers partagé."
 }

@@ -1408,9 +1408,10 @@ fn webdav_s3_ftp_git_scp_rdp_path_and_protocol_invariants() {
             assert!(quoted.starts_with('\'') && quoted.ends_with('\''));
             assert!(!s.chars().any(char::is_control));
         }
+        // A backslash is legal: the name in the header is never used for the local file (see safe_name)
         if let Ok((_mode, _size, name)) = scp::parse_scp_header(&s) {
             assert!(!name.is_empty() && name != "." && name != "..");
-            assert!(!name.contains(['/', '\\']));
+            assert!(!name.contains('/'));
             assert!(!name.chars().any(char::is_control));
         }
 
@@ -1452,7 +1453,6 @@ fn webdav_s3_ftp_git_scp_rdp_path_and_protocol_invariants() {
         "C0644 10 ..",
         "C0644 10 .",
         "C0644 10 a/b",
-        "C0644 10 a\\b",
         "C0644 10 a\0b",
         "C0644 10 a\nb",
         "C9999 10 ok",

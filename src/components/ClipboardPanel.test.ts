@@ -132,6 +132,22 @@ describe("ClipboardPanel", () => {
     ]);
   });
 
+  it("the button used keeps the focus when its row moves (copy, pin)", async () => {
+    await setup([entry("a", "one"), entry("b", "two"), entry("c", "three")]);
+    const row = screen.getByRole("button", { name: "Copy: three" });
+    row.focus();
+    await fireEvent.click(row);
+    await flush();
+    expect(rowTexts()[0]).toBe("three");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy: three" }));
+    const pin = screen.getByRole("button", { name: "Pin: two" });
+    pin.focus();
+    await fireEvent.click(pin);
+    await flush();
+    expect(rowTexts()[0]).toBe("two");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pin: two" }));
+  });
+
   it("arrow keys move between rows; Enter copies", async () => {
     await setup([entry("1", "one"), entry("2", "two"), entry("3", "three")]);
     const [a, b, c] = screen.getAllByRole("button", { name: /^Copy: / });

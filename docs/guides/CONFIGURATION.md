@@ -31,7 +31,7 @@ Use the **Search** box (`Enter` to jump to match) or toggle **Modified settings 
 | **Vault (`vault.xaxa`)** — profiles, secrets, identities, group defaults, snippets, `known_hosts`, TLS cert pins | Linux: `~/.config/com.xaxa.terminal/`<br>Windows: `%APPDATA%\com.xaxa.terminal\`<br>macOS: `~/Library/Application Support/com.xaxa.terminal/`<br>Portable: `<exe_dir>/data/`<br>(or custom BYO-Sync folder) | Yes (Argon2id + XChaCha20-Poly1305) | Yes (BYO-Sync & Encrypted Export) |
 | **Device-local databases** — `history.xaxa`, `clipboard.xaxa`, `scrollback.xaxa`, `versions/` | OS app config directory (or portable `<exe_dir>/data/`; never moved into a custom BYO-Sync vault folder) | Yes (same vault key) | **Never** (device-local only) |
 | **UI preferences & workspaces** — theme, font size, language, tab restore IDs (never secrets), transfer log | System WebView `localStorage` | No (non-sensitive UI state only) | Settings JSON export (guarded) |
-| **Windows startup diagnostics** | `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` (first 120 s) | No (local file only) | Never |
+| **Windows startup diagnostics** | `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` (start and every time a window is shown) | No (local file only) | Never |
 
 ## Bring-Your-Own Sync (BYO-Sync)
 

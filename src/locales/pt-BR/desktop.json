@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Digitar área de transferência (teclas)",
   "desktop.clipboardTyped": "Área de transferência digitada no remoto",
-  "desktop.vncReceiveClipboard": "Receber a área de transferência remota",
   "desktop.clipboardSync": "Sincronização da área de transferência",
   "desktop.clipboardSyncOn": "Sincronização da área de transferência ativada",
   "desktop.clipboardSyncOff": "Sincronização da área de transferência pausada",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "Estas opções usam o mecanismo integrado",
   "desktop.ironLimits": "O mecanismo IronRDP integrado ignora o redirecionamento de dispositivos, o TLS legado e as opções de sessão, e não consegue conectar por um gateway de RD.",
   "desktop.lockRequested": "Solicitação de bloqueio enviada",
-  "desktop.clipboardTextOnly": "Só é possível colar texto no computador remoto. Imagens e arquivos copiados aqui não são enviados."
+  "desktop.clipboardTextOnly": "Só é possível colar texto no computador remoto. Imagens e arquivos copiados aqui não são enviados.",
+  "desktop.resizeUnsupported": "Este servidor não consegue alterar o tamanho da área de trabalho durante uma sessão.",
+  "desktop.clipboardUnsupported": "Esta sessão não tem área de transferência compartilhada."
 }

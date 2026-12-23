@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { activeTab, app, beforeLock, beforeQuit, draftTargets, sendDraft, saveSnippets, tabProfile } from "../lib/app.svelte";
-  import { NAME_MAX, rankSnippetsForProfile, snippetError, snippetVars, type Snippet } from "../lib/snippets";
+  import { CONTROL_CHARS, NAME_MAX, rankSnippetsForProfile, snippetError, snippetVars, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import { recordClip } from "../lib/clipboard.svelte";
@@ -18,6 +18,7 @@
   let draft = $state("");
   let selected = $state<string[]>([]);
   let execute = $state(false);
+  const draftBad = $derived(CONTROL_CHARS.test(draft));
   const targets = $derived(composing ? draftTargets() : []);
   const tags = $derived([...new Set(targets.flatMap((target) => target.tags))]);
   const chosen = $derived(targets.filter((target) => selected.includes(target.id)));
@@ -440,7 +441,8 @@
 
 <Modal bind:open={composing} title={t("snippets.compose")} width="max-w-lg">
   <label class="label" for="{uid}-draft">{t("snippets.command")}</label>
-  <input id="{uid}-draft" class="field font-mono" dir="ltr" autocomplete="off" spellcheck="false" bind:value={draft} />
+  <input id="{uid}-draft" class="field font-mono" dir="ltr" autocomplete="off" spellcheck="false" bind:value={draft} aria-invalid={draftBad} aria-describedby={draftBad ? `${uid}-draft-err` : undefined} />
+  <p id="{uid}-draft-err" class="field-error min-h-4" role="alert">{draftBad ? t("snippets.controlChars") : ""}</p>
   <fieldset class="my-3">
     <legend class="label">{t("snippets.targets")}</legend>
     {#if tags.length}
@@ -465,7 +467,7 @@
   <label class="check"><input type="checkbox" bind:checked={execute} />{t("snippets.executeOnEnter")}</label>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (composing = false)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-primary" disabled={!draft.trim() || !chosen.length} onclick={() => {
+    <button type="button" class="btn btn-primary" disabled={!draft.trim() || draftBad || !chosen.length} onclick={() => {
       if (sendDraft(selected, draft, execute)) composing = false;
     }}>{t("snippets.sendDraft", { count: chosen.length })}</button>
   {/snippet}

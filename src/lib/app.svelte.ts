@@ -1,7 +1,7 @@
 import { tick, untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
-import { forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
+import { agentNotices, forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
@@ -43,6 +43,7 @@ import {
   type SshClosedEvent,
   type SshWarningEvent,
   type SignRequest,
+  type TermEchoEvent,
   type TermExitEvent,
   type TermOutput,
   type TlsCertInfo,
@@ -53,7 +54,7 @@ import {
 import { tabWindow } from "./windowRole";
 import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
-import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
+import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
@@ -83,8 +84,12 @@ export interface Pane {
   exitReason?: string | null;
   /** A Telnet connection is being made */
   opening?: boolean;
+  /** The Telnet server echoes the input itself, or hides a password: the local echo pauses */
+  serverEcho?: boolean;
   /** Whether it takes part in broadcast input */
   joined: boolean;
+  /** What the pane is joined as (paneKey): the server the user joined by hand, or "ok:" + one that is not production */
+  joinedAs?: string;
   /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
   cwd: string | null;
   /** Folder a local shell reported (OSC 7 or 9;9) or the one it is opened in (session restore, "New tab in this folder") */
@@ -619,6 +624,11 @@ const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setu
  */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  vaultWasReset();
+}
+
+/** The clean-up of every window after a reset: a tab or session record left here would come back in the next owner's vault */
+export function vaultWasReset(): void {
   if (queueKey) writeStore(queueKey, null);
   queueKey = null;
   deferredTransfers = [];
@@ -641,6 +651,7 @@ export async function resetVault(): Promise<void> {
   resetHistory();
   resetVersions();
   clearTransferLog();
+  agentNotices.clear();
   workspaces.splice(0);
   writeStore(WORKSPACES_KEY, null);
   clipboardLocked();
@@ -1146,6 +1157,22 @@ function findSaved(target: { host: string; port: number; portGiven: boolean }, m
   return app.profiles.find((p) => match(p) && p.host.toLowerCase() === h && (!target.portGiven || p.port === target.port));
 }
 
+/**
+ * Whether a saved S3 session is on this server (host and port, 443 if none is typed) and may show the bucket. An address
+ * is always `host[:port][/bucket]`: a bucket name alone names a server that no session has.
+ */
+function onS3Server(p: Profile, endpoint: string, bucket: string | null): boolean {
+  const server = (address: string) => {
+    const { protocol, hostname, port } = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+    return `${hostname}:${port || (protocol === "http:" ? 80 : 443)}`;
+  };
+  try {
+    return server(p.s3?.endpoint || p.host) === server(endpoint) && (!bucket || !p.s3?.bucket || p.s3.bucket === bucket);
+  } catch {
+    return false;
+  }
+}
+
 /** Unsaved SSH/SFTP tab from a typed target (agent auth unless a key file was given) */
 function openQuickSsh(host: string, port: number, username: string, keyPath: string | null, sftp: boolean, fmPaths?: { remote: string }): void {
   const req: ConnectRequest = {
@@ -1228,10 +1255,7 @@ export function quickConnect(text: string): boolean {
   if (protocol === "s3") {
     const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
     const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
-    const h = host.toLowerCase();
-    const saved = app.profiles.find(
-      (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h) && (!username || p.username === username),
-    );
+    const saved = app.profiles.find((p) => p.protocol === "s3" && onS3Server(p, endpoint, bucket) && (!username || p.username === username));
     if (saved) {
       void openProfile(saved, "ssh", remote);
       return true;
@@ -1250,14 +1274,17 @@ export function quickConnect(text: string): boolean {
       secret: null,
       saveSecret: false,
     };
-    void connectS3Tab(addTab({ kind: "s3", title: bucket ? `${host}/${bucket}` : host, s3Req, offerSave: true }));
+    void connectS3Tab(addTab({ kind: "s3", title: bucket ? `${host}/${bucket}` : host, s3Req, offerSave: true, ...(remote ? { fmPaths: remote } : {}) }));
     return true;
   }
 
   if (protocol === "webdav" || protocol === "webdavs") {
     const saved = findSaved(parsed, (p) => p.protocol === protocol && sameUser(p));
     if (saved) {
-      void openProfile(saved, "ssh", remote);
+      // Folders of a session start at its base path, an address names the whole path
+      const base = `/${(saved.webdavPath ?? "").replace(/^\/+|\/+$/g, "")}`;
+      const below = remote && base !== "/" && `${path}/`.startsWith(`${base}/`);
+      void openProfile(saved, "ssh", below ? { remote: path!.slice(base.length) || "/" } : remote);
       return true;
     }
     if (!username) {
@@ -1651,6 +1678,7 @@ function removeTab(id: string): Tab | undefined {
   const retrying = !!tab.reconnect;
   if (retrying) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  for (const p of tab.panes) stopWaiting(p.id);
   forgetTab(id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
@@ -1868,8 +1896,8 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
   app.tabs.push({
     ...src,
     id: uid(),
-    // Like a new pane: with Multi command on here it does not join by itself
-    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec })),
+    // Like a new pane: with Multi command on here it does not join by itself, and a production pane joined there not at all
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec, joinedAs: undefined })),
     focusedPane: fresh(src.focusedPane) ?? "",
     zoomed: fresh(src.zoomed),
     reconnect: null,
@@ -2166,9 +2194,9 @@ export function setTabColor(tab: Tab, color: ProfileColor | null): void {
 /** This tab's own color first, then its profile's */
 export const tabColor = (tab: Tab): ProfileColor | undefined => tab.color ?? tabProfile(tab)?.color ?? undefined;
 
-/** Color tag for a specific pane (its own SSH profile color, falling back to the tab's color) */
+/** Color tag for a specific pane (its own profile's color, falling back to the tab's color) */
 export const paneColor = (tab: Tab, pane: Pane): ProfileColor | undefined => {
-  const pid = pane.source?.kind === "ssh" ? pane.source.profileId : null;
+  const pid = pane.source && pane.source.kind !== "local" ? pane.source.profileId : null;
   const prof = pid ? app.profiles.find((p) => p.id === pid) : null;
   return prof?.color ?? tabColor(tab);
 };
@@ -2407,7 +2435,7 @@ export function moveActiveTab(dir: 1 | -1): void {
 export function tabStatus(tab: Tab): Status | null {
   if (tab.kind === "forwards") return null;
   if (tab.kind === "local" || tab.kind === "serial" || tab.kind === "telnet") {
-    if (tab.kind === "telnet" && tab.panes.some((p) => p.opening)) return "connecting";
+    if (tab.kind !== "local" && tab.panes.some((p) => p.opening)) return "connecting";
     return tab.panes.every((p) => p.exited) ? "closed" : "connected";
   }
   if (tab.connecting) return "connecting";
@@ -2574,6 +2602,7 @@ export async function requestClosePane(tab: Tab, paneId: string, reopenToast = i
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
   cancelPaneCommand(paneId);
+  stopWaiting(paneId);
   app.focusSeq++;
   const at = tab.panes.findIndex((p) => p.id === paneId);
   const conn = paneConn(tab.panes[at]);
@@ -2627,10 +2656,12 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
   syncTitle(tab);
 };
 /**
- * Activates the next pane (after the focused one, across tabs, wrapping) whose agent is in the given state.
+ * Activates the next pane (after the focused one, across tabs, then the other windows, wrapping) whose agent is in the
+ * given state.
  * Returns false when there is none.
  */
 export function focusNextAgent(state: AgentState): boolean {
+  const others = [...otherWindows.values()].filter((w) => (state === "idle" ? 0 : state === "blocked" ? w.waiting : w[state])).length;
   const all = app.order.flatMap((id) => {
     const tab = app.tabs.find((t) => t.id === id);
     return tab ? tab.panes.map((pane) => ({ tab, pane })) : [];
@@ -2640,11 +2671,17 @@ export function focusNextAgent(state: AgentState): boolean {
   for (let k = 1; k <= all.length; k++) {
     const { tab, pane } = all[(start + k) % all.length];
     if (pane.agent?.state !== state) continue;
+    // Past the last one here: every other window gets its turn before the round starts again
+    if (start + k >= all.length && elsewhere < others) break;
+    elsewhere = 0;
     jumpToPane(tab, pane);
     return true;
   }
+  elsewhere++;
   return state !== "idle" && focusOtherWaitingWindow(state);
 }
+/** Other windows focusNextAgent showed since the last agent in this one */
+let elsewhere = 0;
 
 /**
  * Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started. zoom (Projects view): true shows
@@ -2713,6 +2750,8 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, TermExitEvent>();
+/** The same for Telnet servers that echo from the start */
+const earlyEchoes = new Map<string, boolean>();
 /** Fallback wait (ms) before writing a queued command if the shell sends neither OSC 133;A nor initial output */
 export const COMMAND_READY_FALLBACK_MS = 1200;
 /** Short settle delay (ms) after first non-prompt output so a prompt/OSC 133;A right after a banner can land first */
@@ -2793,6 +2832,8 @@ export function cancelPaneCommand(paneId: string): boolean {
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
   pane.opening = false;
+  pane.serverEcho = earlyEchoes.get(termId) ?? false;
+  earlyEchoes.delete(termId);
   const entry = pendingCommands.get(pane.id);
   if (entry) {
     entry.termId = termId;
@@ -2812,6 +2853,8 @@ export const setOpening = (pane: Pane): void => {
 };
 export const setJoined = (pane: Pane, joined: boolean): void => {
   pane.joined = joined;
+  const tab = app.tabs.find((t) => t.panes.includes(pane));
+  pane.joinedAs = joined && tab ? paneKey(tab, pane) : undefined;
 };
 export const toggleSidePanel = (tab: Tab): void => {
   tab.sidePanel = !tab.sidePanel;
@@ -3073,7 +3116,7 @@ async function connectProfile(p: Profile): Promise<string | null> {
   const run = (async () => {
     try {
       const req = profileReq(p);
-      const connId = await connectSsh(req, p.name);
+      const connId = await connectSsh(req, p.name, p.id);
       if (!connId || !registerSsh(connId, p.name, req)) return null;
       void startTunnels(connId);
       return connId;
@@ -3118,9 +3161,35 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 /** Telnet needs no shared connection: like a local shell, each pane opens its own session */
 const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
 
+/**
+ * Where the pane's Telnet session connects now; null for other panes. The address and its options come from the profile
+ * as it is now (kept in the tab or pane, which show it), or from neither: without the profile only the address is left.
+ */
+export function telnetTarget(tab: Tab, pane: Pane): { host: string; port: number; options?: Profile["telnet"] } | null {
+  const at = pane.source ? (pane.source.kind === "telnet" ? pane.source : null) : tab.kind === "telnet" ? tab.telnet : null;
+  if (!at) return null;
+  const p = at.profileId ? app.profiles.find((x) => x.id === at.profileId && x.protocol === "telnet") : undefined;
+  if (p) Object.assign(at, { host: p.host, port: p.port });
+  return { host: at.host, port: at.port, options: p?.telnet };
+}
+
 const paneConnectSeq = new WeakMap<Pane, number>();
-/** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
-const profileWaiters = new Map<string, number>();
+/** Ids of the panes waiting for a profile's connection: while any wait, a cancelled pane must not close the shared connection */
+const profileWaiters = new Map<string, string[]>();
+
+function setWaiters(profileId: string, panes: string[]): void {
+  if (panes.length) profileWaiters.set(profileId, panes);
+  else profileWaiters.delete(profileId);
+}
+
+/** A closed pane waits no longer; with the last one the connection's open question goes too */
+function stopWaiting(paneId: string): void {
+  for (const [profileId, panes] of profileWaiters) {
+    if (!panes.includes(paneId)) continue;
+    setWaiters(profileId, panes.filter((id) => id !== paneId));
+    if (!profileWaiters.has(profileId)) dismissPrompts(profileId);
+  }
+}
 
 /** Releases the connection if no other pane is waiting (that pane may not have bound the connection yet) */
 function releaseUnclaimed(profileId: string, connId: string | null): void {
@@ -3142,14 +3211,15 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   }
   const p = target.profile;
   pane.connecting = true;
-  profileWaiters.set(p.id, (profileWaiters.get(p.id) ?? 0) + 1);
+  setWaiters(p.id, [...(profileWaiters.get(p.id) ?? []), pane.id]);
   let connId: string | null;
   try {
     connId = await connectProfile(p);
   } finally {
-    const n = (profileWaiters.get(p.id) ?? 1) - 1;
-    if (n > 0) profileWaiters.set(p.id, n);
-    else profileWaiters.delete(p.id);
+    const waiting = [...(profileWaiters.get(p.id) ?? [])];
+    const at = waiting.indexOf(pane.id);
+    if (at >= 0) waiting.splice(at, 1);
+    setWaiters(p.id, waiting);
   }
   if (paneConnectSeq.get(pane) !== seq) {
     releaseUnclaimed(p.id, connId);
@@ -3188,6 +3258,35 @@ const visiblePanes = (): Pane[] => app.tabs.flatMap(shownPanes);
 /** Panes drawn in the tab's grid: not in a hidden cell, not behind another pane's zoom */
 const shownPanes = (t: Tab): Pane[] => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed);
 
+/** The saved profile the pane runs on, also when the profiles are not loaded */
+const paneProfileId = (tab: Tab, pane: Pane): string | null =>
+  (pane.source ? (pane.source.kind === "local" ? null : pane.source.profileId) : tabProfileId(tab)) ?? null;
+const paneKey = (tab: Tab, pane: Pane): string => `${pane.source?.kind ?? "tab"}:${paneProfileId(tab, pane) ?? tabProfileId(tab) ?? ""}`;
+/** Its profile is not loaded (vault locked, loading, failed): it may be production */
+const colorUnknown = (tab: Tab, pane: Pane): boolean => app.profilesStatus !== "ready" && !app.profiles.length && !!paneProfileId(tab, pane);
+/** Whether the pane may take part without being joined by hand */
+const autoJoins = (tab: Tab, pane: Pane): boolean => !isProdPane(tab, pane) && !colorUnknown(tab, pane);
+
+/**
+ * A production pane takes part only if the user joined it by hand as that server. Checked here, not where panes change:
+ * a pane becomes production by a split, another source, a move, or a new color of its session or tab.
+ * While its color is unknown it also stays if it was joined as a server that was not production.
+ */
+function guardProduction(): void {
+  if (!app.multiExec) return;
+  for (const t of app.tabs)
+    for (const p of t.panes) {
+      const key = paneKey(t, p);
+      const auto = autoJoins(t, p);
+      if (p.joined && !auto && p.joinedAs !== key && (isProdPane(t, p) || p.joinedAs !== `ok:${key}`)) p.joined = false;
+      const as = !p.joined ? undefined : auto && app.profilesStatus === "ready" ? `ok:${key}` : p.joinedAs;
+      if (p.joinedAs !== as) p.joinedAs = as;
+    }
+}
+$effect.root(() => {
+  $effect(guardProduction);
+});
+
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
   if (on) {
@@ -3196,7 +3295,7 @@ export function setMultiExec(on: boolean): void {
       const isActive = t === active;
       const cap = capacity(t.layout);
       t.panes.forEach((p, i) => {
-        p.joined = isActive && i < cap && !isProdPane(t, p);
+        p.joined = isActive && i < cap && autoJoins(t, p);
       });
     }
   }
@@ -3206,7 +3305,7 @@ export function setMultiExec(on: boolean): void {
 export function broadcastAll(): void {
   app.multiExec = true;
   for (const t of app.tabs) {
-    for (const p of t.panes) p.joined = !isProdPane(t, p);
+    for (const p of t.panes) p.joined = autoJoins(t, p);
   }
 }
 
@@ -3289,7 +3388,7 @@ export function draftTargets() {
 }
 
 export function sendDraft(ids: string[], command: string, execute: boolean): boolean {
-  if (!command.trim() || /[\x00-\x1f\x7f]/.test(command)) return false;
+  if (!command.trim() || CONTROL_CHARS.test(command)) return false;
   const targets = draftTargets().filter((target) => ids.includes(target.id));
   if (!targets.length || targets.length !== ids.length) return false;
   writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""), true);
@@ -3301,6 +3400,7 @@ export function sendDraft(ids: string[], command: string, execute: boolean): boo
  * paste: the data is pasted text, with the paste markers of this pane's mode
  */
 export function sendInput(pane: Pane, data: string, broadcast = true, seen = false, paste = false): void {
+  if (broadcast) guardProduction(); // the effect may not have run yet
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   // The pane typed into counts even if its shell has ended
   if (seen) markAgentSeen(pane);
@@ -3352,8 +3452,9 @@ type ReqField = "req" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq";
 /** The tab's connection request, whichever protocol it is (a tab has at most one) */
 const tabReq = (tab: Pick<Tab, ReqField>) => tab.req ?? tab.ftpReq ?? tab.s3Req ?? tab.webdavReq ?? tab.vncReq ?? tab.rdpReq ?? null;
 
-export const tabProfile = (tab: Pick<Tab, ReqField>): Profile | undefined => {
-  const pid = tabReq(tab)?.profileId;
+const tabProfileId = (tab: Pick<Tab, ReqField | "telnet" | "serial">) => (tabReq(tab) ?? tab.telnet ?? tab.serial)?.profileId;
+export const tabProfile = (tab: Pick<Tab, ReqField | "telnet" | "serial">): Profile | undefined => {
+  const pid = tabProfileId(tab);
   return pid ? app.profiles.find((p) => p.id === pid) : undefined;
 };
 
@@ -3671,7 +3772,7 @@ async function reconnectFtpQuiet(tab: Tab): Promise<QuietResult> {
     connId = await api.ftpConnect({ ...req, secret: null, saveSecret: false });
   } catch (e) {
     const raw = typeof e === "string" ? e : String(e);
-    return raw.includes("err.ftp.auth") || tlsCertInfo(raw) ? "user" : "retry";
+    return raw.includes("err.ftp.auth") || raw.includes("err.ftp.tlsRequired") || tlsCertInfo(raw) ? "user" : "retry";
   }
   return {
     adopt: () => {
@@ -4368,6 +4469,16 @@ function attachConn(tab: Tab, connId: string, req: ConnectRequest): boolean {
   return true;
 }
 
+export function handleTermEcho({ termId, remote }: TermEchoEvent): void {
+  const p = allPanes().find((p) => p.termId === termId);
+  if (p) {
+    p.serverEcho = remote;
+    return;
+  }
+  earlyEchoes.set(termId, remote);
+  setTimeout(() => earlyEchoes.delete(termId), 30_000);
+}
+
 export function handleTermExit(e: TermExitEvent): void {
   const p = allPanes().find((p) => p.termId === e.termId);
   if (!p) {
@@ -4675,6 +4786,8 @@ function pause(tab: Tab, ms: number | null): Promise<void> {
 export const reconnectNow = (tab: Tab): void => wakers.get(tab.id)?.();
 
 export function cancelReconnect(tab: Tab): void {
+  // A running attempt is given up: autoReconnect drops what it still brings
+  if (tab.reconnect) tab.connecting = false;
   tab.reconnect = null;
   wakers.get(tab.id)?.();
 }
@@ -4756,7 +4869,7 @@ async function autoReconnect(tab: Tab, attempt: () => Promise<QuietResult>): Pro
     Object.assign(r, { at: null, offline: false });
     tab.connecting = true;
     const res = await attempt();
-    tab.connecting = false;
+    if (tab.reconnect === r) tab.connecting = false; // else cancelled: the flag may belong to a newer attempt
     if (!alive()) {
       if (typeof res === "object") res.drop();
       return;
@@ -4847,7 +4960,8 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
       defaultPath: logFileName(tab.title),
       filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
-    if (!path || !active()) return;
+    if (!path) return;
+    if (!active()) return toast(tr("session.terminalNotOpen"));
     const logId = await api.sessionLogStart(termId, path, plain);
     if (active()) Object.assign(pane, { logging: true, logPath: path, logId, manualLog: { path, plain } });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
@@ -5611,7 +5725,7 @@ export type Prompt =
   | { type: "vars"; name: string; vars: string[] }
   /** Generic confirmation for an irreversible action (answer: true/false) */
   | { type: "confirm"; title: string; body: string; action: string };
-/** owner: the tab that opened the dialog; its dialog is cancelled too when the tab closes */
+/** owner: the tab that opened the dialog, or the profile its panes wait for (profileWaiters); it is cancelled when they close */
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void; owner?: string };
 
 class PromptState {
@@ -5622,7 +5736,7 @@ export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
 function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
-  if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner))) {
+  if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner) && !profileWaiters.has(owner))) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -5639,7 +5753,7 @@ export function answer(p: ActivePrompt, value: unknown): void {
   p.resolve(value);
 }
 
-/** When a tab closes, its open/queued connection dialogs are answered with cancel (null) */
+/** When their owner is gone, open/queued connection dialogs are answered with cancel (null) */
 function dismissPrompts(owner: string): void {
   for (let i = promptQueue.length - 1; i >= 0; i--)
     if (promptQueue[i].owner === owner) promptQueue.splice(i, 1)[0].resolve(null);

@@ -314,6 +314,23 @@ describe("DesktopMonitorWindow", () => {
     expect(container.querySelector("canvas")?.hidden).toBe(true);
   });
 
+  it("draws frames also while its own window reports minimized, and never stops the session's output", async () => {
+    let onFrameId = -1;
+    const m = mockApi({
+      "plugin:window|is_minimized": () => true,
+      rdp_add_mirror: (args) => {
+        onFrameId = (args.onFrame as { id: number }).id;
+      },
+    });
+    const { container } = render(DesktopMonitorWindow, { connId: "c1", idx: 1, ox: 0, oy: 0, vw: 64, vh: 48 });
+    window.dispatchEvent(new Event("blur"));
+    await new Promise((r) => setTimeout(r));
+    internals().runCallback(onFrameId, { index: 0, message: makeRectFrame(0, 0, 1, 1, [1, 2, 3, 255]).buffer });
+    const ctx = getMockCtx(container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement);
+    expect(ctx.drawImage).toHaveBeenCalled();
+    expect(m.called("rdp_set_output_visible")).toBe(false);
+  });
+
   it("a secondary window follows the Unicode, view-only and capture modes of the main window", async () => {
     const m = mockApi();
     const input = { keyboardGrab: false, unicodeInput: true, viewOnly: false };
@@ -356,6 +373,37 @@ describe("DesktopMonitorWindow", () => {
     await fireEvent.keyDown(viewCanvas, { key: "Control", code: "ControlLeft", ctrlKey: true });
     expect(m.argsOf("rdp_sync_os_clipboard")).toEqual([]);
     expect(m.argsOf("rdp_sync_locks")).toEqual([]);
+  });
+
+  it("a lock key pressed first after focus is sent once; the next key syncs the lock state", async () => {
+    const calls: unknown[] = [];
+    mockApi({
+      rdp_key: ({ scancode, down }) => void calls.push([scancode, down]),
+      rdp_sync_locks: ({ capsLock }) => void calls.push(["sync", capsLock]),
+    });
+    const { container } = render(DesktopMonitorWindow, { connId: "rdp-9", idx: 1, ox: 0, oy: 0, vw: 1280, vh: 720 });
+    const canvas = container.querySelector("canvas")!;
+    await fireEvent.focus(canvas);
+    await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+    await fireEvent.keyDown(canvas, { key: "A", code: "KeyA", modifierCapsLock: true });
+    await waitFor(() => expect(calls).toEqual([[0x3a, true], [0x3a, false], ["sync", true], [0x1e, true]]));
+  });
+
+  it("on macOS every Caps Lock change is a whole key press for the server", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    try {
+      const m = mockApi({ rdp_key: () => undefined, rdp_sync_locks: () => undefined });
+      const { container } = render(DesktopMonitorWindow, { connId: "rdp-9", idx: 1, ox: 0, oy: 0, vw: 1280, vh: 720 });
+      const canvas = container.querySelector("canvas")!;
+      // Switching it on sends only keydown, switching it off only keyup
+      await fireEvent.keyDown(canvas, { key: "CapsLock", code: "CapsLock", modifierCapsLock: true });
+      await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false]));
+      await fireEvent.keyUp(canvas, { key: "CapsLock", code: "CapsLock" });
+      await waitFor(() => expect(m.argsOf("rdp_key").map((k) => k.down)).toEqual([true, false, true, false]));
+    } finally {
+      agent.mockRestore();
+    }
   });
 
   it("F11 closes the screens, Ctrl+Alt+Home only releases the keyboard", async () => {
@@ -514,6 +562,7 @@ describe("DesktopMonitorWindow", () => {
       viewport: vi.fn(),
       bindFramebuffer: vi.fn(),
       drawArrays: vi.fn(),
+      getExtension: vi.fn(() => null),
     };
     ctxSpy.mockImplementation((kind: string) => (kind === "webgl2" ? (mockGl as unknown as WebGL2RenderingContext) : null));
 
@@ -537,5 +586,31 @@ describe("DesktopMonitorWindow", () => {
 
     expect(texImageCalls).toEqual([[3200, 720]]);
     expect(mockGl.texSubImage2D).toHaveBeenCalledOnce();
+  });
+
+  it("draws on a new canvas, attached again once, when a lost WebGL context does not come back", async () => {
+    const m = mockApi({ rdp_add_mirror: () => undefined, rdp_remove_mirror: () => undefined });
+    vi.useFakeTimers();
+    try {
+      const { container } = render(DesktopMonitorWindow, { connId: "rdp-gl", idx: 1, ox: 1920, oy: 0, vw: 1280, vh: 720 });
+      const canvas = () => container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+      const first = canvas();
+      const attached = m.argsOf("rdp_add_mirror").length;
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(500);
+      first.dispatchEvent(new Event("webglcontextrestored"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).toBe(first);
+      expect(m.argsOf("rdp_add_mirror")).toHaveLength(attached + 1);
+
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      first.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(canvas()).not.toBe(first);
+      expect([canvas().width, canvas().height]).toEqual([1280, 720]);
+      expect(m.argsOf("rdp_add_mirror")).toHaveLength(attached + 2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

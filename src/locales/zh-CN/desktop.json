@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "截屏键 (Print Screen)",
   "desktop.typeClipboard": "模拟键入剪贴板内容",
   "desktop.clipboardTyped": "已将剪贴板内容键入到远程",
-  "desktop.vncReceiveClipboard": "接收远程剪贴板",
   "desktop.clipboardSync": "剪贴板同步",
   "desktop.clipboardSyncOn": "剪贴板同步已开启",
   "desktop.clipboardSyncOff": "剪贴板同步已暂停",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "这些设置将使用内置引擎",
   "desktop.ironLimits": "内置 IronRDP 引擎会忽略设备重定向、旧版 TLS 和会话选项，且无法通过远程桌面网关连接。",
   "desktop.lockRequested": "已发送锁定请求",
-  "desktop.clipboardTextOnly": "远程计算机上只能粘贴文本。在此处复制的图片和文件不会发送。"
+  "desktop.clipboardTextOnly": "远程计算机上只能粘贴文本。在此处复制的图片和文件不会发送。",
+  "desktop.resizeUnsupported": "此服务器无法在会话期间更改桌面大小。",
+  "desktop.clipboardUnsupported": "此会话没有共享剪贴板。"
 }

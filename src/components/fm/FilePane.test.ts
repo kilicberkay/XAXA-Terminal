@@ -6,7 +6,7 @@ import { app } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { transfers, type Transfer } from "../../lib/transfers.svelte";
-import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
 const dialogOpen = vi.hoisted(() => vi.fn());
@@ -200,6 +200,7 @@ describe("FilePane: listing", () => {
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await flush();
     expect(more.getAttribute("aria-expanded")).toBe("false");
+    await expectMenuToggles(more);
   });
 
   it("shows 'Loading…' and aria-busy while loading", async () => {
@@ -816,6 +817,18 @@ describe("FilePane: create folder / rename / delete", () => {
     await fireEvent.blur(inlineBox()!);
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/y.txt" }]);
+  });
+
+  it("leaving or confirming the box without typing keeps a name with outer spaces", async () => {
+    tree["/home/u"].push(ent("/home/u", "trail ", "file", 1));
+    const { ipc } = await remote({}, { sftp_rename: () => null });
+    await fireEvent.click(rows().find((r) => r.querySelector("[data-name]")?.textContent === "trail ")!);
+    await key("F2");
+    await fireEvent.blur(inlineBox()!);
+    await key("F2");
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
   });
 
   it("a remote rename never lands on a name made after the listing was loaded (FTP/S3 renames replace it)", async () => {

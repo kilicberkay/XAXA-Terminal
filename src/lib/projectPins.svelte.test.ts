@@ -292,6 +292,49 @@ describe("jumpToPinnedProject (Alt+1..9)", () => {
   });
 });
 
+describe("a project saved with a drive letter", () => {
+  const PIN = { path: "L:\\srv\\app", name: "app", shell: "powershell" };
+  const opened = () => app.tabs.map((tab) => [tab.shell, tab.panes[0].localCwd]);
+
+  it("opens in its distro when the drive is a mapped WSL share, once; the pin stays as saved", async () => {
+    const ipc = mockApi({ local_folder_target: () => ({ distro: "Ubuntu-24.04", path: "/srv/app" }) });
+    app.shells = [WSL];
+    pinProject(PIN);
+    const saved = localStorage.getItem(PINNED_PROJECTS_KEY);
+    jumpToPinnedProject(1);
+    await flush();
+    expect(ipc.argsOf("local_folder_target")).toEqual([{ path: PIN.path }]);
+    expect(opened()).toEqual([[WSL.id, "/srv/app"]]);
+    // It is open now under its distro: the next jump goes there
+    openLocalIn(null, "/work/other");
+    jumpToPinnedProject(1);
+    await flush();
+    expect(app.tabs).toHaveLength(2);
+    expect(app.activeId).toBe(app.tabs[0].id);
+    expect(localStorage.getItem(PINNED_PROJECTS_KEY)).toBe(saved);
+  });
+
+  it("opens as saved when it is no WSL share, its distro is not detected or the folder cannot be read", async () => {
+    app.shells = [WSL];
+    pinProject(PIN);
+    const answers: (() => unknown)[] = [
+      () => ({ distro: null, path: PIN.path, fixedDrive: false }),
+      () => ({ distro: "Gone", path: "/srv/app" }),
+      () => {
+        throw "err.local.cwd";
+      },
+    ];
+    for (const local_folder_target of answers) {
+      mockApi({ local_folder_target });
+      Object.assign(app, { tabs: [], order: [], activeId: null });
+      jumpToPinnedProject(1);
+      await flush();
+      expect(opened()).toEqual([["powershell", PIN.path]]);
+    }
+    expect(toasts).toEqual([]);
+  });
+});
+
 describe("jumpToPinnedProject with the project open in a tab window", () => {
   it("brings that window forward instead of opening a second terminal", async () => {
     const ipc = mockApi({ tab_window_focus: () => undefined });

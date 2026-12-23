@@ -29,6 +29,7 @@
   import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { safeDecode } from "../lib/protocols";
   import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { clearClipboardLater } from "../lib/clipboard.svelte";
@@ -179,7 +180,8 @@
     followCwd: src?.followCwd ?? false,
     rfc2217: !!src?.telnet?.rfc2217,
     telnetType: src?.telnet?.ttype ?? "",
-    telnetUser: src?.telnet?.user ?? "",
+    // An older import kept it as the login name, which Telnet does not send
+    telnetUser: src?.telnet?.user || (src?.protocol === "telnet" ? src.username : "") || "",
     serialBaud: initialLine?.baud ?? 115200,
     serialDataBits: initialLine?.dataBits ?? SERIAL_DEFAULTS.dataBits,
     serialParity: (initialLine?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
@@ -743,6 +745,8 @@
       if (parsed.adminSession !== undefined) f.rdpAdminSession = parsed.adminSession;
       if (parsed.startProgram !== undefined) f.rdpStartProgram = parsed.startProgram;
       if (parsed.loadBalanceInfo !== undefined) f.rdpLoadBalanceInfo = parsed.loadBalanceInfo;
+      if (parsed.audio !== undefined) f.rdpAudio = parsed.audio;
+      if (parsed.microphone !== undefined) f.rdpMicrophone = parsed.microphone;
       if (
         (parsed.width !== undefined && parsed.height !== undefined) ||
         parsed.scaleFactor !== undefined ||
@@ -755,14 +759,16 @@
         parsed.smartcards ||
         parsed.adminSession ||
         parsed.startProgram ||
-        parsed.loadBalanceInfo
+        parsed.loadBalanceInfo ||
+        parsed.audio === false ||
+        parsed.microphone
       ) {
         rdpSettingsOpen = true;
       }
       if (parsed.gateway || parsed.adminSession || parsed.startProgram || parsed.loadBalanceInfo) rdpAdvancedOpen = true;
       toast(t("profile.importRdpLoaded"), "success");
       // A downloaded .rdp file can run a program or reach local devices: make that visible before saving.
-      if (parsed.startProgram || parsed.printers || parsed.smartcards || parsed.adminSession || parsed.gateway) {
+      if (parsed.startProgram || parsed.printers || parsed.smartcards || parsed.microphone || parsed.adminSession || parsed.gateway) {
         toast(t("profile.importRdpReview"), "info");
       }
     } catch {
@@ -793,6 +799,8 @@
       adminSession: f.rdpAdminSession,
       startProgram: f.rdpStartProgram,
       loadBalanceInfo: f.rdpLoadBalanceInfo,
+      audio: f.rdpAudio,
+      microphone: f.rdpMicrophone,
     });
     const safeName =
       (f.name.trim() || host)
@@ -884,7 +892,7 @@
         }
       }
       const line = {
-        baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+        baud: Math.min(4294967295, Math.max(1, Math.trunc(Number(f.serialBaud) || 115200))),
         dataBits: f.serialDataBits,
         parity: f.serialParity,
         stopBits: f.serialStopBits,
@@ -923,7 +931,10 @@
                 },
               }
             : {}),
-          ...(isWebDav && f.webdavPath.trim() ? { webdavPath: f.webdavPath.trim() } : {}),
+          // A copied address is percent-encoded; an unchanged path is decoded already
+          ...(isWebDav && f.webdavPath.trim()
+            ? { webdavPath: f.webdavPath === src?.webdavPath ? f.webdavPath : safeDecode(f.webdavPath.trim()) }
+            : {}),
           ...(isRdp && f.rdpDomain.trim() ? { rdpDomain: f.rdpDomain.trim() } : {}),
           ...(() => {
             if (!isDesktop) return {};
@@ -1272,12 +1283,12 @@
       {#if isSerial || (f.protocol === "telnet" && f.rfc2217)}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
-          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" list="pf-bauds" bind:value={f.serialBaud} />
+          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" max="4294967295" list="pf-bauds" bind:value={f.serialBaud} />
           <datalist id="pf-bauds">
             {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000] as b (b)}<option value={b}></option>{/each}
           </datalist>
         </div>
-        <div class="col-span-6 grid grid-cols-4 gap-2">
+        <div class="col-span-6 grid grid-cols-2 gap-2">
           <div>
             <label class="label" for="pf-s-bits">{t("sidebar.serialDataBits")}</label>
             <select id="pf-s-bits" class="field" bind:value={f.serialDataBits}>
@@ -1287,7 +1298,7 @@
           <div>
             <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
             <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
-              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{p}</option>{/each}
+              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{t(`sidebar.serialParity_${p}`)}</option>{/each}
             </select>
           </div>
           <div>
@@ -1299,7 +1310,7 @@
           <div>
             <label class="label" for="pf-s-flow">{t("sidebar.serialFlow")}</label>
             <select id="pf-s-flow" class="field" bind:value={f.serialFlowControl}>
-              {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{fc}</option>{/each}
+              {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{t(`sidebar.serialFlow_${fc}`)}</option>{/each}
             </select>
           </div>
         </div>

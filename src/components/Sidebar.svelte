@@ -46,7 +46,7 @@
   import { record, type HistoryType } from "../lib/history.svelte";
   import { creds, identityOf, resolveProfile, usesLogin } from "../lib/credentials.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GroupDefaultsDialog from "./GroupDefaultsDialog.svelte";
   import GroupPicker from "./GroupPicker.svelte";
@@ -746,6 +746,8 @@
   let serialOpen = $state(false);
   let serialPorts = $state<string[]>([]);
   let serialPort = $state("");
+  /** The device was typed or chosen by the user: the list never replaces it */
+  let serialTyped = false;
   let serialBaud = $state(115200);
   const serialLine = $state<SerialSettings>({ ...SERIAL_DEFAULTS });
   let serialLoading = $state(false);
@@ -754,7 +756,10 @@
     serialLoading = true;
     try {
       serialPorts = await api.serialPorts();
-      if (!serialPorts.includes(serialPort)) serialPort = serialPorts[0] ?? "";
+      if (!serialPort || (!serialTyped && !serialPorts.includes(serialPort))) {
+        serialPort = serialPorts[0] ?? "";
+        serialTyped = false;
+      }
     } catch (e) {
       serialPorts = [];
       toast(errorText(e), "error");
@@ -762,6 +767,11 @@
       serialLoading = false;
     }
   }
+
+  /** One device can have two names: a by-id link on Linux, tty.* and cu.* on macOS */
+  const serialDevices = $derived(
+    serialPorts.filter((p) => !p.startsWith("/dev/serial/") && !(p.startsWith("/dev/tty.") && serialPorts.includes(p.replace("tty.", "cu.")))).length,
+  );
 
   function showSerial(): void {
     serialOpen = true;
@@ -1202,6 +1212,7 @@
           data-menu-for="bulk-actions"
           aria-expanded={menu?.trigger?.dataset.menuFor === "bulk-actions"}
           onclick={(e) => {
+            if (closedByPress(e.currentTarget)) return;
             const r = e.currentTarget.getBoundingClientRect();
             openMenu(selectedProfiles[0], isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
           }}
@@ -1459,6 +1470,7 @@
                   aria-expanded={menu?.trigger?.dataset.menuFor === `more-${p.id}`}
                   title={t("sidebar.more")}
                   onclick={(e) => {
+                    if (closedByPress(e.currentTarget)) return;
                     // Same as right-click: a row outside the selection becomes the selection
                     if (!selected) selectedIds = [p.id];
                     const r = e.currentTarget.getBoundingClientRect();
@@ -1498,7 +1510,7 @@
   </nav>
 
   <!-- Bottom sections scroll together so they never squeeze the session list out on short windows -->
-  <div class="max-h-[40vh] shrink-0 overflow-y-auto">
+  <div class="max-h-[40vh] min-h-0 overflow-y-auto">
   <div class="border-t border-line p-1.5 text-sm">
     <div class="flex items-center">
       <button
@@ -1576,7 +1588,8 @@
 {/if}
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+  <!-- A row opened from the keyboard is a trigger too, but not a menu button -->
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} button={menu.trigger?.dataset.menuFor ? menu.trigger : undefined} onclose={closeMenu} />
 {/if}
 
 <svelte:window
@@ -1603,6 +1616,7 @@
           dir="ltr"
           list="serial-ports"
           bind:value={serialPort}
+          oninput={() => (serialTyped = true)}
           placeholder="/dev/ttyUSB0 · COM3"
           spellcheck="false"
           autocomplete="off"
@@ -1621,11 +1635,11 @@
           <Icon name="refresh" size={14} class={serialLoading ? "animate-spin" : ""} />
         </button>
       </div>
-      <p class="help">{serialPorts.length ? t("sidebar.serialFound", { count: serialPorts.length }) : t("sidebar.serialNone")}</p>
+      <p class="help">{serialDevices ? t("sidebar.serialFound", { count: serialDevices }) : t("sidebar.serialNone")}</p>
     </div>
     <div>
       <label class="label" for="serial-baud">{t("sidebar.serialBaud")}</label>
-      <input id="serial-baud" class="field font-mono" dir="ltr" type="number" min="1" step="1" required list="serial-bauds" bind:value={serialBaud} />
+      <input id="serial-baud" class="field font-mono" dir="ltr" type="number" min="1" max="4294967295" step="1" required list="serial-bauds" bind:value={serialBaud} />
       <datalist id="serial-bauds">
         {#each BAUDS as b (b)}<option value={b}></option>{/each}
       </datalist>

@@ -2,7 +2,7 @@
   "security.close": "Close",
   "security.resetWord": "RESET",
   "security.resetTitle": "Reset vault",
-  "security.resetWarning": "All sessions, saved passwords, known_hosts entries and commands are <b>removed from the app</b>. The old vault file stays in the config folder as an encrypted backup (it can only be opened with the old master password). You will then set a new master password. Open connections and tabs are closed.",
+  "security.resetWarning": "All sessions, saved passwords, known_hosts entries and commands are <b>removed from the app</b>. The old vault file stays in the config folder as an encrypted backup (it can only be opened with the old master password). You will then set a new master password. Open connections and tabs are closed. Settings, pinned projects with their start commands, and file bookmarks are kept.",
   "security.resetTypeWord": "Type <b>{word}</b> to confirm",
   "security.resetHelp": "Removes all sessions, passwords and commands; the old vault is kept as an encrypted backup.",
   "security.dangerZone": "Danger zone",

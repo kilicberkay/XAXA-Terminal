@@ -8,7 +8,7 @@
 // Payloads travel as app events and carry no secrets (the window label is the only marker).
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, onVaultUnlocked } from "./api";
+import { api, onVaultReset, onVaultUnlocked } from "./api";
 import { countAgents } from "./agentStatus";
 import {
   adoptTab,
@@ -36,6 +36,7 @@ import {
   type SavedTab,
   type Scrollback,
   type Tab,
+  vaultWasReset,
 } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { folderHead, localHost, paneProject, setLocalHost, shellDistro, wslAsleep } from "./projects.svelte";
@@ -324,10 +325,14 @@ export function linkWindows(): () => void {
       receiving.delete(key);
       finish?.(m.scrollback);
     }),
-    // Unlocking in one window unlocks all of them (locking already reaches every window: vault-locked)
+    // The window that ran the reset has cleaned up already
+    onVaultReset(() => {
+      if (app.vault !== "setup") vaultWasReset();
+    }),
+    // Unlocking in one window, or setting up a vault after a reset, unlocks all of them (locking already reaches every window: vault-locked)
     onVaultUnlocked(() => {
       // Every window that follows announces it again: one load is enough
-      if (app.vault !== "locked" || following) return;
+      if ((app.vault !== "locked" && app.vault !== "setup") || following) return;
       following = true;
       void initVault().finally(() => (following = false));
     }),

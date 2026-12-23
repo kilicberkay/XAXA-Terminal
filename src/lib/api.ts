@@ -422,6 +422,8 @@ export interface RdpMonitorsClosedEvent {
 export interface RdpClipboardEvent {
   connId: string;
   text: string;
+  /** Asked for right before the user left the tab: taken over although the tab is in the background */
+  late?: boolean;
 }
 
 export type RdpConnectResult =
@@ -770,6 +772,11 @@ export interface TermExitEvent {
   /** The error that ended it (a dropped line, a device pulled out) */
   reason: string | null;
 }
+/** The Telnet server starts (or stops) echoing the input itself */
+export interface TermEchoEvent {
+  termId: string;
+  remote: boolean;
+}
 export interface SshClosedEvent {
   connId: string;
   reason: string | null;
@@ -794,6 +801,8 @@ export interface ForwardClosedEvent {
 
 export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> =>
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
+export const onTermEcho = (cb: (e: TermEchoEvent) => void): Promise<UnlistenFn> =>
+  listen<TermEchoEvent>("term-echo", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
 export interface SignRequest { id: string; connId: string; host: string; fingerprint: string }
@@ -1039,6 +1048,8 @@ export const onVaultConflict = (cb: () => void): Promise<UnlistenFn> => listen("
 export const onVaultForeign = (cb: (error: string) => void): Promise<UnlistenFn> => listen<string>("vault-foreign", (e) => cb(e.payload));
 export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
 
+/** The vault was deleted in some window: every window drops what belonged to its owner */
+export const onVaultReset = (cb: () => void): Promise<UnlistenFn> => listen("vault-reset", () => cb());
 /** Another window unlocked the vault (the backend only announces locking) */
 export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
 export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
@@ -1331,6 +1342,8 @@ export const api = {
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<boolean>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
+  /** Windows: color of the native window behind the page, now and at the next start */
+  setWindowBackground: (dark: boolean) => invoke<void>("set_window_background", { dark }),
   /** true: closing the window / tray Quit emits quit-requested instead of quitting */
   setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
   appQuit: () => invoke<void>("app_quit"),
@@ -1705,7 +1718,7 @@ export const api = {
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string> }>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; etags: Record<string, string>; skipped?: string[] }>("webdav_list", { connId, path }),
   webdavQuota: (connId: string, path: string) => invoke<{ available: number | null; used: number | null }>("webdav_quota", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
@@ -1719,6 +1732,9 @@ export const api = {
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
   webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string, retry?: boolean) =>
     invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag, retry }),
+  /** Whether a stopped upload left an incomplete file at its target */
+  webdavUploadLeft: (connId: string, remotePath: string, transferId: string) =>
+    invoke<boolean>("webdav_upload_left", { connId, remotePath, transferId }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
@@ -1815,7 +1831,9 @@ export const api = {
   rdpSetMonitors: (connId: string, monitors: RdpMonitorInput[]) =>
     invoke<void>("rdp_set_monitors", { connId, monitors }),
   rdpClipboardSend: (connId: string, text: string) => invoke<void>("rdp_clipboard_send", { connId, text }),
-  rdpSetClipboard: (connId: string, enabled: boolean) => invoke<void>("rdp_set_clipboard", { connId, enabled }),
+  /** `leaving`: the user left the tab, text the server is already sending is still taken over for a moment */
+  rdpSetClipboard: (connId: string, enabled: boolean, leaving?: boolean) =>
+    invoke<void>("rdp_set_clipboard", { connId, enabled, leaving }),
   rdpSetAudioMuted: (connId: string, muted: boolean) => invoke<void>("rdp_set_audio_muted", { connId, muted }),
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => sendInOrder(connId, "rdp_set_view_only", { connId, viewOnly }),
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>

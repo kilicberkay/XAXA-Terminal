@@ -60,9 +60,9 @@ Verified against `src/components/fm/capabilities.ts`:
 
 **Save & redirect behavior**:
 
-- **FTP / FTPS / FTPES**: Saves upload to a temp file in the same folder and renames it over the target, so an interrupted transfer never truncates the target. When the server refuses rename/mode preservation, the target is overwritten in place as a fallback (symlinks are always written in place so the link itself is kept).
-- **S3**: HTTP redirects are disabled (any 3xx response fails); object keys/paths containing `.` or `..` segments are rejected so URL normalization cannot diverge from the signed key.
-- **WebDAV / WebDAVS**: Write methods (`PUT`, `MOVE`, `DELETE`, `MKCOL`) never follow redirects; only same-origin redirects on safe `GET`/`HEAD`/`PROPFIND` requests are followed.
+- **FTP / FTPS / FTPES**: Saves upload to a temp file in the same folder and renames it over the target, so an interrupted transfer never truncates the target. When the server refuses rename/mode preservation, the target is overwritten in place as a fallback (symlinks are always written in place so the link itself is kept). A refused data connection or a full server during the upload to the temp file never leads to that fallback: the original stays as it is. Deleting a folder never deletes what a link in it points to: a folder is entered only with proof that it is one (see [Known Limitations](KNOWN_LIMITATIONS.md)). Servers that refuse a data connection because they want the TLS session resumed get a new login with TLS 1.2.
+- **S3**: HTTP redirects are disabled (any 3xx response fails); object keys/paths containing `.` or `..` segments are rejected so URL normalization cannot diverge from the signed key. Replacing or copying an object keeps its storage class and tags.
+- **WebDAV / WebDAVS**: Write methods (`PUT`, `MOVE`, `DELETE`, `MKCOL`) never follow redirects; only same-origin redirects on safe `GET`/`HEAD`/`PROPFIND` requests are followed. The file on the server is compared again right before every write, also on servers that ignore `If-Match`. Where the server would write straight into the old file, an upload gets a name of its own and is moved into place once it is complete.
 
 ## Remote Desktop (VNC & RDP)
 
@@ -71,15 +71,16 @@ Verified against `src/components/fm/capabilities.ts`:
 - **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory; the jump host's own questions (host key, password, 2FA) are asked first.
 - **Screen size**: up to 64 megapixels (for example 3×4K or 8K).
 - **Clipboard**: text in both directions, up to 2 MiB; larger text is skipped with a notice.
+- **Paused picture**: the server is asked to stop sending while the tab is hidden, the window is minimized or the vault is locked.
 
 ### RDP (IronRDP & FreeRDP 3)
 - **Dual Engine**: Pure-Rust `ironrdp 0.19` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
 - **Clipboard**: text in both directions, up to 8 MiB. Images and files are not transferred.
-- **Hidden tabs**: the server is asked to pause the picture until the tab is shown again.
+- **Paused picture**: the server is asked to stop sending while the tab is hidden, the window is minimized or the vault is locked. A recording ends when the vault locks.
 - **Session end**: a sign-out, an administrator, a time limit or another connection taking over ends the session without an automatic reconnect.
 - **Controls**: Fit / Stretch / 1:1 / Zoom scaling, DPI (100–200%), view-only mode (enforced in backend), special keys (`Ctrl+Alt+Del`, `Win+L/D/R`, `Alt+Tab`, `Alt+F4`, `Ctrl+Shift+Esc`), stored-secret typing, lock-and-disconnect, Desktop Wall multi-session preview grid, screenshot annotator with solid-box Redact tool, `.mp4` recording (via external `ffmpeg`), `.rdp` import/export, and external native FreeRDP 3 launch.
 
 ## Serial & Telnet
 
-- **Serial**: Custom baud rates, data bits, parity (`none`/`odd`/`even`; `mark`/`space` on Linux & Windows), stop bits, hardware/software flow control, Linux `/dev/serial/by-id` paths, hex view, local echo, configurable line endings, DTR/RTS/Break line controls, Expect auto-reply rules, and automatic session logging.
-- **Telnet**: Async RFC 854 with ECHO, SGA, BINARY, NAWS window resize, TTYPE, NEW-ENVIRON, RFC 2217 COM-PORT, and AYT/IP/BRK menu controls.
+- **Serial**: Custom baud rates, data bits, parity (`none`/`odd`/`even`; `mark`/`space` on Linux & Windows), stop bits, hardware/software flow control, Linux `/dev/serial/by-id` paths, hex view, local echo, configurable line endings, DTR/RTS/Break line controls, Expect auto-reply rules, and automatic session logging. Ports open with DTR and RTS on, on every platform; boards such as the Arduino Uno restart when that happens.
+- **Telnet**: Async RFC 854 with ECHO, SGA, BINARY, NAWS window resize, TTYPE, NEW-ENVIRON, RFC 2217 COM-PORT, and AYT/IP/BRK menu controls. Local echo pauses while the server announces that it echoes.

@@ -38,6 +38,7 @@
     afterLabel,
     selectedLine = null,
     onSelectLine,
+    fill = false,
   }: {
     before: string;
     after: string;
@@ -45,6 +46,8 @@
     afterLabel: string;
     selectedLine?: SelectedDiffLine | null;
     onSelectLine?: (sel: SelectedDiffLine) => void;
+    /** In a column of a set height (from md on): the lines take what is left of it */
+    fill?: boolean;
   } = $props();
 
   type Item = { gap: false; old: number | null; new: number | null; changed: boolean } | { gap: true; old: number; count: number };
@@ -66,6 +69,7 @@
     writeStorage(WRAP_KEY, wrap ? "1" : "0");
   }
 
+  const paneHeight = $derived(fill ? "max-h-[60vh] md:max-h-none md:min-h-0" : "max-h-[60vh]");
   const diff = $derived(diffLines(toLf(before), toLf(after)));
   const noBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
   // The same lines, different bytes: say what differs instead of a bare "0 added, 0 removed"
@@ -253,22 +257,22 @@
 
 {#snippet pane(side: "left" | "right", title: string)}
   {@const added = side === "right"}
-  <section aria-label={title} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-    <h3 class="border-b border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-2">{title}</h3>
+  <section aria-label={title} class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-page">
+    <h3 class="shrink-0 border-b border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-2">{title}</h3>
     <!-- Scrollable panes take focus so keyboard users can scroll them (WCAG 2.1.1) -->
     {#if diff.tooLarge}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre
         dir="ltr"
         tabindex="0"
-        class="max-h-[60vh] overflow-auto p-3 text-xs [tab-size:2] focus-visible:-outline-offset-2"
+        class="{paneHeight} overflow-auto p-3 text-xs [tab-size:2] focus-visible:-outline-offset-2"
         {@attach bindPane(side)}
         onscroll={(e) => syncScroll(side, e.currentTarget)}
       >{added ? after : before}</pre>
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
+        class="{paneHeight} overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         tabindex="0"
         role="group"
@@ -302,8 +306,8 @@
   </section>
 {/snippet}
 
-<div>
-  <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+<div class="flex min-h-0 flex-col">
+  <div class="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
     {#if diff.tooLarge}
       <p role="status" class="rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg">{t("diff.tooLarge")}</p>
     {:else if formatOnly}
@@ -350,20 +354,20 @@
   </div>
 
   {#if diff.tooLarge || (mode === "split" && !wrap)}
-    <div class="grid gap-3 md:grid-cols-2">
+    <div class="grid min-h-0 gap-3 md:grid-cols-2 md:grid-rows-[minmax(0,1fr)]">
       {@render pane("left", beforeLabel)}
       {@render pane("right", afterLabel)}
     </div>
   {:else if mode === "split" && wrap}
     <!-- Wrapped split view: a single 2-column grid keeps left and right rows vertically aligned even when lines wrap -->
-    <section aria-label={`${beforeLabel} / ${afterLabel}`} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-      <div class="grid grid-cols-2 border-b border-line bg-surface text-xs font-medium text-fg-2" dir="ltr">
+    <section aria-label={`${beforeLabel} / ${afterLabel}`} class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-page">
+      <div class="grid shrink-0 grid-cols-2 border-b border-line bg-surface text-xs font-medium text-fg-2" dir="ltr">
         <h3 class="truncate border-e border-line px-3 py-1.5" dir="auto">{beforeLabel}</h3>
         <h3 class="truncate px-3 py-1.5" dir="auto">{afterLabel}</h3>
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-y-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
+        class="{paneHeight} overflow-y-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         role="group"
         aria-label={`${beforeLabel} / ${afterLabel}`}
@@ -391,13 +395,13 @@
     </section>
   {:else}
     <!-- Unified view: single full-width pane with dual line-number gutters -->
-    <section aria-label={`${beforeLabel} → ${afterLabel}`} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-      <h3 class="border-b border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-2">
+    <section aria-label={`${beforeLabel} → ${afterLabel}`} class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-page">
+      <h3 class="shrink-0 border-b border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-2">
         {beforeLabel} → {afterLabel}
       </h3>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
-        class="max-h-[60vh] overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
+        class="{paneHeight} overflow-auto py-1.5 font-mono text-xs leading-5 focus-visible:-outline-offset-2"
         dir="ltr"
         tabindex="0"
         role="group"
@@ -436,10 +440,10 @@
                 data-diff-line="{side}:{lineNo}"
                 onclick={() => onSelectLine({ side, line: lineNo, text: row.text })}
               >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.old !== null ? row.old + 1 : ""}</span
                 >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.new !== null ? row.new + 1 : ""}</span
                 >
                 <span class="w-4 shrink-0 select-none">{marker}</span>
@@ -452,10 +456,10 @@
               </button>
             {:else}
               <div class={rowClass}>
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.old !== null ? row.old + 1 : ""}</span
                 >
-                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-muted"
+                <span aria-hidden="true" class="w-9 shrink-0 select-none pe-1.5 text-end tabular-nums text-fg-3"
                   >{row.new !== null ? row.new + 1 : ""}</span
                 >
                 <span class="w-4 shrink-0 select-none">{marker}</span>

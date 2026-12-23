@@ -80,6 +80,7 @@
     isPinned,
     movePinnedProject,
     openProjectFolder,
+    openSavedProject,
     pickAndOpenProjectFolder,
     pinnedIndex,
     pinnedProjects,
@@ -94,7 +95,7 @@
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
   import GitDialogs, { gitMenu, openChangesDialog } from "./GitDialogs.svelte";
@@ -342,7 +343,7 @@
   }
 
   function openInactiveProject(entry: PinnedProject): void {
-    openLocalIn(resolveProjectShell(entry), entry.path);
+    openSavedProject(entry.path, resolveProjectShell(entry), { show: true });
   }
 
   function focusWindow(label: string): void {
@@ -356,9 +357,9 @@
     const recipe = getRecipe(entry.path, distro);
     const shell = entry.shell ?? (distro ? `wsl:${distro}` : null);
     // Like a click on the row: a shell of the path's namespace when the default one switched between Windows and WSL
-    const startIn = (command: string) => openTerminalIn(undefined, resolveProjectShell(entry), entry.path, { command });
+    const startIn = (command?: string) => openSavedProject(entry.path, resolveProjectShell(entry), { command });
     return [
-      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => openInactiveProject(entry) },
+      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => startIn() },
       { label: t("sidebar.startClaude"), icon: "zap", run: () => startIn("claude") },
       { label: t("sidebar.startCodex"), icon: "zap", run: () => startIn("codex") },
       ...(recipe
@@ -1045,7 +1046,7 @@
               aria-label={t("sidebar.moreActions")}
               title={t("sidebar.moreActions")}
               data-project-more
-              onclick={(e) => menuAt(projectMenu(g), e.currentTarget)}
+              onclick={(e) => { if (!closedByPress(e.currentTarget)) menuAt(projectMenu(g), e.currentTarget); }}
             >
               <Icon name="more" size={13} />
             </button>
@@ -1790,6 +1791,7 @@
     x={menu.x}
     y={menu.y}
     items={menu.items}
+    button={menu.trigger?.hasAttribute("data-project-more") ? menu.trigger : undefined}
     onclose={() => {
       menu?.trigger?.focus();
       menu = null;

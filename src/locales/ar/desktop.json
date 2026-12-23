@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "طباعة الشاشة (Print Screen)",
   "desktop.typeClipboard": "كتابة الحافظة (ضغطات مفاتيح)",
   "desktop.clipboardTyped": "تمت كتابة الحافظة إلى الجهاز البعيد",
-  "desktop.vncReceiveClipboard": "استقبال حافظة الجهاز البعيد",
   "desktop.clipboardSync": "مزامنة الحافظة",
   "desktop.clipboardSyncOn": "تم تفعيل مزامنة الحافظة",
   "desktop.clipboardSyncOff": "تم إيقاف مزامنة الحافظة مؤقتاً",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "تستخدم هذه الإعدادات المحرك المدمج",
   "desktop.ironLimits": "يتجاهل محرك IronRDP المدمج إعادة توجيه الأجهزة وTLS القديم وخيارات الجلسة، ولا يستطيع الاتصال عبر بوابة سطح المكتب البعيد.",
   "desktop.lockRequested": "تم إرسال طلب القفل",
-  "desktop.clipboardTextOnly": "يمكن لصق النص فقط على الكمبيوتر البعيد. لا تُرسل الصور والملفات المنسوخة هنا."
+  "desktop.clipboardTextOnly": "يمكن لصق النص فقط على الكمبيوتر البعيد. لا تُرسل الصور والملفات المنسوخة هنا.",
+  "desktop.resizeUnsupported": "لا يمكن لهذا الخادم تغيير حجم سطح المكتب أثناء الجلسة.",
+  "desktop.clipboardUnsupported": "لا توجد حافظة مشتركة في هذه الجلسة."
 }

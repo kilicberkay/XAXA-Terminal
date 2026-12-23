@@ -12,6 +12,7 @@
     type SshConfigSkip,
   } from "../lib/api";
   import { app } from "../lib/app.svelte";
+  import { resolveProfile } from "../lib/credentials.svelte";
   import { fold } from "../lib/fold";
   import { onWindows } from "../lib/settings.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
@@ -152,14 +153,11 @@
 
   // ---- ProxyJump: links to an alias in the same import or a saved profile (name/host) ----
   let known = $state.raw<Profile[]>([]);
-  /** Host part of the first hop (`user@`, `:port` and IPv6 brackets dropped); with multiple hops only the first is used */
-  const firstHop = (pj: string): string =>
-    pj
-      .split(",")[0]
-      .trim()
-      .replace(/^[^@]*@/, "")
-      .replace(/:\d+$/, "")
-      .replace(/^\[(.*)\]$/, "$1");
+  /** First hop, `[user@]host[:port]`, without IPv6 brackets; with multiple hops only the first is used */
+  function firstHop(pj: string): { user?: string; host: string; port?: number } {
+    const [, user, host, port] = /^(?:ssh:\/\/)?(?:([^@]*)@)?(.*?)(?::(\d+))?$/i.exec(pj.split(",")[0].trim())!;
+    return { user, host: host.replace(/^\[(.*)\]$/, "$1"), port: port ? Number(port) : undefined };
+  }
 
   /** Profile group: the chosen group and the session's folder; empty parts (e.g. a trailing "/") are dropped */
   const profileGroup = (r: Row): string =>
@@ -171,14 +169,15 @@
 
   function jumpTarget(r: Row): { row?: Row; profile?: Profile } | null {
     if (isNonSsh(r.h) || !r.h.proxyJump) return null;
-    const hop = firstHop(r.h.proxyJump);
-    const ssh = (o: Row) => o !== r && !isNonSsh(o.h);
+    const { user, host: hop, port } = firstHop(r.h.proxyJump);
+    // A hop that names its user or port is linked only to exactly that account
+    const same = (username: string, p: number) => (!user || user === username) && (!port || port === p);
+    const ssh = (o: Row) => o !== r && !isNonSsh(o.h) && same(o.username.trim(), o.h.port);
     const row = rows.find((o) => ssh(o) && o.h.name === hop) ?? rows.find((o) => ssh(o) && o.h.host === hop);
     if (row && (row.checked || row.id)) return { row };
     const h = hop.toLowerCase();
-    const profile =
-      known.find((p) => (p.protocol ?? "ssh") === "ssh" && p.name === hop) ??
-      known.find((p) => (p.protocol ?? "ssh") === "ssh" && p.host.toLowerCase() === h);
+    const saved = known.filter((p) => (p.protocol ?? "ssh") === "ssh" && same(resolveProfile(p).username, p.port));
+    const profile = saved.find((p) => p.name === hop) ?? saved.find((p) => p.host.toLowerCase() === h);
     return profile ? { profile } : {};
   }
 
@@ -187,7 +186,7 @@
     if (!target) return null;
     const jump = r.h.proxyJump ?? "";
     if (!target.row && !target.profile) return t("sshImport.jumpNotImported", { jump });
-    return jump.includes(",") ? t("sshImport.jumpFirstHop", { jump: firstHop(jump) }) : null;
+    return jump.includes(",") ? t("sshImport.jumpFirstHop", { jump: firstHop(jump).host }) : null;
   }
 
   const hostPort = (h: string, p: number | null): string => `${h.includes(":") ? `[${h}]` : h}:${p}`;
@@ -211,7 +210,7 @@
           (p.protocol ?? "ssh") === (h.protocol ?? "ssh") &&
           p.host.toLowerCase() === h.host.toLowerCase() &&
           p.port === h.port &&
-          p.username === (h.username ?? ""),
+          (p.username || p.telnet?.user || "") === (h.username ?? ""),
       );
       return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null, tunnels: [], dropped: [] };
     });
@@ -364,6 +363,7 @@
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
+          ...(proto === "telnet" && r.username.trim() ? { telnet: { ttype: "", user: r.username.trim() } } : {}),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,

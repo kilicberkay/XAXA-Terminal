@@ -1,7 +1,7 @@
 //! Real servers of the protocol lab (src-tauri/tests/docker/lab.sh): FTP, FTPES and implicit FTPS (ProFTPD with a
 //! self-signed certificate), Telnet (busybox telnetd), a serial port (socat pty pair), a second OpenSSH as
 //! ProxyJump host and X11 forwarding through OpenSSH. Each test returns early when its variable is not set:
-//! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_FTPS_DATA + XAXA_E2E_FTPS_BAD_DATA,
+//! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_FTPES_REUSE, XAXA_E2E_FTPS_DATA + XAXA_E2E_FTPS_BAD_DATA,
 //! XAXA_E2E_TELNET, XAXA_E2E_LRZSZ, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
 //! `lab.sh env` prints them all.
 
@@ -526,8 +526,7 @@ fn assert_edge_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
 }
 
 /// Download of ~/edge/tree: ok/a.txt, a symlink loop (self, ok/up, not followed, reported as skipped) and the
-/// unreadable locked/, also reported as skipped. vsftpd answers LIST of an unreadable folder with success and no
-/// entries: nothing to report for locked/.
+/// unreadable locked/, also reported as skipped.
 fn assert_tree_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
     let err = res.unwrap_err();
     assert!(
@@ -536,7 +535,7 @@ fn assert_tree_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
             && err.contains(r#"\"rel\":\"ok/up\""#),
         "{case}: {err}"
     );
-    assert_eq!(err.contains("locked"), case != "vsftpd", "{case}: {err}");
+    assert!(err.contains("locked"), "{case}: {err}");
     assert_eq!(
         std::fs::read_to_string(dir.join("ok/a.txt")).unwrap(),
         "ok\n",
@@ -945,4 +944,83 @@ async fn lab_ftps_data_connection_certificate() {
         );
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();
     }
+}
+
+/// A server that takes a data connection only with the control connection's TLS session (ProFTPD's default). A TLS 1.3
+/// session runs out of tickets after a few uploads: the first refusal switches the server to TLS 1.2, where the
+/// transfer (resumed like the queue does after a lost connection) and everything after it goes through.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_ftpes_required_session_reuse() {
+    let Some((host, port)) = lab_addr("XAXA_E2E_FTPES_REUSE") else {
+        return;
+    };
+    let conn = match ftp_open(&host, port, Protocol::Ftpes).await {
+        Ok(conn) => conn,
+        Err(e) => {
+            let prompt = cert_untrusted_prompt(&e, "reuse");
+            let fingerprint = prompt["fingerprint"].as_str().unwrap().to_string();
+            ftp::ftp_trust_cert(host.clone(), port, fingerprint)
+                .await
+                .unwrap();
+            ftp_open(&host, port, Protocol::Ftpes).await.unwrap()
+        }
+    };
+    let files = 40;
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("many");
+    std::fs::create_dir(&source).unwrap();
+    for i in 0..files {
+        std::fs::write(source.join(format!("f{i:02}")), vec![i as u8; 5000 + i]).unwrap();
+    }
+    for (round, parallel) in [None, Some(4)].into_iter().enumerate() {
+        let dir = format!("/home/xaxa/reuse-{}", uuid::Uuid::new_v4().simple());
+        let upload = async |resume| {
+            ftp::ftp_upload(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                source.to_string_lossy().into_owned(),
+                dir.clone(),
+                format!("reuse-up-{round}"),
+                resume,
+                None,
+                parallel,
+            )
+            .await
+        };
+        let first = upload(false).await;
+        if let Err(e) = first {
+            assert!(
+                round == 0 && e.starts_with("err.ftp.connectionLost|"),
+                "{e}"
+            );
+            upload(true).await.unwrap();
+        }
+        let listed = ftp_entries(&conn, &dir).await;
+        assert_eq!(listed.len(), files, "{listed:?}");
+        let back = local.path().join(format!("back{round}"));
+        ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            dir.clone(),
+            back.to_string_lossy().into_owned(),
+            format!("reuse-down-{round}"),
+            false,
+            None,
+            parallel,
+        )
+        .await
+        .unwrap();
+        for i in 0..files {
+            let name = format!("f{i:02}");
+            let (sent, got) = (source.join(&name), back.join(&name));
+            assert_eq!(std::fs::read(sent).unwrap(), std::fs::read(got).unwrap());
+        }
+        ftp::ftp_remove(app().clone(), app().state(), conn.clone(), dir, true, None)
+            .await
+            .unwrap();
+    }
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }

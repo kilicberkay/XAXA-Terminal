@@ -2,7 +2,7 @@
   "security.close": "Cerrar",
   "security.resetWord": "RESTABLECER",
   "security.resetTitle": "Restablecer la bóveda",
-  "security.resetWarning": "Todas las sesiones, contraseñas guardadas, entradas de known_hosts y comandos se <b>eliminan de la aplicación</b>. El archivo anterior de la bóveda permanece en la carpeta de configuración como copia de seguridad cifrada (solo se puede abrir con la contraseña maestra anterior). Después deberás establecer una nueva contraseña maestra. Las conexiones y pestañas abiertas se cierran.",
+  "security.resetWarning": "Todas las sesiones, contraseñas guardadas, entradas de known_hosts y comandos se <b>eliminan de la aplicación</b>. El archivo anterior de la bóveda permanece en la carpeta de configuración como copia de seguridad cifrada (solo se puede abrir con la contraseña maestra anterior). Después deberás establecer una nueva contraseña maestra. Las conexiones y pestañas abiertas se cierran. Se conservan los ajustes, los proyectos fijados con sus comandos de inicio y los marcadores de archivos.",
   "security.resetTypeWord": "Escribe <b>{word}</b> para confirmar",
   "security.resetHelp": "Elimina todas las sesiones, contraseñas y comandos; la bóveda anterior se conserva como copia de seguridad cifrada.",
   "security.dangerZone": "Zona de peligro",

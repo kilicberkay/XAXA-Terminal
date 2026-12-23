@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile, SshConfigHost } from "../lib/api";
@@ -670,7 +670,7 @@ describe("SshConfigImport", () => {
     const jumpHosts: SshConfigHost[] = [
       { alias: "app", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion", tunnels: [], skipped: [] },
       { alias: "bastion", host: "b.example", port: 22, username: "u", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
-      { alias: "legacy", host: "192.0.2.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22", tunnels: [], skipped: [] },
+      { alias: "legacy", host: "192.0.2.8", port: 22, username: "u", keyPath: null, proxyJump: "root@OLD.example.com:22", tunnels: [], skipped: [] },
       { alias: "chain", host: "192.0.2.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app", tunnels: [], skipped: [] },
       { alias: "orphan", host: "192.0.2.6", port: 22, username: "u", keyPath: null, proxyJump: "unknown", tunnels: [], skipped: [] },
     ];
@@ -699,6 +699,32 @@ describe("SshConfigImport", () => {
       await fireEvent.click(importBtn());
       await flush();
       expect(imported(m).map((a) => a.profile.jumpProfileId)).toEqual([null]);
+    });
+
+    it("does not link another account or port of the jump host, and says so", async () => {
+      const row = (alias: string, host: string, username: string, port: number, proxyJump: string | null = null): SshConfigHost =>
+        ({ alias, host, port, username, keyPath: null, proxyJump, tunnels: [], skipped: [] });
+      const { m } = await setup({
+        ssh_config_hosts: () => [
+          row("bastion", "b.example", "deploy", 22),
+          row("bastion-admin", "b.example", "admin", 2222),
+          row("user", "192.0.2.1", "u", 22, "admin@bastion"),
+          row("port", "192.0.2.2", "u", 22, "bastion:2200"),
+          row("saved", "192.0.2.3", "u", 22, "admin@old.example.com"),
+          row("same", "192.0.2.4", "u", 22, "deploy@bastion:22"),
+          row("second", "192.0.2.5", "u", 22, "admin@b.example:2222"),
+        ],
+      });
+      for (const [alias, jump] of [["user", "admin@bastion"], ["port", "bastion:2200"], ["saved", "admin@old.example.com"]])
+        expect(within(rowOf(alias)).getByText(`ProxyJump (${jump}) not imported: no matching session`)).toBeTruthy();
+      await fireEvent.click(importBtn());
+      await flush();
+      const items = imported(m);
+      const jumpOf = (name: string) => {
+        const item = items.find((x) => x.profile.name === name)!;
+        return item.jumpItem === undefined ? item.profile.jumpProfileId : items[item.jumpItem].profile.name;
+      };
+      expect(["user", "port", "saved", "same", "second"].map(jumpOf)).toEqual([null, null, null, "bastion", "bastion-admin"]);
     });
 
     it("links a bracketed IPv6 jump host to the matching row", async () => {
@@ -875,6 +901,19 @@ describe("SshConfigImport", () => {
       const saved = imported(m)[0].profile;
       expect(saved).not.toHaveProperty("forwardX11");
       expect(saved).not.toHaveProperty("forwardX11Trusted");
+    });
+
+    it("the user name of a Telnet session is the one Telnet sends", async () => {
+      const m = await importPutty(putty({ protocol: "telnet" }));
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(imported(m)[0].profile.telnet).toEqual({ ttype: "", user: "u" });
+      clearMocks();
+      cleanup();
+      // Saved in the profile editor since, which keeps only that one: still the same session
+      const again = await importPutty({ ...putty({ protocol: "telnet" }), profiles_list: () => [{ ...imported(m)[0].profile, id: "t1", username: "" }] });
+      expect(within(rowOf("pu")).getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+      expect(again.called("profiles_import")).toBe(false);
     });
   });
 

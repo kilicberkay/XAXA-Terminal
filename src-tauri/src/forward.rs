@@ -247,17 +247,11 @@ impl Drop for PendingRemoteGuard<'_> {
 }
 
 impl ForwardState {
-    /// Bytes the connection's tunnels received, and whether a client leaves some untaken: russh then stops reading the
-    /// whole connection, so a late answer does not mean that the link is dead.
-    pub(crate) fn received(&self, conn_id: &str) -> (u64, bool) {
-        let map = self.inner.lock().unwrap();
-        let own = map.values().filter(|e| e.info.conn_id == conn_id);
-        own.fold((0, false), |(bytes, waiting), e| {
-            let c = &e.info.traffic.0;
-            (
-                bytes + c.bytes[1].load(Ordering::Relaxed),
-                waiting || c.waiting.load(Ordering::Relaxed) > 0,
-            )
+    /// Whether a client of the connection's tunnels leaves received bytes untaken: russh then stops reading the whole
+    /// connection, so a late answer does not mean that the link is dead.
+    pub(crate) fn stalled(&self, conn_id: &str) -> bool {
+        self.inner.lock().unwrap().values().any(|e| {
+            e.info.conn_id == conn_id && e.info.traffic.0.waiting.load(Ordering::Relaxed) > 0
         })
     }
 

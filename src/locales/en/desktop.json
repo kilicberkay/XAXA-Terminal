@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Type clipboard (keystrokes)",
   "desktop.clipboardTyped": "Clipboard typed to remote",
-  "desktop.vncReceiveClipboard": "Receive remote clipboard",
   "desktop.clipboardSync": "Clipboard sync",
   "desktop.clipboardSyncOn": "Clipboard sync enabled",
   "desktop.clipboardSyncOff": "Clipboard sync paused",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "These settings use the built-in engine",
   "desktop.ironLimits": "The built-in IronRDP engine ignores device redirection, legacy TLS and session options, and cannot connect through an RD Gateway.",
   "desktop.lockRequested": "Lock request sent",
-  "desktop.clipboardTextOnly": "Only text can be pasted on the remote computer. Images and files copied here are not sent."
+  "desktop.clipboardTextOnly": "Only text can be pasted on the remote computer. Images and files copied here are not sent.",
+  "desktop.resizeUnsupported": "This server cannot change the desktop size during a session.",
+  "desktop.clipboardUnsupported": "This session has no shared clipboard."
 }

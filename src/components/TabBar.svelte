@@ -40,7 +40,7 @@
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
   import StatusDot from "./StatusDot.svelte";
 
@@ -285,6 +285,7 @@
   });
 
   function openTabList(el: HTMLElement): void {
+    if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
     menu = {
       x: isRtl() ? r.left : r.right,
@@ -558,6 +559,7 @@
     x={menu.x}
     y={menu.y}
     items={menu.items}
+    button={menu.opener === tabListBtn ? tabListBtn : undefined}
     onclose={() => {
       const el = menu?.opener;
       menu = null;

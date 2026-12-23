@@ -163,6 +163,38 @@ describe("hand-off", () => {
     finish(null);
   });
 
+  it("a production pane joined by hand in the other window stays out here until it is joined again", async () => {
+    const profiles = [{ id: "tel1", name: "core", color: "red", protocol: "telnet", host: "192.0.2.1", port: 23 }] as never;
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    const tab = localTab("local");
+    await a.launchInNewPane(tab, { kind: "telnet", profile: a.app.profiles[0] });
+    a.setPaneTerm(tab.panes[1], "prod");
+    a.setMultiExec(true);
+    a.setJoined(tab.panes[1], true);
+    // As it goes over to the other window
+    const moved = JSON.parse(JSON.stringify(a.packTab(tab))) as import("./app.svelte").MovedTab;
+    expect(moved.tab.panes[1].joined).toBe(true);
+
+    // The new window: Multi command is off, and turned on before the profiles are loaded
+    a.setMultiExec(false);
+    a.app.tabs = [];
+    a.app.order = [];
+    Object.assign(a.app, { profiles: [], profilesStatus: "loading" });
+    a.io.handlers.term_attach = () => 1;
+    (await a.adoptTab(moved))({});
+    const [local, prod] = a.app.tabs[0].panes;
+    a.setMultiExec(true);
+    a.sendInput(local, "x");
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    a.sendInput(local, "x");
+    await settle();
+    expect(a.io.of("term_write").map((w) => w.termId)).toEqual(["local", "local"]);
+    expect(prod.joined).toBe(false);
+    a.setJoined(prod, true);
+    await settle();
+    expect(prod.joined).toBe(true);
+  });
+
   it("moves a tab to a new window: the sessions stay open, the text goes once the receiver took the output", async () => {
     const tab = localTab("t1");
     tab.req = { host: "192.0.2.10", port: 22, username: "u", auth: "password", keyPath: null, profileId: null,
@@ -385,6 +417,31 @@ describe("hand-off", () => {
     expect(focused).toEqual(["tab-2", "tab-1"]);
   });
 
+  it.each(["blocked", "error", "done"] as const)("%s: agents here and in every other window take turns", async (state) => {
+    for (let i = 0; i < 2; i++) {
+      a.openLocal(null);
+      a.applyStatusReport(a.app.tabs.at(-1)!.panes[0], { id: "", state, app: "codex" });
+    }
+    const [one, two] = a.app.tabs;
+    const count = state === "blocked" ? { waiting: 1 } : { waiting: 0, [state]: 1 };
+    for (const label of ["tab-1", "tab-2"]) await a.io.emit("tab-window-state", { label, live: true, work: 0, ...count });
+    let shown = "";
+    a.io.handlers.tab_window_focus = (args) => {
+      shown = String(args.label);
+      return null;
+    };
+    a.app.activeId = one.id;
+    const visits: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      shown = "";
+      expect(a.focusNextAgent(state)).toBe(true);
+      await settle();
+      visits.push(shown || (a.app.activeId === one.id ? "one" : "two"));
+    }
+    expect(visits).toEqual(["two", "tab-1", "tab-2", "one", "two", "tab-1", "tab-2", "one"]);
+    expect(a.app.tabs.map((t) => t.id)).toEqual([one.id, two.id]);
+  });
+
   it("on start the main window asks tab windows for their state (a reloaded page knows none)", async () => {
     unlink();
     const { listen } = await import("@tauri-apps/api/event");
@@ -434,5 +491,54 @@ describe("quitting with tab windows open", () => {
     await a.io.emit("tab-window-state", { label: "tab-1", closed: true });
     await a.requestQuit();
     expect(a.io.of("app_quit")).toHaveLength(2);
+  });
+});
+
+describe("vault reset in another window", () => {
+  const SESSION = "xaxa.session";
+  /** What the backend and the resetting window do: vault-locked, vault-reset, the shared session record removed */
+  async function resetElsewhere(): Promise<void> {
+    localStorage.removeItem(SESSION);
+    await a.io.emit("vault-locked", null);
+    await a.io.emit("vault-reset", null);
+    await settle();
+  }
+
+  beforeEach(async () => {
+    const { onVaultLocked } = await import("./api");
+    await onVaultLocked(a.vaultLocked);
+    a.app.vault = "unlocked";
+    await a.vaultOpened();
+    await settle(); // the session restore, without which nothing is saved
+    localTab("t1");
+    a.flushSync();
+    dispatchEvent(new Event("beforeunload"));
+    expect(localStorage.getItem(SESSION)).toContain("tabs");
+  });
+
+  it("removes the old owner's tabs here too, and never saves them again", async () => {
+    await resetElsewhere();
+    expect(a.app.vault).toBe("setup");
+    expect(a.app.tabs).toEqual([]);
+    expect(a.closedTabCount()).toBe(0);
+    a.flushSync();
+    dispatchEvent(new Event("beforeunload"));
+    expect(JSON.parse(localStorage.getItem(SESSION) ?? '{"tabs":[]}').tabs).toEqual([]);
+  });
+
+  it("follows into the new vault, without the old tabs", async () => {
+    await resetElsewhere();
+    a.io.handlers.vault_status = () => ({ exists: true, unlocked: true, legacyProfiles: false, id: "new" });
+    await a.io.emit("vault-unlocked", null);
+    await settle();
+    expect(a.app.vault).toBe("unlocked");
+    expect(a.app.tabs).toEqual([]);
+  });
+
+  it("a plain lock keeps the tabs", async () => {
+    await a.io.emit("vault-locked", null);
+    await settle();
+    expect(a.app.vault).toBe("locked");
+    expect(a.app.tabs).toHaveLength(1);
   });
 });

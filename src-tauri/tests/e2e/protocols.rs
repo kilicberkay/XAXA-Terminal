@@ -10,7 +10,7 @@
 use super::*;
 use crate::s3::{S3ConnectRequest, S3ConnectResult};
 use crate::webdav::{WebDavConnectRequest, WebDavConnectResult};
-use crate::{rdp, s3, vnc, webdav};
+use crate::{rdp, s3, sftp, vnc, webdav};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -496,6 +496,60 @@ async fn vnc_asks_for_the_next_frame_while_one_arrives() {
     let _socket = tokio::time::timeout(WAIT, server)
         .await
         .expect("a request before the frame is complete")
+        .unwrap();
+    vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
+        .await
+        .unwrap();
+}
+
+/// The first picture of a connection that finishes while the vault is locked is dropped: it is asked for after unlocking.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vnc_connected_while_locked_asks_for_the_picture_after_unlocking() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"RFB 003.008\n").await.unwrap();
+        s.read_exact(&mut [0u8; 12]).await.unwrap();
+        s.write_all(&[1, 1]).await.unwrap();
+        s.read_u8().await.unwrap();
+        s.write_u32(0).await.unwrap();
+        s.read_u8().await.unwrap();
+        let mut init = vec![0u8; 24];
+        init[..4].copy_from_slice(&[0, 64, 0, 48]);
+        s.write_all(&init).await.unwrap();
+        // One full request when it connects, one after unlocking
+        for _ in 0..2 {
+            let mut seen = Vec::new();
+            while !seen.ends_with(&[3, 0, 0, 0, 0, 0, 0, 64, 0, 48]) {
+                seen.push(s.read_u8().await.unwrap());
+            }
+        }
+        s
+    });
+    let (channel, _log) = FrameLog::channel();
+    let req =
+        serde_json::from_value(json!({ "host": "127.0.0.1", "port": port, "saveSecret": false }));
+    app();
+    crate::vault::vault_lock().await.unwrap();
+    let res = vnc::vnc_connect(
+        app().clone(),
+        app().state::<vnc::VncManager>(),
+        app().state::<crate::ssh::SshState>(),
+        req.unwrap(),
+        channel,
+    )
+    .await;
+    crate::vault::vault_unlock(MASTER.into()).await.unwrap();
+    let Ok(vnc::VncConnectResult::Connected { conn_id, .. }) = res else {
+        panic!("VNC connect failed: {res:?}");
+    };
+    vnc::vnc_set_output_visible(app().state(), conn_id.clone(), true).unwrap();
+    let _socket = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("a full request after unlocking")
         .unwrap();
     vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
         .await
@@ -1213,6 +1267,76 @@ async fn lab_s3_multipart_upload_and_download() {
         .unwrap();
 }
 
+/// Replaced by the editor, by a small and by a multipart upload, an object keeps its class and its tags.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_s3_replacing_keeps_class_and_tags_and_odd_keys_can_be_deleted() {
+    use reqwest::Method;
+    let Some((endpoint, access, secret, bucket)) = s3_env() else {
+        return;
+    };
+    let conn = s3_connected(&endpoint, &bucket, &access, &secret).await;
+    let root = format!("/{bucket}/xaxa-e2e-keep-{}", uuid::Uuid::new_v4().simple());
+    let path = format!("{root}/a.txt");
+    let request = async |method, path: &str, query: &[(&str, &str)], headers: &[(&str, &str)]| {
+        let state = app().state::<s3::S3Manager>();
+        s3::test_request(state.inner(), &conn, method, path, query, headers).await
+    };
+    let own = [
+        ("x-amz-storage-class", "REDUCED_REDUNDANCY"),
+        ("x-amz-tagging", "team=a%2Bb%20c%3D%2F%40%3A&stage="),
+    ];
+    assert_eq!(request(Method::PUT, &path, &[], &own).await.0, 200);
+    let local = tempfile::tempdir().unwrap();
+    for size in [None, Some(5), Some(17 * 1024 * 1024)] {
+        if let Some(size) = size {
+            let file = local.path().join("a.txt");
+            std::fs::write(&file, vec![b'x'; size]).unwrap();
+            s3::s3_upload(
+                app().clone(),
+                app().state(),
+                app().state(),
+                conn.clone(),
+                file.to_string_lossy().into_owned(),
+                path.clone(),
+                format!("s3-keep-{}", uuid::Uuid::new_v4()),
+                None,
+            )
+            .await
+            .unwrap();
+        } else {
+            s3::s3_write_text(app().state(), conn.clone(), path.clone(), "new".into())
+                .await
+                .unwrap();
+        }
+        let (_, head, _) = request(Method::HEAD, &path, &[], &[]).await;
+        assert_eq!(head["content-length"], *size.unwrap_or(3).to_string());
+        assert_eq!(
+            head["x-amz-storage-class"], "REDUCED_REDUNDANCY",
+            "{size:?}"
+        );
+        let (_, _, tags) = request(Method::GET, &path, &[("tagging", "")], &[]).await;
+        for tag in [
+            "<Key>team</Key><Value>a+b c=/@:</Value>",
+            "<Key>stage</Key><Value></Value>",
+        ] {
+            assert!(tags.contains(tag), "{size:?}: {tags}");
+        }
+    }
+    // XML 1.0, and so a batch delete, cannot name this one.
+    let odd = format!("{root}/odd\u{1}key");
+    assert_eq!(request(Method::PUT, &odd, &[], &[]).await.0, 200);
+    s3::s3_delete(app().clone(), app().state(), conn.clone(), root, true, None)
+        .await
+        .unwrap();
+    for path in [&path, &odd] {
+        assert_eq!(request(Method::HEAD, path, &[], &[]).await.0, 404);
+    }
+    s3::s3_disconnect(app().clone(), app().state(), conn)
+        .await
+        .unwrap();
+}
+
 /// In-test S3-compatible HTTP stub: accepts the connect verification, then answers `status`
 /// (429/503) to every request so the client's retry/busy-error path is exercised.
 struct StubS3 {
@@ -1642,6 +1766,95 @@ async fn lab_webdav_file_operations_encoding_conflict_cut_and_cleanup() {
             .0,
         "hedef içerik"
     );
+
+    // Servers such as rclone ignore If-Match: a change made since the file was read is found all the same.
+    let (_, read_etag) =
+        webdav::webdav_read_text(app().state(), conn.clone(), conflict_target.clone())
+            .await
+            .unwrap();
+    let save = |text: &str, tag: Option<String>| {
+        let (conn, path, text) = (conn.clone(), conflict_target.clone(), text.to_owned());
+        async move { webdav::webdav_write_text(app().state(), conn, path, text, tag).await }
+    };
+    let saved = save("ilk kayıt", read_etag.clone()).await.unwrap();
+    save("ikinci kayıt", saved).await.unwrap();
+    assert!(read_etag.is_some(), "the server sends ETags");
+    assert_eq!(
+        save("eski", read_etag).await,
+        Err("err.editor.conflict".into())
+    );
+
+    // A cancelled upload leaves no part of the new file and does not touch the old one.
+    std::fs::write(&src, pattern(8_000_000, 3)).unwrap();
+    let new_file = join_remote(&root, "yarım.bin");
+    for (path, etag) in [
+        (new_file.clone(), Some(String::new())),
+        (conflict_target.clone(), None),
+    ] {
+        let start = |id: &str| {
+            webdav::webdav_upload(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                src.to_string_lossy().into_owned(),
+                path.clone(),
+                id.into(),
+                etag.clone(),
+                None,
+            )
+        };
+        sftp::transfer_set_limits(app().state(), 0, 1024 * 1024).unwrap();
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            sftp::transfer_cancel(app().state(), "dav-cancel".into()).unwrap();
+        };
+        let (result, ()) = tokio::join!(start("dav-cancel"), cancel);
+        sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+        assert_eq!(result, Err("err.sftp.cancelled".into()));
+        let left = webdav::webdav_upload_left(
+            app().state(),
+            conn.clone(),
+            path.clone(),
+            "dav-cancel".into(),
+        );
+        assert_eq!(left.await, Ok(false));
+        // The temporary file goes once the server has let go of it.
+        for _ in 0..50 {
+            let names = webdav_names(&conn, &root).await;
+            if !names.iter().any(|n| n.starts_with(".xaxa-")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let names = webdav_names(&conn, &root).await;
+        assert!(!names.iter().any(|n| n.starts_with(".xaxa-")), "{names:?}");
+        assert_eq!(
+            names.contains(&"yarım.bin".to_string()),
+            path != new_file,
+            "{names:?}"
+        );
+        assert_eq!(
+            webdav::webdav_read_text(app().state(), conn.clone(), conflict_target.clone())
+                .await
+                .unwrap()
+                .0,
+            "ikinci kayıt"
+        );
+        start("dav-whole").await.unwrap();
+        let back = local.path().join("geri.bin");
+        webdav::webdav_download(
+            app().clone(),
+            app().state(),
+            app().state(),
+            conn.clone(),
+            path.clone(),
+            back.to_string_lossy().into_owned(),
+            "dav-back".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&src).unwrap());
+    }
 
     // Folder MOVE, then delete everything.
     let folder_moved = join_remote(&root, "Boşluk taşındı");

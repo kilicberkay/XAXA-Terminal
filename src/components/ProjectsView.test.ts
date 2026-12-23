@@ -1,7 +1,7 @@
 // Sidebar Projects view: segment switch, waiting badge and box, panes grouped by project, filter, keyboard and menu
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
+import { clearMocks, expectAccessibleNames, expectMenuToggles, mockApi } from "./test-utils";
 
 // jsdom has no matchMedia; settings.svelte calls it when the module loads
 vi.hoisted(() => {
@@ -635,6 +635,11 @@ describe("Projects as workspaces", () => {
     expect(tree().querySelectorAll("[data-row]")).toHaveLength(0);
   });
 
+  it("a second click on a project's More actions closes the menu", async () => {
+    await show(tab("app", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]));
+    await expectMenuToggles(header("app").parentElement!.querySelector<HTMLElement>("[data-project-more]")!);
+  });
+
   it("+ opens a terminal in the project's own tab (unzoomed, in its folder); with no tab of its own, a new tab", async () => {
     const own = tab("app", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]);
     own.zoomed = own.panes[0].id;
@@ -1132,11 +1137,23 @@ describe("Projects as workspaces", () => {
     ];
     settings.defaultShell = "wsl:Ubuntu";
     try {
+      let target = { distro: null as string | null, path: "C:\\work\\app", fixedDrive: true };
+      mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], local_folder_target: () => target });
       pinProject({ path: "C:\\work\\app", name: "app" });
       await show(tab("own", [pane({ localCwd: "/w/own" })]));
-      await fireEvent.contextMenu(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
-      await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+      const startClaude = async () => {
+        await fireEvent.contextMenu(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
+        await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+        await settle();
+      };
+      await startClaude();
       expect(app.tabs.at(-1)!.shell).toBe("pwsh");
+      app.tabs.splice(1);
+      flushSync();
+      // The drive is a WSL share: in its distro, like the same folder picked in the dialog
+      target = { distro: "Ubuntu", path: "/srv/app", fixedDrive: false };
+      await startClaude();
+      expect([app.tabs.at(-1)!.shell, app.tabs.at(-1)!.panes[0].localCwd]).toEqual(["wsl:Ubuntu", "/srv/app"]);
     } finally {
       settings.defaultShell = "";
     }

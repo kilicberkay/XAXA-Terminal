@@ -29,5 +29,6 @@
   "snippets.runFocused": "Ejecutar solo en el panel enfocado",
   "snippets.runFocusedFor": "Ejecutar el fragmento {name} solo en el panel enfocado",
   "snippets.varsHint": "Variables: {{name}} solicita valor antes de ejecutar; {{date}} y {{clipboard}} se completan automáticamente.",
-  "snippets.copy": "Copiar comando"
+  "snippets.copy": "Copiar comando",
+  "snippets.controlChars": "Quita las tabulaciones y otros caracteres de control para enviar este comando."
 }

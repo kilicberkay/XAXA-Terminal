@@ -960,6 +960,22 @@ describe("resilience and connection close", () => {
     expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
   });
 
+  it.each(["cancel", "pause", "disconnect"])("a %s does not hide that the original file was moved aside", async (stop) => {
+    io.handlers.ftp_upload = io.handlers.sftp_upload;
+    io.handlers.ftp_transfer_cancel = () => undefined;
+    io.handlers.ftp_transfer_pause = () => undefined;
+    m.enqueue({ ...up("a"), protocol: "ftp" });
+    await settle();
+    const { id } = byName("a");
+    if (stop === "cancel") await m.cancelTransfer(id);
+    else if (stop === "pause") await m.pauseTransfer(id);
+    const error = 'err.ftp.originalMoved|{"path":"/remote/.a.bak","error":"err.ftp.notFound"}';
+    jobs.get(id)!.reject(error);
+    await settle();
+    m.pauseConnTransfers("c1");
+    expect(byName("a")).toMatchObject({ status: "error", error });
+  });
+
   it("an older failure is not resumed by a later disconnect", async () => {
     vi.useFakeTimers();
     try {
@@ -1885,6 +1901,71 @@ describe("queue management", () => {
       calls[5].fail("err.http.connection|{}");
       await vi.advanceTimersByTimeAsync(3_000);
       expect(sent().at(-1)).toEqual(["", false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a cancelled or failed WebDAV upload says so when a part of the file is left on the server", async () => {
+    vi.useFakeTimers();
+    try {
+      let left = true;
+      let fail: (e: string) => void = () => {};
+      io.handlers.webdav_upload = () => new Promise<void>((_, reject) => (fail = reject));
+      io.handlers.webdav_upload_left = () => left;
+      io.handlers.transfer_cancel = () => fail("err.sftp.cancelled");
+      const notes = () => toasts.filter((x) => x.message.includes("incomplete")).map((x) => x.message.split(":")[0]);
+      const start = async (name: string) => {
+        const t = m.enqueue({ ...up(name), protocol: "webdav", etag: "" });
+        await vi.advanceTimersByTimeAsync(10);
+        return t;
+      };
+      const a = await start("a");
+      await m.cancelTransfer(a.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toEqual([{ connId: "c1", remotePath: a.to, transferId: a.id }]);
+      expect(notes()).toEqual(["a"]);
+
+      // Only once the retries are over, or when the user ends them
+      await start("b");
+      fail("err.http.connection|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toHaveLength(1);
+      await m.cancelTransfer(byName("b").id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(notes()).toEqual(["a", "b"]);
+      await start("c");
+      fail("err.ftp.denied|{}");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(notes()).toEqual(["a", "b", "c"]);
+
+      left = false;
+      const d = await start("d");
+      await m.cancelTransfer(d.id);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(io.of("webdav_upload_left")).toHaveLength(4);
+      expect(notes()).toEqual(["a", "b", "c"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names the file a WebDAV server keeps when it could not get its final name, and tries again", async () => {
+    vi.useFakeTimers();
+    try {
+      const kept = 'err.webdav.moveKept|{"name":".xaxa-1.part","cause":"HTTP 500"}';
+      let tries = 0;
+      io.handlers.webdav_upload = () => (tries++, Promise.reject(kept));
+      io.handlers.webdav_upload_left = () => Promise.reject(kept);
+      const named = () => toasts.filter((x) => x.message.includes(".xaxa-1.part"));
+      const t = m.enqueue({ ...up("a"), protocol: "webdav", etag: '"1"' });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(byName("a").retryAt).not.toBeNull();
+      expect(named()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(40_100);
+      expect(tries).toBe(4);
+      expect(byName("a")).toMatchObject({ id: t.id, status: "error", retryAt: null });
+      expect(named()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

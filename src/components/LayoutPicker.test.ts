@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { app, openLocal } from "../lib/app.svelte";
 import LayoutPicker from "./LayoutPicker.svelte";
 
@@ -95,6 +95,27 @@ describe("LayoutPicker", () => {
     // Focus returns to the button without reopening the panel
     expect(document.activeElement).toBe(opener);
     expect(opener.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it.each([
+    ["left", -126, 188, "136px"],
+    ["right", 900, 1214, "-200px"],
+    ["nowhere", 160, 474, ""],
+  ])("a panel that would stick out on the %s moves back into the window", async (_side, left, right, moved) => {
+    app.tabs = [];
+    app.order = [];
+    openLocal(null);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left, right } as DOMRect);
+    vi.stubGlobal("innerWidth", 1024);
+    try {
+      render(LayoutPicker, { tab: app.tabs[0] });
+      await fireEvent.click(screen.getByRole("button", { name: "Pane layout" }));
+      await tick();
+      expect(screen.getByRole("dialog", { name: "Pane layout" }).style.translate).toBe(moved);
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("touch pointerenter does not open the menu", async () => {

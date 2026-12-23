@@ -256,7 +256,8 @@ bridge_api! {
     fn xaxa_freerdp_resize(sess: *mut XaxaRdpSession, width: u32, height: u32, scale_factor: u32);
     fn xaxa_freerdp_set_monitors(sess: *mut XaxaRdpSession, monitors: *const XaxaRdpMonitor, count: usize);
     fn xaxa_freerdp_clipboard_send(sess: *mut XaxaRdpSession, utf8: *const c_char, len: usize);
-    fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8);
+    fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8, leaving: u8);
+    fn xaxa_freerdp_fetch_missed_clipboard(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
     fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
     fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
@@ -337,6 +338,8 @@ struct CallbackState {
     caps: StdMutex<(bool, bool)>,
     local_clipboard_text: StdMutex<SyncedText>,
     clipboard_enabled: AtomicBool,
+    /// The tab was left: text asked for before that is still taken over until then, once.
+    clipboard_late_until: StdMutex<Option<std::time::Instant>>,
     clipboard_epoch: Arc<AtomicU64>,
     next_repaint_tag: AtomicU64,
     pending_repaints: StdMutex<HashMap<u64, Option<String>>>,
@@ -689,6 +692,10 @@ unsafe extern "C" fn cb_on_snapshot(
         let Some(ref target) = *guard else {
             return;
         };
+        // Asked for before the vault locked, answered after it
+        if !crate::vault::desktop_visible() {
+            return;
+        }
         let Ok(slot) = target.try_reserve() else {
             cb.record_dirty.store(true, Ordering::Release);
             return;
@@ -805,7 +812,17 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
             return;
         }
         let cb = unsafe { &*(userdata as *const CallbackState) };
-        if !crate::vault::is_unlocked() || !cb.clipboard_enabled.load(Ordering::Acquire) {
+        // The bridge only reports text while the sync is off if it was asked for before the tab was left.
+        let late = !cb.clipboard_enabled.load(Ordering::Acquire);
+        if !crate::rdp::may_take_text(
+            crate::vault::is_unlocked(),
+            !late,
+            &mut cb
+                .clipboard_late_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            std::time::Instant::now(),
+        ) {
             return;
         }
         let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };
@@ -815,12 +832,16 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
             slot.set(Some(to_crlf(&text)));
+            if late {
+                slot.pause();
+            }
         }
         let _ = cb.app.emit(
             "rdp-clipboard",
             RdpClipboardEvent {
                 conn_id: &cb.conn_id,
                 text: local_line_ends(text),
+                late,
             },
         );
     }));
@@ -961,7 +982,16 @@ unsafe extern "C" fn cb_on_clipboard_image(
                 && epoch.load(Ordering::Acquire) == version
                 && crate::vault::is_unlocked()
             {
-                let _ = os_clipboard_write_png(&bytes);
+                let written = os_clipboard_write_png(&bytes).is_ok();
+                if let Some(s) = app
+                    .state::<RdpManager>()
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .get_mut(&id)
+                {
+                    s.server_image = written;
+                }
             }
         });
     }));
@@ -1261,11 +1291,12 @@ pub(crate) async fn connect_embedded(
     let c_user = CString::new(username.as_str()).map_err(|_| "err.profile.username".to_string())?;
     let c_pass = CString::new(password.as_str()).map_err(|_| "err.rdp.handshake".to_string())?;
     let host_key = rdp_cert_pin_key(&host, port);
+    let via_gateway = extras.gateway.is_some();
     let pin = crate::tls::cert_pin(host_key.clone()).await;
     let previous = pin.clone().unwrap_or_default();
 
     let (connect_host, connect_port, owned_ssh_conn_id, jump_proxy_task) = if let Some(jump_id) =
-        jump_profile_id
+        jump_profile_id.clone()
     {
         let (mut remote_stream, ssh_conn_id) = ssh::open_direct_tcpip_via_jump(
             app,
@@ -1342,6 +1373,7 @@ pub(crate) async fn connect_embedded(
         caps: StdMutex::new((false, false)),
         local_clipboard_text: StdMutex::default(),
         clipboard_enabled: AtomicBool::new(clipboard && !view_only),
+        clipboard_late_until: StdMutex::default(),
         clipboard_epoch: Arc::default(),
         next_repaint_tag: AtomicU64::new(1),
         pending_repaints: StdMutex::new(HashMap::new()),
@@ -1477,6 +1509,22 @@ pub(crate) async fn connect_embedded(
     let (sess_ptr, cb_raw, actual_w, actual_h) = match hs_res {
         Ok(Ok(Ok(tuple))) => tuple,
         Ok(Ok(Err(out))) => {
+            // Before the jump host's connection is closed. Through a gateway the server cannot be reached directly.
+            let reason = if out.status == XAXA_RDP_CERT_UNTRUSTED && !via_gateway {
+                let probed = crate::rdp_native::probe_target_cert(
+                    app,
+                    ssh,
+                    (&host, port),
+                    &username,
+                    security.as_deref(),
+                    jump_profile_id.as_deref(),
+                    owned_ssh_conn_id.as_deref(),
+                )
+                .await;
+                crate::rdp::probed_reason(probed, &cbuf_to_string(&out.cert_fp))
+            } else {
+                "invalid"
+            };
             cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
             return match out.status {
                 XAXA_RDP_AUTH_FAILED => Ok(RdpConnectResult::AuthFailed {
@@ -1486,7 +1534,7 @@ pub(crate) async fn connect_embedded(
                     host,
                     port,
                     fingerprint: cbuf_to_string(&out.cert_fp),
-                    reason: "unknownCa",
+                    reason,
                     previous,
                 }),
                 XAXA_RDP_GATEWAY_CERT => Err("err.rdp.gatewayCert".into()),
@@ -1671,10 +1719,21 @@ pub(crate) async fn connect_embedded(
                                             bytes.len(),
                                         );
                                     }
+                                } else if !text.is_empty() {
+                                    // Nothing was copied here since: take over what the server copied meanwhile.
+                                    unsafe { xaxa_freerdp_fetch_missed_clipboard(handle.raw()) };
                                 }
                             }
                         }
-                        RdpControl::SetClipboard(enabled) => {
+                        RdpControl::SetClipboard { enabled, leaving } => {
+                            // Only leaving the tab itself starts the time, not a later switch between other tabs.
+                            if !leaving || task_cb.clipboard_enabled.load(Ordering::Acquire) {
+                                *task_cb
+                                    .clipboard_late_until
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
+                                    leaving.then(|| std::time::Instant::now() + crate::rdp::LATE_CLIPBOARD);
+                            }
                             task_cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
                             task_cb.clipboard_enabled.store(enabled, Ordering::Release);
                             if !enabled {
@@ -1688,7 +1747,11 @@ pub(crate) async fn connect_embedded(
                                 }
                             }
                             unsafe {
-                                xaxa_freerdp_set_clipboard_enabled(handle.raw(), u8::from(enabled));
+                                xaxa_freerdp_set_clipboard_enabled(
+                                    handle.raw(),
+                                    u8::from(enabled),
+                                    u8::from(leaving),
+                                );
                             }
                         }
                         RdpControl::SetAudioMuted(muted) => unsafe {
@@ -1772,6 +1835,7 @@ pub(crate) async fn connect_embedded(
         mirrors: mirrors_shared,
         view_only,
         clipboard,
+        server_image: false,
         session_task,
         owned_ssh_conn_id,
         target: host_key,
@@ -2038,7 +2102,7 @@ mod tests {
             xaxa_freerdp_sync_locks(sess, 0, 1, 0);
             xaxa_freerdp_resize(sess, 2560, 1440, 100);
             xaxa_freerdp_clipboard_send(sess, b"hi".as_ptr() as *const c_char, 2);
-            xaxa_freerdp_set_clipboard_enabled(sess, 0);
+            xaxa_freerdp_set_clipboard_enabled(sess, 0, 0);
             xaxa_freerdp_set_audio_muted(sess, 1);
             xaxa_freerdp_request_repaint(sess, 1);
             xaxa_freerdp_set_output_visible(sess, 0);

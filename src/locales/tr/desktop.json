@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Ekran Görüntüsü (PrtSc)",
   "desktop.typeClipboard": "Panoyu tuşlayarak yapıştır",
   "desktop.clipboardTyped": "Pano uzak ekrana tuşlandı",
-  "desktop.vncReceiveClipboard": "Uzaktaki pano içeriğini al",
   "desktop.clipboardSync": "Pano senkronizasyonu",
   "desktop.clipboardSyncOn": "Pano senkronizasyonu açık",
   "desktop.clipboardSyncOff": "Pano senkronizasyonu kapalı",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "Bu ayarlarla dahili motor kullanılacak",
   "desktop.ironLimits": "Dahili IronRDP motoru aygıt yönlendirmeyi, eski TLS'yi ve oturum seçeneklerini yok sayar; RD Ağ Geçidi üzerinden bağlanamaz.",
   "desktop.lockRequested": "Kilit isteği gönderildi",
-  "desktop.clipboardTextOnly": "Uzak bilgisayara yalnızca metin yapıştırılabilir. Burada kopyalanan görseller ve dosyalar gönderilmez."
+  "desktop.clipboardTextOnly": "Uzak bilgisayara yalnızca metin yapıştırılabilir. Burada kopyalanan görseller ve dosyalar gönderilmez.",
+  "desktop.resizeUnsupported": "Bu sunucu oturum sırasında masaüstü boyutunu değiştiremez.",
+  "desktop.clipboardUnsupported": "Bu oturumda paylaşılan pano yok."
 }

@@ -51,7 +51,6 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Ketik papan klip (tombol)",
   "desktop.clipboardTyped": "Papan klip diketik ke jarak jauh",
-  "desktop.vncReceiveClipboard": "Terima papan klip jarak jauh",
   "desktop.clipboardSync": "Sinkronisasi papan klip",
   "desktop.clipboardSyncOn": "Sinkronisasi papan klip aktif",
   "desktop.clipboardSyncOff": "Sinkronisasi papan klip dijeda",
@@ -117,5 +116,7 @@
   "desktop.embeddedFallback": "Pengaturan ini menggunakan mesin bawaan",
   "desktop.ironLimits": "Mesin IronRDP bawaan mengabaikan pengalihan perangkat, TLS lama, dan opsi sesi, serta tidak dapat menyambung melalui RD Gateway.",
   "desktop.lockRequested": "Permintaan penguncian dikirim",
-  "desktop.clipboardTextOnly": "Hanya teks yang dapat ditempel di komputer jarak jauh. Gambar dan file yang disalin di sini tidak dikirim."
+  "desktop.clipboardTextOnly": "Hanya teks yang dapat ditempel di komputer jarak jauh. Gambar dan file yang disalin di sini tidak dikirim.",
+  "desktop.resizeUnsupported": "Server ini tidak dapat mengubah ukuran desktop selama sesi berlangsung.",
+  "desktop.clipboardUnsupported": "Sesi ini tidak memiliki papan klip bersama."
 }

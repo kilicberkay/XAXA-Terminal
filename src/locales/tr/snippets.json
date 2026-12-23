@@ -29,5 +29,6 @@
   "snippets.runFocused": "Yalnızca odaktaki bölmede çalıştır",
   "snippets.runFocusedFor": "{name} komutunu yalnızca odaktaki bölmede çalıştır",
   "snippets.varsHint": "Değişkenler: {{name}} çalıştırmadan önce sorar; {{date}} ve {{clipboard}} otomatik dolar.",
-  "snippets.copy": "Komutu kopyala"
+  "snippets.copy": "Komutu kopyala",
+  "snippets.controlChars": "Bu komutu göndermek için sekme ve diğer denetim karakterlerini kaldır."
 }

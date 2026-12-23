@@ -272,10 +272,9 @@ fn find_pwsh(env: &WinEnv) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// `wsl -l -q` output: UTF-16LE (usually without BOM); UTF-8 if WSL_UTF8 is set. Docker/Rancher internal distros are hidden.
-#[cfg(any(windows, test))]
-fn parse_wsl_list(out: &[u8]) -> Vec<String> {
-    let text = if out.len().is_multiple_of(2) && out.iter().skip(1).step_by(2).any(|&b| b == 0) {
+/// wsl.exe's own output as text when it is UTF-16LE (some high byte is zero); None for anything else.
+pub(crate) fn utf16_text(out: &[u8]) -> Option<String> {
+    (out.len().is_multiple_of(2) && out.iter().skip(1).step_by(2).any(|&b| b == 0)).then(|| {
         let units: Vec<u16> = out
             .as_chunks::<2>()
             .0
@@ -283,9 +282,13 @@ fn parse_wsl_list(out: &[u8]) -> Vec<String> {
             .map(|c| u16::from_le_bytes(*c))
             .collect();
         String::from_utf16_lossy(&units)
-    } else {
-        String::from_utf8_lossy(out).into_owned()
-    };
+    })
+}
+
+/// `wsl -l -q` output: UTF-16LE (usually without BOM); UTF-8 if WSL_UTF8 is set. Docker/Rancher internal distros are hidden.
+#[cfg(any(windows, test))]
+fn parse_wsl_list(out: &[u8]) -> Vec<String> {
+    let text = utf16_text(out).unwrap_or_else(|| String::from_utf8_lossy(out).into_owned());
     text.lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0'))
         .filter(|l| {

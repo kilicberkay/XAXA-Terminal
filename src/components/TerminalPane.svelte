@@ -18,7 +18,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl, SERIAL_LINE_ENDS } from "../lib/api";
+  import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
@@ -61,6 +61,7 @@
     requestClosePane,
     restartPane,
     takePreviousOutput,
+    telnetTarget,
     runStartupCommand,
     sendInput,
     sessionLogFailed,
@@ -174,6 +175,8 @@
   let telnetEcho = $state(false);
   // State: turning auto-reopen off while a retry failed must show the "[exited]" line
   let retryingSerial = $state(false);
+  /** Why the last try to open the port failed: a retry that fails for the same reason says nothing */
+  let openFailure = "";
   $effect(() => {
     if (!serial || !autoReopen || !pane.exited || pane.connecting) return;
     const timer = setTimeout(() => {
@@ -189,6 +192,9 @@
   const shellId = $derived(effectivePaneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
+  /** The profile's auto-respond rules in the open session, and their next look at a waiting prompt */
+  let expect: ExpectRunner | null = null;
+  let expectTimer: ReturnType<typeof setTimeout> | undefined;
   /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
   let submitted = false;
   /** A line was submitted while the pane is grouped under an ssh host and no OSC 7 from it has come since */
@@ -1104,15 +1110,15 @@
         return true;
       });
       t.onData((data) => {
-        if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho)) {
-          const end = serial ? SERIAL_LINE_ENDS[line.lineEnd] : "\r\n";
-          t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", end));
+        if (userInput && !data.includes("\x1b") && (serial ? line.echo : telnetPane && telnetEcho && !pane.serverEcho)) {
+          t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, "").replaceAll("\r", "\r\n"));
         }
         const mouseReport = MOUSE_REPORT.test(data);
         // Wheel cursor keys and mouse reports belong to the pane they happened in, not to broadcast input
         const broadcast = userInput && !pasteHereOnly && !wheelInput && !mouseReport;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
         const seen = userInput && !wheelInput && !mouseReport;
+        if (userInput) expect?.typed();
         if (userInput && data.includes("\r")) {
           submitted = true;
           awaitingRemote = !!pane.remoteHost;
@@ -1608,6 +1614,7 @@
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     clearOffer();
+    clearTimeout(expectTimer);
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
     if (movedTerms.delete(openedId)) {
@@ -1655,6 +1662,17 @@
     const expectRules = expectProfileId ? (app.profiles.find((p) => p.id === expectProfileId)?.expectRules ?? []) : [];
     const expectRunner = expectRules.length ? new ExpectRunner(expectRules) : null;
     const expectDecoder = expectRunner ? new TextDecoder() : null;
+    expect = expectRunner;
+    /** text "": looks again at a prompt that waits since the pause after the last answer */
+    const answer = (text: string) => {
+      if (offer || transferring || !expectRunner || !id || pane.termId !== id || !live()) return;
+      for (const reply of expectRunner.feed(text)) {
+        api.termWrite(id, reply).catch(() => {});
+      }
+      clearTimeout(expectTimer);
+      const wait = expectRunner.wait();
+      if (wait !== null) expectTimer = setTimeout(answer, wait, "");
+    };
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
     // The header may be split between two reads. Large output is scanned without decoding it to text.
@@ -1700,12 +1718,7 @@
       if (b.length > 0 && id && live()) notifyPaneReady(pane, "output");
       watchOutput(tab);
       detect(b);
-      if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
-        const text = expectDecoder.decode(b, { stream: true });
-        for (const reply of expectRunner.feed(text)) {
-          api.termWrite(id, reply).catch(() => {});
-        }
-      }
+      if (!offer && !transferring && expectDecoder && id && live()) answer(expectDecoder.decode(b, { stream: true }));
       const display = serial && line.hex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
       t.write(display, () => {
         processed += b.length;
@@ -1733,6 +1746,7 @@
       if (tracksCwd && !localHost()) await loadLocalHost();
       if (!live()) return;
       ackGen = () => moved.gen;
+      expectRunner?.resume();
       // The sender's text comes first, then the output that arrived here since the attach
       moved.attach((text) => t.write(text), out);
       output = moved.push;
@@ -1753,8 +1767,7 @@
     t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
     const log = autoLogFor(tab, pane);
-    // A Telnet pane source, else the Telnet tab's target
-    const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
+    const telnet = telnetTarget(tab, pane);
     /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home, said in a toast */
     const openLocalShell = async (shell: string | null): Promise<string | null> => {
       await loadLocalHost(); // the shell's first OSC 7 is checked against it
@@ -1774,7 +1787,7 @@
       }
       return api.localOpen(shell, null, size.cols, size.rows, out);
     };
-    if (telnet) setOpening(pane);
+    if (telnet || (!src && tab.kind === "serial")) setOpening(pane);
     try {
       id =
         src?.kind === "local"
@@ -1782,8 +1795,7 @@
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : telnet
-              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log,
-                  app.profiles.find((p) => p.id === telnet.profileId && p.protocol === "telnet" && p.host === telnet.host && p.port === telnet.port)?.telnet)
+              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log, telnet.options)
               : tab.kind === "ssh"
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial
@@ -1798,6 +1810,7 @@
         t.write(`\r\n[${tr("terminal.reconnected")}]\r\n`);
         retryingSerial = false;
       }
+      openFailure = "";
       openedId = id;
       setPaneTerm(pane, id, !!log);
       if (log) {
@@ -1813,7 +1826,9 @@
       refit(); // in case the size changed while opening
     } catch (e) {
       if (!live()) return;
-      if (!retryingSerial) t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
+      const failure = errorText(e);
+      if (!retryingSerial || failure !== openFailure) t.write(`\x1b[31m${failure}\x1b[0m\r\n`);
+      openFailure = failure;
       markExited(pane, null);
     }
   }
@@ -1883,8 +1898,13 @@
   const webglPane = { shown: () => webglEligible, drop: dropWebgl };
   function dropWebgl(): void {
     webglPanes.delete(webglPane);
-    webgl?.dispose();
+    if (!webgl) return;
+    const canvases = [...host.querySelectorAll("canvas")];
+    webgl.dispose();
     webgl = undefined;
+    // The addon only drops its canvas: until that is garbage collected the context still counts, and the browser takes
+    // one from a remote desktop instead. After dispose(), so the addon does not see it as a lost context.
+    for (const c of canvases) c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   $effect(() => {
@@ -2061,6 +2081,8 @@
           ? 'bg-wash text-fg-2'
           : 'text-muted'}"
     >
+      <!-- In a narrow pane this part is cut off, never the close button after it -->
+      <div class="@container flex min-w-0 flex-1 items-center gap-2 overflow-hidden [&_:focus-visible]:-outline-offset-2">
       {#if app.multiExec}
         <label class="check gap-1.5 text-xs text-inherit" title={t("terminal.joinTitle")}>
           <input type="checkbox" class="size-3.5" checked={pane.joined} onchange={(e) => setJoined(pane, e.currentTarget.checked)} />
@@ -2126,7 +2148,7 @@
       {/if}
       {#if pane.logging}
         <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={pane.logPath ? t("terminal.recordingTo", { path: pane.logPath }) : t("terminal.recordingTitle")}>
-          <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
+          <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span><span class={app.multiExec ? "@max-[16rem]:sr-only" : "@max-[11.5rem]:sr-only"}>{t("terminal.recording")}</span>
         </span>
         <button
           type="button"
@@ -2138,6 +2160,7 @@
           <Icon name="stop" size={12} />
         </button>
       {/if}
+      </div>
       <button
         type="button"
         class="btn-icon size-5"
@@ -2340,7 +2363,7 @@
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
 
-  {#if pane.connecting || pane.opening}
+  {#if pane.connecting || (pane.opening && !retryingSerial)}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
       <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
     </div>

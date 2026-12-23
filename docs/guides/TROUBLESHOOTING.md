@@ -15,7 +15,7 @@ xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
 On Linux, XAXA probes D-Bus (`org.kde.StatusNotifierWatcher`) before hiding the window. On desktop environments without a StatusNotifier host (for example, stock GNOME without an AppIndicator extension), XAXA intentionally refuses to hide so the window cannot become unreachable. Install the GNOME *AppIndicator and KStatusNotifierItem Support* extension or disable close-to-tray.
 
 ### Windows: Diagnosing a startup crash
-During the first 120 seconds of launch on Windows, XAXA writes local startup diagnostics to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. This log never leaves your machine. Redact local paths before attaching it to an issue.
+On Windows, XAXA writes local diagnostics about starting and showing its windows to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. This log never leaves your machine. Redact local paths before attaching it to an issue.
 
 ### The vault does not open with my master password
 After a failed unlock, the unlock screen offers the backup (`vault.xaxa.bak`) with its date. It opens with the password it was made with. The vault file that did not open is kept next to it.

@@ -1,7 +1,8 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, app, handleSshClosed, handleTermExit, openLocal, openSerial, prompt, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { answer, app, handleSshClosed, handleTermExit, openLocal, openSerial, prompt, quickConnect, setLayout, setMultiExec, splitPane, startSessionLog } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
 import TerminalTab from "./TerminalTab.svelte";
@@ -98,6 +99,103 @@ describe("TerminalTab — panes", () => {
     await flush();
     expect(tab.panes[0].exited).toBe(true);
     expect(btn("Record session…").disabled).toBe(true);
+  });
+
+  it("search is disabled while an SSH tab has no terminal yet", async () => {
+    let connected!: (r: unknown) => void;
+    mockApi({ ssh_connect: () => new Promise((r) => (connected = r)), ssh_open_shell: () => "s1" });
+    quickConnect("root@srv.example.com");
+    await flush();
+    render(TerminalTab, { tab: app.tabs[0] });
+    expect(btn("Search in terminal").disabled).toBe(true);
+    connected({ status: "connected", connId: "c1" });
+    await flush();
+    expect(btn("Search in terminal").disabled).toBe(false);
+  });
+
+  it("a second click on a menu's button closes the menu: record, hidden panes and the empty cell's launcher", async () => {
+    const { tab } = await mountLocal();
+    /** A real click: the press comes first, and closes an open menu */
+    const press = async (b: HTMLElement) => {
+      await fireEvent.pointerDown(b);
+      await fireEvent.pointerUp(b);
+      await fireEvent.click(b);
+      await flush();
+    };
+    const toggles = async (b: HTMLElement) => {
+      await press(b);
+      expect(screen.queryByRole("menu")).toBeTruthy();
+      await press(b);
+      expect(screen.queryByRole("menu")).toBeNull();
+      await press(b);
+      expect(screen.queryByRole("menu")).toBeTruthy();
+      await press(b);
+    };
+    await toggles(btn("Record session…"));
+    // Pressed on the button but released elsewhere: no click follows, so the next one opens the menu again
+    await press(btn("Record session…"));
+    await fireEvent.pointerDown(btn("Record session…"));
+    await fireEvent.pointerUp(document.body);
+    await press(btn("Record session…"));
+    expect(screen.queryByRole("menu")).toBeTruthy();
+    await press(btn("Record session…"));
+
+    setLayout(tab, { cols: 2, rows: 1 });
+    await flush();
+    setLayout(tab, { cols: 1, rows: 1 });
+    await flush();
+    await toggles(screen.getByTitle(/hidden/i));
+    tab.layout = { cols: 2, rows: 2 };
+    await flush();
+    await toggles(screen.getAllByTitle("Open in this pane…")[0]);
+  });
+
+  it("the record and stop buttons name the shortcut once the user assigned one", async () => {
+    const { tab } = await mountLocal({ session_log_start: () => 1 });
+    expect(btn("Record session…").title).toBe("Record session…");
+    settings.shortcuts = { ...settings.shortcuts, toggleRecording: "Ctrl+Shift+L" };
+    try {
+      await flush();
+      expect(btn("Record session…").title).toBe("Record session… (Ctrl+Shift+L)");
+      tab.panes[0].logging = true;
+      await flush();
+      expect(screen.getAllByRole("button", { name: "Stop session recording" })[0].title).toBe("Stop recording (Ctrl+Shift+L)");
+    } finally {
+      delete settings.shortcuts.toggleRecording;
+    }
+  });
+
+  it("a shell that ended while its recording file was chosen says that nothing is recorded; cancelling says nothing", async () => {
+    const { ipc, tab } = await mountLocal();
+    const pick = async (path: string | null) => {
+      let done!: (p: string | null) => void;
+      saveMock.mockReturnValue(new Promise((r) => (done = r)));
+      void startSessionLog(tab, tab.panes[0], true);
+      await flush();
+      return () => done(path);
+    };
+    (await pick(null))();
+    await flush();
+    expect(toasts).toHaveLength(0);
+    const finish = await pick("/home/user/x.log");
+    handleTermExit({ termId: "t1", code: 0, reason: null });
+    finish();
+    await flush();
+    expect(ipc.argsOf("session_log_start")).toHaveLength(0);
+    expect(toasts.map((x) => x.message)).toEqual(["Terminal isn't open"]);
+  });
+
+  it("the close button of a pane is outside the part of its header that is cut off when it gets narrow", async () => {
+    const { tab } = await mountLocal();
+    splitPane(tab, "row");
+    tab.panes.forEach((p) => (p.logging = true));
+    await flush();
+    for (const b of screen.getAllByRole("button", { name: "Close pane" })) {
+      expect(b.closest(".overflow-hidden")?.querySelector(".truncate")).toBeFalsy();
+      const header = b.parentElement!;
+      expect(within(header).getByText("Rec")).toBeTruthy(); // stays for screen readers
+      expect(within(header).getByRole("button", { name: "Rename pane" }).closest(".overflow-hidden")).toBeTruthy();
+    }
   });
 
   it("serial and telnet tabs show the split buttons disabled with a reason instead of hiding them", async () => {
@@ -527,6 +625,33 @@ describe("TerminalTab — session end and reconnect", () => {
       await flush();
       app.tabs = [];
       app.order = [];
+    }
+  });
+
+  it("SSH: the server status is asked for once the shell has opened or failed (servers with a single session)", async () => {
+    for (const fails of [false, true]) {
+      let settleShell!: () => void;
+      const ipc = mockApi({
+        ssh_connect: () => ({ status: "connected", connId: "c1" }),
+        ssh_open_shell: () =>
+          new Promise((ok, no) => (settleShell = () => (fails ? no("err.ssh.channel") : ok("s1")))),
+        ssh_stats: () => Promise.reject("err.stats.unsupported"),
+      });
+      quickConnect("root@server.example");
+      const tab = app.tabs.at(-1)!;
+      tab.sidePanel = false;
+      const { unmount } = render(TerminalTab, { tab });
+      await flush();
+      expect(ipc.argsOf("ssh_open_shell")).toHaveLength(1);
+      expect(ipc.argsOf("ssh_stats")).toHaveLength(0);
+      settleShell();
+      await flush();
+      expect(ipc.argsOf("ssh_stats")).toHaveLength(1);
+      unmount();
+      await flush();
+      app.tabs = [];
+      app.order = [];
+      app.connections = {};
     }
   });
 
