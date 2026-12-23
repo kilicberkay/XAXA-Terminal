@@ -1111,6 +1111,66 @@ describe("DesktopTab", () => {
     expect(vncKeys(m)).toEqual([[XK_SUPER_L, true], [0x63, true], [0x63, false], [XK_SUPER_L, false]]);
   });
 
+  it("on macOS Option goes to the remote side as Alt only when it does not type a character", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    const m = mockApi({ vnc_key: () => undefined, vnc_pointer: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const canvas = container.querySelector("canvas")!;
+    const option = (type: "keyDown" | "keyUp") =>
+      fireEvent[type](canvas, { key: "Alt", code: "AltLeft", location: 1, altKey: type === "keyDown" });
+    const press = async (key: string, code: string) => {
+      await fireEvent.keyDown(canvas, { key, code, altKey: true });
+      await fireEvent.keyUp(canvas, { key, code, altKey: true });
+    };
+    const LEFT = 0xff51;
+    const tap = (sym: number) => [[sym, true], [sym, false]];
+    let from = 0;
+    const sent = () => {
+      const all = vncKeys(m);
+      return all.slice(from, (from = all.length));
+    };
+
+    // German layout: Option+L types "@"; with Shift held as well it stays a character
+    await option("keyDown");
+    await press("@", "KeyL");
+    await fireEvent.keyDown(canvas, { key: "Shift", code: "ShiftLeft", location: 1, altKey: true, shiftKey: true });
+    await press("\\", "Digit7");
+    await fireEvent.keyUp(canvas, { key: "Shift", code: "ShiftLeft", location: 1, altKey: true });
+    await option("keyUp");
+    expect(sent()).toEqual([...tap(0x40), [0xffe1, true], ...tap(0x5c), [0xffe1, false]]);
+
+    // Shortcuts, also in the same press as a character
+    await option("keyDown");
+    await press("ArrowLeft", "ArrowLeft");
+    await press("@", "KeyL");
+    await press("ArrowLeft", "ArrowLeft");
+    await option("keyUp");
+    expect(sent()).toEqual([
+      [XK_ALT_L, true], ...tap(LEFT), [XK_ALT_L, false],
+      ...tap(0x40),
+      [XK_ALT_L, true], ...tap(LEFT), [XK_ALT_L, false],
+    ]);
+    // A layout where Option changes nothing; Option alone; Option with a click
+    await option("keyDown");
+    await press("f", "KeyF");
+    await option("keyUp");
+    expect(sent()).toEqual([[XK_ALT_L, true], ...tap(0x66), [XK_ALT_L, false]]);
+    await option("keyDown");
+    await option("keyUp");
+    expect(sent()).toEqual(tap(XK_ALT_L));
+    await option("keyDown");
+    expect(sent()).toEqual([]);
+    await fireEvent.mouseDown(canvas, { buttons: 1, altKey: true });
+    expect(sent()).toEqual([[XK_ALT_L, true]]);
+    await option("keyUp");
+    expect(sent()).toEqual([[XK_ALT_L, false]]);
+    // Held while the focus leaves: nothing is left over
+    await option("keyDown");
+    await fireEvent.blur(canvas);
+    await fireEvent.keyDown(canvas, { key: "ArrowLeft", code: "ArrowLeft" });
+    expect(sent()).toEqual([[LEFT, true]]);
+  });
+
   it("Ctrl+V waits for the local clipboard to be announced; an image is reported once", async () => {
     let done!: (unpastable: boolean) => void;
     const m = mockApi({ rdp_key: () => undefined, rdp_sync_os_clipboard: () => new Promise((res) => (done = res)) });

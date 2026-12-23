@@ -1399,6 +1399,7 @@
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = mapPointerToRemote(clientX, clientY, dragging);
     const connId = tab.connId;
+    if (buttons) pressOption(connId);
     sendInput(() => (isRdp ? api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined) : api.vncPointer(connId, x, y, buttons)));
   }
 
@@ -1476,6 +1477,7 @@
       }
       return;
     }
+    pressOption(connId);
     const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, 1);
     for (const [count, negBit, posBit] of [
       [steps.y, 8, 16],
@@ -1533,7 +1535,43 @@
     }
   }
 
+  /** macOS: Option keys held but not sent yet, because Option also types characters (Option+L is "@" on a German layout) */
+  const heldOption = new Map<string, number>();
+  let optionTyped = false;
+
+  /** Option acts as Alt with the key or click that follows */
+  function pressOption(connId: string): void {
+    for (const [code, sym] of heldOption) {
+      heldKeys.set(code, sym);
+      sendInput(() => api.vncKey(connId, sym, true));
+    }
+    heldOption.clear();
+  }
+
+  /** Sends Option as Alt only when it does not type a character: with Alt held, the server takes "@" for a shortcut */
+  function holdOption(e: KeyboardEvent, connId: string): boolean {
+    const sym = e.key === "Alt" ? keyEventToKeysym(e) : null;
+    if (sym !== null) {
+      if (!heldKeys.has(e.code)) heldOption.set(e.code, sym);
+      optionTyped = false;
+      return true;
+    }
+    const char = e.key === "Dead" || ([...e.key].length === 1 && !/[a-z0-9 ]/i.test(e.key));
+    if (e.altKey && !e.ctrlKey && !e.metaKey && char) {
+      optionTyped = true;
+      for (const code of ["AltLeft", "AltRight"]) {
+        const alt = heldKeys.get(code);
+        if (alt === undefined) continue;
+        heldKeys.delete(code);
+        heldOption.set(code, alt);
+        sendInput(() => api.vncKey(connId, alt, false));
+      }
+    } else if (!/^(Shift|Control|Meta|CapsLock)$/.test(e.key)) pressOption(connId);
+    return false;
+  }
+
   function releaseHeldKeys(notifyRdp = false): void {
+    heldOption.clear();
     if (!tab.connId) {
       heldKeys.clear();
       heldRdpKeys.clear();
@@ -1624,6 +1662,11 @@
       sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, true));
       return;
     }
+    if (isMac() && holdOption(e, connId)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     // Being composed: the text arrives in the hidden field (flushComposed)
     if (e.isComposing || e.keyCode === 229 || e.key === "Dead") return;
     if (onWindows()) {
@@ -1667,6 +1710,10 @@
       heldRdpKeys.delete(e.code);
       sendInput(() => api.rdpKey(connId, sc.scancode, sc.extended, false));
       return;
+    }
+    if (heldOption.has(e.code)) {
+      if (optionTyped) heldOption.delete(e.code);
+      else pressOption(connId);
     }
     const sym = heldKeys.get(e.code || e.key);
     if (sym === undefined) return;
