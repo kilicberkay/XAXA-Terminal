@@ -574,6 +574,8 @@ async fn telnet_writer(
 /// takes that for an empty socket, and what follows would show only with the server's next output.
 async fn read_some(reader: &OwnedReadHalf, buf: &mut [u8]) -> std::io::Result<usize> {
     loop {
+        // `readable` and `try_read` take nothing from the task's budget: a flood would keep the thread
+        tokio::task::consume_budget().await;
         reader.readable().await?;
         match reader.try_read(buf) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -598,6 +600,7 @@ async fn telnet_reader<F, S>(
     let mut clean = Vec::new();
     let mut reply = Vec::new();
     let mut reason = None;
+    let mut turn = 0;
 
     loop {
         if *close_rx.borrow() {
@@ -635,6 +638,12 @@ async fn telnet_reader<F, S>(
                         if !on_chunk(chunk).await {
                             break;
                         }
+                    }
+                    // The budget alone allows 128 reads, which is 8 MiB
+                    turn += n;
+                    if turn >= READ_BUF_SIZE {
+                        turn = 0;
+                        tokio::task::yield_now().await;
                     }
                 }
             },
@@ -1538,41 +1547,98 @@ mod tests {
         term::term_close(app.state(), id).unwrap();
     }
 
-    /// Floods that show nothing leave the other tasks of the thread their turn, and closing ends them at once.
+    /// A flood that shows next to nothing gives the turn back after a bounded number of bytes, and closing ends it at
+    /// once. Counted in bytes, not time: a slow machine changes nothing.
     #[tokio::test]
     async fn a_silent_flood_does_not_starve_other_tasks() {
-        let app = crate::term::testing::mock_app();
-        for (head, unit) in [(&[IAC, SB, 24][..], &b"z"[..]), (b"", &[IAC, 241])] {
+        const BLOCK: usize = 4096;
+        const CLOSE_AT: usize = 4 * 1024 * 1024 / BLOCK;
+        for (head, fill, tail) in [
+            (&[IAC, SB, 24][..], *b"zz", &[IAC, SE, b'x'][..]),
+            (b"", [IAC, 241], b"x"),
+        ] {
+            // The `x` is shown and counts the block
+            let mut block = head.to_vec();
+            block.extend(fill.repeat((BLOCK - head.len() - tail.len()) / 2));
+            block.extend(tail);
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            // Its own thread: the session's thread must cope alone
+            let address = listener.local_addr().unwrap();
+            // Its own thread: the session's thread must cope alone. The end is for a reader that never gives way.
             let server = std::thread::spawn(move || {
                 use std::io::Write;
                 let (mut sock, _) = listener.accept().unwrap();
-                sock.write_all(head).unwrap();
-                let block = unit.repeat(256 * 1024);
-                while sock.write_all(&block).is_ok() {}
+                let flood = block.repeat(64);
+                (0..128).all(|_| sock.write_all(&flood).is_ok())
             });
-            let (id, _) = open_on(&app, port, None, None).await.unwrap();
-            let started = std::time::Instant::now();
-            for _ in 0..20 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(2),
-                "{:?}",
-                started.elapsed()
+            let stream = TcpStream::connect(address).await.unwrap();
+            let (term, parts) = prepare_session(stream, 80, 24);
+            let blocks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (count, (done_tx, mut done)) = (blocks.clone(), tokio::sync::oneshot::channel());
+            parts.spawn(
+                move |chunk| {
+                    count.fetch_add(chunk.len(), Ordering::Relaxed);
+                    std::future::ready(true)
+                },
+                |_| _ = done_tx.send(()),
             );
-            term::term_close(app.state(), id).unwrap();
-            let closed = async {
+
+            let other = tokio::spawn(async move {
+                let (mut seen, mut longest, mut closed_at) = (0, 0, None);
+                while done.try_recv().is_err() {
+                    let now = blocks.load(Ordering::Relaxed);
+                    longest = longest.max(now - seen);
+                    seen = now;
+                    if seen >= CLOSE_AT && closed_at.is_none() {
+                        term.close();
+                        closed_at = Some(seen);
+                    }
+                    tokio::task::yield_now().await;
+                }
+                let end = blocks.load(Ordering::Relaxed);
+                (longest.max(end - seen), closed_at, end)
+            });
+            // The time limits are only against a hang
+            let (longest, closed_at, end) = tokio::time::timeout(Duration::from_secs(60), other)
+                .await
+                .unwrap()
+                .unwrap();
+            // Less than two buffers a turn, and the reader may have two turns in a row
+            assert!(longest <= 4 * READ_BUF_SIZE / BLOCK + 1, "{longest} blocks");
+            assert_eq!(closed_at, Some(end), "read on after closing");
+            let cut_off = async {
                 while !server.is_finished() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             };
-            tokio::time::timeout(Duration::from_secs(3), closed)
+            tokio::time::timeout(Duration::from_secs(60), cut_off)
                 .await
                 .unwrap();
+            assert!(!server.join().unwrap(), "the server sent everything");
         }
+    }
+
+    /// Without it a flood during the RFC 2217 negotiation would hold off its time limit too.
+    #[tokio::test]
+    async fn reading_what_is_there_takes_from_the_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        server.write_all(&[0; 200]).await.unwrap();
+        while stream.peek(&mut [0; 200]).await.unwrap() < 200 {
+            tokio::task::yield_now().await;
+        }
+        let (reader, _writer) = stream.into_split();
+        let mut reads = std::pin::pin!(async {
+            for _ in 0..200 {
+                assert_eq!(read_some(&reader, &mut [0]).await.unwrap(), 1);
+            }
+        });
+        let gave_way =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(reads.as_mut().poll(cx).is_pending()));
+        assert!(gave_way.await);
+        reads.await;
     }
 
     /// The local echo of the UI pauses while the server echoes (or hides a password).
