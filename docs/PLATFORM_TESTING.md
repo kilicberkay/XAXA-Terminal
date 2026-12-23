@@ -84,7 +84,9 @@ server with Git Bash as its shell stands in for the protocol lab, which needs Li
   file doesn't exist" ([runner-images#14738](https://github.com/actions/runner-images/issues/14738)). The
   WebView2 runtime updates itself, so the same can happen on `windows-2022`; the job then fails.
 - The `startup` job runs `e2e-ui/windows-startup.runner.mjs`: normal, login and hidden starts, the tray, minimizing and
-  relaunches, judged by the pixels on the screen. The input `startup_baseline` runs it against an older ref too.
+  relaunches, judged by the pixels on the screen, with five first starts and five restarts in each theme. A window that
+  is white, or lighter than its theme, fails and is saved as `*-flash.png`. The input `startup_baseline` runs it
+  against an older ref too.
 - FTP, Telnet, S3, WebDAV, VNC and RDP have no automated UI test on Windows. To try them on a Windows VM, relay
   the lab to it with `packaging/linux/lab-relay.sh`.
 

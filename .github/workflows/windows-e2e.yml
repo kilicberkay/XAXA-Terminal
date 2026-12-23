@@ -29,7 +29,7 @@ jobs:
   startup:
     name: Startup (${{ matrix.ref || 'this ref' }})
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 30
     continue-on-error: ${{ matrix.ref != '' }}
     strategy:
       fail-fast: false
@@ -63,7 +63,7 @@ jobs:
         run: npm ci && npm run tauri build -- --debug --no-bundle
 
       - name: Startup scenario
-        timeout-minutes: 20
+        timeout-minutes: 14
         shell: bash
         env:
           XAXA_E2E_BASELINE: ${{ matrix.ref && '1' || '' }}
