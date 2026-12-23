@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { formatAgentFeedback } from "../lib/agentReview.svelte";
   import { api, type GitBranch, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
   import { app, markAgentSeen } from "../lib/app.svelte";
@@ -46,10 +46,10 @@
   let list = $state<GitChangedFiles | null>(null);
   let error = $state("");
   let fileFilter = $state("");
-  /** Path of the file whose diff is shown */
+  /** Path of the file picked in the list */
   let selected = $state<string | null>(null);
-  let diff = $state<GitFileDiff | null>(null);
-  let diffError = $state("");
+  /** The last answer and the file it is for: it stays, under that file's name, until the picked file's one is there */
+  let shown = $state<{ path: string; diff: GitFileDiff | null; error: string } | null>(null);
   let selectedLine = $state<{ side: "left" | "right"; line: number; text: string } | null>(null);
   let feedbackNote = $state("");
   let sending = $state(false);
@@ -61,6 +61,7 @@
   let currentBranch = $derived(branches.find((b) => b.current)?.name ?? "");
   let gen = 0;
   let loadGen = 0;
+  let grid: HTMLElement | undefined = $state();
 
   const filteredFiles = $derived.by(() => {
     const all = list?.files ?? [];
@@ -80,7 +81,9 @@
     files.filter((f) => (!f.staged || f.unstaged) && f.kind !== "conflict" && !isNestedRepo(f) && !f.path.includes("\uFFFD"));
   const unstagedFiles = $derived(stageable(list?.files ?? []));
   const hasConflicts = $derived((list?.files ?? []).some((f) => f.kind === "conflict"));
-  const selectedFile = $derived((list?.files ?? []).find((f) => f.path === selected) ?? null);
+  const shownFile = $derived((list?.files ?? []).find((f) => f.path === shown?.path) ?? null);
+  /** The file named above the diff */
+  const namedFile = $derived(shownFile ?? (list?.files ?? []).find((f) => f.path === selected) ?? null);
 
   function splitPath(path: string): { name: string; dir: string } {
     // A nested repository's own trailing "/" stays in its name
@@ -108,10 +111,9 @@
   }
   const liveAgent = $derived(liveAgentPane());
 
-  /** quiet: a refresh from outside the dialog; the shown file's line selection and note stay */
-  async function loadFiles(keepSelection = false, quiet = false): Promise<void> {
+  /** The picked file stays picked, with its line selection and note; everything shown stays until the answer is there */
+  async function loadFiles(): Promise<void> {
     const lg = ++loadGen;
-    error = "";
     try {
       let l = await api.gitChangedFiles(root, distro, review?.base ?? null);
       if (lg !== loadGen) return;
@@ -119,13 +121,15 @@
         const keep = new Set(review.paths);
         l = { ...l, files: l.files.filter((f) => keep.has(f.path) || (f.orig !== null && keep.has(f.orig))) };
       }
+      error = "";
       list = l;
-      const nextSel = keepSelection && selected ? l.files.find((f) => f.path === selected) : undefined;
-      const target = nextSel ?? l.files[0];
-      if (target) void select(target, quiet && target === nextSel);
+      const same = l.files.find((f) => f.path === selected);
+      const target = same ?? l.files[0];
+      if (target) void select(target, !!same);
       else {
+        gen++;
         selected = null;
-        diff = null;
+        shown = null;
       }
     } catch (e) {
       if (lg === loadGen) error = errorText(e);
@@ -142,7 +146,7 @@
 
   /** Changes made outside the dialog (a terminal, an agent): the index or HEAD moved, or the change counts did */
   function refreshFromOutside(): void {
-    if (!busyOp) void loadFiles(true, true);
+    if (!busyOp) void loadFiles();
   }
   // The branches only when HEAD moved to another one: a stage or a commit does not change them
   let seenBranch: string | null | undefined;
@@ -154,7 +158,7 @@
   });
 
   onMount(() => {
-    void loadFiles(false);
+    void loadFiles();
     loadBranches();
     let unlisten: (() => void) | null = null;
     let disposed = false;
@@ -187,45 +191,51 @@
     seenSummary = now;
   });
 
-  async function select(f: GitChange, quiet = false): Promise<void> {
+  /** again: the same file is read again; its line selection and note stay */
+  async function select(f: GitChange, again = false): Promise<void> {
     const g = ++gen;
     selected = f.path;
-    if (!quiet) {
+    if (!again) {
       selectedLine = null;
       feedbackNote = "";
-      diff = null;
-      diffError = "";
     }
     try {
-      const d = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
-      if (g === gen) {
-        diff = d;
-        diffError = "";
-      }
+      const diff = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
+      if (g === gen) shown = { path: f.path, diff, error: "" };
     } catch (e) {
-      if (g === gen) diffError = errorText(e);
+      if (g === gen) shown = { path: f.path, diff: null, error: errorText(e) };
     }
   }
 
   /** false: it failed (said in a toast) or another one was running */
   async function runGitAction(op: string, fn: () => Promise<unknown>, successToast?: string): Promise<boolean> {
     if (busyOp) return false;
+    const from = document.activeElement;
     busyOp = op;
     try {
       await fn();
       if (successToast) toast(successToast, "success");
       forceRefreshRepo(root, distro);
-      await loadFiles(true);
+      await loadFiles();
       loadBranches();
       return true;
     } catch (e) {
       toast(errorText(e), "error");
       // It may have done a part (staged some files): the next commit must not go by the old list
-      void loadFiles(true, true);
+      void loadFiles();
       return false;
     } finally {
       busyOp = null;
+      void refocus(from);
     }
+  }
+
+  /** The browser takes the focus off a button that is disabled while an action runs, or gone after it */
+  async function refocus(from: Element | null): Promise<void> {
+    await tick();
+    if (!grid || document.activeElement !== document.body) return;
+    if (from instanceof HTMLElement) from.focus({ preventScroll: true });
+    if (document.activeElement === document.body) grid.querySelector<HTMLElement>("[data-file-row][aria-current]")?.focus();
   }
 
   async function toggleStage(f: GitChange): Promise<void> {
@@ -310,324 +320,347 @@
 </script>
 
 <Modal open title={t("git.changesTitle", { name })} width="max-w-[min(96vw,96rem)]" {onclose}>
-  {#if !review}
-    <div class="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-xs">
-      {#if branches.length > 0}
-        <div class="flex items-center gap-1.5">
-          <Icon name="git-branch" size={13} class="text-muted" />
-          <select
-            class="field field-sm h-7 w-auto max-w-[14rem] py-0 font-mono text-xs"
-            dir="ltr"
-            aria-label={t("git.switchBranch")}
-            value={currentBranch}
-            disabled={!!busyOp}
-            onchange={switchBranch}
-          >
-            {#if !currentBranch}
-              <option value="" disabled>HEAD</option>
-            {/if}
-            {#each branches as b (b.name)}
-              <option value={b.name}>{b.name}</option>
-            {/each}
-          </select>
-        </div>
-      {/if}
-      <div class="ms-auto flex items-center gap-1">
-        {#if typeof api.gitSync === "function"}
-          <button
-            type="button"
-            class="btn btn-sm h-7 px-2 text-xs"
-            disabled={!!busyOp}
-            aria-busy={busyOp === "fetch"}
-            onclick={() => void syncRemote("fetch")}
-          >
-            {t("git.fetch")}
-          </button>
-          <button
-            type="button"
-            class="btn btn-sm h-7 px-2 text-xs"
-            disabled={!!busyOp}
-            aria-busy={busyOp === "pull"}
-            onclick={() => void syncRemote("pull")}
-          >
-            {t("git.pull")}
-          </button>
-          <button
-            type="button"
-            class="btn btn-sm h-7 px-2 text-xs"
-            disabled={!!busyOp}
-            aria-busy={busyOp === "push"}
-            onclick={() => void syncRemote("push")}
-          >
-            {t("git.push")}
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="btn-icon h-7 w-7"
-          title={t("git.refresh")}
-          aria-label={t("git.refresh")}
-          disabled={!!busyOp}
-          onclick={() => {
-            forceRefreshRepo(root, distro);
-            void loadFiles(true);
-            loadBranches();
-          }}
-        >
-          <Icon name="refresh" size={13} class={busyOp ? "animate-spin" : ""} />
-        </button>
-      </div>
-    </div>
-  {/if}
-  {#if error}
-    <p role="alert" class={note}>{error}</p>
-  {:else if !list}
-    <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
-  {:else if !list.files.length}
-    <p class="empty">{t("git.noChanges")}</p>
-  {:else}
-    <div class="grid gap-3 md:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
-      <div class="flex min-w-0 flex-col gap-2">
-        {#if list.files.length > 5}
-          <input
-            type="search"
-            class="field field-sm h-7 text-xs"
-            bind:value={fileFilter}
-            placeholder={t("git.filterFiles")}
-            aria-label={t("git.filterFiles")}
-            autocomplete="off"
-          />
-        {/if}
-        {#if !review && typeof api.gitStage === "function"}
-          <div class="flex items-center justify-between gap-1 text-[11px] text-muted">
-            <span>{t("git.fileCount", { count: filteredFiles.length })}</span>
-            <div class="flex items-center gap-1">
-              {#if unstagedFiles.length > 0}
-                <button
-                  type="button"
-                  class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
-                  disabled={!!busyOp}
-                  onclick={() =>
-                    void runGitAction("stageAll", () =>
-                      api.gitStage(
-                        root,
-                        distro,
-                        unstagedFiles.map((f) => f.path),
-                      ),
-                    )}
-                >
-                  {t("git.stageAll")}
-                </button>
+  <!-- One height in every state (Modal's 90vh without its header and padding): the list and the diff scroll in it. In a
+       narrow or very low window they keep a usable height and the whole content scrolls. -->
+  <div class="flex min-h-[calc(90vh-5rem)] flex-col md:h-[calc(90vh-5rem)]" data-changes>
+    {#if !review}
+      <div class="mb-3 flex shrink-0 flex-wrap items-center gap-2 border-b border-line pb-2.5 text-xs">
+        {#if branches.length > 0}
+          <div class="flex items-center gap-1.5">
+            <Icon name="git-branch" size={13} class="text-muted" />
+            <select
+              class="field field-sm h-7 w-auto max-w-[14rem] py-0 font-mono text-xs"
+              dir="ltr"
+              aria-label={t("git.switchBranch")}
+              value={currentBranch}
+              disabled={!!busyOp}
+              onchange={switchBranch}
+            >
+              {#if !currentBranch}
+                <option value="" disabled>HEAD</option>
               {/if}
-              {#if stagedFiles.length > 0}
-                <button
-                  type="button"
-                  class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
-                  disabled={!!busyOp}
-                  onclick={() =>
-                    void runGitAction("unstageAll", () =>
-                      api.gitUnstage(root, distro, withOrig(stagedFiles)),
-                    )}
-                >
-                  {t("git.unstageAll")}
-                </button>
-              {/if}
-            </div>
+              {#each branches as b (b.name)}
+                <option value={b.name}>{b.name}</option>
+              {/each}
+            </select>
           </div>
         {/if}
-        <ul class="max-h-[clamp(8rem,calc(90vh-19rem),60vh)] space-y-0.5 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
-          {#each filteredFiles as f (f.path)}
-            {@const parts = splitPath(f.path)}
-            <li class="group flex items-center gap-0.5">
-              <button
-                type="button"
-                data-file-row
-                class="flex min-w-0 flex-1 flex-col rounded-md px-2 py-1.5 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
-                  ? 'bg-wash'
-                  : ''}"
-                aria-current={selected === f.path ? "true" : undefined}
-                title={f.orig ? `${f.orig} → ${f.path}` : f.path}
-                onclick={() => void select(f)}
-              >
-                <span class="flex w-full min-w-0 items-center gap-1.5">
-                  <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
-                  {#if f.staged}
-                    <span
-                      class="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                      title={t("git.staged")}
-                      aria-hidden="true"
-                    ></span>
-                    <span class="sr-only">{t("git.staged")}</span>
-                  {/if}
-                  <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono font-medium text-fg">{parts.name}</span>
-                  {#if (f.insertions ?? 0) > 0 || (f.deletions ?? 0) > 0}
-                    <span dir="ltr" class="shrink-0 font-mono text-[10px] tabular-nums" aria-hidden="true">
-                      {#if f.insertions}<span class="text-success">+{f.insertions}</span>{/if}
-                      {#if f.deletions}<span class="text-danger">−{f.deletions}</span>{/if}
-                    </span>
-                  {/if}
-                </span>
-                {#if parts.dir || f.orig}
-                  <span dir="ltr" class="w-full truncate ps-4.5 text-start font-mono text-[10px] text-muted">
-                    {f.orig ? (parts.dir ? `${f.orig} → ${parts.dir}` : `← ${f.orig}`) : parts.dir}
-                  </span>
-                {/if}
-                <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
-              </button>
-              {#if !review && !isNestedRepo(f) && typeof api.gitStage === "function"}
-                {@const armed = confirmDiscard === f.path}
-                <div
-                  class="flex shrink-0 items-center gap-1 pe-1 transition-opacity {armed || selected === f.path
-                    ? 'pointer-events-auto opacity-100'
-                    : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'}"
-                >
-                  <button
-                    type="button"
-                    class="btn-icon h-7 w-7 focus-visible:-outline-offset-2"
-                    title={f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}
-                    aria-label={`${f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}: ${f.path}`}
-                    disabled={!!busyOp}
-                    onclick={() => void toggleStage(f)}
-                  >
-                    <Icon name={f.staged && !f.unstaged ? "minus" : "plus"} size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-icon h-7 w-7 focus-visible:-outline-offset-2 {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
-                    title={armed ? `${t("git.discard")}?` : t("git.discard")}
-                    aria-label={armed ? `${t("git.discard")}?: ${f.path}` : `${t("git.discard")}: ${f.path}`}
-                    disabled={!!busyOp}
-                    onclick={() => void discardFile(f)}
-                  >
-                    <Icon name={armed ? "check" : "undo"} size={13} />
-                  </button>
-                </div>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-        {#if fileFilter.trim() && !filteredFiles.length}
-          <p class="empty py-4">{t("palette.noResults")}</p>
-        {/if}
-        {#if list.truncated}<p class="text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
-        {#if !review && typeof api.gitCommit === "function"}
-          <!-- Sticky: the diff can be taller than a small window, the commit button stays in view -->
-          <form class="sticky bottom-0 mt-auto flex flex-col gap-1.5 border-t border-line bg-surface pt-2" onsubmit={doCommit}>
-            <input
-              type="text"
-              class="field field-sm text-xs"
-              bind:value={commitMsg}
-              placeholder={t("git.commitPlaceholder")}
-              aria-label={t("git.commitPlaceholder")}
-              autocomplete="off"
-              disabled={!!busyOp || hasConflicts}
-            />
-            <button
-              type="submit"
-              class="btn btn-primary btn-sm w-full"
-              disabled={!!busyOp || !commitMsg.trim() || hasConflicts}
-              aria-describedby={hasConflicts ? `${uid}-conflicts` : undefined}
-            >
-              {stagedFiles.length ? t("git.commitStaged", { count: stagedFiles.length }) : t("git.commitAll")}
-            </button>
-            {#if hasConflicts}
-              <p id="{uid}-conflicts" class="text-xs text-muted">{t("git.resolveConflicts")}</p>
-            {/if}
-          </form>
-        {/if}
-      </div>
-      <div class="min-w-0">
-        {#if selectedFile}
-          {@const sp = splitPath(selectedFile.path)}
-          <div class="mb-2 flex items-center gap-2 rounded-md border border-line bg-surface/70 px-2.5 py-1.5 text-xs">
-            <span class="w-3 shrink-0 font-mono font-semibold {COLOR[selectedFile.kind]}" aria-hidden="true"
-              >{LETTER[selectedFile.kind]}</span
-            >
-            <!-- One line: whitespace between the spans would show (and copy) as a space inside the path -->
-            <div dir="ltr" class="min-w-0 flex-1 break-all font-mono" data-selected-file-path>
-              {#if selectedFile.orig}<span class="text-muted">{selectedFile.orig} → </span>{/if}{#if sp.dir}<span class="text-muted">{sp.dir}/</span>{/if}<span class="font-semibold text-fg-strong">{sp.name}</span>
-            </div>
-            {#if !review && !isNestedRepo(selectedFile) && typeof api.gitStage === "function"}
-              {@const armed = confirmDiscard === selectedFile.path}
-              <button
-                type="button"
-                class="btn btn-sm h-6 shrink-0 gap-1 px-2 text-[11px] {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
-                title={armed ? `${t("git.discard")}?` : t("git.discard")}
-                aria-label={armed ? `${t("git.discard")}?` : t("git.discard")}
-                disabled={!!busyOp}
-                onclick={() => void discardFile(selectedFile)}
-              >
-                <Icon name={armed ? "check" : "undo"} size={12} />
-                {armed ? `${t("git.discard")}?` : t("git.discard")}
-              </button>
-            {/if}
+        <div class="ms-auto flex items-center gap-1">
+          {#if typeof api.gitSync === "function"}
             <button
               type="button"
-              class="btn-icon h-6 w-6 shrink-0"
-              title={t("fmMenu.copyPath")}
-              aria-label={t("fmMenu.copyPath")}
-              onclick={() => void copyText(selectedFile.path, t("fm.pathCopied"), "app")}
+              class="btn btn-sm h-7 px-2 text-xs"
+              disabled={!!busyOp}
+              aria-busy={busyOp === "fetch"}
+              onclick={() => void syncRemote("fetch")}
             >
-              <Icon name="copy" size={12} />
+              {t("git.fetch")}
             </button>
-          </div>
-        {/if}
-        {#if diffError}
-          <p role="alert" class={note}>{diffError}</p>
-        {:else if !diff}
-          <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
-        {:else if diff.binary}
-          <p role="status" class={note}>{t("git.binary")}</p>
-        {:else if diff.tooLarge}
-          <p role="status" class={note}>{t("git.tooLarge")}</p>
-        {:else}
-          <DiffView
-            before={diff.before ?? ""}
-            after={diff.after ?? ""}
-            beforeLabel={review?.base ? review.base.slice(0, 7) : "HEAD"}
-            afterLabel={t("git.workingTree")}
-            selectedLine={liveAgent ? selectedLine : null}
-            onSelectLine={liveAgent ? (sel) => (selectedLine = sel) : undefined}
-          />
-          {#if liveAgent && agentPane && selected && selectedLine}
-            <form
-              class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-2"
-              onsubmit={sendToAgent}
-              data-send-to-agent
+            <button
+              type="button"
+              class="btn btn-sm h-7 px-2 text-xs"
+              disabled={!!busyOp}
+              aria-busy={busyOp === "pull"}
+              onclick={() => void syncRemote("pull")}
             >
-              <span dir="ltr" class="max-w-xs truncate rounded bg-wash px-1.5 py-0.5 font-mono text-xs text-fg-2" title={`${selected}:${selectedLine.line}`}>
-                {selected}:{selectedLine.line}
-              </span>
+              {t("git.pull")}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm h-7 px-2 text-xs"
+              disabled={!!busyOp}
+              aria-busy={busyOp === "push"}
+              onclick={() => void syncRemote("push")}
+            >
+              {t("git.push")}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn-icon h-7 w-7"
+            title={t("git.refresh")}
+            aria-label={t("git.refresh")}
+            disabled={!!busyOp}
+            onclick={() => {
+              forceRefreshRepo(root, distro);
+              void loadFiles();
+              loadBranches();
+            }}
+          >
+            <Icon name="refresh" size={13} class={busyOp ? "animate-spin" : ""} />
+          </button>
+        </div>
+      </div>
+    {/if}
+    {#if !list?.files.length}
+      {#if error}
+        <p role="alert" class={note}>{error}</p>
+      {:else if !list}
+        <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
+      {:else}
+        <p class="empty">{t("git.noChanges")}</p>
+      {/if}
+    {:else}
+      <div
+        bind:this={grid}
+        class="grid gap-3 md:min-h-72 md:flex-1 md:grid-cols-[minmax(0,19rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
+      >
+        <div class="flex min-w-0 flex-col gap-2 md:min-h-0">
+          {#if list.files.length > 5 || fileFilter}
+            <input
+              type="search"
+              class="field field-sm h-7 shrink-0 text-xs"
+              bind:value={fileFilter}
+              placeholder={t("git.filterFiles")}
+              aria-label={t("git.filterFiles")}
+              autocomplete="off"
+            />
+          {/if}
+          {#if !review && typeof api.gitStage === "function"}
+            <div class="flex shrink-0 items-center justify-between gap-1 text-[11px] text-muted">
+              <span>{t("git.fileCount", { count: filteredFiles.length })}</span>
+              <div class="flex items-center gap-1">
+                {#if unstagedFiles.length > 0}
+                  <button
+                    type="button"
+                    class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
+                    disabled={!!busyOp}
+                    onclick={() =>
+                      void runGitAction("stageAll", () =>
+                        api.gitStage(
+                          root,
+                          distro,
+                          unstagedFiles.map((f) => f.path),
+                        ),
+                      )}
+                  >
+                    {t("git.stageAll")}
+                  </button>
+                {/if}
+                {#if stagedFiles.length > 0}
+                  <button
+                    type="button"
+                    class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
+                    disabled={!!busyOp}
+                    onclick={() =>
+                      void runGitAction("unstageAll", () =>
+                        api.gitUnstage(root, distro, withOrig(stagedFiles)),
+                      )}
+                  >
+                    {t("git.unstageAll")}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/if}
+          <ul class="max-h-[clamp(8rem,calc(90vh-19rem),60vh)] space-y-0.5 md:max-h-none md:min-h-0 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
+            {#each filteredFiles as f (f.path)}
+              {@const parts = splitPath(f.path)}
+              <li class="group flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-file-row
+                  class="flex min-w-0 flex-1 flex-col rounded-md px-2 py-1.5 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
+                    ? 'bg-wash'
+                    : ''}"
+                  aria-current={selected === f.path ? "true" : undefined}
+                  title={f.orig ? `${f.orig} → ${f.path}` : f.path}
+                  onclick={() => void select(f)}
+                >
+                  <span class="flex w-full min-w-0 items-center gap-1.5">
+                    <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
+                    {#if f.staged}
+                      <span
+                        class="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                        title={t("git.staged")}
+                        aria-hidden="true"
+                      ></span>
+                      <span class="sr-only">{t("git.staged")}</span>
+                    {/if}
+                    <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono font-medium text-fg">{parts.name}</span>
+                    {#if (f.insertions ?? 0) > 0 || (f.deletions ?? 0) > 0}
+                      <span dir="ltr" class="shrink-0 font-mono text-[10px] tabular-nums" aria-hidden="true">
+                        {#if f.insertions}<span class="text-success">+{f.insertions}</span>{/if}
+                        {#if f.deletions}<span class="text-danger">−{f.deletions}</span>{/if}
+                      </span>
+                    {/if}
+                  </span>
+                  {#if parts.dir || f.orig}
+                    <span dir="ltr" class="w-full truncate ps-4.5 text-start font-mono text-[10px] text-muted">
+                      {f.orig ? (parts.dir ? `${f.orig} → ${parts.dir}` : `← ${f.orig}`) : parts.dir}
+                    </span>
+                  {/if}
+                  <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
+                </button>
+                {#if !review && !isNestedRepo(f) && typeof api.gitStage === "function"}
+                  {@const armed = confirmDiscard === f.path}
+                  <div
+                    class="flex shrink-0 items-center gap-1 pe-1 transition-opacity {armed || selected === f.path
+                      ? 'pointer-events-auto opacity-100'
+                      : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'}"
+                  >
+                    <button
+                      type="button"
+                      class="btn-icon h-7 w-7 focus-visible:-outline-offset-2"
+                      title={f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}
+                      aria-label={`${f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}: ${f.path}`}
+                      disabled={!!busyOp}
+                      onclick={() => void toggleStage(f)}
+                    >
+                      <Icon name={f.staged && !f.unstaged ? "minus" : "plus"} size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon h-7 w-7 focus-visible:-outline-offset-2 {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
+                      title={armed ? `${t("git.discard")}?` : t("git.discard")}
+                      aria-label={armed ? `${t("git.discard")}?: ${f.path}` : `${t("git.discard")}: ${f.path}`}
+                      disabled={!!busyOp}
+                      onclick={() => void discardFile(f)}
+                    >
+                      <Icon name={armed ? "check" : "undo"} size={13} />
+                    </button>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if fileFilter.trim() && !filteredFiles.length}
+            <p class="empty py-4">{t("palette.noResults")}</p>
+          {/if}
+          {#if list.truncated}<p class="text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
+          {#if !review && typeof api.gitCommit === "function"}
+            <!-- Sticky: the diff can be taller than a small window, the commit button stays in view -->
+            <form class="sticky bottom-0 mt-auto flex shrink-0 flex-col gap-1.5 border-t border-line bg-surface pt-2" onsubmit={doCommit}>
               <input
                 type="text"
-                class="field field-sm min-w-0 flex-1"
-                bind:value={feedbackNote}
-                placeholder={t("git.sendToAgentPlaceholder", { agent: agentPane.label })}
-                aria-label={t("git.sendToAgentLabel")}
+                class="field field-sm text-xs"
+                bind:value={commitMsg}
+                placeholder={t("git.commitPlaceholder")}
+                aria-label={t("git.commitPlaceholder")}
                 autocomplete="off"
+                disabled={!!busyOp || hasConflicts}
               />
-              <button type="submit" class="btn btn-primary btn-sm shrink-0" disabled={sending}>
-                {t("git.sendToAgent")}
+              <button
+                type="submit"
+                class="btn btn-primary btn-sm w-full"
+                disabled={!!busyOp || !commitMsg.trim() || hasConflicts}
+                aria-describedby={hasConflicts ? `${uid}-conflicts` : undefined}
+              >
+                {stagedFiles.length ? t("git.commitStaged", { count: stagedFiles.length }) : t("git.commitAll")}
               </button>
+              {#if hasConflicts}
+                <p id="{uid}-conflicts" class="text-xs text-muted">{t("git.resolveConflicts")}</p>
+              {/if}
+            </form>
+          {/if}
+        </div>
+        <!-- A slow answer dims the diff that is still shown; a fast one never does -->
+        <div
+          class="flex min-w-0 flex-col md:min-h-0 {shown && shown.path !== selected ? 'opacity-50 transition-opacity delay-300 duration-0' : ''}"
+          aria-busy={shown?.path !== selected}
+        >
+          {#if namedFile}
+            {@const sp = splitPath(namedFile.path)}
+            <div class="mb-2 flex shrink-0 items-center gap-2 rounded-md border border-line bg-surface/70 px-2.5 py-1.5 text-xs">
+              <span class="w-3 shrink-0 font-mono font-semibold {COLOR[namedFile.kind]}" aria-hidden="true"
+                >{LETTER[namedFile.kind]}</span
+              >
+              <!-- One line: whitespace between the spans would show (and copy) as a space inside the path -->
+              <div dir="ltr" class="min-w-0 flex-1 break-all font-mono" data-selected-file-path>
+                {#if namedFile.orig}<span class="text-muted">{namedFile.orig} → </span>{/if}{#if sp.dir}<span class="text-muted">{sp.dir}/</span>{/if}<span class="font-semibold text-fg-strong">{sp.name}</span>
+              </div>
+              {#if !review && !isNestedRepo(namedFile) && typeof api.gitStage === "function"}
+                {@const armed = confirmDiscard === namedFile.path}
+                <button
+                  type="button"
+                  class="btn btn-sm h-6 shrink-0 gap-1 px-2 text-[11px] {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
+                  title={armed ? `${t("git.discard")}?` : t("git.discard")}
+                  aria-label={armed ? `${t("git.discard")}?` : t("git.discard")}
+                  disabled={!!busyOp}
+                  onclick={() => void discardFile(namedFile)}
+                >
+                  <Icon name={armed ? "check" : "undo"} size={12} />
+                  {armed ? `${t("git.discard")}?` : t("git.discard")}
+                </button>
+              {/if}
               <button
                 type="button"
-                class="btn-icon shrink-0"
-                aria-label={t("common.cancel")}
-                onclick={(e) => {
-                  const host = e.currentTarget.closest("dialog");
-                  selectedLine = null;
-                  feedbackNote = "";
-                  queueMicrotask(() => host?.querySelector<HTMLElement>("[data-diff-line], button")?.focus());
-                }}
+                class="btn-icon h-6 w-6 shrink-0"
+                title={t("fmMenu.copyPath")}
+                aria-label={t("fmMenu.copyPath")}
+                onclick={() => void copyText(namedFile.path, t("fm.pathCopied"), "app")}
               >
-                <Icon name="x" size={14} />
+                <Icon name="copy" size={12} />
               </button>
-            </form>
-          {:else if liveAgent && agentPane}
-            <p class="mt-2 text-xs text-muted">{t("git.selectLineHint", { agent: agentPane.label })}</p>
+            </div>
           {/if}
-        {/if}
+          {#if !shown || !shownFile}
+            <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
+          {:else if !shown.diff}
+            <p role="alert" class={note}>{shown.error}</p>
+          {:else if shown.diff.binary}
+            <p role="status" class={note}>{t("git.binary")}</p>
+          {:else if shown.diff.tooLarge}
+            <p role="status" class={note}>{t("git.tooLarge")}</p>
+          {:else}
+            {#key shown.path}
+              <DiffView
+                fill
+                before={shown.diff.before ?? ""}
+                after={shown.diff.after ?? ""}
+                beforeLabel={review?.base ? review.base.slice(0, 7) : "HEAD"}
+                afterLabel={t("git.workingTree")}
+                selectedLine={liveAgent ? selectedLine : null}
+                onSelectLine={liveAgent
+                  ? (sel) => {
+                      // Not on the last file's diff while the picked one is read: the note names the picked file
+                      if (shown?.path === selected) selectedLine = sel;
+                    }
+                  : undefined}
+              />
+            {/key}
+            {#if liveAgent && agentPane && selected && selectedLine}
+              <form
+                class="mt-3 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-2"
+                onsubmit={sendToAgent}
+                data-send-to-agent
+              >
+                <span dir="ltr" class="max-w-xs truncate rounded bg-wash px-1.5 py-0.5 font-mono text-xs text-fg-2" title={`${selected}:${selectedLine.line}`}>
+                  {selected}:{selectedLine.line}
+                </span>
+                <input
+                  type="text"
+                  class="field field-sm min-w-0 flex-1"
+                  bind:value={feedbackNote}
+                  placeholder={t("git.sendToAgentPlaceholder", { agent: agentPane.label })}
+                  aria-label={t("git.sendToAgentLabel")}
+                  autocomplete="off"
+                />
+                <button type="submit" class="btn btn-primary btn-sm shrink-0" disabled={sending}>
+                  {t("git.sendToAgent")}
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon shrink-0"
+                  aria-label={t("common.cancel")}
+                  onclick={(e) => {
+                    const host = e.currentTarget.closest("dialog");
+                    selectedLine = null;
+                    feedbackNote = "";
+                    queueMicrotask(() => host?.querySelector<HTMLElement>("[data-diff-line], button")?.focus());
+                  }}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </form>
+            {:else if liveAgent && agentPane}
+              <p class="mt-2 text-xs text-muted">{t("git.selectLineHint", { agent: agentPane.label })}</p>
+            {/if}
+          {/if}
+          <!-- A refresh that failed, last: nothing above it moves -->
+          {#if error}<p role="alert" class="mt-2 {note}">{error}</p>{/if}
+        </div>
       </div>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </Modal>
