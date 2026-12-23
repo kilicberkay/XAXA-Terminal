@@ -1305,7 +1305,8 @@ impl S3Connection {
                             .iter()
                             .any(|code| xml.contains(&format!("<Code>{code}</Code>")))
                 }
-                Err(_) => true,
+                // The connection, or the reply cut in its middle; any other error would come back the same.
+                Err(e) => e.starts_with("err.http.connection") || e.starts_with("S3 read failed"),
             };
             let Some(wait) = again.then(|| waits.next()).flatten() else {
                 return reply;
@@ -1314,7 +1315,8 @@ impl S3Connection {
         }
     }
 
-    /// PUTs a byte range of the file, again after a dropped connection or a 429/5xx reply: only this range starts over.
+    /// PUTs a byte range of the file, again after a dropped connection, a 429/5xx reply or a `RequestTimeout` (the body
+    /// came too slowly, a 400): only this range starts over. Any reply but a success is an error.
     #[allow(clippy::too_many_arguments)]
     async fn send_stream<R: tauri::Runtime>(
         &self,
@@ -1365,18 +1367,22 @@ impl S3Connection {
                 undo();
                 continue;
             }
-            let again = match &result {
+            let (again, error) = match result {
+                Ok(response) if response.status().is_success() => return Ok(response),
                 Ok(response) => {
                     let status = response.status();
-                    status == StatusCode::TOO_MANY_REQUESTS
+                    let body = read_listing(response, "S3").await.unwrap_or_default();
+                    let again = status == StatusCode::TOO_MANY_REQUESTS
                         || (status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED)
+                        || extract_s3_error_message(&body)
+                            .is_some_and(|m| s3_error_code(&m) == "RequestTimeout");
+                    (again, format_http_error(status, &body))
                 }
-                Err(_) => true,
+                Err(e) => (true, e),
             };
             let Some(wait) = again.then(|| waits.next()).flatten() else {
-                return result;
+                return Err(error);
             };
-            drop(result);
             undo();
             tokio::time::sleep(wait).await;
         }
@@ -1551,12 +1557,6 @@ impl S3Connection {
                 let resp = self
                     .send_stream(bucket, key, &query, &[], upload, offset, len)
                     .await?;
-                if !resp.status().is_success() {
-                    return Err(format_http_error(
-                        resp.status(),
-                        &read_listing(resp, "S3").await.unwrap_or_default(),
-                    ));
-                }
                 let tag = resp.headers().get(reqwest::header::ETAG);
                 let tag = tag.and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty());
                 Ok(tag.ok_or("err.fs.invalidPath")?.to_owned())
@@ -3164,16 +3164,8 @@ pub async fn s3_upload(
             };
             conn.multipart(&bucket, &key, total, source).await?;
         } else {
-            let resp = conn
-                .send_stream(&bucket, &key, &[], &metadata, &upload, 0, total)
+            conn.send_stream(&bucket, &key, &[], &metadata, &upload, 0, total)
                 .await?;
-            let status = resp.status();
-            if !status.is_success() {
-                return Err(format_http_error(
-                    status,
-                    &read_listing(resp, "S3").await.unwrap_or_default(),
-                ));
-            }
         }
         emit_progress(&app, &transfer_id, total, total, &current);
         Ok(())
@@ -4971,5 +4963,98 @@ mod tests {
         .await;
         assert_eq!(result, Ok(()));
         assert!(whole);
+    }
+
+    /// A reply with a body and extra headers (each ending in a line break).
+    fn reply(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn app_with(conn: S3Connection, dir: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let app = crate::term::testing::mock_app_at(dir);
+        app.manage(S3Manager::default());
+        app.manage(SftpState::default());
+        let sessions = &app.state::<S3Manager>().inner().sessions;
+        sessions.lock().unwrap().insert("s".into(), Arc::new(conn));
+        app
+    }
+
+    /// S3 answers a body that came too slowly with a 400: that part is sent again from its start, any other 400 is final.
+    #[tokio::test]
+    async fn an_upload_part_that_timed_out_on_the_server_is_sent_again() {
+        for (code, times, requests) in [
+            ("RequestTimeout", 1, 2),
+            ("RequestTimeout", 99, 6),
+            ("InvalidRequest", 1, 1),
+        ] {
+            let tries = AtomicU64::new(0);
+            let (base, seen) = raw_stub(move |_| {
+                if tries.fetch_add(1, Ordering::Relaxed) < times {
+                    let xml =
+                        format!("<Error><Code>{code}</Code><Message>too slow</Message></Error>");
+                    reply("400 Bad Request", "", &xml)
+                } else {
+                    OK.into()
+                }
+            })
+            .await;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("f.bin");
+            std::fs::write(&path, "--hello--").unwrap();
+            let conn = stub_connection(&base);
+            let app = app_with(stub_connection(&base), dir.path());
+            let upload = UploadFile {
+                path: &path,
+                size: 9,
+                modified: std::fs::metadata(&path).unwrap().modified().ok(),
+                app: app.handle(),
+                id: "t",
+                name: "f.bin",
+                sent: Arc::default(),
+            };
+            let result = conn
+                .send_stream("bucket", "f.bin", &[], &[], &upload, 2, 5)
+                .await;
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), requests, "{code}");
+            assert!(seen.iter().all(|r| r.ends_with("\r\n\r\nhello")));
+            match requests {
+                2 => {
+                    assert!(result.unwrap().status().is_success());
+                    assert_eq!(upload.sent.bytes.load(Ordering::Relaxed), 5);
+                }
+                _ => assert_eq!(
+                    result.unwrap_err(),
+                    format!("S3 error (400): {code}: too slow")
+                ),
+            }
+        }
+    }
+
+    /// Only what may go better the next time is tried again.
+    #[tokio::test]
+    async fn an_error_that_cannot_change_is_not_retried() {
+        let long = [Duration::from_secs(600)];
+        let conn = stub_connection("http://127.0.0.1:9");
+        let again = conn.send_again(Method::PUT, "b", "d/../x", &[], &[], vec![], &long);
+        let e = tokio::time::timeout(Duration::from_secs(5), again).await;
+        assert_eq!(e.expect("retried").unwrap_err(), "err.fs.invalidPath");
+
+        // A reply cut in its middle and a refused connection are connection errors.
+        let tries = AtomicU64::new(0);
+        let (base, seen) = raw_stub(move |_| match tries.fetch_add(1, Ordering::Relaxed) {
+            0 => "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<a".into(),
+            1 => String::new(),
+            _ => reply("200 OK", "", "<a/>"),
+        })
+        .await;
+        let (_, _, xml) = stub_connection(&base)
+            .send_again(Method::GET, "b", "k", &[], &[], vec![], &upload_retries())
+            .await
+            .unwrap();
+        assert_eq!((xml.as_str(), seen.lock().unwrap().len()), ("<a/>", 3));
     }
 }
