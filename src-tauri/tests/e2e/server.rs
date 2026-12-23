@@ -153,6 +153,9 @@ fn x11_setup(proto: &str, cookie: &[u8]) -> Vec<u8> {
     v
 }
 
+/// Opening a file with this name fails with an error that ends a folder transfer.
+pub const BROKEN: &str = "broken";
+
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
 pub struct Gate {
     pub at: GateAt,
@@ -800,10 +803,16 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
             let out: Vec<u8> = if let Some(rest) = text.strip_prefix("echo ") {
                 format!("\r\n{rest}\r\n").into_bytes()
             } else if let Some(n) = text.strip_prefix("seq 1 ") {
+                // Sent as it is made: a long one takes many seconds and up to 1 GB, and would block the runtime
                 let n: u32 = n.parse().unwrap_or(0);
-                (1..=n)
-                    .flat_map(|i| format!("{i}\r\n").into_bytes())
-                    .collect()
+                let mut lines = (1..=n).flat_map(|i| format!("{i}\r\n").into_bytes());
+                loop {
+                    let some: Vec<u8> = lines.by_ref().take(32 * 1024).collect();
+                    if some.is_empty() || ch.data_bytes(some).await.is_err() {
+                        break;
+                    }
+                }
+                continue;
             } else if text == "bytes" {
                 onlcr(&(0..=255u8).collect::<Vec<_>>())
             } else if text == "stty size" {
@@ -1041,6 +1050,9 @@ impl russh_sftp::server::Handler for SftpFs {
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
         let path = self.path(&filename)?;
+        if path.ends_with(BROKEN) {
+            return Err(StatusCode::Failure);
+        }
         let file = fs::OpenOptions::from(pflags).open(&path).map_err(io)?;
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;

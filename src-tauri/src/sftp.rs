@@ -2988,6 +2988,11 @@ impl Progress {
         check_state(&self.state)
     }
 
+    /// Whether `e` stopped a file only because another one failed (see `run_files`).
+    fn stopped_by_another(&self, e: &str) -> bool {
+        e == PAUSED && self.state.load(Ordering::Relaxed) == FAILED
+    }
+
     pub(crate) fn add(&self, n: u64, current: &str) -> CmdResult<()> {
         self.done.fetch_add(n, Ordering::Relaxed);
         if self.due() {
@@ -3298,7 +3303,8 @@ async fn plan_download(
 }
 
 /// Runs one task per file, at most `width` at once. In a `folder` transfer per-entry errors go to `skipped` under the
-/// job's name; after another error nothing new starts and the running files stop like on a pause, so their parts stay usable.
+/// job's name; after another error nothing new starts and the running files stop like on a pause; only the
+/// parts of larger ones are kept.
 async fn run_files<F>(
     prog: &Progress,
     width: usize,
@@ -3556,8 +3562,15 @@ async fn download_file(
     .await;
     match &r {
         Ok(()) => st.forget_part(&key, save),
-        // A file of a folder that cannot be read or written is skipped; its part is of no use.
-        Err(e) if owned && (e == CANCELLED || !valid || (folder && skippable(e))) => {
+        // A file of a folder that cannot be read or written is skipped; its part is of no use. Neither is that of a small
+        // file another one's error stopped: it is quickly sent again.
+        Err(e)
+            if owned
+                && (e == CANCELLED
+                    || !valid
+                    || (folder && skippable(e))
+                    || (!save && prog.stopped_by_another(e))) =>
+        {
             let _ = tokio::fs::remove_file(&part).await;
             st.forget_part(&key, save);
         }
@@ -4735,9 +4748,13 @@ impl Upload {
         match &r {
             Ok(()) => st.forget_part(&key, self.save),
             // A part whose writes failed is compared before it is continued, so it is kept like after a pause. One that
-            // cannot be removed (connection lost) stays recorded: discarding the transfer deletes it.
+            // cannot be removed (connection lost) stays recorded: discarding the transfer deletes it. The part of a small
+            // file another one's error stopped is not kept: it is quickly sent again.
             Err(e)
-                if (e == CANCELLED || lost || (self.folder && skippable(e)))
+                if (e == CANCELLED
+                    || lost
+                    || (self.folder && skippable(e))
+                    || (!self.save && prog.stopped_by_another(e)))
                     && s.remove_file(part.as_str()).await.is_ok() =>
             {
                 st.forget_part(&key, self.save);
