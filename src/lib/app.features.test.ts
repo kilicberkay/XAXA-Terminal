@@ -723,6 +723,20 @@ describe("quick connect", () => {
     expect(a.app.tabs).toHaveLength(n);
   });
 
+  it("a WebDAV address starts below the saved session's base path", () => {
+    a.io.handlers.webdav_connect = () => new Promise(() => {});
+    a.app.profiles = [prof("nc", { protocol: "webdavs", host: "cloud.example.com", port: 443, username: "ann", webdavPath: "remote.php/dav/files/ann/" })];
+    for (const [path, remote] of [
+      ["/remote.php/dav/files/ann/Docs/a", "/Docs/a"],
+      ["/remote.php/dav/files/ann", "/"],
+      ["/remote.php/dav/files/annex", "/remote.php/dav/files/annex"],
+      ["/Docs", "/Docs"],
+    ]) {
+      a.quickConnect(`webdavs://ann@cloud.example.com${path}`);
+      expect(tab().fmPaths).toEqual({ remote });
+    }
+  });
+
   it("liveSessions includes SSH, FTP/FTPS, Serial, and Telnet and disconnectSession closes each cleanly", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-ssh" });
     a.io.handlers.ssh_disconnect = () => null;

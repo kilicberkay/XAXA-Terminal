@@ -1257,7 +1257,10 @@ export function quickConnect(text: string): boolean {
   if (protocol === "webdav" || protocol === "webdavs") {
     const saved = findSaved(parsed, (p) => p.protocol === protocol && sameUser(p));
     if (saved) {
-      void openProfile(saved, "ssh", remote);
+      // Folders of a session start at its base path, an address names the whole path
+      const base = `/${(saved.webdavPath ?? "").replace(/^\/+|\/+$/g, "")}`;
+      const below = remote && base !== "/" && `${path}/`.startsWith(`${base}/`);
+      void openProfile(saved, "ssh", below ? { remote: path!.slice(base.length) || "/" } : remote);
       return true;
     }
     if (!username) {
