@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "Não foi possível cancelar: {error}",
+  "transfers.incompleteLeft": "{name}: um arquivo incompleto pode ter ficado no servidor",
   "transfers.queueNotSaved": "Não foi possível salvar a fila de transferências: após reiniciar, uma fila mais antiga pode ser oferecida",
   "transfers.failedMany": {
     "other": "Transferências com falha: {count}"

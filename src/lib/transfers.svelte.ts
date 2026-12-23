@@ -645,6 +645,7 @@ async function run(t: Transfer): Promise<void> {
       // SFTP: a stop on a connection that no longer answers leaves the part to be deleted later
       if (proto === "sftp" || pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
       t.status = "cancelled";
+      warnIncomplete(t);
     } else if (pauseRequested.has(t.id) || e === PAUSED) {
       t.status = "paused";
       setResume(t);
@@ -666,8 +667,10 @@ async function run(t: Transfer): Promise<void> {
         }
       }
       const delay = RETRY_DELAYS[kind]?.[t.attempt];
-      if (delay === undefined) reportFailure(t);
-      else scheduleRetry(t, delay);
+      if (delay === undefined) {
+        reportFailure(t);
+        warnIncomplete(t);
+      } else scheduleRetry(t, delay);
     }
   } finally {
     runningById.delete(t.id);
@@ -755,6 +758,18 @@ export function cancelTransfers(list: Transfer[]): void {
   for (const t of list) if (t.status === "running") void cancel(t);
 }
 
+/**
+ * After the last try or a cancel: most servers keep the old file until a WebDAV upload is complete, some write into it
+ * and are left with a part that looks like the file. It may be someone else's by now, so it is only reported.
+ */
+function warnIncomplete(t: Transfer): void {
+  if (protocolOf(t) !== "webdav" || t.direction !== "upload" || !t.startedAt) return;
+  api.webdavUploadLeft(t.connId, t.to, t.id).then(
+    (left) => left && toast(tr("transfers.incompleteLeft", { name: t.name }), "error"),
+    () => {}, // no connection: nothing is known about the file
+  );
+}
+
 /** Cancels a transfer that is not running; the caller logs it */
 function cancelWaiting(t: Transfer): boolean {
   if (t.status !== "queued" && t.status !== "paused" && (t.status !== "error" || t.retryAt === null)) return false;
@@ -763,6 +778,7 @@ function cancelWaiting(t: Transfer): boolean {
   // The kept partial file (.part) is no longer needed
   if (t.status !== "queued" || t.startedAt) discard(t.id);
   t.status = "cancelled";
+  warnIncomplete(t);
   return true;
 }
 

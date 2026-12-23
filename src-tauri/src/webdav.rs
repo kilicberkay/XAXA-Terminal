@@ -1,6 +1,6 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine as _;
@@ -9,8 +9,8 @@ use futures_util::StreamExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
-    AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, IF_MATCH,
-    RANGE,
+    AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName,
+    HeaderValue, IF_MATCH, RANGE,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,8 @@ use crate::s3::{
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::tls::HttpTrust;
 use crate::types::{
-    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
+    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, percent_decode_bytes,
+    sort_entries,
 };
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -102,6 +103,47 @@ struct WebDavConnection {
     /// ETags of the files in the listed folders, by folder and name: a download whose reply carries the listed one needs
     /// no PROPFIND first.
     listed: StdMutex<HashMap<String, HashMap<String, String>>>,
+    /// rclone writes an upload straight into the target: cut off, it leaves a part of the new file in place of the old.
+    in_place: bool,
+    /// Size of each upload's file and what its target was before the first try, by transfer
+    uploads: StdMutex<HashMap<String, (u64, Target)>>,
+}
+
+/// What a path holds, as far as a HEAD tells
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    Missing,
+    File {
+        etag: Option<String>,
+        size: Option<u64>,
+        mtime: Option<i64>,
+    },
+    /// The server does not answer HEAD
+    Unknown,
+}
+
+impl Target {
+    /// Whether this is still the version `etag` stands for (`""`: no file, see `size_and_time`). True where the server
+    /// does not say: the write's own condition is left then.
+    fn is_version(&self, expected: &str) -> bool {
+        // W/"a" and "a" name the same content closely enough to tell a change; Apache gives a new file the weak form.
+        let name = |tag: &str| tag.strip_prefix("W/").unwrap_or(tag).to_owned();
+        match self {
+            Target::Unknown => true,
+            Target::Missing => expected.is_empty(),
+            Target::File { .. } if expected.is_empty() => false,
+            Target::File { size, mtime, .. } if expected.starts_with('~') => match (size, mtime) {
+                (Some(size), Some(mtime)) => expected == size_and_time(*size, *mtime),
+                _ => true,
+            },
+            Target::File { etag, .. } => etag.as_ref().is_none_or(|t| name(t) == name(expected)),
+        }
+    }
+}
+
+/// Stands in for the ETag of a listed file whose server gives none.
+fn size_and_time(size: u64, mtime: i64) -> String {
+    format!("~{size} {mtime}")
 }
 
 fn safe_redirects() -> reqwest::redirect::Policy {
@@ -166,6 +208,8 @@ impl WebDavManager {
             base_path: String::new(),
             auth_header: None,
             listed: StdMutex::default(),
+            in_place: false,
+            uploads: StdMutex::default(),
         };
         self.sessions
             .lock()
@@ -279,7 +323,7 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     } else {
         href.split(['?', '#']).next().unwrap_or(href).to_string()
     };
-    let decoded = percent_decode(&raw_path);
+    let decoded = String::from_utf8(percent_decode_bytes(&raw_path)).ok()?;
     if decoded.contains('\\') || decoded.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
     }
@@ -315,6 +359,9 @@ pub struct DavListing {
     entries: Vec<FileEntry>,
     #[serde(skip)]
     quota: DavQuota,
+    /// Names the app cannot address on the server (not UTF-8, a backslash, control characters) or that it may not open
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<String>,
     /// By name
     etags: HashMap<String, String>,
 }
@@ -326,6 +373,7 @@ enum DavField {
     QuotaUsed,
     Etag,
     Href,
+    Status,
     ContentLength,
     LastModified,
 }
@@ -351,6 +399,10 @@ pub(crate) fn parse_propfind_xml(
     let mut cur_is_dir = false;
     let mut cur_size = String::new();
     let mut cur_mtime = String::new();
+    let mut cur_status = String::new();
+    // Open elements inside the response: other properties have an <href> and a <status> of their own
+    let mut depth = 0usize;
+    let mut complete = false;
     // The server answers under other paths than the ones asked for (a proxy that rewrites them)
     let mut foreign = 0usize;
     let mut own = false;
@@ -378,14 +430,19 @@ pub(crate) fn parse_propfind_xml(
                     cur_is_dir = false;
                     cur_size.clear();
                     cur_mtime.clear();
+                    cur_status.clear();
+                    depth = 0;
                     field = DavField::None;
                 } else if in_response {
+                    depth += 1;
                     if name.eq_ignore_ascii_case("resourcetype") {
                         in_resourcetype = true;
                     } else if in_resourcetype && name.eq_ignore_ascii_case("collection") {
                         cur_is_dir = true;
-                    } else if name.eq_ignore_ascii_case("href") {
+                    } else if name.eq_ignore_ascii_case("href") && depth == 1 {
                         field = DavField::Href;
+                    } else if name.eq_ignore_ascii_case("status") && depth == 1 {
+                        field = DavField::Status;
                     } else if name.eq_ignore_ascii_case("getcontentlength") {
                         field = DavField::ContentLength;
                     } else if name.eq_ignore_ascii_case("getlastmodified") {
@@ -410,6 +467,7 @@ pub(crate) fn parse_propfind_xml(
                         );
                     }
                     root_ok = true;
+                    complete = true;
                 }
                 if in_resourcetype && local.as_ref().eq_ignore_ascii_case("collection") {
                     cur_is_dir = true;
@@ -418,6 +476,8 @@ pub(crate) fn parse_propfind_xml(
             Ok(Event::End(e)) => {
                 let local = e.local_name();
                 let name = local.as_ref();
+                depth = depth.saturating_sub(1);
+                complete |= name.eq_ignore_ascii_case("multistatus");
                 if name.eq_ignore_ascii_case("response") {
                     in_response = false;
                     in_resourcetype = false;
@@ -426,6 +486,26 @@ pub(crate) fn parse_propfind_xml(
                     if vpath.is_none() && !href_trimmed.is_empty() {
                         foreign += 1;
                     }
+                    // "HTTP/1.1 403 Forbidden" in place of properties: listed, it would look like an empty file.
+                    let refused = cur_status
+                        .trim()
+                        .split(' ')
+                        .nth(1)
+                        .and_then(|code| code.parse::<StatusCode>().ok())
+                        .filter(|code| code.is_client_error() || code.is_server_error());
+                    if let Some(code) = refused
+                        && vpath.as_ref() == Some(&req_norm)
+                    {
+                        return Err(format_status_error("PROPFIND", code));
+                    }
+                    if refused.is_some() || vpath.is_none() {
+                        let decoded = percent_decode(href_trimmed.trim_end_matches('/'));
+                        let name = decoded.rsplit('/').next().unwrap_or("");
+                        if !name.is_empty() {
+                            result.skipped.push(name.to_owned());
+                        }
+                        continue;
+                    }
                     if !href_trimmed.is_empty()
                         && let Some(vpath) = vpath
                     {
@@ -433,6 +513,11 @@ pub(crate) fn parse_propfind_xml(
                             own = true;
                             result.quota.available = available.trim().parse().ok();
                             result.quota.used = used.trim().parse().ok();
+                            continue;
+                        }
+                        // A server that ignores Depth lists the files of subfolders too.
+                        let below = vpath.strip_prefix(req_norm.trim_end_matches('/'));
+                        if below.is_some_and(|p| p.trim_start_matches('/').contains('/')) {
                             continue;
                         }
                         let name = vpath
@@ -479,17 +564,24 @@ pub(crate) fn parse_propfind_xml(
                     DavField::QuotaUsed => used.push_str(&text),
                     DavField::Etag => etag.push_str(&text),
                     DavField::Href => cur_href.push_str(&text),
+                    DavField::Status => cur_status.push_str(&text),
                     DavField::ContentLength => cur_size.push_str(&text),
                     DavField::LastModified => cur_mtime.push_str(&text),
                     DavField::None => {}
                 }
+            }
+            Ok(Event::CData(e)) if in_response && field == DavField::Href => {
+                cur_href.push_str(&e.xml10_content());
             }
             Ok(Event::GeneralRef(e)) if in_response && field != DavField::None => match field {
                 DavField::Etag => push_xml_ref(&mut etag, &e),
                 DavField::Href => push_xml_ref(&mut cur_href, &e),
                 DavField::ContentLength => push_xml_ref(&mut cur_size, &e),
                 DavField::LastModified => push_xml_ref(&mut cur_mtime, &e),
-                DavField::QuotaAvailable | DavField::QuotaUsed | DavField::None => {}
+                DavField::QuotaAvailable
+                | DavField::QuotaUsed
+                | DavField::Status
+                | DavField::None => {}
             },
             Ok(Event::Eof) => {
                 if !root_ok {
@@ -504,6 +596,10 @@ pub(crate) fn parse_propfind_xml(
         }
     }
 
+    // A script that runs into a limit ends its answer in the middle, and HTTP does not tell.
+    if !complete {
+        return Err("err.webdav.listingCut".into());
+    }
     // Without this the folder would look empty.
     if !own && foreign > 0 && result.entries.is_empty() {
         return Err("err.webdav.pathMismatch".into());
@@ -548,6 +644,42 @@ impl WebDavConnection {
             && (replaced.is_none() || header("etag") != replaced))
     }
 
+    async fn target(&self, url: &Url) -> CmdResult<Target> {
+        self.ask(Method::HEAD, url).await
+    }
+
+    /// Whether `seen` is still the version `expected` stands for. A server that gives the ETag only with the file itself
+    /// is asked for that; its content is not read.
+    async fn is_current(&self, url: &Url, seen: &Target, expected: &str) -> CmdResult<bool> {
+        let tagged = !expected.is_empty() && !expected.starts_with('~');
+        if tagged && matches!(seen, Target::Unknown | Target::File { etag: None, .. }) {
+            return Ok(self.ask(Method::GET, url).await?.is_version(expected));
+        }
+        Ok(seen.is_version(expected))
+    }
+
+    async fn ask(&self, method: Method, url: &Url) -> CmdResult<Target> {
+        let request = self.client.request(method, url.clone());
+        let resp = send_timed(request.headers(self.base_headers()?), false).await?;
+        Ok(match resp.status() {
+            StatusCode::NOT_FOUND | StatusCode::GONE => Target::Missing,
+            status if status.is_success() => Target::File {
+                etag: response_etag(&resp),
+                // Not content_length(): a reply to HEAD has no body
+                size: resp
+                    .headers()
+                    .get(CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok()?.parse().ok()),
+                mtime: last_modified(&resp),
+            },
+            // Not a server without HEAD, one in trouble: nothing is written over an unknown state.
+            status if status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED => {
+                return Err(format_status_error("HEAD", status));
+            }
+            _ => Target::Unknown,
+        })
+    }
+
     async fn propfind(
         &self,
         url: Url,
@@ -571,16 +703,21 @@ impl WebDavConnection {
 
     /// Whether `path` is a collection (PROPFIND Depth: 0)
     async fn is_collection(&self, path: &str) -> CmdResult<bool> {
+        Ok(self.stat(path).await?.0)
+    }
+
+    /// Whether `path` is a collection, and a file's size (0 if the server does not say)
+    async fn stat(&self, path: &str) -> CmdResult<(bool, u64)> {
         let path = path.trim_end_matches('/');
         if path.is_empty() {
-            return Ok(true);
+            return Ok((true, 0));
         }
         let resp = self
             .propfind(self.url_for(path, false)?, "0", PROPFIND_BODY)
             .await?;
         // A redirect to "dir/" (which the client follows as a GET) marks a collection too
         if resp.url().path().ends_with('/') {
-            return Ok(true);
+            return Ok((true, 0));
         }
         let status = resp.status();
         let text = read_listing(resp, "WebDAV").await?;
@@ -592,7 +729,10 @@ impl WebDavConnection {
             .rsplit_once('/')
             .map_or("/", |(p, _)| if p.is_empty() { "/" } else { p });
         let listing = parse_propfind_xml(&text, &self.base_path, parent)?;
-        Ok(listing.entries.iter().any(|e| e.kind == EntryKind::Dir))
+        Ok((
+            listing.entries.iter().any(|e| e.kind == EntryKind::Dir),
+            listing.entries.first().map_or(0, |e| e.size),
+        ))
     }
 }
 
@@ -605,7 +745,12 @@ fn offers_basic(headers: &HeaderMap) -> bool {
         .map(str::to_ascii_lowercase)
         .peekable();
     offers.peek().is_none()
-        || offers.any(|v| v.split([' ', ',']).any(|word| word.trim() == "basic"))
+        || offers.any(|v| {
+            // Without the quoted texts: a realm may say "basic" too.
+            let bare: String = v.split('"').step_by(2).collect();
+            bare.split(',')
+                .any(|c| c.split_whitespace().next() == Some("basic"))
+        })
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -613,14 +758,24 @@ fn format_status_error(op: &str, status: StatusCode) -> String {
         .unwrap_or_else(|| format!("WebDAV {op} failed: HTTP {}", status.as_u16()))
 }
 
-/// DELETE and MOVE of a folder answer 207 when members failed, with a status line (`HTTP/1.1 423 Locked`) for each.
+/// DELETE and MOVE of a folder answer 207 (Apache also 424) when members failed, with a status line (`HTTP/1.1 423 Locked`) for each.
 async fn members_result(op: &str, resp: reqwest::Response) -> CmdResult<()> {
+    const DEPENDENT: StatusCode = StatusCode::FAILED_DEPENDENCY;
+    let status = resp.status();
     let xml = read_listing(resp, "WebDAV").await?;
-    let failed = xml
+    let mut failed: Vec<_> = xml
         .split("HTTP/")
         .filter_map(|s| StatusCode::from_bytes(s.split_once(' ')?.1.get(..3)?.as_bytes()).ok())
-        .find(|status| status.is_client_error() || status.is_server_error());
-    failed.map_or(Ok(()), |status| Err(format_status_error(op, status)))
+        .chain((status == DEPENDENT).then_some(status))
+        .filter(|status| status.is_client_error() || status.is_server_error())
+        .collect();
+    // 424 only says that another member failed.
+    failed.sort_by_key(|status| *status == DEPENDENT);
+    match failed.first() {
+        None => Ok(()),
+        Some(&DEPENDENT) => Err(crate::err!("err.webdav.memberFailed", reply = DEPENDENT)),
+        Some(status) => Err(format_status_error(op, *status)),
+    }
 }
 
 // ---------- Tauri Commands ----------
@@ -689,14 +844,16 @@ pub async fn webdav_connect(
     let client = new_http_client(&trust, safe_redirects())?;
     let write_client = new_http_client(&trust, reqwest::redirect::Policy::none())?;
 
-    let conn = Arc::new(WebDavConnection {
+    let mut conn = WebDavConnection {
         client,
         write_client,
         origin,
         base_path,
         auth_header,
         listed: StdMutex::default(),
-    });
+        in_place: false,
+        uploads: StdMutex::default(),
+    };
 
     // Verify with PROPFIND Depth: 0
     let probe_url = conn.url_for("/", true)?;
@@ -737,8 +894,30 @@ pub async fn webdav_connect(
             message: format!("Authentication failed (HTTP {})", status.as_u16()),
         });
     }
-    if !status.is_success() && status != StatusCode::MULTI_STATUS {
+    // Mostly http that leads to https; followed redirects do not end here.
+    if status.is_redirection()
+        && let Some(to) = resp.headers().get(reqwest::header::LOCATION)
+        && let Some(mut to) = to.to_str().ok().and_then(|to| resp.url().join(to).ok())
+    {
+        let _ = (to.set_username(""), to.set_password(None));
+        to.set_query(None);
+        to.set_fragment(None);
+        return Err(crate::err!("err.webdav.redirect", url = to));
+    }
+    if !status.is_success() {
         return Err(format_status_error("PROPFIND", status));
+    }
+
+    conn.in_place = resp
+        .headers()
+        .get(reqwest::header::SERVER)
+        .is_some_and(|v| v.as_bytes().starts_with(b"rclone/"));
+    // A web server that does not know the method may send its page.
+    if status != StatusCode::MULTI_STATUS {
+        let page = read_listing(resp, "WebDAV").await?;
+        if !page.to_ascii_lowercase().contains("multistatus") {
+            return Err("err.webdav.notWebdav".into());
+        }
     }
 
     if req.save_secret
@@ -749,7 +928,11 @@ pub async fn webdav_connect(
     }
 
     let conn_id = Uuid::new_v4().to_string();
-    state.sessions.lock().unwrap().insert(conn_id.clone(), conn);
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .insert(conn_id.clone(), Arc::new(conn));
     Ok(WebDavConnectResult::Connected { conn_id })
 }
 
@@ -786,11 +969,16 @@ pub async fn webdav_list(
     if !status.is_success() && status != StatusCode::MULTI_STATUS {
         return Err(format_status_error("PROPFIND", status));
     }
-    let listing = parse_propfind_xml(&text, &conn.base_path, &path)?;
-    let files = listing.entries.iter().filter(|e| e.kind == EntryKind::File);
-    let tags: HashMap<String, String> = files
+    let mut listing = parse_propfind_xml(&text, &conn.base_path, &path)?;
+    let files = || listing.entries.iter().filter(|e| e.kind == EntryKind::File);
+    let tags: HashMap<String, String> = files()
         .filter_map(|e| Some((e.name.clone(), listing.etags.get(&e.name)?.clone())))
         .collect();
+    let untagged: Vec<_> = files()
+        .filter(|e| !listing.etags.contains_key(&e.name))
+        .filter_map(|e| Some((e.name.clone(), size_and_time(e.size, e.mtime?))))
+        .collect();
+    listing.etags.extend(untagged);
     let mut listed = conn.listed.lock().unwrap();
     // A folder comparison lists thousands of folders.
     if listed.values().map(HashMap::len).sum::<usize>() + tags.len() > LISTED_MAX {
@@ -839,6 +1027,10 @@ pub async fn webdav_mkdir(
     )
     .await?;
     let status = resp.status();
+    // RFC 4918: MKCOL is not allowed where something exists.
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        return Err("err.fs.exists".into());
+    }
     if !status.is_success() {
         return Err(format_status_error("MKCOL", status));
     }
@@ -864,7 +1056,9 @@ pub async fn webdav_delete(
     )
     .await?;
     match resp.status() {
-        StatusCode::MULTI_STATUS => members_result("DELETE", resp).await,
+        StatusCode::MULTI_STATUS | StatusCode::FAILED_DEPENDENCY => {
+            members_result("DELETE", resp).await
+        }
         status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
         status => Err(format_status_error("DELETE", status)),
     }
@@ -906,7 +1100,9 @@ impl WebDavConnection {
         .await?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
-            StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
+            StatusCode::MULTI_STATUS | StatusCode::FAILED_DEPENDENCY => {
+                members_result("MOVE", resp).await
+            }
             status if status.is_success() => Ok(()),
             status => Err(format_status_error("MOVE", status)),
         }
@@ -928,6 +1124,8 @@ fn condition(headers: &mut HeaderMap, etag: Option<&str>) -> CmdResult<()> {
         Some("") => {
             headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
         }
+        // `size_and_time`: only `Target::is_version` can compare it.
+        Some(tag) if tag.starts_with('~') => (),
         // If-Match compares strongly, so a weak tag never matches: the write would always fail. Sent without it, the
         // caller's own read-and-compare is the check (text writes; a transfer overwrites unguarded).
         Some(tag) if tag.starts_with("W/") => (),
@@ -1002,6 +1200,14 @@ pub async fn webdav_write_text(
     let url = conn.url_for(&path, false)?;
     let mut headers = conn.base_headers()?;
     condition(&mut headers, etag.as_deref())?;
+    // rclone and nginx ignore the conditions: a change made since the file was read would be overwritten.
+    // shortcut: one made between this answer and the write still is, there; only the server could prevent that.
+    if let Some(expected) = etag.as_deref() {
+        let seen = conn.target(&url).await?;
+        if !conn.is_current(&url, &seen, expected).await? {
+            return Err("err.editor.conflict".into());
+        }
+    }
     let content_len = content.len();
     let resp = send_timed(
         conn.write_client
@@ -1064,14 +1270,35 @@ pub async fn webdav_download<R: Runtime>(
             return Err("err.fs.folderTransfer".into());
         }
 
-        let total = resp.content_length().unwrap_or(0);
+        // Without a length the end of the connection looks like the end of the file, also when the server broke off.
+        let total = match resp.content_length() {
+            Some(length) => length,
+            // The size of the unpacked file says nothing about a packed one.
+            None if resp.headers().contains_key(CONTENT_ENCODING) => 0,
+            None => idle_timeout(conn.stat(&remote_path)).await??.1,
+        };
         let mtime = last_modified(&resp);
         let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
         let limit = &transfers.down_limit;
         let progress = |done, total| emit_progress(&app, &transfer_id, done, total, current);
         let Some(tag) = range_tag(&resp) else {
-            return download_to_file(resp.bytes_stream(), total, mtime, &local, limit, progress)
-                .await;
+            let done = AtomicU64::new(0);
+            let whole = futures_util::stream::once(async {
+                match done.load(Ordering::Relaxed) < total {
+                    true => Err(crate::err!(
+                        "err.http.connection",
+                        error = "the file was cut short"
+                    )),
+                    false => Ok(Default::default()),
+                }
+            });
+            let body = resp.bytes_stream().map(|chunk| {
+                chunk
+                    .map_err(net_err)
+                    .inspect(|c| _ = done.fetch_add(c.len() as u64, Ordering::Relaxed))
+            });
+            let body = Box::pin(body.chain(whole));
+            return download_to_file(body, total, mtime, &local, limit, progress).await;
         };
         let body = ranged_body(resp, limit, move |range| {
             let request = conn.client.get(url.clone()).headers(headers.clone());
@@ -1101,9 +1328,55 @@ fn upload_collection(destination: &Url) -> Option<Url> {
     Some(url)
 }
 
+/// Removes what an unfinished upload has put on the server: the chunks' folder or the file under its temporary name.
 struct DavUpload {
     conn: Arc<WebDavConnection>,
     collection: Option<Url>,
+}
+
+impl DavUpload {
+    /// Gives a complete upload its real name; `replace`: over the file there. Goes on when the transfer is cancelled:
+    /// the server removes the old file first, and only the end of the MOVE makes up for it.
+    async fn place(mut self, target: Url, size: u64, replace: bool) -> CmdResult<()> {
+        let Some(from) = self.collection.clone() else {
+            return Ok(());
+        };
+        let mut headers = self.conn.base_headers()?;
+        headers.insert(
+            "destination",
+            HeaderValue::from_str(target.as_str()).map_err(|e| e.to_string())?,
+        );
+        let overwrite = if replace { "T" } else { "F" };
+        headers.insert("overwrite", HeaderValue::from_static(overwrite));
+        let moved = tokio::spawn(async move {
+            let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
+            let request = self.conn.write_client.request(mv, from.clone());
+            let result = match send_timed(request.headers(headers), true).await {
+                Ok(resp) => match resp.status() {
+                    StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+                    StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
+                    status if status.is_success() => Ok(()),
+                    status @ (StatusCode::FORBIDDEN
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED) => {
+                        Err(crate::err!("err.webdav.moveRefused", reply = status))
+                    }
+                    status => Err(format_status_error("MOVE", status)),
+                },
+                // The answer was lost: the move is done if the temporary name is free and the file is whole.
+                Err(e) => {
+                    let done = matches!(self.conn.target(&from).await, Ok(Target::Missing))
+                        && matches!(self.conn.holds(target, size, None, None).await, Ok(true));
+                    if done { Ok(()) } else { Err(e) }
+                }
+            };
+            if result.is_ok() {
+                self.collection.take();
+            }
+            result
+        });
+        moved.await.map_err(|e| e.to_string())?
+    }
 }
 
 impl Drop for DavUpload {
@@ -1113,7 +1386,23 @@ impl Drop for DavUpload {
         {
             let request = self.conn.write_client.delete(url).headers(headers);
             tokio::spawn(async move {
-                let _ = send_timed(request, false).await;
+                // The server may still hold the file of a request that was cut off a moment ago.
+                let waits = [std::time::Duration::ZERO]
+                    .into_iter()
+                    .chain(upload_retries());
+                for wait in waits {
+                    tokio::time::sleep(wait).await;
+                    let Some(request) = request.try_clone() else {
+                        return;
+                    };
+                    let gone = |s: StatusCode| s.is_success() || s == StatusCode::NOT_FOUND;
+                    if send_timed(request, false)
+                        .await
+                        .is_ok_and(|r| gone(r.status()))
+                    {
+                        return;
+                    }
+                }
             });
         }
     }
@@ -1321,99 +1610,179 @@ pub async fn webdav_upload(
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&remote_path, false)?;
-    let mut headers = conn.base_headers()?;
-    condition(&mut headers, etag.as_deref())?;
-
     let transfers = app.state::<SftpState>();
-    run_cancellable(&transfers, &transfer_id, async {
-        let (file, meta) = open_upload_file(&local).await?;
-        if let Ok(modified) = meta.modified()
-            && let Ok(time) = modified.duration_since(std::time::UNIX_EPOCH)
-        {
-            headers.insert("x-oc-mtime", time.as_secs().into());
-        }
-        let total = meta.len();
-        let current = local
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&remote_path)
-            .to_string();
+    run_cancellable(
+        &transfers,
+        &transfer_id,
+        upload_file(
+            &app,
+            conn,
+            &local,
+            &remote_path,
+            &transfer_id,
+            etag.as_deref(),
+            retry.unwrap_or(false),
+            |file, total, current, dog| {
+                progress_body(&app, &transfer_id, current, file, total, dog)
+            },
+        ),
+    )
+    .await
+}
 
-        headers.insert(
-            CONTENT_LENGTH,
-            HeaderValue::from_str(&total.to_string()).map_err(|e| e.to_string())?,
-        );
+/// `body` streams the file and reports its progress.
+#[allow(clippy::too_many_arguments)]
+async fn upload_file<R: Runtime>(
+    app: &AppHandle<R>,
+    conn: Arc<WebDavConnection>,
+    local: &std::path::Path,
+    remote_path: &str,
+    transfer_id: &str,
+    etag: Option<&str>,
+    retry: bool,
+    body: impl Fn(tokio::fs::File, u64, &str, &Watchdog) -> reqwest::Body,
+) -> CmdResult<()> {
+    let url = conn.url_for(remote_path, false)?;
+    let mut headers = conn.base_headers()?;
+    condition(&mut headers, etag)?;
+    let (file, meta) = open_upload_file(local).await?;
+    if let Ok(modified) = meta.modified()
+        && let Ok(time) = modified.duration_since(std::time::UNIX_EPOCH)
+    {
+        headers.insert("x-oc-mtime", time.as_secs().into());
+    }
+    let total = meta.len();
+    let current = local
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(remote_path)
+        .to_string();
 
-        emit_progress(&app, &transfer_id, 0, total, &current);
+    headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&total.to_string()).map_err(|e| e.to_string())?,
+    );
 
-        // Only ownCloud and Nextcloud keep the time an upload names.
-        let sent_time = headers
-            .get("x-oc-mtime")
-            .filter(|_| upload_collection(&url).is_some())
-            .and_then(|v| v.to_str().ok()?.parse().ok());
-        let stored = async || {
-            retry.unwrap_or(false)
-                && matches!(
-                    conn.holds(url.clone(), total, sent_time, None).await,
-                    Ok(true)
-                )
-        };
-        // The target did not exist before the first try: if it has this file now, nothing needs to be sent again.
-        if etag.as_deref() == Some("") && stored().await {
-            emit_progress(&app, &transfer_id, total, total, &current);
-            return Ok(());
-        }
-        if total > DAV_CHUNK
-            && let Some(collection) = upload_collection(&url)
-        {
-            let result = chunk_upload(
-                conn.clone(),
-                collection,
-                &url,
-                &local,
-                &meta,
-                headers.get("x-oc-mtime"),
-                etag.as_deref(),
-                &app,
-                &transfer_id,
-                &current,
+    emit_progress(app, transfer_id, 0, total, &current);
+
+    // Only ownCloud and Nextcloud keep the time an upload names.
+    let sent_time = headers
+        .get("x-oc-mtime")
+        .filter(|_| upload_collection(&url).is_some())
+        .and_then(|v| v.to_str().ok()?.parse().ok());
+    let stored = async || {
+        retry
+            && matches!(
+                conn.holds(url.clone(), total, sent_time, None).await,
+                Ok(true)
             )
-            .await;
-            if result.as_ref().is_err_and(|e| e == "err.fs.exists") && !stored().await {
-                return result;
-            }
-            if result.as_ref().is_err_and(|e| e != "err.fs.exists") {
-                return result;
-            }
-            emit_progress(&app, &transfer_id, total, total, &current);
-            return Ok(());
-        }
-        let dog = Watchdog::new();
-        let request = conn
-            .write_client
-            .request(Method::PUT, url.clone())
-            .headers(headers)
-            .body(progress_body(
-                &app,
-                &transfer_id,
-                &current,
-                file,
-                total,
-                &dog,
-            ));
-        let resp = dog.watch(request.send()).await?.map_err(net_err)?;
-        let status = resp.status();
-        if status == StatusCode::PRECONDITION_FAILED && !stored().await {
+    };
+    // The target did not exist before the first try: if it has this file now, nothing needs to be sent again.
+    if etag == Some("") && stored().await {
+        emit_progress(app, transfer_id, total, total, &current);
+        return Ok(());
+    }
+    // As for a text (`webdav_write_text`): not every server minds the conditions.
+    let before = conn.target(&url).await?;
+    if let Some(expected) = etag
+        && !conn.is_current(&url, &before, expected).await?
+    {
+        if !stored().await {
             return Err("err.fs.exists".into());
         }
-        if !status.is_success() && status != StatusCode::PRECONDITION_FAILED {
-            return Err(format_status_error("PUT", status));
+        emit_progress(app, transfer_id, total, total, &current);
+        return Ok(());
+    }
+    if total > DAV_CHUNK
+        && let Some(collection) = upload_collection(&url)
+    {
+        let result = chunk_upload(
+            conn.clone(),
+            collection,
+            &url,
+            local,
+            &meta,
+            headers.get("x-oc-mtime"),
+            etag,
+            app,
+            transfer_id,
+            &current,
+        )
+        .await;
+        if result.as_ref().is_err_and(|e| e == "err.fs.exists") && !stored().await {
+            return result;
         }
-        emit_progress(&app, &transfer_id, total, total, &current);
-        Ok(())
-    })
-    .await
+        if result.as_ref().is_err_and(|e| e != "err.fs.exists") {
+            return result;
+        }
+        emit_progress(app, transfer_id, total, total, &current);
+        return Ok(());
+    }
+    let mut pending = None;
+    let mut put_url = url.clone();
+    if conn.in_place {
+        headers.remove(IF_MATCH);
+        headers.remove(reqwest::header::IF_NONE_MATCH);
+        put_url
+            .path_segments_mut()
+            .expect("HTTP")
+            .pop()
+            .push(&format!(".xaxa-{}.part", Uuid::new_v4()));
+        pending = Some(DavUpload {
+            conn: conn.clone(),
+            collection: Some(put_url.clone()),
+        });
+    } else {
+        let mut uploads = conn.uploads.lock().unwrap();
+        uploads
+            .entry(transfer_id.to_owned())
+            .or_insert((total, before));
+    }
+    let dog = Watchdog::new();
+    let request = conn
+        .write_client
+        .request(Method::PUT, put_url)
+        .headers(headers)
+        .body(body(file, total, &current, &dog));
+    let resp = dog.watch(request.send()).await?.map_err(net_err)?;
+    let status = resp.status();
+    if status == StatusCode::PRECONDITION_FAILED && !stored().await {
+        return Err("err.fs.exists".into());
+    }
+    if !status.is_success() && status != StatusCode::PRECONDITION_FAILED {
+        return Err(format_status_error("PUT", status));
+    }
+    if let Some(pending) = pending {
+        // The upload may have taken long.
+        if let Some(expected) = etag {
+            let now = conn.target(&url).await?;
+            if !conn.is_current(&url, &now, expected).await? {
+                return Err("err.fs.exists".into());
+            }
+        }
+        pending.place(url, total, etag != Some("")).await?;
+    }
+    conn.uploads.lock().unwrap().remove(transfer_id);
+    emit_progress(app, transfer_id, total, total, &current);
+    Ok(())
+}
+
+/// Whether a stopped upload left an incomplete file at its target: now shorter than the source and not what was there
+/// before. Only told, never removed: it may be someone else's.
+#[tauri::command]
+pub async fn webdav_upload_left(
+    state: State<'_, WebDavManager>,
+    conn_id: String,
+    remote_path: String,
+    transfer_id: String,
+) -> CmdResult<bool> {
+    let conn = state.get(&conn_id)?;
+    let Some((total, before)) = conn.uploads.lock().unwrap().remove(&transfer_id) else {
+        return Ok(false);
+    };
+    let now = conn.target(&conn.url_for(&remote_path, false)?).await?;
+    let short = matches!(now, Target::File { size: Some(size), .. } if size < total);
+    Ok(short && before != Target::Unknown && now != before)
 }
 
 #[cfg(test)]
@@ -1429,6 +1798,8 @@ mod tests {
             base_path: String::new(),
             auth_header: None,
             listed: StdMutex::default(),
+            in_place: false,
+            uploads: StdMutex::default(),
         }
     }
 
@@ -2434,5 +2805,508 @@ mod tests {
             ok,
             serde_json::json!({ "status": "connected", "connId": "w1" })
         );
+    }
+
+    type Files = Arc<StdMutex<std::collections::BTreeMap<String, String>>>;
+
+    /// A server that keeps files (path -> text, which is the ETag too) and ignores If-Match and If-None-Match, as rclone
+    /// and nginx do. `refuse`: request line -> status to answer with instead. Returns its requests too.
+    async fn careless_server(
+        files: &[(&str, &str)],
+        refuse: impl Fn(&str) -> Option<u16> + Send + Sync + 'static,
+    ) -> (String, Files, Arc<StdMutex<Vec<String>>>) {
+        install_rustls_provider();
+        let files: Files = Arc::new(StdMutex::new(
+            files
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect(),
+        ));
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let (store, log) = (files.clone(), seen.clone());
+        let base = raw_http_stub(move |request| {
+            let line = request.lines().next().unwrap();
+            let mut words = line.split(' ');
+            let (method, path) = (words.next().unwrap(), words.next().unwrap());
+            let header = |name: &str| {
+                let mut fields = request.lines().filter_map(|l| l.split_once(": "));
+                fields.find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, v)| v)
+            };
+            log.lock().unwrap().push(line.trim_end_matches(" HTTP/1.1").to_owned());
+            let mut files = store.lock().unwrap();
+            let (status, tag, body) = if let Some(status) = refuse(line) {
+                (status, String::new(), String::new())
+            } else {
+                match method {
+                    "HEAD" | "GET" => match files.get(path) {
+                        Some(text) => (200, text.clone(), text.clone()),
+                        None => (404, String::new(), String::new()),
+                    },
+                    "PUT" => {
+                        let text = request.split_once("\r\n\r\n").unwrap().1;
+                        files.insert(path.into(), text.into());
+                        (201, text.into(), String::new())
+                    }
+                    "DELETE" => (if files.remove(path).is_some() { 204 } else { 404 }, String::new(), String::new()),
+                    "MOVE" => {
+                        let to = Url::parse(header("destination").unwrap()).unwrap().path().to_owned();
+                        if header("overwrite") == Some("F") && files.contains_key(&to) {
+                            (412, String::new(), String::new())
+                        } else {
+                            let text = files.remove(path).unwrap();
+                            files.insert(to, text);
+                            (201, String::new(), String::new())
+                        }
+                    }
+                    _ => (207, String::new(), r#"<multistatus><response><href>/</href></response></multistatus>"#.into()),
+                }
+            };
+            let tag = if tag.is_empty() { tag } else { format!("ETag: \"{tag}\"\r\n") };
+            let length = body.len();
+            let body = if method == "HEAD" { String::new() } else { body };
+            format!("HTTP/1.1 {status} X\r\nServer: rclone/v1.71.2\r\n{tag}Last-Modified: Thu, 01 Jan 1970 00:16:40 GMT\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+        })
+        .await;
+        (base, files, seen)
+    }
+
+    /// Connects as the app does, so that the server is recognised.
+    async fn connected(app: &tauri::App<tauri::test::MockRuntime>, base: &str) -> String {
+        app.manage(WebDavManager::default());
+        app.manage(SftpState::default());
+        let port = Url::parse(base).unwrap().port();
+        let req = serde_json::json!({"host": "127.0.0.1", "port": port, "protocol": "webdav", "username": ""});
+        match webdav_connect(app.state(), serde_json::from_value(req).unwrap()).await {
+            Ok(WebDavConnectResult::Connected { conn_id }) => conn_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn upload(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        conn: Arc<WebDavConnection>,
+        text: &str,
+        etag: Option<&str>,
+    ) -> CmdResult<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, text).unwrap();
+        let text = text.as_bytes().to_vec();
+        upload_file(
+            app.handle(),
+            conn,
+            &local,
+            "/a.txt",
+            "t",
+            etag,
+            false,
+            move |_, _, _, _| reqwest::Body::from(text.clone()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_change_is_kept_on_a_server_that_ignores_the_conditions() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        let (base, files, seen) = careless_server(&[("/a.txt", "theirs")], |_| None).await;
+        let id = connected(&app, &base).await;
+        let conn = app.state::<WebDavManager>().get(&id).unwrap();
+        for stale in ["\"mine\"", "W/\"mine\"", ""] {
+            let saved = webdav_write_text(
+                app.state(),
+                id.clone(),
+                "/a.txt".into(),
+                "new".into(),
+                Some(stale.into()),
+            )
+            .await;
+            assert_eq!(saved, Err("err.editor.conflict".into()), "{stale}");
+            let sent = upload(&app, conn.clone(), "new", Some(stale)).await;
+            assert_eq!(sent, Err("err.fs.exists".into()), "{stale}");
+        }
+        assert_eq!(files.lock().unwrap()["/a.txt"], "theirs");
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.starts_with("PUT ") || r.starts_with("MOVE ")),
+            "{seen:?}"
+        );
+
+        // The version that was read, twice in a row with the ETag of the first save; then without a check
+        let mut tag = Some("\"theirs\"".to_string());
+        for text in ["one", "two"] {
+            tag = webdav_write_text(app.state(), id.clone(), "/a.txt".into(), text.into(), tag)
+                .await
+                .unwrap();
+        }
+        webdav_write_text(
+            app.state(),
+            id.clone(),
+            "/a.txt".into(),
+            "forced".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        // A deleted file is a change too
+        files.lock().unwrap().clear();
+        let gone = webdav_write_text(
+            app.state(),
+            id.clone(),
+            "/a.txt".into(),
+            "x".into(),
+            Some("\"forced\"".into()),
+        )
+        .await;
+        assert_eq!(gone, Err("err.editor.conflict".into()));
+        webdav_write_text(
+            app.state(),
+            id,
+            "/a.txt".into(),
+            "x".into(),
+            Some("".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(files.lock().unwrap()["/a.txt"], "x");
+    }
+
+    /// Without ETags the listed size and time tell a changed file.
+    #[tokio::test]
+    async fn an_upload_replaces_only_the_listed_version_without_etags() {
+        install_rustls_provider();
+        let size = Arc::new(StdMutex::new(4));
+        let (now, puts) = (size.clone(), Arc::new(StdMutex::new(0)));
+        let sent = puts.clone();
+        let base = raw_http_stub(move |request| {
+            let head = "Last-Modified: Thu, 01 Jan 1970 00:16:40 GMT\r\nConnection: close\r\n";
+            let size = *now.lock().unwrap();
+            if request.starts_with("PROPFIND ") {
+                let xml = format!("<multistatus><response><href>/</href></response><response><href>/a.txt</href><propstat><prop><getcontentlength>{size}</getcontentlength><getlastmodified>Thu, 01 Jan 1970 00:16:40 GMT</getlastmodified></prop></propstat></response></multistatus>");
+                return format!("HTTP/1.1 207 X\r\n{head}Content-Length: {}\r\n\r\n{xml}", xml.len());
+            }
+            if request.starts_with("PUT ") {
+                *sent.lock().unwrap() += 1;
+                return format!("HTTP/1.1 201 X\r\n{head}Content-Length: 0\r\n\r\n");
+            }
+            format!("HTTP/1.1 200 X\r\n{head}Content-Length: {size}\r\n\r\n")
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(dir.path());
+        let id = connected(&app, &base).await;
+        let conn = app.state::<WebDavManager>().get(&id).unwrap();
+        let listing = webdav_list(app.state(), id, "/".into()).await.unwrap();
+        let version = listing.etags.get("a.txt").map(String::as_str);
+        upload(&app, conn.clone(), "new", version).await.unwrap();
+        *size.lock().unwrap() = 5;
+        assert_eq!(
+            upload(&app, conn, "new", version).await,
+            Err("err.fs.exists".into())
+        );
+        assert_eq!(*puts.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn rclone_uploads_use_a_name_of_their_own_until_they_are_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        // (file there, ETag given, refused request, status, result, text at the end)
+        let refused = "err.webdav.moveRefused|";
+        for (old, etag, refuse, status, error, end) in [
+            (None, Some(""), "-", 0, None, Some("new")),
+            (Some("old"), Some("\"old\""), "-", 0, None, Some("new")),
+            (Some("old"), None, "-", 0, None, Some("new")),
+            // Appears while the upload runs
+            (None, Some(""), "MOVE ", 412, Some("err.fs.exists"), None),
+            (Some("old"), None, "MOVE ", 403, Some(refused), Some("old")),
+            (Some("old"), None, "MOVE ", 501, Some(refused), Some("old")),
+            (
+                Some("old"),
+                None,
+                "PUT ",
+                403,
+                Some("err.ftp.denied|"),
+                Some("old"),
+            ),
+        ] {
+            let app = crate::term::testing::mock_app_at(dir.path());
+            let there: Vec<_> = old.map(|text| ("/a.txt", text)).into_iter().collect();
+            let (base, files, seen) = careless_server(&there, move |line| {
+                line.starts_with(refuse).then_some(status)
+            })
+            .await;
+            let id = connected(&app, &base).await;
+            let conn = app.state::<WebDavManager>().get(&id).unwrap();
+            let result = upload(&app, conn, "new", etag).await;
+            match error {
+                None => assert_eq!(result, Ok(())),
+                Some(key) => assert!(
+                    result.as_ref().is_err_and(|e| e.starts_with(key)),
+                    "{refuse}{status}: {result:?}"
+                ),
+            }
+            // The removal of the temporary file goes on behind the answer
+            for _ in 0..100 {
+                if !files
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .any(|path| path.contains(".xaxa-"))
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let files = files.lock().unwrap().clone();
+            assert_eq!(
+                files.get("/a.txt").map(String::as_str),
+                end,
+                "{refuse}{status}"
+            );
+            assert_eq!(files.len(), usize::from(end.is_some()), "{files:?}");
+            let seen = seen.lock().unwrap();
+            assert!(
+                !seen
+                    .iter()
+                    .any(|r| r == "PUT /a.txt" || r == "DELETE /a.txt"),
+                "{seen:?}"
+            );
+            assert!(
+                seen.iter()
+                    .any(|r| r.starts_with("PUT /.xaxa-") && r.ends_with(".part")),
+                "{seen:?}"
+            );
+        }
+    }
+
+    /// Without a usable HEAD the file's own headers tell; a server in trouble is no reason to write unchecked.
+    #[tokio::test]
+    async fn a_change_is_found_without_head() {
+        let dir = tempfile::tempdir().unwrap();
+        for (status, stale, current) in [
+            (405, Err("err.editor.conflict".to_string()), true),
+            (
+                503,
+                Err(format_status_error("HEAD", StatusCode::SERVICE_UNAVAILABLE)),
+                false,
+            ),
+        ] {
+            let app = crate::term::testing::mock_app_at(dir.path());
+            let refuse = move |line: &str| line.starts_with("HEAD ").then_some(status);
+            let (base, files, _) = careless_server(&[("/a.txt", "theirs")], refuse).await;
+            let id = connected(&app, &base).await;
+            let save = |tag: &str| {
+                let (path, text) = ("/a.txt".into(), "new".into());
+                webdav_write_text(app.state(), id.clone(), path, text, Some(tag.into()))
+            };
+            assert_eq!(save("\"mine\"").await, stale);
+            assert_eq!(files.lock().unwrap()["/a.txt"], "theirs");
+            assert_eq!(save("\"theirs\"").await.is_ok(), current);
+        }
+    }
+
+    /// A cancelled upload is only reported where the server wrote into the target.
+    #[tokio::test]
+    async fn an_incomplete_file_is_noticed_only_if_the_upload_left_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for (before, after, left) in [
+            (None, Some("ne"), true),
+            (Some("old file"), Some("ne"), true),
+            (Some("ol"), Some("ol"), false),
+            (None, None, false),
+            (None, Some("new"), false),
+        ] {
+            let app = crate::term::testing::mock_app_at(dir.path());
+            let there: Vec<_> = before.map(|text| ("/a.txt", text)).into_iter().collect();
+            let put = |line: &str| line.starts_with("PUT ").then_some(500);
+            let (base, files, _) = careless_server(&there, put).await;
+            app.manage(WebDavManager::default());
+            app.manage(SftpState::default());
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let conn = app.state::<WebDavManager>().get("w").unwrap();
+            assert!(upload(&app, conn, "new", None).await.is_err());
+            files.lock().unwrap().clear();
+            if let Some(text) = after {
+                files.lock().unwrap().insert("/a.txt".into(), text.into());
+            }
+            let ask = || webdav_upload_left(app.state(), "w".into(), "/a.txt".into(), "t".into());
+            assert_eq!(ask().await, Ok(left), "{before:?} {after:?}");
+            assert_eq!(ask().await, Ok(false));
+        }
+    }
+
+    /// Without a length only the listed size tells that the connection ended too early.
+    #[tokio::test]
+    async fn a_download_without_a_length_that_ends_early_is_not_saved() {
+        install_rustls_provider();
+        for (body, encoding, complete) in [
+            ("half", "", false),
+            ("complete", "", true),
+            ("packed", "Content-Encoding: x\r\n", true),
+        ] {
+            let base = raw_http_stub(move |request| {
+                if request.starts_with("PROPFIND ") {
+                    let xml = "<multistatus><response><href>/a.txt</href><propstat><prop><getcontentlength>8</getcontentlength></prop></propstat></response></multistatus>";
+                    return format!("HTTP/1.1 207 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}", xml.len());
+                }
+                format!("HTTP/1.1 200 OK\r\n{encoding}Connection: close\r\n\r\n{body}")
+            })
+            .await;
+            let dir = tempfile::tempdir().unwrap();
+            let app = crate::term::testing::mock_app_at(dir.path());
+            app.manage(WebDavManager::default());
+            app.manage(SftpState::default());
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let local = dir.path().join("a.txt");
+            std::fs::write(&local, "old").unwrap();
+            let result = webdav_download(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                "w".into(),
+                "/a.txt".into(),
+                local.to_string_lossy().into(),
+                "t".into(),
+            )
+            .await;
+            assert_eq!(result.is_ok(), complete, "{result:?}");
+            assert!(complete || result.unwrap_err().starts_with("err.http.connection|"));
+            assert_eq!(
+                std::fs::read_to_string(&local).unwrap(),
+                if complete { body } else { "old" }
+            );
+        }
+    }
+
+    #[test]
+    fn a_listing_that_breaks_off_is_an_error() {
+        let whole = "<multistatus><response><href>/</href></response><response><href>/a</href></response></multistatus>";
+        assert_eq!(parse_propfind_xml(whole, "", "/").unwrap().entries.len(), 1);
+        for end in ["</multistatus>", "</response></multistatus>"] {
+            let cut = whole.strip_suffix(end).unwrap();
+            assert_eq!(
+                parse_propfind_xml(cut, "", "/").err().as_deref(),
+                Some("err.webdav.listingCut"),
+                "{cut}"
+            );
+        }
+        assert!(
+            parse_propfind_xml("<multistatus/>", "", "/")
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_listing_has_only_the_folders_own_addressable_entries() {
+        let xml = r#"<multistatus><response><href>/d/</href></response>
+        <response><href>/d/sub/deep.txt</href></response>
+        <response><href><![CDATA[/d/a%20&b.txt]]></href></response>
+        <response><href>/d/locked</href><propstat><prop><lockdiscovery><activelock><locktoken><href>opaquelocktoken:1</href></locktoken></activelock></lockdiscovery></prop><status>HTTP/1.1 200 OK</status></propstat></response>
+        <response><href>/d/secret</href><status>HTTP/1.1 403 Forbidden</status></response>
+        <response><href>/d/%e9.txt</href></response>
+        <response><href>/d/b%5cs.txt</href></response></multistatus>"#;
+        let listing = parse_propfind_xml(xml, "", "/d").unwrap();
+        let paths: Vec<_> = listing.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["/d/a &b.txt", "/d/locked"]);
+        let skipped = serde_json::to_value(&listing).unwrap()["skipped"].clone();
+        assert_eq!(
+            skipped,
+            serde_json::json!(["secret", "\u{fffd}.txt", "b\\s.txt"])
+        );
+    }
+
+    #[test]
+    fn a_refused_folder_is_not_an_empty_one() {
+        let xml = "<multistatus><response><href>/d/</href><status>HTTP/1.1 403 Forbidden</status></response></multistatus>";
+        let error = parse_propfind_xml(xml, "", "/d").err().unwrap();
+        assert!(error.starts_with("err.ftp.denied|"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn common_refusals_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let locked = |status: &'static str| {
+            format!(
+                "<multistatus><response><href>/d/</href><status>HTTP/1.1 424 Failed Dependency</status></response>{status}</multistatus>"
+            )
+        };
+        for (status, body, error) in [
+            (
+                424,
+                locked(
+                    "<response><href>/d/x</href><status>HTTP/1.1 423 Locked</status></response>",
+                ),
+                "err.fs.locked|",
+            ),
+            (
+                207,
+                locked(
+                    "<response><href>/d/x</href><status>HTTP/1.1 423 Locked</status></response>",
+                ),
+                "err.fs.locked|",
+            ),
+            (424, locked(""), "err.webdav.memberFailed|"),
+            (424, String::new(), "err.webdav.memberFailed|"),
+        ] {
+            install_rustls_provider();
+            let app = crate::term::testing::mock_app_at(dir.path());
+            app.manage(WebDavManager::default());
+            let base = crate::net::http_stub(move |_| (status, body.clone())).await;
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let result = webdav_delete(app.state(), "w".into(), "/d".into(), true).await;
+            assert!(
+                result.as_ref().is_err_and(|e| e.starts_with(error)),
+                "{status}: {result:?}"
+            );
+        }
+        let app = crate::term::testing::mock_app_at(dir.path());
+        app.manage(WebDavManager::default());
+        let base = crate::net::http_stub(|_| (405, String::new())).await;
+        app.state::<WebDavManager>().connect_test("w", &base);
+        assert_eq!(
+            webdav_mkdir(app.state(), "w".into(), "/d".into()).await,
+            Err("err.fs.exists".into())
+        );
+
+        let connect = async |reply: &'static str| {
+            let base = raw_http_stub(move |_| reply.into()).await;
+            let port = Url::parse(&base).unwrap().port();
+            let req = serde_json::json!({"host": "127.0.0.1", "port": port, "protocol": "webdav", "username": "u", "secret": "p"});
+            webdav_connect(app.state(), serde_json::from_value(req).unwrap()).await
+        };
+        let moved = connect("HTTP/1.1 301 X\r\nLocation: https://127.0.0.1:9/dav/?token=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        assert_eq!(
+            moved,
+            Err(crate::err!(
+                "err.webdav.redirect",
+                url = "https://127.0.0.1:9/dav/"
+            ))
+        );
+        let page =
+            connect("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>")
+                .await;
+        assert_eq!(page, Err("err.webdav.notWebdav".into()));
+    }
+
+    #[test]
+    fn a_realm_that_names_basic_is_no_basic_sign_in() {
+        for (value, basic) in [
+            (r#"Digest realm="my basic nas", nonce="1""#, false),
+            (r#"Digest realm="nas, basic access", nonce="1""#, false),
+            (r#"Digest realm="x", nonce="1", Basic realm="digest""#, true),
+            ("Basic", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                reqwest::header::WWW_AUTHENTICATE,
+                HeaderValue::from_str(value).unwrap(),
+            );
+            assert_eq!(offers_basic(&headers), basic, "{value}");
+        }
     }
 }

@@ -1,4 +1,6 @@
 import { api, type FileEntry } from "../../lib/api";
+import { t } from "../../lib/i18n.svelte";
+import { toast } from "../../lib/toast.svelte";
 
 export type FileProtocol = "sftp" | "ftp" | "s3" | "webdav";
 
@@ -125,7 +127,12 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     return {
       home: () => api.webdavHome(connId),
       async list(path, onEtags) {
-        const { entries, etags } = await api.webdavList(connId, path);
+        const { entries, etags, skipped } = await api.webdavList(connId, path);
+        // Their names have no address the server would understand
+        if (skipped?.length) {
+          const names = skipped.slice(0, 3).join(", ") + (skipped.length > 3 ? ", …" : "");
+          toast(t("fm.invalidNameSkipped", { name: names }), "error");
+        }
         onEtags?.(etags);
         return entries;
       },

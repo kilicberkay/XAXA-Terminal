@@ -1,5 +1,6 @@
 {
   "transfers.cancelFailed": "İptal edilemedi: {error}",
+  "transfers.incompleteLeft": "{name}: sunucuda eksik bir dosya kalmış olabilir",
   "transfers.queueNotSaved": "Aktarım kuyruğu kaydedilemedi: yeniden başlatınca eski bir kuyruk önerilebilir",
   "transfers.failedMany": {
     "other": "{count} aktarım başarısız oldu"
