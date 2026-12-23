@@ -190,6 +190,9 @@
   const shellId = $derived(effectivePaneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
+  /** The profile's auto-respond rules in the open session, and their next look at a waiting prompt */
+  let expect: ExpectRunner | null = null;
+  let expectTimer: ReturnType<typeof setTimeout> | undefined;
   /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
   let submitted = false;
   /** A line was submitted while the pane is grouped under an ssh host and no OSC 7 from it has come since */
@@ -1114,6 +1117,7 @@
         const broadcast = userInput && !pasteHereOnly && !wheelInput && !mouseReport;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
         const seen = userInput && !wheelInput && !mouseReport;
+        if (userInput) expect?.typed();
         if (userInput && data.includes("\r")) {
           submitted = true;
           awaitingRemote = !!pane.remoteHost;
@@ -1609,6 +1613,7 @@
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     clearOffer();
+    clearTimeout(expectTimer);
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
     if (movedTerms.delete(openedId)) {
@@ -1656,6 +1661,17 @@
     const expectRules = expectProfileId ? (app.profiles.find((p) => p.id === expectProfileId)?.expectRules ?? []) : [];
     const expectRunner = expectRules.length ? new ExpectRunner(expectRules) : null;
     const expectDecoder = expectRunner ? new TextDecoder() : null;
+    expect = expectRunner;
+    /** text "": looks again at a prompt that waits since the pause after the last answer */
+    const answer = (text: string) => {
+      if (offer || transferring || !expectRunner || !id || pane.termId !== id || !live()) return;
+      for (const reply of expectRunner.feed(text)) {
+        api.termWrite(id, reply).catch(() => {});
+      }
+      clearTimeout(expectTimer);
+      const wait = expectRunner.wait();
+      if (wait !== null) expectTimer = setTimeout(answer, wait, "");
+    };
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
     // The header may be split between two reads. Large output is scanned without decoding it to text.
@@ -1701,12 +1717,7 @@
       if (b.length > 0 && id && live()) notifyPaneReady(pane, "output");
       watchOutput(tab);
       detect(b);
-      if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
-        const text = expectDecoder.decode(b, { stream: true });
-        for (const reply of expectRunner.feed(text)) {
-          api.termWrite(id, reply).catch(() => {});
-        }
-      }
+      if (!offer && !transferring && expectDecoder && id && live()) answer(expectDecoder.decode(b, { stream: true }));
       const display = serial && line.hex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
       t.write(display, () => {
         processed += b.length;
@@ -1734,6 +1745,7 @@
       if (tracksCwd && !localHost()) await loadLocalHost();
       if (!live()) return;
       ackGen = () => moved.gen;
+      expectRunner?.resume();
       // The sender's text comes first, then the output that arrived here since the attach
       moved.attach((text) => t.write(text), out);
       output = moved.push;

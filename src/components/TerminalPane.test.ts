@@ -3121,6 +3121,7 @@ describe("TerminalPane — OSC 133 marker lifecycle", () => {
 describe("TerminalPane: Telnet target, echo and answers", () => {
   const base = { id: "tel", name: "Switch", protocol: "telnet", host: "old.example", port: 23, username: "", telnet: { ttype: "VT100", user: "alice" } } as Profile;
   const target = (a: Record<string, unknown>) => ({ host: a.host, port: a.port, options: (a.screen as { options?: unknown }).options });
+  const send = (o: Output, text: string) => o.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
 
   async function end(id: string) {
     handleTermExit({ termId: id, code: null, reason: null });
@@ -3171,5 +3172,71 @@ describe("TerminalPane: Telnet target, echo and answers", () => {
     await flush();
     const expected = { host: "new.example", port: 23, options: base.telnet };
     expect(ipc.argsOf("telnet_open").map(target)).toEqual([expected, expected]);
+  });
+
+  const rules = [{ pattern: "--More--", send: " ", once: false }];
+  const callers: [string, string, Partial<Profile>][] = [
+    ["ssh", "ssh_open_shell", {}],
+    ["telnet", "telnet_open", {}],
+    ["serial", "serial_open", { host: "COM3", serial: { baud: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" } } as Partial<Profile>],
+  ];
+  it.each(callers)("%s: a pager that waits is answered after the pause, but not once the session is over", async (protocol, command, extra) => {
+    vi.useFakeTimers();
+    const outputs: Output[] = [];
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      [command]: (a) => `x${outputs.push(a.onData as Output)}`,
+    });
+    const p = { ...base, protocol, username: "root", auth: "password", expectRules: rules, ...extra } as Profile;
+    app.profiles = [p];
+    void openProfile(p);
+    await advance();
+    const tab = app.tabs.at(-1)!;
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await advance();
+    const answers = () => ipc.argsOf("term_write").filter((a) => a.data === " ").map((a) => a.termId);
+    const pages = () => {
+      send(outputs.at(-1)!, "1\r\n--More--");
+      send(outputs.at(-1)!, "\b2\r\n--More--");
+    };
+    pages();
+    expect(answers()).toEqual(["x1"]);
+    await advance(2000);
+    expect(answers()).toEqual(["x1", "x1"]);
+    // Asked again right before the session ends
+    send(outputs[0], "\b3\r\n--More--");
+    handleTermExit({ termId: "x1", code: null, reason: null });
+    await advance(3000);
+    expect(answers()).toEqual(["x1", "x1"]);
+    restartPane(tab, tab.panes[0]);
+    await advance();
+    pages();
+    unmount();
+    await advance(3000);
+    expect(answers()).toEqual(["x1", "x1", "x2"]);
+    vi.useRealTimers();
+  });
+
+  it("a session moved to another window does not repeat the answers it gives once", async () => {
+    const outputs: Output[] = [];
+    const ipc = mockApi({ telnet_open: (a) => (outputs.push(a.onData as Output), "tel1"), term_attach: (a) => (outputs.push(a.onData as Output), 1) });
+    const p = { ...base, expectRules: [{ pattern: "Password:", send: "fake-pw\\r", once: true }, ...rules] } as Profile;
+    app.profiles = [p];
+    void openProfile(p);
+    const tab = app.tabs.at(-1)!;
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    send(outputs[0], "Password: ");
+    const moved = packTab(tab);
+    movedTerms.add("tel1");
+    closeTab(tab.id);
+    unmount();
+    (await adoptTab(moved))({});
+    const there = app.tabs.at(-1)!;
+    render(TerminalPane, { tab: there, pane: there.panes[0] });
+    await flush();
+    send(outputs[1], "switch> enable\r\nPassword: ");
+    send(outputs[1], "\r\n--More--");
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["fake-pw\r", " "]);
   });
 });
