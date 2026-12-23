@@ -256,6 +256,28 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
   return null;
 }
 
+/** Size in a JPEG's frame header (SOF); null when it is missing or malformed. Read before decoding: a tiny file can claim gigabytes. */
+export function jpegSize(data: Uint8Array): { w: number; h: number } | null {
+  const u16 = (i: number) => (data[i] << 8) | data[i + 1];
+  if (data.length < 2 || u16(0) !== 0xffd8) return null;
+  let at = 2;
+  while (at + 9 <= data.length && data[at] === 0xff) {
+    const marker = data[at + 1];
+    if (marker === 0xff) {
+      at += 1; // fill byte
+      continue;
+    }
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { w: u16(at + 7), h: u16(at + 5) };
+    }
+    const length = u16(at + 2);
+    // Without a frame header before the picture data (SOS) or the end there is no size
+    if (length < 2 || marker < 0xc0 || (marker >= 0xd0 && marker <= 0xda)) return null;
+    at += 2 + length;
+  }
+  return null;
+}
+
 /** CPU BT.601 full-range YUV420/YUV444 -> RGBA fallback (only used on Canvas 2D surfaces). */
 export function yuvPlanesToRgba(
   w: number,

@@ -65,6 +65,7 @@
     yuvPlanesToRgba,
     domButtonsToVncMask,
     KeyGate,
+    jpegSize,
     keyEventToKeysym,
     mapSlicePoint,
     rdpWheelEvents,
@@ -1133,6 +1134,8 @@
     if (typeof createImageBitmap !== "function") return null;
     const frame = decodeVncFrame(data);
     if (!frame || frame.op !== 8) return null;
+    const size = jpegSize(frame.jpeg);
+    if (size?.w !== frame.w || size.h !== frame.h) throw new Error("JPEG size mismatch");
     const blob = new Blob([frame.jpeg as Uint8Array<ArrayBuffer>], { type: "image/jpeg" });
     return createImageBitmap(blob).then((bitmap) => {
       if (frame.w !== bitmap.width || frame.h !== bitmap.height) {

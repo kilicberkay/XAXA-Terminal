@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio } from "./desktopRenderer";
 
-import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
+import { decodeVncFrame, jpegSize, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
 it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
@@ -12,6 +12,28 @@ it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   expect(second).toBe(first);
   expect([...second.slice(8, 12)]).toEqual([255, 82, 0, 255]);
   expect(yuvPlanesToRgba(1, 1, y, neutral, neutral, 1, 1, first)).toHaveLength(4);
+});
+
+it("reads the size of a JPEG from its frame header", () => {
+  const app0 = [0xff, 0xe0, 0, 4, 0xff, 0xc0];
+  const sof = (marker: number) => [0xff, marker, 0, 11, 8, 0x01, 0x02, 0x03, 0x04, 1, 1, 0x11, 0];
+  const jpeg = (...bytes: number[]) => jpegSize(Uint8Array.of(0xff, 0xd8, ...bytes));
+  // The marker inside APP0 is data; fill bytes may stand before a marker; C2 is progressive
+  expect(jpeg(...app0, ...sof(0xc0))).toEqual({ w: 0x304, h: 0x102 });
+  expect(jpeg(...app0, 0xff, 0xff, ...sof(0xc2))).toEqual({ w: 0x304, h: 0x102 });
+  // C4 is a Huffman table, not a frame header
+  expect(jpeg(0xff, 0xc4, 0, 4, 1, 1, ...sof(0xc1))).toEqual({ w: 0x304, h: 0x102 });
+  for (const bad of [
+    jpeg(),
+    jpeg(0xff, 0xd9),
+    jpeg(0xff, 0xda, 0, 2, ...sof(0xc0)), // picture data before the frame header
+    jpeg(0xff, 0xe0, 0, 0, ...sof(0xc0)), // a segment shorter than its own length field
+    jpeg(0xff, 0xe0, 0xff, 0xff, ...sof(0xc0)), // a segment past the end
+    jpeg(0, ...sof(0xc0)),
+    jpeg(...sof(0xc0).slice(0, 8)),
+    jpegSize(Uint8Array.of(...sof(0xc0))),
+    jpegSize(new Uint8Array(0)),
+  ]) expect(bad).toBeNull();
 });
 
 it("rejects an odd-width YUV420 tile with missing chroma samples", () => {

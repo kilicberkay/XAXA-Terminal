@@ -12,6 +12,12 @@ import { parseRdpFile } from "../lib/rdpFile";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
+/** A JPEG tile frame with only the header fields the size check reads; `jw`×`jh` is the size the JPEG claims */
+function makeJpegFrame(x: number, y: number, w: number, h: number, jw = w, jh = h): Uint8Array {
+  const sof = [0xff, 0xc0, 0, 11, 8, jh >> 8, jh & 255, jw >> 8, jw & 255, 1, 1, 0x11, 0];
+  return Uint8Array.of(8, x, 0, y, 0, w, 0, h, 0, 0xff, 0xd8, ...sof, 0xff, 0xd9);
+}
+
 function makeRectFrame(x: number, y: number, w: number, h: number, rgba: number[]): Uint8Array {
   const buf = new Uint8Array(9 + w * h * 4);
   const view = new DataView(buf.buffer);
@@ -323,6 +329,36 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
   });
 
+  it("never decodes a JPEG tile whose own size is missing or not the tile's", async () => {
+    type Internals = { runCallback: (id: number, data: unknown) => void };
+    const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    let channelId = -1;
+    const m = mockApi({
+      vnc_connect: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+        return { status: "connected", connId: "v3", width: 800, height: 600, name: "Lab" };
+      },
+      vnc_request_refresh: () => undefined,
+    });
+    const decode = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal("createImageBitmap", decode);
+    try {
+      await openVnc({ host: "lab.local", port: 5900, profileId: null, secret: null, saveSecret: false });
+      render(DesktopTab, { tab: app.tabs[0] });
+      const noSize = Uint8Array.of(8, 0, 0, 0, 0, 16, 0, 16, 0, 0xff, 0xd8, 0xff, 0xd9);
+      for (const [index, frame] of [makeJpegFrame(0, 0, 16, 16, 16000, 16000), noSize].entries()) {
+        internals().runCallback(channelId, { index, message: frame.buffer });
+        // Asks for the area again without JPEG
+        await waitFor(() => expect(m.argsOf("vnc_request_refresh")).toHaveLength(index + 1));
+        await flush();
+      }
+      expect(m.argsOf("vnc_request_refresh")[0]).toEqual({ connId: "v3", full: true, lossless: true });
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("decodes a Tight JPEG tile and draws it in order", async () => {
     type Internals = { runCallback: (id: number, data: unknown) => void };
     const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
@@ -345,7 +381,7 @@ describe("DesktopTab", () => {
     try {
       await openVnc({ host: "lab.local", port: 5900, profileId: null, secret: null, saveSecret: false });
       render(DesktopTab, { tab: app.tabs[0] });
-      const jpeg = Uint8Array.of(8, 3, 0, 4, 0, 2, 0, 2, 0, 0xff, 0xd8, 0xff, 0xd9);
+      const jpeg = makeJpegFrame(3, 4, 2, 2);
       internals().runCallback(channelId, { index: 0, message: jpeg.buffer });
       internals().runCallback(channelId, { index: 1, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
       await Promise.resolve();
