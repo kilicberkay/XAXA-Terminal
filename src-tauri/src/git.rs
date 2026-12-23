@@ -319,11 +319,12 @@ fn clear_git_env(cmd: &mut Command) {
 }
 
 /// `git -C <root>` with COUNT_ENV, natively or inside the WSL distro (see `count_command`).
+/// `--cd /`: wsl.exe translates the app's own folder otherwise, and says so on stderr when it cannot (a mapped drive).
 fn base_command(root: &str, wsl: Option<(&str, &str)>) -> Command {
     let mut cmd = match wsl {
         Some((exe, distro)) => {
             let mut cmd = Command::new(exe);
-            cmd.args(["-d", distro, "--exec", "/usr/bin/env"])
+            cmd.args(["-d", distro, "--cd", "/", "--exec", "/usr/bin/env"])
                 .args(COUNT_ENV.map(|(k, v)| format!("{k}={v}")))
                 .arg("git");
             cmd
@@ -673,7 +674,11 @@ impl Ran {
     /// git's first error line, without control characters, for the user; else stdout's last line (`commit` says
     /// "nothing to commit" there). Lines around the reason only when there is nothing else.
     fn error(&self) -> String {
-        let out = String::from_utf8_lossy(&self.out);
+        // wsl.exe's own errors are UTF-16 on stdout, the reason on the first lines and an error code on the last
+        let out = match crate::local::utf16_text(&self.out) {
+            Some(wsl) => wsl.split_whitespace().collect::<Vec<_>>().join(" "),
+            None => String::from_utf8_lossy(&self.out).into_owned(),
+        };
         let mut lines = self.err.lines().map(str::trim).filter(|l| !l.is_empty());
         let first = lines.clone().next();
         let line = lines
@@ -691,9 +696,9 @@ impl Ran {
 }
 
 /// A stderr line that is not why git failed: the remote's URL, a moved ref (`a..b  main -> origin/main`; a refused one
-/// starts with `!`), advice or a warning.
+/// starts with `!`), advice or a warning, or wsl.exe's notice about a Windows path it cannot translate.
 fn is_side_note(line: &str) -> bool {
-    ["To ", "From ", "hint:", "warning:"]
+    ["To ", "From ", "hint:", "warning:", "wsl:"]
         .iter()
         .any(|p| line.starts_with(p))
         || (line.contains(" -> ") && !line.starts_with('!'))
@@ -2651,7 +2656,7 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
             let mut cmd = match wsl {
                 Some((exe, d)) => {
                     let mut c = Command::new(exe);
-                    c.args(["-d", d, "--exec", "/usr/bin/env"])
+                    c.args(["-d", d, "--cd", "/", "--exec", "/usr/bin/env"])
                         .args(net_env.map(|(k, v)| format!("{k}={v}")))
                         .arg("git");
                     c
@@ -3315,6 +3320,8 @@ mod tests {
             r"C:\Windows\System32\wsl.exe",
             "-d",
             "Ubuntu",
+            "--cd",
+            "/",
             "--exec",
             "/usr/bin/env",
             "GIT_OPTIONAL_LOCKS=0",
@@ -3329,6 +3336,53 @@ mod tests {
         ];
         want.extend(tail);
         assert_eq!(argv(&cmd), want);
+    }
+
+    #[test]
+    fn a_wsl_notice_does_not_hide_why_git_failed() {
+        const NOTICE: &str = "wsl: Failed to translate 'L:\\work'\n";
+        let error = |out: &[u8], err: &str| {
+            let (out, err) = (out.to_vec(), err.to_owned());
+            let ran = Ran {
+                ok: false,
+                out,
+                over: false,
+                err,
+            };
+            let e = ran.error();
+            let json = e.strip_prefix("err.git.failed|").unwrap();
+            let v: serde_json::Value = serde_json::from_str(json).unwrap();
+            v["error"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            error(b"", &format!("{NOTICE}fatal: no email was given\n")),
+            "fatal: no email was given"
+        );
+        assert_eq!(
+            error(
+                b"",
+                &format!("{NOTICE}To /srv/x.git\n ! [rejected] main -> main (fetch first)\n")
+            ),
+            "! [rejected] main -> main (fetch first)"
+        );
+        assert_eq!(
+            error(b"On branch main\nnothing to commit\n", NOTICE),
+            "nothing to commit"
+        );
+        // The only thing said: shown, whatever it is
+        assert_eq!(error(b"", NOTICE), NOTICE.trim());
+        // wsl.exe's own errors are UTF-16 on stdout
+        let own: Vec<u8> =
+            "Da\u{11f}\u{131}t\u{131}m yok.\r\nError code: Wsl/WSL_E_DISTRO_NOT_FOUND\r\n"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+        for err in ["", NOTICE] {
+            assert_eq!(
+                error(&own, err),
+                "Da\u{11f}\u{131}t\u{131}m yok. Error code: Wsl/WSL_E_DISTRO_NOT_FOUND"
+            );
+        }
     }
 
     #[test]
