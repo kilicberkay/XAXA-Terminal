@@ -800,10 +800,16 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
             let out: Vec<u8> = if let Some(rest) = text.strip_prefix("echo ") {
                 format!("\r\n{rest}\r\n").into_bytes()
             } else if let Some(n) = text.strip_prefix("seq 1 ") {
+                // Sent as it is made: a long one takes many seconds and up to 1 GB, and would block the runtime
                 let n: u32 = n.parse().unwrap_or(0);
-                (1..=n)
-                    .flat_map(|i| format!("{i}\r\n").into_bytes())
-                    .collect()
+                let mut lines = (1..=n).flat_map(|i| format!("{i}\r\n").into_bytes());
+                loop {
+                    let some: Vec<u8> = lines.by_ref().take(32 * 1024).collect();
+                    if some.is_empty() || ch.data_bytes(some).await.is_err() {
+                        break;
+                    }
+                }
+                continue;
             } else if text == "bytes" {
                 onlcr(&(0..=255u8).collect::<Vec<_>>())
             } else if text == "stty size" {

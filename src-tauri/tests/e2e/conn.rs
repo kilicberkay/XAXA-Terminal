@@ -358,7 +358,11 @@ async fn probe_keeps_a_slow_connection_that_prints() {
         let c = connect_ok(&r).await;
         let sh = Shell::open(&c, 80, 24).await;
         sh.write("seq 1 100000000\n");
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Over 3 s of output on this link, all of it ahead of the answer
+        wait_until("output waiting on the slow link", || {
+            proxy.queued.load(std::sync::atomic::Ordering::Relaxed) >= 512 * 1024
+        })
+        .await;
         let started = Instant::now();
         ssh_probe(app().clone(), c.clone()).await.unwrap();
         assert!(
