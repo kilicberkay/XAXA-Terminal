@@ -961,7 +961,16 @@ unsafe extern "C" fn cb_on_clipboard_image(
                 && epoch.load(Ordering::Acquire) == version
                 && crate::vault::is_unlocked()
             {
-                let _ = os_clipboard_write_png(&bytes);
+                let written = os_clipboard_write_png(&bytes).is_ok();
+                if let Some(s) = app
+                    .state::<RdpManager>()
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .get_mut(&id)
+                {
+                    s.server_image = written;
+                }
             }
         });
     }));
@@ -1789,6 +1798,7 @@ pub(crate) async fn connect_embedded(
         mirrors: mirrors_shared,
         view_only,
         clipboard,
+        server_image: false,
         session_task,
         owned_ssh_conn_id,
         target: host_key,

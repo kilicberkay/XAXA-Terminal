@@ -497,6 +497,8 @@ pub(crate) struct RdpSessionHandle {
     pub(crate) mirrors: MirrorMap,
     pub(crate) view_only: bool,
     pub(crate) clipboard: bool,
+    /// The local clipboard has an image that was copied in this session.
+    pub(crate) server_image: bool,
     pub(crate) session_task: JoinHandle<()>,
     pub(crate) owned_ssh_conn_id: Option<String>,
     /// `rdp_cert_pin_key` of the host the session connected to: a stored password is typed only into its own host.
@@ -666,6 +668,17 @@ impl RdpManager {
         };
         slot.send(ctrl);
         Ok(())
+    }
+
+    /// Whether what is on the local clipboard cannot be pasted in the session. `other`: it is not text.
+    /// shortcut: an image copied here right after one from the server is not told apart, compare the images if that matters.
+    fn unpastable(&self, conn_id: &str, other: bool) -> bool {
+        let mut map = self.sessions.lock().unwrap();
+        let Some(s) = map.get_mut(conn_id) else {
+            return other;
+        };
+        s.server_image &= other;
+        other && !s.server_image
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
@@ -2774,6 +2787,7 @@ where
         mirrors: mirrors_shared,
         view_only,
         clipboard,
+        server_image: false,
         session_task,
         owned_ssh_conn_id,
         target,
@@ -4315,10 +4329,11 @@ pub async fn rdp_sync_os_clipboard(
         }
     }
     let (text, other) = read_os_clipboard_kind(&app).await.unwrap_or_default();
+    let unpastable = state.unpastable(&conn_id, other);
     if !text.is_empty() || other {
         state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
     }
-    Ok(other)
+    Ok(unpastable)
 }
 
 #[cfg(target_os = "linux")]
@@ -5267,6 +5282,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5296,6 +5312,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -5315,6 +5332,17 @@ mod tests {
             };
             assert_eq!(sent, "a\r\nb");
         }
+        // An image from the server can be pasted there; one copied here later, after some text, cannot.
+        assert!(mgr.unpastable("r1", true));
+        mgr.sessions
+            .lock()
+            .unwrap()
+            .get_mut("r1")
+            .unwrap()
+            .server_image = true;
+        assert!(!mgr.unpastable("r1", true));
+        assert!(!mgr.unpastable("r1", false));
+        assert!(mgr.unpastable("r1", true));
         // Grows past the limit only with CRLF
         assert!(
             mgr.send_control(
@@ -5345,6 +5373,7 @@ mod tests {
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -6339,6 +6368,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: mirrors.clone(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
@@ -6377,6 +6407,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 mirrors: MirrorMap::default(),
                 view_only: false,
                 clipboard: true,
+                server_image: false,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
                 target: rdp_cert_pin_key("win.example.com", 3389),
