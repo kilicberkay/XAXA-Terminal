@@ -20,6 +20,9 @@ export interface ParsedRdpFile {
   adminSession?: boolean;
   startProgram?: string;
   loadBalanceInfo?: string;
+  /** `audiomode`: 0 plays here; 1 (on the server) and 2 (off) do not */
+  audio?: boolean;
+  microphone?: boolean;
 }
 
 export interface SerializeRdpFileOptions {
@@ -40,6 +43,8 @@ export interface SerializeRdpFileOptions {
   adminSession?: boolean | null;
   startProgram?: string | null;
   loadBalanceInfo?: string | null;
+  audio?: boolean | null;
+  microphone?: boolean | null;
 }
 
 const DEFAULT_RDP_PORT = 3389;
@@ -133,7 +138,7 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
   let credssp: number | undefined;
   let gateway: string | undefined;
   let gatewayUsage: number | undefined;
-  const extra: Pick<ParsedRdpFile, "printers" | "smartcards" | "adminSession" | "startProgram" | "loadBalanceInfo"> = {};
+  const extra: Pick<ParsedRdpFile, "printers" | "smartcards" | "adminSession" | "startProgram" | "loadBalanceInfo" | "audio" | "microphone"> = {};
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -239,6 +244,14 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
       case "alternate shell":
         extra.startProgram = value.trim() || undefined;
         break;
+      case "audiomode": {
+        const mode = parseIntValue(value);
+        if (mode === 0 || mode === 1 || mode === 2) extra.audio = mode === 0;
+        break;
+      }
+      case "audiocapturemode":
+        extra.microphone = parseFlag(value);
+        break;
       case "loadbalanceinfo":
         extra.loadBalanceInfo = value.trim() || undefined;
         break;
@@ -343,6 +356,9 @@ export function serializeRdpFile(opts: SerializeRdpFileOptions): string {
   // Written when off too: mstsc redirects printers and smart cards by default
   if (typeof opts.printers === "boolean") lines.push(`redirectprinters:i:${opts.printers ? 1 : 0}`);
   if (typeof opts.smartcards === "boolean") lines.push(`redirectsmartcards:i:${opts.smartcards ? 1 : 0}`);
+  // Written when off too: mstsc plays the sound by default
+  if (typeof opts.audio === "boolean") lines.push(`audiomode:i:${opts.audio ? 0 : 2}`);
+  if (typeof opts.microphone === "boolean") lines.push(`audiocapturemode:i:${opts.microphone ? 1 : 0}`);
   if (opts.adminSession) lines.push("administrative session:i:1");
   const startProgram = fieldText(opts.startProgram);
   if (startProgram) lines.push(`alternate shell:s:${startProgram}`);

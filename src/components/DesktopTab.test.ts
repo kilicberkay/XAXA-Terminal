@@ -1299,6 +1299,8 @@ describe("DesktopTab", () => {
       adminSession: true,
       startProgram: "notepad.exe",
       loadBalanceInfo: "tsv://pool",
+      audio: false,
+      microphone: true,
     });
     render(DesktopTab, { tab });
     await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
@@ -1314,6 +1316,8 @@ describe("DesktopTab", () => {
       adminSession: true,
       startProgram: "notepad.exe",
       loadBalanceInfo: "tsv://pool",
+      audio: false,
+      microphone: true,
     });
   });
 

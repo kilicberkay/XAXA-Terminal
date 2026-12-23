@@ -235,6 +235,28 @@ describe("rdpFile", () => {
   });
 });
 
+describe("sound and microphone in .rdp files", () => {
+  const read = (line: string) => parseRdpFile(`full address:s:192.0.2.7\r\n${line}\r\n`);
+
+  it("reads audiomode: only 0 plays the sound on this computer", () => {
+    expect(read("audiomode:i:0")?.audio).toBe(true);
+    expect(read("audiomode:i:1")?.audio).toBe(false);
+    expect(read("audiomode:i:2")?.audio).toBe(false);
+    expect(read("audiomode:i:9")).toEqual({ host: "192.0.2.7", port: 3389 });
+    expect(read("audiocapturemode:i:1")?.microphone).toBe(true);
+    expect(read("audiocapturemode:i:0")?.microphone).toBe(false);
+  });
+
+  it("writes them so that mstsc keeps the choice", () => {
+    const off = serializeRdpFile({ host: "192.0.2.7", audio: false, microphone: true });
+    expect(off).toContain("audiomode:i:2\r\n");
+    expect(off).toContain("audiocapturemode:i:1\r\n");
+    expect(parseRdpFile(off)).toMatchObject({ audio: false, microphone: true });
+    expect(parseRdpFile(serializeRdpFile({ host: "192.0.2.7", audio: true, microphone: false }))).toMatchObject({ audio: true, microphone: false });
+    expect(serializeRdpFile({ host: "192.0.2.7" })).not.toContain("audio");
+  });
+});
+
 describe("serializeRdpFile control characters", () => {
   it("cannot inject extra settings through line breaks in profile fields", () => {
     const out = serializeRdpFile({

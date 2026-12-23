@@ -2155,6 +2155,8 @@
         adminSession: tab.rdpReq.adminSession,
         startProgram: tab.rdpReq.startProgram,
         loadBalanceInfo: tab.rdpReq.loadBalanceInfo,
+        audio: tab.rdpReq.audio,
+        microphone: tab.rdpReq.microphone,
       });
       const filename = `${safeFilenameBase()}.rdp`;
       const path = await pickSavePath(filename, t("desktop.rdpProfileFilter"), ["rdp"]);
