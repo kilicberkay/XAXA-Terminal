@@ -818,6 +818,18 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/y.txt" }]);
   });
 
+  it("leaving or confirming the box without typing keeps a name with outer spaces", async () => {
+    tree["/home/u"].push(ent("/home/u", "trail ", "file", 1));
+    const { ipc } = await remote({}, { sftp_rename: () => null });
+    await fireEvent.click(rows().find((r) => r.querySelector("[data-name]")?.textContent === "trail ")!);
+    await key("F2");
+    await fireEvent.blur(inlineBox()!);
+    await key("F2");
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
+  });
+
   it("a remote rename never lands on a name made after the listing was loaded (FTP/S3 renames replace it)", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await fireEvent.click(row("a.txt"));

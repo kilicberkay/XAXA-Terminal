@@ -1256,7 +1256,8 @@
   async function commitRename(keep: boolean) {
     const r = renaming;
     if (!r) return;
-    const name = r.value.trim();
+    // Not typed in: a name with outer spaces stays as it is
+    const name = r.value === r.entry.name ? r.value : r.value.trim();
     const baseDir = path;
     const error = name === r.entry.name ? null : validateName(name, baseDir, r.entry.name);
     if (error) {
