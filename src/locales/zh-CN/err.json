@@ -320,6 +320,8 @@
   "err.s3.bucketNeeded": "此密钥无权列出存储桶。请在会话设置中填写存储桶名称。",
   "err.s3.accessDenied": "该密钥无权访问此存储桶（{error}）。请检查存储桶名称、访问密钥及其权限。",
   "err.s3.copiesLeft": "文件夹未重命名：{error}。已创建的副本无法删除；请先删除 {path} 再重试。",
+  "err.s3.tags": "未作任何更改：无法保留对象的标签（{error}）",
+  "err.s3.oneBucket": "此会话仅显示存储桶 {bucket}。要创建其他存储桶，请使用未填写存储桶名称的会话。",
   "err.webdav.digestOnly": "服务器仅接受此应用不支持的登录方式（例如 Digest）。请在服务器上启用 Basic 认证。",
   "err.webdav.needUsername": "服务器要求登录。请在会话设置中填写用户名。",
   "err.webdav.moveRefused": "文件已以临时名称上传完毕，但服务器拒绝将其改为最终名称（{reply}）。原有文件未被更改。",

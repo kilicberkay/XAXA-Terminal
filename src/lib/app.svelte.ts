@@ -1157,6 +1157,22 @@ function findSaved(target: { host: string; port: number; portGiven: boolean }, m
   return app.profiles.find((p) => match(p) && p.host.toLowerCase() === h && (!target.portGiven || p.port === target.port));
 }
 
+/**
+ * Whether a saved S3 session is on this server (host and port, 443 if none is typed) and may show the bucket. An address
+ * is always `host[:port][/bucket]`: a bucket name alone names a server that no session has.
+ */
+function onS3Server(p: Profile, endpoint: string, bucket: string | null): boolean {
+  const server = (address: string) => {
+    const { protocol, hostname, port } = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+    return `${hostname}:${port || (protocol === "http:" ? 80 : 443)}`;
+  };
+  try {
+    return server(p.s3?.endpoint || p.host) === server(endpoint) && (!bucket || !p.s3?.bucket || p.s3.bucket === bucket);
+  } catch {
+    return false;
+  }
+}
+
 /** Unsaved SSH/SFTP tab from a typed target (agent auth unless a key file was given) */
 function openQuickSsh(host: string, port: number, username: string, keyPath: string | null, sftp: boolean, fmPaths?: { remote: string }): void {
   const req: ConnectRequest = {
@@ -1239,10 +1255,7 @@ export function quickConnect(text: string): boolean {
   if (protocol === "s3") {
     const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
     const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
-    const h = host.toLowerCase();
-    const saved = app.profiles.find(
-      (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h) && (!username || p.username === username),
-    );
+    const saved = app.profiles.find((p) => p.protocol === "s3" && onS3Server(p, endpoint, bucket) && (!username || p.username === username));
     if (saved) {
       void openProfile(saved, "ssh", remote);
       return true;
@@ -1261,7 +1274,7 @@ export function quickConnect(text: string): boolean {
       secret: null,
       saveSecret: false,
     };
-    void connectS3Tab(addTab({ kind: "s3", title: bucket ? `${host}/${bucket}` : host, s3Req, offerSave: true }));
+    void connectS3Tab(addTab({ kind: "s3", title: bucket ? `${host}/${bucket}` : host, s3Req, offerSave: true, ...(remote ? { fmPaths: remote } : {}) }));
     return true;
   }
 

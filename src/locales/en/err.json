@@ -320,6 +320,8 @@
   "err.s3.bucketNeeded": "This key may not list buckets. Enter the bucket name in the session's settings.",
   "err.s3.accessDenied": "The key has no access to this bucket ({error}). Check the bucket name, the access key and its permissions.",
   "err.s3.copiesLeft": "The folder was not renamed: {error}. The copies made so far could not be deleted; delete {path} before you try again.",
+  "err.s3.tags": "Nothing was changed: the object has tags that could not be kept ({error})",
+  "err.s3.oneBucket": "This session shows only the bucket {bucket}. To create another one, use a session without a bucket name.",
   "err.webdav.digestOnly": "The server only accepts a sign-in method this app does not support (such as Digest). Turn on Basic authentication on the server.",
   "err.webdav.needUsername": "The server asks for a sign-in. Enter a user name in the session's settings.",
   "err.webdav.moveRefused": "The upload is complete under a temporary name, but the server refused to give it its final name ({reply}). A file already there was not changed.",
