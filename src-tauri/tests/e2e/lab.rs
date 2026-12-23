@@ -526,8 +526,7 @@ fn assert_edge_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
 }
 
 /// Download of ~/edge/tree: ok/a.txt, a symlink loop (self, ok/up, not followed, reported as skipped) and the
-/// unreadable locked/, also reported as skipped. vsftpd answers LIST of an unreadable folder with success and no
-/// entries: nothing to report for locked/.
+/// unreadable locked/, also reported as skipped.
 fn assert_tree_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
     let err = res.unwrap_err();
     assert!(
@@ -536,7 +535,7 @@ fn assert_tree_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
             && err.contains(r#"\"rel\":\"ok/up\""#),
         "{case}: {err}"
     );
-    assert_eq!(err.contains("locked"), case != "vsftpd", "{case}: {err}");
+    assert!(err.contains("locked"), "{case}: {err}");
     assert_eq!(
         std::fs::read_to_string(dir.join("ok/a.txt")).unwrap(),
         "ok\n",

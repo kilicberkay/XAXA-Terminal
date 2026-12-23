@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
-use suppaftp::list::{File as FtpListFile, ListParser};
+use suppaftp::list::ListParser;
 use suppaftp::tokio::{
     AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream,
     AsyncTlsConnector, ImplAsyncFtpStream, TokioTlsStream, TransferStream,
@@ -2054,6 +2053,14 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
         rest = &rest[end..];
     }
     let name = rest.trim_start();
+    let is_date = |s: &str| {
+        let sep = |c: char| matches!(c, '-' | '/' | '.');
+        s.split(sep).count() == 3 && s.chars().all(|c| c.is_ascii_digit() || sep(c))
+    };
+    // Any other text (an error message, a banner) is not an entry.
+    if !is_date(cols[0]) || !cols[1].contains(':') {
+        return None;
+    }
     if name.is_empty() || name == "." || name == ".." {
         return None;
     }
@@ -2070,7 +2077,7 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             target: None,
         });
     }
-    if let Ok(size) = cols[2].parse::<u64>() {
+    if let Ok(size) = cols[2].replace(',', "").parse::<u64>() {
         return Some(FileEntry {
             name: name.to_string(),
             path: join_remote(dir, name),
@@ -2094,7 +2101,15 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
         return None;
     }
 
-    if let Ok(f) = FtpListFile::from_str(trimmed) {
+    // A mark for an ACL or SELinux context after the mode: `drwxr-xr-x+`.
+    let unmarked = trimmed
+        .get(..11)
+        .filter(|mode| mode.ends_with(['+', '.', '@']) && parse_posix_mode_str(mode).is_some())
+        .map(|mode| format!("{}{}", &mode[..10], &trimmed[11..]));
+    let trimmed = unmarked.as_deref().unwrap_or(trimmed);
+
+    // Not FtpListFile::from_str: it takes any other text for an MLST line, a file with that text as its name.
+    if let Ok(f) = ListParser::parse_posix(trimmed).or_else(|_| ListParser::parse_dos(trimmed)) {
         let mode = trimmed
             .split_whitespace()
             .next()
@@ -2274,6 +2289,30 @@ async fn list_dir<T: TokioTlsStream + Send>(
     result
 }
 
+/// vsftpd answers the listing of a missing or unreadable folder, or of a file, like that of an empty folder. CWD
+/// tells them apart; an Err is its refusal.
+async fn check_empty<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<()> {
+    let home = match ftp_step(closed, async { stream.pwd().await.map_err(ftp_err) }).await {
+        Ok(home) => home,
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Ok(()),
+    };
+    ftp_step(closed, async {
+        match stream.cwd(path).await {
+            Err(e) if matches!(&e, FtpError::UnexpectedResponse(r) if !matches!(r.status.code(), 421 | 550)) => {
+                Ok(())
+            }
+            Err(e) => Err(ftp_err(e)),
+            Ok(()) => stream.cwd(&home).await.map_err(ftp_err),
+        }
+    })
+    .await
+}
+
 async fn list_with<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &StdMutex<Listing>,
@@ -2303,6 +2342,19 @@ async fn list_with<T: TokioTlsStream + Send>(
     Ok(entries)
 }
 
+/// The entries of a plain LIST.
+async fn listed<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+    lines: &[String],
+) -> CmdResult<Vec<FileEntry>> {
+    if lines.is_empty() {
+        check_empty(stream, closed, path).await?;
+    }
+    Ok(parse_list_output(path, lines))
+}
+
 async fn list_lines<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &StdMutex<Listing>,
@@ -2325,10 +2377,15 @@ async fn list_lines<T: TokioTlsStream + Send>(
                 // folder's plain LIST with 450/550 "no files": that is still the empty folder.
                 let entries = match data_lines(stream, listing, closed, plain).await? {
                     Ok(lines) => parse_list_output(path, &lines),
-                    Err(FtpError::UnexpectedResponse(_)) => return Ok(entries),
+                    Err(FtpError::UnexpectedResponse(_)) => {
+                        check_empty(stream, closed, path).await?;
+                        return Ok(entries);
+                    }
                     Err(e) => return Err(ftp_err(e)),
                 };
-                if !entries.is_empty() {
+                if entries.is_empty() {
+                    check_empty(stream, closed, path).await?;
+                } else {
                     *mode = ListCommand::List;
                 }
                 return Ok(entries);
@@ -2340,7 +2397,7 @@ async fn list_lines<T: TokioTlsStream + Send>(
                     .await?
                     .map_err(ftp_err)?;
                 *mode = ListCommand::List;
-                return Ok(parse_list_output(path, &lines));
+                return listed(stream, closed, path, &lines).await;
             }
             Err(e) => return Err(ftp_err(e)),
         }
@@ -2348,7 +2405,7 @@ async fn list_lines<T: TokioTlsStream + Send>(
     let lines = data_lines(stream, listing, closed, plain)
         .await?
         .map_err(ftp_err)?;
-    Ok(parse_list_output(path, &lines))
+    listed(stream, closed, path, &lines).await
 }
 
 /// LIST times are in the server's time zone, which it does not report: the difference to UTC is measured once per
@@ -9249,6 +9306,123 @@ mod tests {
         // A really empty folder keeps `LIST -a`.
         let (counts, mode, _) = list_twice(|_| ("150", vec![]), ListCommand::ListAll).await;
         assert_eq!((counts, mode), (vec![0, 0], ListCommand::ListAll));
+    }
+
+    /// vsftpd lists a folder that is missing or not readable, and a file, like an empty folder: the refused CWD is
+    /// reported instead. A folder that is really empty still opens.
+    #[tokio::test]
+    async fn an_empty_listing_is_checked_with_cwd() {
+        for (command, cwd, expected) in [
+            (ListCommand::ListAll, "250 ok", None),
+            (ListCommand::List, "250 ok", None),
+            (ListCommand::List, "500 unknown", None),
+            (
+                ListCommand::ListAll,
+                "550 Failed to change directory.",
+                Some("err.ftp.unavailable"),
+            ),
+            (
+                ListCommand::List,
+                "550 Failed to change directory.",
+                Some("err.ftp.unavailable"),
+            ),
+        ] {
+            let (addr, _server) = fake_server(move |cmd| match cmd {
+                "PWD" => ("257 \"/\"", vec![]),
+                "CWD /" => ("250 ok", vec![]),
+                c if c.starts_with("CWD ") => (cwd, vec![]),
+                _ => ("150", vec![]),
+            })
+            .await;
+            let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+            let listing = StdMutex::new(Listing::new(command, false));
+            let closed = watch::channel(false).0;
+            let result = list_dir(&mut stream, &listing, &closed, "/d").await;
+            let error = result.as_ref().err().and_then(|e| e.split('|').next());
+            assert_eq!(error, expected, "{command:?} {cwd}: {result:?}");
+            assert!(result.is_err() || result.unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn list_lines_of_other_servers_and_text_that_is_no_entry() {
+        let parse = |line| parse_list_line("/d", line).map(|e| (e.kind, e.name, e.size));
+        for (line, kind, name, size) in [
+            (
+                "drwxr-xr-x+ 2 alice users 4096 Nov 5 2018 acl dir",
+                EntryKind::Dir,
+                "acl dir",
+                4096,
+            ),
+            (
+                "drwxr-xr-x. 2 alice users 4096 Nov 5 2018 selinux",
+                EntryKind::Dir,
+                "selinux",
+                4096,
+            ),
+            (
+                "lrwxrwxrwx+ 1 alice users 4 Nov 5 2018 ln -> dest",
+                EntryKind::Symlink,
+                "ln",
+                4,
+            ),
+            (
+                "drwxr-xr-x 1 ftp 0 Jan 01 12:00 no group",
+                EntryKind::Dir,
+                "no group",
+                0,
+            ),
+            (
+                "drwxr-xr-x 2 alice users 4096 2024-01-01 00:00 iso",
+                EntryKind::Dir,
+                "iso",
+                4096,
+            ),
+            (
+                "drwxr-xr-x 2 alice users 4096 Mai 5 2018 german",
+                EntryKind::Dir,
+                "german",
+                4096,
+            ),
+            (
+                "04-08-2014  03:09PM       <DIR>          docs",
+                EntryKind::Dir,
+                "docs",
+                0,
+            ),
+            (
+                "04-08-2014  03:09PM                 8192 a b.txt",
+                EntryKind::File,
+                "a b.txt",
+                8192,
+            ),
+            (
+                "04-08-14  15:09       <DIR>          day",
+                EntryKind::Dir,
+                "day",
+                0,
+            ),
+            (
+                "2024-01-31  15:09                 1,234 n.txt",
+                EntryKind::File,
+                "n.txt",
+                1234,
+            ),
+        ] {
+            assert_eq!(parse(line), Some((kind, name.to_string(), size)), "{line}");
+        }
+        // The date is read behind the mark too.
+        let marked = parse_list_line("/d", "-rw-r--r--+ 1 a users 1 Nov 5 2018 f").unwrap();
+        assert!(marked.mtime.is_some() && marked.perms == Some(0o644));
+        for line in [
+            "ftpd: /d/x: Permission denied",
+            "some banner text",
+            "ftpd: error 550 not a file",
+            "+i8388621.48594,m825718503,r,s280,\teplf.txt",
+            "226 files: 12 listed here",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
     }
 
     #[cfg(target_os = "linux")]
