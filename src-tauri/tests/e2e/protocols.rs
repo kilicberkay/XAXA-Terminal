@@ -502,6 +502,60 @@ async fn vnc_asks_for_the_next_frame_while_one_arrives() {
         .unwrap();
 }
 
+/// The first picture of a connection that finishes while the vault is locked is dropped: it is asked for after unlocking.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vnc_connected_while_locked_asks_for_the_picture_after_unlocking() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(b"RFB 003.008\n").await.unwrap();
+        s.read_exact(&mut [0u8; 12]).await.unwrap();
+        s.write_all(&[1, 1]).await.unwrap();
+        s.read_u8().await.unwrap();
+        s.write_u32(0).await.unwrap();
+        s.read_u8().await.unwrap();
+        let mut init = vec![0u8; 24];
+        init[..4].copy_from_slice(&[0, 64, 0, 48]);
+        s.write_all(&init).await.unwrap();
+        // One full request when it connects, one after unlocking
+        for _ in 0..2 {
+            let mut seen = Vec::new();
+            while !seen.ends_with(&[3, 0, 0, 0, 0, 0, 0, 64, 0, 48]) {
+                seen.push(s.read_u8().await.unwrap());
+            }
+        }
+        s
+    });
+    let (channel, _log) = FrameLog::channel();
+    let req =
+        serde_json::from_value(json!({ "host": "127.0.0.1", "port": port, "saveSecret": false }));
+    app();
+    crate::vault::vault_lock().await.unwrap();
+    let res = vnc::vnc_connect(
+        app().clone(),
+        app().state::<vnc::VncManager>(),
+        app().state::<crate::ssh::SshState>(),
+        req.unwrap(),
+        channel,
+    )
+    .await;
+    crate::vault::vault_unlock(MASTER.into()).await.unwrap();
+    let Ok(vnc::VncConnectResult::Connected { conn_id, .. }) = res else {
+        panic!("VNC connect failed: {res:?}");
+    };
+    vnc::vnc_set_output_visible(app().state(), conn_id.clone(), true).unwrap();
+    let _socket = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("a full request after unlocking")
+        .unwrap();
+    vnc::vnc_disconnect(app().clone(), app().state(), conn_id)
+        .await
+        .unwrap();
+}
+
 /// A fence is answered in order, and a clipboard over the limit is skipped instead of ending the session.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
