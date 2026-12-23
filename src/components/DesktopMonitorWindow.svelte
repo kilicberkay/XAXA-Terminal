@@ -7,7 +7,7 @@
   import { cursorEventToCss } from "../lib/desktopCursor";
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
-  import { codeToRdpScancode, isLocalShortcut, type RdpScancode } from "../lib/rdpScancodes";
+  import { codeToRdpScancode, isLocalShortcut, isLockKey, type RdpScancode } from "../lib/rdpScancodes";
   import { desktopWheelSpeed, isMac } from "../lib/settings.svelte";
   import { decodeVncFrame, KeyGate, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
   import Icon from "./Icon.svelte";
@@ -429,7 +429,9 @@
     if (closed || controls.viewOnly || (!controls.keyboardGrab && isLocalShortcut(e))) return;
     const paste = e.ctrlKey && e.code === "KeyV";
     if (!e.repeat && (paste || e.key === "Control")) syncClipboard(paste);
-    if (needsLockSync) {
+    // Caps Lock on macOS and the lock keys: as in DesktopTab
+    if (isMac() && e.code === "CapsLock") return tapCapsLock(e);
+    if (needsLockSync && !isLockKey(e.code)) {
       needsLockSync = false;
       api
         // macOS has no NumLock: its keypad always types digits
@@ -445,6 +447,12 @@
     queueKey(key, true);
   }
 
+  function tapCapsLock(e: KeyboardEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    for (const down of [true, false]) queueKey({ scancode: 0x3a, extended: false }, down);
+  }
+
   function onKeyUp(e: KeyboardEvent): void {
     // macOS sends no keyup for a key released while Cmd is held: it is released together with Cmd
     if (isMac() && e.key === "Meta") {
@@ -454,6 +462,7 @@
         queueKey(held, false);
       }
     }
+    if (isMac() && e.code === "CapsLock" && !closed && !controls.viewOnly) return tapCapsLock(e);
     const key = heldKeys.get(e.code);
     if (closed || !key) return;
     e.preventDefault();

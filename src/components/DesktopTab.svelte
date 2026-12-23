@@ -45,6 +45,7 @@
   import {
     codeToRdpScancode,
     isLocalShortcut,
+    isLockKey,
     RDP_ALT_F4,
     RDP_ALT_TAB,
     RDP_CTRL_ALT_DEL,
@@ -1583,7 +1584,10 @@
       }
     }
     if (isRdp) {
-      if (needsLockSync && typeof e.getModifierState === "function") {
+      // macOS sends keydown when Caps Lock goes on and keyup when it goes off: each is one press
+      if (isMac() && e.code === "CapsLock") return tapCapsLock(e, connId);
+      // Whether a lock key's own event already has the new state depends on the system: the next key syncs it
+      if (needsLockSync && !isLockKey(e.code) && typeof e.getModifierState === "function") {
         needsLockSync = false;
         api
           .rdpSyncLocks(
@@ -1635,11 +1639,18 @@
     sendInput(() => api.vncKey(connId, sym, true));
   }
 
+  function tapCapsLock(e: KeyboardEvent, connId: string): void {
+    e.preventDefault();
+    e.stopPropagation();
+    for (const down of [true, false]) sendInput(() => api.rdpKey(connId, 0x3a, false, down));
+  }
+
   function onKeyUp(e: KeyboardEvent): void {
     if (!connected || !tab.connId || viewOnly) return;
     const connId = tab.connId;
     releaseAfterCommand(e);
     if (isRdp) {
+      if (isMac() && e.code === "CapsLock") return tapCapsLock(e, connId);
       const heldChar = heldUnicodeKeys.get(e.code);
       if (heldChar !== undefined) {
         e.preventDefault();

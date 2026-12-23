@@ -20,6 +20,18 @@ const SCANCODES: Record<string, RdpScancode> = {
   F10: { scancode: 0x44, extended: false },
   F11: { scancode: 0x57, extended: false },
   F12: { scancode: 0x58, extended: false },
+  F13: { scancode: 0x64, extended: false },
+  F14: { scancode: 0x65, extended: false },
+  F15: { scancode: 0x66, extended: false },
+  F16: { scancode: 0x67, extended: false },
+  F17: { scancode: 0x68, extended: false },
+  F18: { scancode: 0x69, extended: false },
+  F19: { scancode: 0x6a, extended: false },
+  F20: { scancode: 0x6b, extended: false },
+  F21: { scancode: 0x6c, extended: false },
+  F22: { scancode: 0x6d, extended: false },
+  F23: { scancode: 0x6e, extended: false },
+  F24: { scancode: 0x76, extended: false },
 
   // Row 2: Digits & Punctuation
   Backquote: { scancode: 0x29, extended: false },
@@ -138,7 +150,11 @@ const SCANCODES: Record<string, RdpScancode> = {
   KanaMode: { scancode: 0x70, extended: false },
   Convert: { scancode: 0x79, extended: false },
   NonConvert: { scancode: 0x7b, extended: false },
+  Lang1: { scancode: 0x72, extended: false },
+  Lang2: { scancode: 0x71, extended: false },
 };
+
+export const isLockKey = (code: string): boolean => /^(Caps|Num|Scroll)Lock$/.test(code);
 
 /** Maps a DOM KeyboardEvent.code to a PS/2 Set 1 scancode, or null if unmapped. */
 export function codeToRdpScancode(code: string): RdpScancode | null {
