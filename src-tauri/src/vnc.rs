@@ -2415,18 +2415,20 @@ pub fn vnc_set_clipboard(
     state.set_clipboard(&conn_id, enabled)
 }
 
-/// Sends the operating system's clipboard to the server if its text changed (focus, Ctrl+V).
+/// Sends the operating system's clipboard to the server if its text changed (focus, Ctrl+V). True: it holds only
+/// something else (an image, files), which cannot be pasted there.
 #[tauri::command]
 pub async fn vnc_sync_os_clipboard(
     app: AppHandle,
     state: State<'_, VncManager>,
     conn_id: String,
-) -> CmdResult<()> {
+) -> CmdResult<bool> {
     if !state.clipboard_synced(&conn_id)? {
-        return Ok(());
+        return Ok(false);
     }
-    let text = crate::rdp::read_os_clipboard(&app).await?;
-    state.sync_clipboard(&conn_id, text)
+    let (text, other) = crate::rdp::read_os_clipboard_kind(&app).await?;
+    state.sync_clipboard(&conn_id, text)?;
+    Ok(other)
 }
 
 #[tauri::command]

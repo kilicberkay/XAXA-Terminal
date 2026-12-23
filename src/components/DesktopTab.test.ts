@@ -1063,6 +1063,18 @@ describe("DesktopTab", () => {
 
   const vncKeys = (m: ReturnType<typeof mockApi>) => m.argsOf("vnc_key").map((k) => [k.keysym, k.down]);
 
+  it("VNC reports once that a copied image cannot be pasted", async () => {
+    mockApi({ vnc_key: () => undefined, vnc_sync_os_clipboard: () => true });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const field = container.querySelector("textarea")!;
+    for (let i = 0; i < 2; i += 1) {
+      await fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true });
+      await fireEvent.keyUp(field, { key: "v", code: "KeyV", ctrlKey: true });
+      await flush();
+    }
+    expect(toasts.filter((x) => x.message.startsWith("Only text can be pasted"))).toHaveLength(1);
+  });
+
   it("dead keys and input methods are composed in the hidden field and sent as characters", async () => {
     const m = mockApi({ vnc_key: () => undefined });
     const { container } = render(DesktopTab, { tab: makeVncTab() });
