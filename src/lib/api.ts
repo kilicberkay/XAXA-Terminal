@@ -772,6 +772,11 @@ export interface TermExitEvent {
   /** The error that ended it (a dropped line, a device pulled out) */
   reason: string | null;
 }
+/** The Telnet server starts (or stops) echoing the input itself */
+export interface TermEchoEvent {
+  termId: string;
+  remote: boolean;
+}
 export interface SshClosedEvent {
   connId: string;
   reason: string | null;
@@ -796,6 +801,8 @@ export interface ForwardClosedEvent {
 
 export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> =>
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
+export const onTermEcho = (cb: (e: TermEchoEvent) => void): Promise<UnlistenFn> =>
+  listen<TermEchoEvent>("term-echo", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
 export interface SignRequest { id: string; connId: string; host: string; fingerprint: string }

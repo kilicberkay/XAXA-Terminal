@@ -47,7 +47,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onSshSign: vi.fn(async () => removeSign), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onTermEcho: on(), onSshClosed: on(), onSshWarning: on(), onSshSign: vi.fn(async () => removeSign), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -118,6 +118,7 @@ describe("App", () => {
     expect(appMod.initVault).toHaveBeenCalledOnce();
     expect(appMod.loadShells).toHaveBeenCalledOnce();
     expect(apiMod.onTermExit).toHaveBeenCalledWith(appMod.handleTermExit);
+    expect(apiMod.onTermEcho).toHaveBeenCalledWith(appMod.handleTermEcho);
     expect(apiMod.onSshClosed).toHaveBeenCalledWith(appMod.handleSshClosed);
     expect(apiMod.onSshSign).toHaveBeenCalledWith(appMod.handleSshSign);
     expect(apiMod.onSshWarning).toHaveBeenCalledWith(appMod.handleSshWarning);
@@ -133,7 +134,7 @@ describe("App", () => {
     unlisten.count = 0;
     unmount();
     expect(removeSign).toHaveBeenCalledTimes(1);
-    expect(unlisten.count).toBe(8);
+    expect(unlisten.count).toBe(9);
   });
 
   it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
@@ -158,7 +159,7 @@ describe("App", () => {
     unlisten.count = 0;
     unmount();
     expect(removeSign).toHaveBeenCalledTimes(1);
-    expect(unlisten.count).toBe(7);
+    expect(unlisten.count).toBe(8);
     errSpy.mockRestore();
   });
 

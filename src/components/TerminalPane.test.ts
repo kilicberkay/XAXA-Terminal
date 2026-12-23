@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -3189,5 +3189,163 @@ describe("TerminalPane — OSC 133 marker lifecycle", () => {
     app.activeId = tab.id;
     await flush();
     expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 100, rows: 30 }]);
+  });
+});
+
+describe("TerminalPane: Telnet target, echo and answers", () => {
+  const base = { id: "tel", name: "Switch", protocol: "telnet", host: "old.example", port: 23, username: "", telnet: { ttype: "VT100", user: "alice" } } as Profile;
+  const target = (a: Record<string, unknown>) => ({ host: a.host, port: a.port, options: (a.screen as { options?: unknown }).options });
+  const send = (o: Output, text: string) => o.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
+
+  async function end(id: string) {
+    handleTermExit({ termId: id, code: null, reason: null });
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    await flush();
+  }
+
+  it("a restart goes where the profile points now, with its options; without the profile the old address stays", async () => {
+    let n = 0;
+    const ipc = mockApi({ telnet_open: () => `tel${++n}` });
+    app.profiles = [base];
+    void openProfile(base);
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    app.profiles = [{ ...base, host: "new.example", port: 2323, telnet: { ttype: "ANSI", user: "bob" } }];
+    // The running session is still the old one
+    expect(paneTarget(tab)).toBe("old.example:23");
+    await end("tel1");
+    expect(paneTarget(tab)).toBe("new.example:2323");
+    app.profiles = [];
+    await end("tel2");
+    // Now an SSH profile: not where a Telnet session goes
+    app.profiles = [{ ...base, protocol: "ssh", host: "ssh.example", port: 22 }];
+    await end("tel3");
+    expect(ipc.argsOf("telnet_open").map(target)).toEqual([
+      { host: "old.example", port: 23, options: { ttype: "VT100", user: "alice" } },
+      { host: "new.example", port: 2323, options: { ttype: "ANSI", user: "bob" } },
+      { host: "new.example", port: 2323, options: undefined },
+      { host: "new.example", port: 2323, options: undefined },
+    ]);
+  });
+
+  it("a Telnet pane in another tab and a tab restored with an old address follow the profile too", async () => {
+    let n = 0;
+    const ipc = mockApi({ telnet_open: () => `tel${++n}` });
+    const now = { ...base, host: "new.example" };
+    openLocal(null);
+    const local = app.tabs.at(-1)!;
+    await launchInNewPane(local, { kind: "telnet", profile: base });
+    app.profiles = [now];
+    render(TerminalPane, { tab: local, pane: local.panes[1] });
+    void openProfile(now);
+    const tab = app.tabs.at(-1)!;
+    tab.telnet = { host: "old.example", port: 23, profileId: "tel" };
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const expected = { host: "new.example", port: 23, options: base.telnet };
+    expect(ipc.argsOf("telnet_open").map(target)).toEqual([expected, expected]);
+  });
+
+  it("local echo pauses while the server echoes, also when it said so first and after a move to another window", async () => {
+    mockApi({ telnet_open: () => (handleTermEcho({ termId: "tel1", remote: true }), "tel1"), term_attach: () => 1 });
+    void openProfile(base);
+    const tab = app.tabs.at(-1)!;
+    const { container, unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const echo = async (root: HTMLElement) => {
+      await fireEvent.contextMenu(root.querySelector('[role="presentation"]')!);
+      await fireEvent.click(screen.getByText("Telnet"));
+      await fireEvent.click(screen.getByText("Local echo"));
+    };
+    await echo(container);
+    const term = terms.at(-1)!;
+    term.type("fake-pw");
+    expect(term.text()).not.toContain("fake-pw");
+    handleTermEcho({ termId: "tel1", remote: false });
+    term.type("plain");
+    expect(term.text()).toContain("plain");
+    handleTermEcho({ termId: "tel1", remote: true });
+    term.type("fake-pw");
+    expect(term.text()).not.toContain("fake-pw");
+
+    const moved = packTab(tab);
+    movedTerms.add("tel1");
+    closeTab(tab.id);
+    unmount();
+    (await adoptTab(moved))({});
+    const there = app.tabs.at(-1)!;
+    const next = render(TerminalPane, { tab: there, pane: there.panes[0] });
+    await flush();
+    await echo(next.container);
+    terms.at(-1)!.type("fake-pw");
+    expect(terms.at(-1)!.text()).not.toContain("fake-pw");
+  });
+
+  const rules = [{ pattern: "--More--", send: " ", once: false }];
+  const callers: [string, string, Partial<Profile>][] = [
+    ["ssh", "ssh_open_shell", {}],
+    ["telnet", "telnet_open", {}],
+    ["serial", "serial_open", { host: "COM3", serial: { baud: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" } } as Partial<Profile>],
+  ];
+  it.each(callers)("%s: a pager that waits is answered after the pause, but not once the session is over", async (protocol, command, extra) => {
+    vi.useFakeTimers();
+    const outputs: Output[] = [];
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      [command]: (a) => `x${outputs.push(a.onData as Output)}`,
+    });
+    const p = { ...base, protocol, username: "root", auth: "password", expectRules: rules, ...extra } as Profile;
+    app.profiles = [p];
+    void openProfile(p);
+    await advance();
+    const tab = app.tabs.at(-1)!;
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await advance();
+    const answers = () => ipc.argsOf("term_write").filter((a) => a.data === " ").map((a) => a.termId);
+    const pages = () => {
+      send(outputs.at(-1)!, "1\r\n--More--");
+      send(outputs.at(-1)!, "\b2\r\n--More--");
+    };
+    pages();
+    expect(answers()).toEqual(["x1"]);
+    await advance(2000);
+    expect(answers()).toEqual(["x1", "x1"]);
+    // Asked again right before the session ends
+    send(outputs[0], "\b3\r\n--More--");
+    handleTermExit({ termId: "x1", code: null, reason: null });
+    await advance(3000);
+    expect(answers()).toEqual(["x1", "x1"]);
+    restartPane(tab, tab.panes[0]);
+    await advance();
+    pages();
+    unmount();
+    await advance(3000);
+    expect(answers()).toEqual(["x1", "x1", "x2"]);
+    vi.useRealTimers();
+  });
+
+  it("a session moved to another window does not repeat the answers it gives once", async () => {
+    const outputs: Output[] = [];
+    const ipc = mockApi({ telnet_open: (a) => (outputs.push(a.onData as Output), "tel1"), term_attach: (a) => (outputs.push(a.onData as Output), 1) });
+    const p = { ...base, expectRules: [{ pattern: "Password:", send: "fake-pw\\r", once: true }, ...rules] } as Profile;
+    app.profiles = [p];
+    void openProfile(p);
+    const tab = app.tabs.at(-1)!;
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    send(outputs[0], "Password: ");
+    const moved = packTab(tab);
+    movedTerms.add("tel1");
+    closeTab(tab.id);
+    unmount();
+    (await adoptTab(moved))({});
+    const there = app.tabs.at(-1)!;
+    render(TerminalPane, { tab: there, pane: there.panes[0] });
+    await flush();
+    send(outputs[1], "switch> enable\r\nPassword: ");
+    send(outputs[1], "\r\n--More--");
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["fake-pw\r", " "]);
   });
 });

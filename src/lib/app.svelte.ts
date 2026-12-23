@@ -43,6 +43,7 @@ import {
   type SshClosedEvent,
   type SshWarningEvent,
   type SignRequest,
+  type TermEchoEvent,
   type TermExitEvent,
   type TermOutput,
   type TlsCertInfo,
@@ -83,6 +84,8 @@ export interface Pane {
   exitReason?: string | null;
   /** A Telnet connection is being made */
   opening?: boolean;
+  /** The Telnet server echoes the input itself, or hides a password: the local echo pauses */
+  serverEcho?: boolean;
   /** Whether it takes part in broadcast input */
   joined: boolean;
   /** What the pane is joined as (paneKey): the server the user joined by hand, or "ok:" + one that is not production */
@@ -2734,6 +2737,8 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, TermExitEvent>();
+/** The same for Telnet servers that echo from the start */
+const earlyEchoes = new Map<string, boolean>();
 /** Fallback wait (ms) before writing a queued command if the shell sends neither OSC 133;A nor initial output */
 export const COMMAND_READY_FALLBACK_MS = 1200;
 /** Short settle delay (ms) after first non-prompt output so a prompt/OSC 133;A right after a banner can land first */
@@ -2814,6 +2819,8 @@ export function cancelPaneCommand(paneId: string): boolean {
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
   pane.opening = false;
+  pane.serverEcho = earlyEchoes.get(termId) ?? false;
+  earlyEchoes.delete(termId);
   const entry = pendingCommands.get(pane.id);
   if (entry) {
     entry.termId = termId;
@@ -3140,6 +3147,18 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 
 /** Telnet needs no shared connection: like a local shell, each pane opens its own session */
 const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
+
+/**
+ * Where the pane's Telnet session connects now; null for other panes. The address and its options come from the profile
+ * as it is now (kept in the tab or pane, which show it), or from neither: without the profile only the address is left.
+ */
+export function telnetTarget(tab: Tab, pane: Pane): { host: string; port: number; options?: Profile["telnet"] } | null {
+  const at = pane.source ? (pane.source.kind === "telnet" ? pane.source : null) : tab.kind === "telnet" ? tab.telnet : null;
+  if (!at) return null;
+  const p = at.profileId ? app.profiles.find((x) => x.id === at.profileId && x.protocol === "telnet") : undefined;
+  if (p) Object.assign(at, { host: p.host, port: p.port });
+  return { host: at.host, port: at.port, options: p?.telnet };
+}
 
 const paneConnectSeq = new WeakMap<Pane, number>();
 /** Ids of the panes waiting for a profile's connection: while any wait, a cancelled pane must not close the shared connection */
@@ -4435,6 +4454,16 @@ function attachConn(tab: Tab, connId: string, req: ConnectRequest): boolean {
     void startTunnels(connId, !!old);
   });
   return true;
+}
+
+export function handleTermEcho({ termId, remote }: TermEchoEvent): void {
+  const p = allPanes().find((p) => p.termId === termId);
+  if (p) {
+    p.serverEcho = remote;
+    return;
+  }
+  earlyEchoes.set(termId, remote);
+  setTimeout(() => earlyEchoes.delete(termId), 30_000);
 }
 
 export function handleTermExit(e: TermExitEvent): void {

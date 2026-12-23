@@ -565,6 +565,15 @@ describe("ProfileDialog — new session", () => {
     expect(screen.queryByLabelText(LABEL)).toBeNull();
   });
 
+  it("Telnet: the user name of an older import is shown as the one to send, and saved only with the form", async () => {
+    const api = mockApi({ profiles_list: () => [], profile_save: (a) => a.profile });
+    render(ProfileDialog, { profile: prof({ id: "t1", protocol: "telnet", port: 23, username: "alice" }), onclose: vi.fn() });
+    expect((screen.getByLabelText(/NEW-ENVIRON USER/) as HTMLInputElement).value).toBe("alice");
+    expect(api.called("profile_save")).toBe(false);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ username: "", telnet: { ttype: "", user: "alice" } });
+  });
+
   it("expect / auto-respond rules: translated heading, every field named by its rule", async () => {
     render(ProfileDialog, { profile: prof({ id: "s1", expectRules: [{ pattern: "Password:", send: "x", once: true }] }), onclose: vi.fn() });
     expect(screen.getByText("Expect / Auto-respond")).toBeTruthy();

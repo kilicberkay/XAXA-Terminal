@@ -180,7 +180,8 @@
     followCwd: src?.followCwd ?? false,
     rfc2217: !!src?.telnet?.rfc2217,
     telnetType: src?.telnet?.ttype ?? "",
-    telnetUser: src?.telnet?.user ?? "",
+    // An older import kept it as the login name, which Telnet does not send
+    telnetUser: src?.telnet?.user || (src?.protocol === "telnet" ? src.username : "") || "",
     serialBaud: initialLine?.baud ?? 115200,
     serialDataBits: initialLine?.dataBits ?? SERIAL_DEFAULTS.dataBits,
     serialParity: (initialLine?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
