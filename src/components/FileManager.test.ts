@@ -1865,6 +1865,19 @@ describe("Sync preview", () => {
     expect(plan.map((row) => [row.action, row.to])).toEqual([["delete", "/r/extra"], ["copy", "/r/keep"]]);
     expect(read).toHaveBeenCalledTimes(1);
   });
+  it("an extra folder that still holds something not deleted is kept, with the folders above it", async () => {
+    const tree: Record<string, FileEntry[]> = {
+      "/r": [item("empty", "dir"), item("link", "dir"), item("old", "dir"), item("z")],
+      "/r/empty": [],
+      "/r/link": [item("l", "symlink")],
+      "/r/old": [item("a.txt"), item("sub", "dir")],
+      "/r/old/sub": [item("b.log"), item("c.txt")],
+    };
+    const plan = await mirrorPlan("/l", "/r", true, "size", async () => [], async (path) => tree[path], () => false, "*.log");
+    expect(plan.map((row) => [row.action, row.to])).toEqual([
+      ["delete", "/r/empty"], ["skip", "/r/link/l"], ["delete", "/r/old/a.txt"], ["delete", "/r/old/sub/c.txt"], ["delete", "/r/z"],
+    ]);
+  });
 });
 
 describe("FileManager: S3/WebDAV", () => {

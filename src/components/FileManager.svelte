@@ -87,6 +87,8 @@
       }
       return { entries, bad };
     };
+    // Extra folders that keep something (excluded or skipped): deleting them would fail and end the run
+    const notEmptied = new Set<string>();
     const source = upload ? readLocal : readRemote;
     const target = upload ? readRemote : readLocal;
     async function walk(from: string, to: string, hasSource: boolean, hasTarget: boolean, depth: number): Promise<MirrorRow[]> {
@@ -98,6 +100,7 @@
       ]));
       const { entries: src, bad: badSrc } = index(sources);
       const { entries: dst, bad: badDst } = index(targets);
+      if (targets.some((e) => excluded(e.name))) notEmptied.add(to);
       const rows: (MirrorRow | Promise<MirrorRow[]>)[] = [];
       const changed = differences([...src.values()], [...dst.values()], mode, fold);
       for (const key of [...new Set([...src.keys(), ...dst.keys(), ...badSrc.keys(), ...badDst.keys()])].sort()) {
@@ -116,15 +119,19 @@
         }
         if ((a ?? b)!.kind === "dir") {
           if (!b) rows.push({ ...row, action: "mkdir" });
-          const inside = walk(left, right, !!a, !!b, depth + 1);
+          const inside = walk(left, right, !!a, !!b, depth + 1).then((found) => {
+            if (a) return found;
+            if (!notEmptied.has(right) && found.every((r) => r.action === "delete")) return [...found, { ...row, action: "delete" as const }];
+            notEmptied.add(to);
+            return found;
+          });
           // This loop may throw before it is awaited
           inside.catch(() => (failed = true));
           rows.push(inside);
         } else if (a && changed.has(a.name)) {
           const newer = b?.mtime != null && a.mtime !== null && b.mtime - a.mtime > 2;
           rows.push({ ...row, action: "copy", etag: b ? etags[b.name] : "", ...(newer && { newer }) });
-        }
-        if (!a) rows.push({ ...row, action: "delete" });
+        } else if (!a) rows.push({ ...row, action: "delete" });
       }
       return (await Promise.all(rows)).flat();
     }
