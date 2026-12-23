@@ -93,6 +93,6 @@ src-tauri/tests/docker/lab.sh down
 
 - **Benchmarks**: `scripts/benchmarks/run-v0934-suite.sh` runs startup, memory/CPU, multi-protocol soak, terminal flood, SFTP, and FTP/FTPS benchmarks against `src-tauri/target/release/xaxa-terminal`. Chart SVGs regenerate via `scripts/benchmarks/render-charts.py`.
 - **Architecture diagrams**: `scripts/diagrams/render-diagrams.py`.
-- **Live screenshots & demos**: the four scripts in `scripts/capture/` drive the real app via `tauri-driver` + Docker protocol lab. The published v0.9.38 images were made with them; the remote desktop in the images is a temporary XFCE container (`XAXA_DEMO_RDP`, `XAXA_DEMO_VNC`), and each SSH host is its own container (`XAXA_DEMO_SSH_DOMAIN`).
+- **Live screenshots & demos**: the four scripts in `scripts/capture/` drive the real app via `tauri-driver` + Docker protocol lab; the remote desktop can be any test server (`XAXA_DEMO_RDP`, `XAXA_DEMO_VNC`), and each SSH host can be its own container (`XAXA_DEMO_SSH_DOMAIN`). The published v0.9.39 images were not made with them: they show the frontend in headless Chromium with a simulated backend and sample data.
 
 For CI matrices, the Windows UI runner, and the 6-point release gate, see [docs/PLATFORM_TESTING.md](../PLATFORM_TESTING.md).

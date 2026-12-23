@@ -38,8 +38,8 @@ Using the same vault key and AEAD container format, four additional files stay s
 
 ## 3. IPC Lock Gate & Auto-Lock (`lib.rs`)
 
-- Every one of the **294 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
-- When `!vault::is_unlocked()`, any command outside the 44-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, and session cancel/disconnect teardown) is rejected with `err.vault.locked`.
+- Every one of the **297 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
+- When `!vault::is_unlocked()`, any command outside the 49-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, session cancel/disconnect teardown, and finishing a recording that the lock ended) is rejected with `err.vault.locked`.
 - **Auto-lock** defaults to 15 minutes of inactivity, syncs activity timestamps across detached windows, and locks immediately upon detecting an OS sleep/suspend gap (`> 3 min`).
 
 ## 4. Optional OS Keyring ("Remember on this device")

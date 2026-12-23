@@ -18,7 +18,7 @@ XAXA Terminal organizes both remote infrastructure connections and local project
 
 Broadcast keystrokes from one input to all joined panes in a split tab:
 
-- Red-tagged (production) panes display a top accent bar, are **excluded from auto-join**, and prompt before risky or multi-line pastes.
+- Red-tagged (production) panes display a top accent bar, are **excluded from auto-join** (SSH, Telnet and serial sessions, also when opened from an empty cell or by a split), take part only when joined by hand, and prompt before risky or multi-line pastes.
 - Hidden or zoomed-out panes never receive broadcast input.
 
 ## Projects View & AI Agent Cockpit

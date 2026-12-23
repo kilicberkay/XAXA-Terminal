@@ -54,9 +54,9 @@
   <rect x="28" y="238" width="516" height="148" rx="8" fill="#17171D" stroke="#2A2A31" stroke-width="1" />
   <text x="44" y="260" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#F74A87">02 · IPC ENFORCEMENT &amp; AUTO-LOCK (lib.rs)</text>
   <circle cx="48" cy="282.5" r="2.2" fill="#F74A87" />
-  <text x="58" y="286" class="sans" font-size="11.2" fill="#A3A3AB"><tspan font-weight="600" fill="#F4F4F6">guard_locked:</tspan> Wraps all 294 Tauri cmds; returns err.vault.locked when locked</text>
+  <text x="58" y="286" class="sans" font-size="11.2" fill="#A3A3AB"><tspan font-weight="600" fill="#F4F4F6">guard_locked:</tspan> Wraps all 297 Tauri cmds; returns err.vault.locked when locked</text>
   <circle cx="48" cy="305.5" r="2.2" fill="#F74A87" />
-  <text x="58" y="309" class="sans" font-size="11.2" fill="#A3A3AB"><tspan font-weight="600" fill="#F4F4F6">44-cmd allowlist:</tspan> Only unlock/create/status/reset, tray, and teardown allowed</text>
+  <text x="58" y="309" class="sans" font-size="11.2" fill="#A3A3AB"><tspan font-weight="600" fill="#F4F4F6">49-cmd allowlist:</tspan> Only unlock/create/status/reset, tray, and teardown allowed</text>
   <circle cx="48" cy="328.5" r="2.2" fill="#F74A87" />
   <text x="58" y="332" class="sans" font-size="11.2" fill="#A3A3AB"><tspan font-weight="600" fill="#F4F4F6">Auto-lock &amp; sleep:</tspan> 15 min default idle + instant lock on &gt;3 min OS sleep gap</text>
   <circle cx="48" cy="351.5" r="2.2" fill="#F74A87" />

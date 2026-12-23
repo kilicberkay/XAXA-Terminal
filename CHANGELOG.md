@@ -4,6 +4,54 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.39]
+
+### Fixed
+
+- **Windows: the app stays visible after a restart or an update.** After restarting from the app, after an update, or with a "start minimized" marker left by an older version, it could run without a window. It opens now. If the first picture does not appear, the window repairs itself.
+- **Windows: no white window at the start.** The window has the color of the theme from the beginning and opens when its page is loaded.
+- **FTP: deleting a folder no longer deletes what a link in it points to.** Some servers list such a link as a folder, and its target was emptied, wherever it was on the server. A folder is now entered only with proof that it is one. If the server gives none, nothing inside is deleted and the message names the folder. Full folders on FileZilla Server and BusyBox can be deleted.
+- **FTP: replacing a file** no longer touches the original when the server refuses the data connection or is full. Before, the file could be left empty or cut short.
+- **FTP: stopping an upload that replaces a file** no longer leaves the old file under its backup name. The exchange is finished or undone, and if the connection drops at that moment, the message names every backup.
+- **WebDAV: a file changed by someone else is no longer overwritten** on servers that ignore the condition sent with the upload (rclone and nginx, for example). A cancelled upload keeps the old file, and if the server fails to replace a file, the uploaded copy stays and the message names it.
+- **WebDAV and S3: a download that the server cut short** is reported as an error. Before, it could be saved as complete, replace a good local file, or be saved back from the editor.
+- **Moving a file that changed during the transfer** keeps the original. Before, the newer version was deleted.
+- **S3: replacing or copying an object** keeps its storage class and tags.
+- **S3: a typed address** opens a saved session only if server, port and bucket are the same. Before, the saved keys could go to another server.
+- **Multi-exec**: production sessions (red) never join by themselves, also not when opened from an empty cell or by a split. Telnet and serial sessions count too. What you join by hand stays joined after a reconnect.
+- **Git changes dialog** keeps its size and its content while git answers. The worktree and file restore dialogs no longer grow either.
+- **Projects in WSL**: a notice from wsl.exe no longer hides why git failed, and a project saved on a mapped drive that is a WSL folder opens in its distribution.
+- **Resetting the vault** clears every window and the list of agent notifications. Before, another window could keep the old tabs and save them into the next vault. The dialog now says what is kept.
+- **SSH**: Cancel during a reconnect frees the tab at once, slow connections are no longer closed after switching windows, an SSH agent that hangs up no longer ends the login, and servers that allow only one session open their shell.
+- **SFTP**: compressing thousands of selected files works, saving in the editor works again after the server closed the file channel, archives with non-English names can be extracted, and opening a pipe or device no longer blocks other file actions. SCP downloads files with a backslash in the name.
+- **File manager**: copying a local folder skips entries that may not be read and names them, the sync preview keeps extra folders that still hold excluded files, and opening the rename box no longer changes a name with spaces at its ends.
+- **FTP connections**: servers that want the TLS session resumed no longer refuse later files, passive mode is used again when active mode does not work, and active mode is tried when the server refuses passive mode. Only a refused login asks for the password again, and a server that refuses unencrypted logins says to choose FTPES or FTPS.
+- **FTP folders**: a folder that cannot be opened is no longer shown as empty, text in a listing no longer shows up as a file, and uploading a folder skips a subfolder that is a link or a file on the server instead of stopping everything.
+- **WebDAV**: pasted addresses open the right folder, encoded paths (%20, %40) work, incomplete listings are reported, and common refusals have a clear message.
+- **S3**: deleting many objects goes on after a refusal and names what is left, and parts that timed out on the server are sent again.
+- **RDP and VNC**: automatic reconnect stops when sessions end right away, a frozen picture after opening many terminals or desktops is drawn again, moved windows leave no old pixels, and clicks hit the right pixel when the picture is enlarged.
+- **RDP**: text copied right before switching tabs is not lost, Caps Lock and Num Lock are no longer sent twice, .rdp files keep the sound and microphone settings, and a message says when the server supports no resizing or clipboard.
+- **VNC**: the picture is complete again after unlocking, also if the connection was made while the vault was locked or was busy when it locked. A higher quality also sharpens what is already on the screen, characters typed with Option on macOS arrive as characters, and Ctrl+V with a copied image says that only text can be pasted.
+- **Telnet**: passwords no longer appear on the screen with local echo on, output after Ctrl+C is shown at once, imported user names are sent, and a restart uses the address of the edited session.
+- **Serial**: a closed port is free at once, the list shows only ports that exist, a typed device is never replaced, and a tab says that it is connecting and why reopening fails.
+- **Auto-respond rules** answer a prompt that is already waiting. Rules that trigger each other stop after 200 answers.
+- **Menus**: a second click on a menu's button closes the menu everywhere: in the RDP and VNC toolbars, the sidebar, the transfer list, the file panes and Projects. A menu never covers its button. In a small RDP window, that second click could send Ctrl+Alt+Del to the server.
+- **Terminal toolbar**: the close button of narrow panes and the layout picker stay reachable, and recording says why it did not start.
+- **Status bar**: agents that wait, failed or finished in other windows are all reachable, and a WSL distribution that answers late no longer disappears from the count. With Multi-exec on, its buttons no longer overlap in a narrow window: "All", "None" and the terminal usage show only where there is room.
+- **Settings**: line height and font names can be typed as they are, an import keeps "also apply the settings", and turning on background download fetches an update that is already known.
+- **SSH config import** links a jump host only if its user and port match.
+- **Cut texts**: the flow control names of serial sessions, long shortcuts and the recording mark in the status bar are shown in full.
+- **Snippets**: Compose says why a command with a tab character cannot be sent.
+
+### Changed
+
+- **Serial ports on Windows** open with DTR and RTS on, as on Linux. Boards that need DTR send their data now, but boards such as the Arduino Uno restart when the port is opened. This was not tried on a real adapter yet.
+- **Telnet local echo** pauses while the server announces that it echoes.
+- **RDP and VNC pictures** pause while the window is minimized or the vault is locked, and are complete again afterwards.
+- **Screen recordings** end when the vault locks. The file is finished, and the result is shown after unlocking.
+- **"Receive remote clipboard"** of VNC is now called "Clipboard sync", because it works both ways.
+- **The CPU use of WSL terminals** is measured with far less work: about 0.03 s instead of one second of CPU time every 5 seconds.
+
 ## [0.9.38]
 
 ### Fixed

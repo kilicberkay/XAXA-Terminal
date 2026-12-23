@@ -27,16 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.38: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.39: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
 <summary><b>Watch the product walkthrough (20 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="XAXA Terminal v0.9.38 product walkthrough" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.39 product walkthrough" src="docs/demos/overview.gif" width="100%">
 </details>
 
-<sub>Screenshots and demos show the real v0.9.38 app on Linux, connected to local test servers. Host names, files and agent messages in them are sample data.</sub>
+<sub>Screenshots and demos show the v0.9.39 interface with a simulated backend. Hosts, files, agent messages and the remote desktop in them are sample data, not live connections.</sub>
 
 ---
 
@@ -88,7 +88,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (v0.9.38 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.39 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
@@ -283,11 +283,11 @@ All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Li
 
 ## Technical Architecture
 
-XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**48 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**294 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
+XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**49 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**297 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.38 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.39 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---
