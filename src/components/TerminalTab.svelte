@@ -38,7 +38,7 @@
   import { paneHead, paneProject, shellDistro } from "../lib/projects.svelte";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./LazyFileManager.svelte";
   import Icon from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
@@ -57,6 +57,7 @@
 
   // The pane is fixed when the menu opens (the same pane is recorded even if focus changes on close)
   function openLogMenu(el: HTMLElement, pane: Pane): void {
+    if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
     logMenu = {
       kind: "log",
@@ -72,6 +73,7 @@
   // Panes hidden by a smaller layout: the clicked one moves into the focused cell
   const hidden = $derived(hiddenPanes(tab));
   function openHiddenMenu(el: HTMLElement): void {
+    if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
     logMenu = {
       kind: "hidden",
@@ -112,6 +114,7 @@
   const followPath = $derived(tab.follow && focusedConn === fileConn ? (focused?.cwd ?? null) : null);
 
   function openLauncher(el: HTMLElement): void {
+    if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
     logMenu = {
       kind: "launch",
@@ -322,7 +325,7 @@
       class="btn-icon"
       aria-label={t("terminal.search")}
       title={t("terminal.searchTitle")}
-      disabled={!focused}
+      disabled={!focused || (tab.kind === "ssh" && !tab.connId)}
       onclick={() => focused && openSearch(focused)}
     >
       <Icon name="search" />
@@ -332,7 +335,7 @@
         type="button"
         class="btn-icon text-danger"
         aria-label={t("terminal.stopRecording")}
-        title={t("terminal.stopRecordingShort")}
+        title={keyHint(t("terminal.stopRecordingShort"), shortcut("toggleRecording"))}
         onclick={() => stopSessionLog(focused)}
       >
         <Icon name="stop" />
@@ -344,7 +347,7 @@
         aria-label={t("terminal.recordSession")}
         aria-haspopup="menu"
         aria-expanded={logMenu?.kind === "log"}
-        title={t("terminal.recordSession")}
+        title={keyHint(t("terminal.recordSession"), shortcut("toggleRecording"))}
         disabled={!focused?.termId || focused.connecting || focused.exited || tab.connecting}
         onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
       >
@@ -523,6 +526,7 @@
         x={logMenu.x}
         y={logMenu.y}
         items={logMenu.items}
+        button={logMenu.opener}
         onclose={() => {
           const opener = logMenu?.opener;
           logMenu = null;

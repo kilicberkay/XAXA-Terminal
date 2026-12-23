@@ -4877,7 +4877,8 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
       defaultPath: logFileName(tab.title),
       filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
-    if (!path || !active()) return;
+    if (!path) return;
+    if (!active()) return toast(tr("session.terminalNotOpen"));
     const logId = await api.sessionLogStart(termId, path, plain);
     if (active()) Object.assign(pane, { logging: true, logPath: path, logId, manualLog: { path, plain } });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
