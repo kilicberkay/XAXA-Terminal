@@ -692,6 +692,10 @@ unsafe extern "C" fn cb_on_snapshot(
         let Some(ref target) = *guard else {
             return;
         };
+        // Asked for before the vault locked, answered after it
+        if !crate::vault::desktop_visible() {
+            return;
+        }
         let Ok(slot) = target.try_reserve() else {
             cb.record_dirty.store(true, Ordering::Release);
             return;

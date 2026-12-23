@@ -748,6 +748,7 @@ describe("DesktopTab", () => {
       }
     }
     vi.stubGlobal("MediaRecorder", FakeRecorder);
+    const vault = app.vault;
     const capture = vi.fn(() => ({ getTracks: () => [{ stop: vi.fn() }] }));
     (HTMLCanvasElement.prototype as unknown as { captureStream: unknown }).captureStream = capture;
     try {
@@ -770,21 +771,68 @@ describe("DesktopTab", () => {
       const written = m.argsOf("desktop_record_write").map((b) => [...new Uint8Array(b as unknown as ArrayBuffer)]);
       expect(written).toEqual([[1, 2], [3], [9]]);
       await waitFor(() => expect(toasts.some((t) => t.message.startsWith("Recording saved"))).toBe(true));
+      // A lock ends the recording: the last chunk is still written, the result is told after unlocking
+      toasts.splice(0);
+      app.vault = "unlocked";
+      await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+      await screen.findByRole("button", { name: "Stop recording" });
+      app.vault = "locked";
+      await waitFor(() => expect(m.argsOf("desktop_record_close")).toHaveLength(2));
+      await flush();
+      expect(m.argsOf("desktop_record_write")).toHaveLength(4);
+      expect(recorders[1].state).toBe("inactive");
+      expect(toasts).toEqual([]);
+      app.vault = "unlocked";
+      await waitFor(() => expect(toasts.map((t) => t.message)).toEqual([expect.stringMatching(/^Recording saved: .*\.webm$/)]));
       rejectStart = true;
       await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
       await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
-      await waitFor(() => expect(m.argsOf("desktop_record_close")).toHaveLength(2));
+      await waitFor(() => expect(m.argsOf("desktop_record_close")).toHaveLength(3));
       rejectStart = false;
       await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
       await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
       await screen.findByRole("button", { name: "Stop recording" });
-      recorders[2].ondataavailable?.({ data: { size: 33 * 1024 * 1024, arrayBuffer: vi.fn() } });
-      await waitFor(() => expect(m.argsOf("desktop_record_close")).toHaveLength(3));
-      expect(m.argsOf("desktop_record_write")).toHaveLength(3);
+      recorders[3].ondataavailable?.({ data: { size: 33 * 1024 * 1024, arrayBuffer: vi.fn() } });
+      await waitFor(() => expect(m.argsOf("desktop_record_close")).toHaveLength(4));
+      expect(m.argsOf("desktop_record_write")).toHaveLength(4);
     } finally {
+      app.vault = vault;
       toasts.splice(0);
       vi.unstubAllGlobals();
       delete (HTMLCanvasElement.prototype as unknown as { captureStream?: unknown }).captureStream;
+    }
+  });
+
+  it.each([
+    ["saved", (): void => undefined, "Recording saved: /tmp/test.mp4"],
+    ["failed", () => Promise.reject("err.rdp.recordFailed"), "could not be finalized"],
+  ] as const)("a native recording ends when the vault locks; how it went (%s) is told after unlocking", async (_, stop, message) => {
+    const m = mockApi({
+      rdp_set_view_only: () => undefined,
+      desktop_resolve_capture_path: () => "/tmp/test.mp4",
+      rdp_record_start: () => undefined,
+      rdp_record_stop: stop,
+    });
+    const prev = app.vault;
+    app.vault = "unlocked";
+    toasts.splice(0);
+    try {
+      render(DesktopTab, { tab: makeRdpTab() });
+      await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+      await screen.findByRole("button", { name: "Stop recording" });
+      app.vault = "locked";
+      await waitFor(() => expect(m.argsOf("rdp_record_stop")).toEqual([{ connId: "r1" }]));
+      await flush();
+      expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+      expect(toasts).toEqual([]);
+      app.vault = "unlocked";
+      await waitFor(() => expect(toasts.map((t) => t.message)).toEqual([expect.stringContaining(message)]));
+      expect(m.argsOf("rdp_record_start")).toHaveLength(1);
+    } finally {
+      app.vault = prev;
+      toasts.splice(0);
     }
   });
 
@@ -1947,25 +1995,82 @@ describe("DesktopTab", () => {
       ]);
     });
 
-    it("a hidden VNC session stops asking for updates, and a minimized window stops both kinds", () => {
+    it("a hidden VNC session stops asking for updates", () => {
       const m = mockApi();
       vi.useFakeTimers();
-      const vnc = render(DesktopTab, { tab: makeVncTab() });
+      render(DesktopTab, { tab: makeVncTab() });
       setActive("other-tab");
       vi.advanceTimersByTime(3000);
       setActive("vnc-tab-1");
       expect(m.argsOf("vnc_set_output_visible").map((v) => v.visible)).toEqual([false, true]);
-      vnc.unmount();
+    });
 
+    /** WebView2 keeps document.visibilityState at "visible" for a window that is minimized or in the tray */
+    const windowAway = async (away: boolean) => {
+      windowGone = away;
+      window.dispatchEvent(new Event(away ? "blur" : "focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    let windowGone = false;
+    const awayBy = (cmd: string) => ({
+      "plugin:window|is_minimized": () => cmd === "is_minimized" && windowGone,
+      "plugin:window|is_visible": () => !(cmd === "is_visible" && windowGone),
+    });
+
+    it.each([
+      ["rdp", "is_minimized"],
+      ["rdp", "is_visible"],
+      ["vnc", "is_minimized"],
+      ["vnc", "is_visible"],
+    ])("%s: a window that is away (%s) stops the picture, and one request brings it back at once", async (kind, cmd) => {
+      const m = mockApi(awayBy(cmd));
+      vi.useFakeTimers();
+      render(DesktopTab, { tab: kind === "rdp" ? makeRdpTab() : makeVncTab() });
+      const calls = () => m.argsOf(`${kind}_set_output_visible`).map((v) => v.visible);
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(calls()).toEqual([false]);
+      } finally {
+        await windowAway(false);
+      }
+      expect(calls()).toEqual([false, true]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls()).toEqual([false, true]);
+    });
+
+    it("the windows on the other monitors keep their picture while the main window is minimized", async () => {
+      const { m } = await renderTwoMonitors(awayBy("is_minimized"));
+      vi.useFakeTimers();
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+      } finally {
+        await windowAway(false);
+      }
+      expect(outputCalls(m)).toEqual([]);
+    });
+
+    it("a recording keeps its picture while the window is minimized", async () => {
+      const m = mockApi({
+        ...awayBy("is_minimized"),
+        rdp_set_view_only: () => undefined,
+        desktop_resolve_capture_path: () => "/tmp/test.mp4",
+        rdp_record_start: () => undefined,
+      });
       render(DesktopTab, { tab: makeRdpTab() });
-      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      document.dispatchEvent(new Event("visibilitychange"));
-      flushSync();
-      vi.advanceTimersByTime(3000);
-      hidden.mockRestore();
-      document.dispatchEvent(new Event("visibilitychange"));
-      flushSync();
-      expect(outputCalls(m).map((v) => v.visible)).toEqual([false, true]);
+      await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+      await screen.findByRole("button", { name: "Stop recording" });
+      vi.useFakeTimers();
+      try {
+        await windowAway(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+      } finally {
+        await windowAway(false);
+      }
+      expect(outputCalls(m)).toEqual([]);
+      expect(m.called("rdp_record_stop")).toBe(false);
     });
 
     it("resumes output when the hidden view goes away (the tab may move to another window)", async () => {

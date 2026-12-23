@@ -78,6 +78,7 @@
     XK_SUPER_L,
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
+  import { windowView } from "../lib/windowView.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
@@ -852,10 +853,8 @@
   const OUTPUT_HIDE_DELAY_MS = 3000;
   const OUTPUT_RETRY_MS = 1000;
   let disposedOutput = false;
-  // Also false while the window is minimized
-  let pageVisible = $state(!document.hidden);
   const outputShown = () =>
-    app.vault !== "locked" && ((app.activeId === tab.id && pageVisible) || recording || multiMonitorCount > 1);
+    app.vault !== "locked" && ((app.activeId === tab.id && windowView.shown) || recording || multiMonitorCount > 1);
   const sendOutputVisible = (connId: string, visible: boolean) =>
     (isRdp ? api.rdpSetOutputVisible : api.vncSetOutputVisible)(connId, visible);
   let suppressedConn: string | null = null;
@@ -1314,7 +1313,7 @@
         nativeRecording = recording = false;
         recordingPath = "";
         recordSecs = 0;
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
       }));
       track(listen<string>("rdp-monitor-activity", (e) => {
         if (tab.connId === e.payload) lastActivityAt = Date.now();
@@ -2054,6 +2053,22 @@
     await copyPngDataUrl(canvasEl.toDataURL("image/png"));
   }
 
+  let lockedRecording = $state<{ path: string | null } | null>(null);
+
+  /** `path` null: failed. The lock ends a recording; that is told after unlocking, when someone looks and may see the path. */
+  function tellRecorded(path: string | null): void {
+    if (app.vault === "locked") lockedRecording = { path };
+    else if (path === null) toast(t("err.rdp.recordFailed"), "error");
+    else toastSavedFile(t("desktop.recordSaved"), path);
+  }
+
+  $effect(() => {
+    if (app.vault === "locked" || !lockedRecording) return;
+    const { path } = lockedRecording;
+    lockedRecording = null;
+    untrack(() => tellRecorded(path));
+  });
+
   async function startRecording(): Promise<void> {
     if (!canvasEl || !connected || recording || recordingBusy || pendingStop || app.vault === "locked") return;
     recordingBusy = true;
@@ -2146,7 +2161,7 @@
       const fail = () => {
         if (failed) return;
         failed = true;
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
         if (finishBrowserRecording === finish) void stopRecording();
       };
       const finish = async () => {
@@ -2163,7 +2178,7 @@
           rec.stream.getTracks().forEach(track => track.stop());
           await writes;
           await api.desktopRecordClose(fileId).catch(fail);
-          if (!failed) toastSavedFile(t("desktop.recordSaved"), path);
+          if (!failed) tellRecorded(path);
         }
       };
       rec.ondataavailable = ({ data: chunk }) => {
@@ -2224,9 +2239,9 @@
       try {
         if (!tab.connId) throw new Error("err.rdp.closed");
         await api.rdpRecordStop(tab.connId);
-        toastSavedFile(t("desktop.recordSaved"), savedPath);
+        tellRecorded(savedPath);
       } catch {
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
       } finally {
         recordingBusy = false;
       }
@@ -2895,7 +2910,6 @@
   }
 </script>
 
-<svelte:document onvisibilitychange={() => (pageVisible = !document.hidden)} />
 <svelte:window
   onkeydown={onWindowKeyDown}
   onpointerdown={onWindowPointerDown}
