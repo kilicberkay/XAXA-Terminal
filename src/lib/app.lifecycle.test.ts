@@ -371,6 +371,80 @@ describe("production guardrails", () => {
     expect(pane.joined).toBe(false);
   });
 
+  it.each(["loading", "error"] as const)("profiles %s: a pane with a profile joins only by hand, and nothing joins when they are ready", async (profilesStatus) => {
+    const t = broadcasting();
+    await a.openProfile(prod, "ssh");
+    const ssh = tab();
+    a.setPaneTerm(ssh.panes[0], "ssh");
+    a.app.activeId = t.id;
+    await a.launchInNewPane(t, { kind: "ssh", profile: dev });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prod });
+    const [local, green, red] = t.panes;
+    a.setPaneTerm(green, "dev");
+    a.setPaneTerm(red, "prod");
+    a.setMultiExec(false);
+    const profiles = a.app.profiles;
+    Object.assign(a.app, { profiles: [], profilesStatus });
+    await settle();
+
+    const joined = () => [local, green, red, ssh.panes[0]].map((p) => p.joined);
+    a.setMultiExec(true);
+    expect(joined()).toEqual([true, false, false, false]);
+    expect(await typed(local)).toEqual(["local"]);
+    a.broadcastAll();
+    expect(joined()).toEqual([true, false, false, false]);
+    // A split takes over the joined state of the pane beside it, not the choice made for that one
+    a.setJoined(ssh.panes[0], true);
+    a.app.activeId = ssh.id;
+    const beside = a.splitPane(ssh, "row")!;
+    a.setPaneTerm(beside, "beside");
+    a.focusPane(t, local);
+    expect(beside.joined).toBe(true);
+    expect(await typed(local)).not.toContain("beside");
+    expect(beside.joined).toBe(false);
+    a.setJoined(red, true);
+    await settle();
+    expect(joined()).toEqual([true, false, true, true]);
+
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    await settle();
+    expect(joined()).toEqual([true, false, true, true]);
+    // A deleted profile is not production
+    a.app.profiles = profiles.filter((p) => p.id !== prod.id);
+    a.setMultiExec(true);
+    a.broadcastAll();
+    await settle();
+    expect(red.joined).toBe(true);
+  });
+
+  it("joined panes keep their state while the vault is locked; one that turned red meanwhile leaves", async () => {
+    const t = broadcasting();
+    await a.launchInNewPane(t, { kind: "ssh", profile: dev });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prod });
+    const [, green, red] = t.panes;
+    a.setJoined(green, true);
+    a.setJoined(red, true);
+    // A red tab of its own color with a profile too
+    await a.openProfile(telnet, "ssh");
+    const tel = tab();
+    a.setTabColor(tel, "red");
+    a.setJoined(tel.panes[0], true);
+    await settle();
+    const joined = () => [green, red, tel.panes[0]].map((p) => p.joined);
+    const profiles = a.app.profiles;
+    Object.assign(a.app, { profiles: [], profilesStatus: "loading" });
+    await settle();
+    expect(joined()).toEqual([true, true, true]);
+    Object.assign(a.app, { profiles, profilesStatus: "ready" });
+    await settle();
+    expect(joined()).toEqual([true, true, true]);
+    Object.assign(a.app, { profiles: [], profilesStatus: "loading" });
+    await settle();
+    Object.assign(a.app, { profiles: profiles.map((p) => ({ ...p, color: "red" as const })), profilesStatus: "ready" });
+    await settle();
+    expect(joined()).toEqual([false, true, true]);
+  });
+
   it("a closed or saved red tab comes back out of Multi-exec", async () => {
     broadcasting();
     await a.openProfile(telnet, "ssh");

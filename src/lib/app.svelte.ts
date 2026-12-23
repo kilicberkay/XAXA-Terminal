@@ -85,8 +85,8 @@ export interface Pane {
   opening?: boolean;
   /** Whether it takes part in broadcast input */
   joined: boolean;
-  /** The production server the user joined by hand (prodKey): on any other one the pane leaves broadcast input */
-  joinedProd?: string;
+  /** What the pane is joined as (paneKey): the server the user joined by hand, or "ok:" + one that is not production */
+  joinedAs?: string;
   /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
   cwd: string | null;
   /** Folder a local shell reported (OSC 7 or 9;9) or the one it is opened in (session restore, "New tab in this folder") */
@@ -1871,7 +1871,7 @@ export async function adoptTab({ tab: src, connections, pastedImages: images }: 
     ...src,
     id: uid(),
     // Like a new pane: with Multi command on here it does not join by itself, and a production pane joined there not at all
-    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec, joinedProd: undefined })),
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)!, joined: !app.multiExec, joinedAs: undefined })),
     focusedPane: fresh(src.focusedPane) ?? "",
     zoomed: fresh(src.zoomed),
     reconnect: null,
@@ -2815,7 +2815,7 @@ export const setOpening = (pane: Pane): void => {
 export const setJoined = (pane: Pane, joined: boolean): void => {
   pane.joined = joined;
   const tab = app.tabs.find((t) => t.panes.includes(pane));
-  pane.joinedProd = (joined && tab && prodKey(tab, pane)) || undefined;
+  pane.joinedAs = joined && tab ? paneKey(tab, pane) : undefined;
 };
 export const toggleSidePanel = (tab: Tab): void => {
   tab.sidePanel = !tab.sidePanel;
@@ -3192,25 +3192,29 @@ const visiblePanes = (): Pane[] => app.tabs.flatMap(shownPanes);
 /** Panes drawn in the tab's grid: not in a hidden cell, not behind another pane's zoom */
 const shownPanes = (t: Tab): Pane[] => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed);
 
-/** Which production server the pane runs on; null when it is not production */
-const prodKey = (tab: Tab, pane: Pane): string | null => {
-  if (!isProdPane(tab, pane)) return null;
-  const src = pane.source;
-  return `${src?.kind ?? "tab"}:${(src && src.kind !== "local" ? src.profileId : tabProfile(tab)?.id) ?? ""}`;
-};
+/** The saved profile the pane runs on, also when the profiles are not loaded */
+const paneProfileId = (tab: Tab, pane: Pane): string | null =>
+  (pane.source ? (pane.source.kind === "local" ? null : pane.source.profileId) : tabProfileId(tab)) ?? null;
+const paneKey = (tab: Tab, pane: Pane): string => `${pane.source?.kind ?? "tab"}:${paneProfileId(tab, pane) ?? tabProfileId(tab) ?? ""}`;
+/** Its profile is not loaded (vault locked, loading, failed): it may be production */
+const colorUnknown = (tab: Tab, pane: Pane): boolean => app.profilesStatus !== "ready" && !app.profiles.length && !!paneProfileId(tab, pane);
+/** Whether the pane may take part without being joined by hand */
+const autoJoins = (tab: Tab, pane: Pane): boolean => !isProdPane(tab, pane) && !colorUnknown(tab, pane);
 
 /**
  * A production pane takes part only if the user joined it by hand as that server. Checked here, not where panes change:
  * a pane becomes production by a split, another source, a move, or a new color of its session or tab.
+ * While its color is unknown it also stays if it was joined as a server that was not production.
  */
 function guardProduction(): void {
   if (!app.multiExec) return;
   for (const t of app.tabs)
     for (const p of t.panes) {
-      const prod = prodKey(t, p);
-      if (prod !== null && p.joined && p.joinedProd !== prod) p.joined = false;
-      // No color is known while the vault is locked: the user's choice is kept then
-      if (p.joinedProd && (!p.joined || (prod === null && app.profilesStatus === "ready"))) p.joinedProd = undefined;
+      const key = paneKey(t, p);
+      const auto = autoJoins(t, p);
+      if (p.joined && !auto && p.joinedAs !== key && (isProdPane(t, p) || p.joinedAs !== `ok:${key}`)) p.joined = false;
+      const as = !p.joined ? undefined : auto && app.profilesStatus === "ready" ? `ok:${key}` : p.joinedAs;
+      if (p.joinedAs !== as) p.joinedAs = as;
     }
 }
 $effect.root(() => {
@@ -3225,7 +3229,7 @@ export function setMultiExec(on: boolean): void {
       const isActive = t === active;
       const cap = capacity(t.layout);
       t.panes.forEach((p, i) => {
-        p.joined = isActive && i < cap && !isProdPane(t, p);
+        p.joined = isActive && i < cap && autoJoins(t, p);
       });
     }
   }
@@ -3235,7 +3239,7 @@ export function setMultiExec(on: boolean): void {
 export function broadcastAll(): void {
   app.multiExec = true;
   for (const t of app.tabs) {
-    for (const p of t.panes) p.joined = !isProdPane(t, p);
+    for (const p of t.panes) p.joined = autoJoins(t, p);
   }
 }
 
@@ -3382,8 +3386,9 @@ type ReqField = "req" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq";
 /** The tab's connection request, whichever protocol it is (a tab has at most one) */
 const tabReq = (tab: Pick<Tab, ReqField>) => tab.req ?? tab.ftpReq ?? tab.s3Req ?? tab.webdavReq ?? tab.vncReq ?? tab.rdpReq ?? null;
 
+const tabProfileId = (tab: Pick<Tab, ReqField | "telnet" | "serial">) => (tabReq(tab) ?? tab.telnet ?? tab.serial)?.profileId;
 export const tabProfile = (tab: Pick<Tab, ReqField | "telnet" | "serial">): Profile | undefined => {
-  const pid = (tabReq(tab) ?? tab.telnet ?? tab.serial)?.profileId;
+  const pid = tabProfileId(tab);
   return pid ? app.profiles.find((p) => p.id === pid) : undefined;
 };
 

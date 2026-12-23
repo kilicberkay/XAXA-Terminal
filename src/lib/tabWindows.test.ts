@@ -184,10 +184,11 @@ describe("hand-off", () => {
     (await a.adoptTab(moved))({});
     const [local, prod] = a.app.tabs[0].panes;
     a.setMultiExec(true);
+    a.sendInput(local, "x");
     Object.assign(a.app, { profiles, profilesStatus: "ready" });
     a.sendInput(local, "x");
     await settle();
-    expect(a.io.of("term_write").map((w) => w.termId)).toEqual(["local"]);
+    expect(a.io.of("term_write").map((w) => w.termId)).toEqual(["local", "local"]);
     expect(prod.joined).toBe(false);
     a.setJoined(prod, true);
     await settle();
