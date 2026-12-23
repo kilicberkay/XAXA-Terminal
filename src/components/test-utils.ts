@@ -145,7 +145,6 @@ export function expectAccessibleNames(container: HTMLElement): void {
   expect(unnamed, "controls without an accessible name").toEqual([]);
 }
 
-/** Flushes pending promises and Svelte updates */
 /** A second press on a menu's button closes the menu, and its click does not open it again; a third opens it */
 export async function expectMenuToggles(button: HTMLElement): Promise<void> {
   for (const open of [true, false, true, false]) {
@@ -156,6 +155,7 @@ export async function expectMenuToggles(button: HTMLElement): Promise<void> {
   }
 }
 
+/** Flushes pending promises and Svelte updates */
 export const flush = async (n = 5): Promise<void> => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
