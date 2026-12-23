@@ -1883,8 +1883,13 @@
   const webglPane = { shown: () => webglEligible, drop: dropWebgl };
   function dropWebgl(): void {
     webglPanes.delete(webglPane);
-    webgl?.dispose();
+    if (!webgl) return;
+    const canvases = [...host.querySelectorAll("canvas")];
+    webgl.dispose();
     webgl = undefined;
+    // The addon only drops its canvas: until that is garbage collected the context still counts, and the browser takes
+    // one from a remote desktop instead. After dispose(), so the addon does not see it as a lost context.
+    for (const c of canvases) c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   $effect(() => {
