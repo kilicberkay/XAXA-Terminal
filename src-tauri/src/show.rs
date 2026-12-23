@@ -2,9 +2,10 @@
 //! `show_now`.
 //!
 //! WebView2 does not learn from its parent window that it became visible, so on Windows a page loaded in a hidden window
-//! can stay blank until the window is activated. The first show therefore switches the webview off and on around showing
-//! the window, and after every show the page has to confirm a rendered frame. If it does not, the webview is switched
-//! off and on a few more times. The frame proves that the page renders, not that the desktop displays it.
+//! can stay blank until the window is activated. The first show therefore waits for the page to load, switches the
+//! webview off and on around showing the window, and after every show the page has to confirm a rendered frame. If it
+//! does not, the webview is switched off and on a few more times. The frame proves that the page renders, not that the
+//! desktop displays it.
 //!
 //! Chromium can also take a window for covered at login or behind the installer and stop drawing it, so
 //! `additionalBrowserArgs` in tauri.conf.json turns that detection off (CalculateNativeWinOcclusion). The other
@@ -34,6 +35,12 @@ const FRAME_TIMEOUTS: [Duration; 6] = [
 /// A timeout that took this much longer than planned: the machine slept, so the page is not to blame.
 #[cfg(any(windows, test))]
 const SLEEP_GRACE: Duration = Duration::from_secs(2);
+/// How long the first show waits for the page. It is shown even without one: a window must never stay hidden.
+#[cfg(windows)]
+const LOAD_TIMEOUT: Duration = Duration::from_secs(3);
+/// One show at a time: a second one during the first finds the window on the screen and only focuses it.
+#[cfg(windows)]
+static SHOWING: Mutex<()> = Mutex::new(());
 /// WebView2 passes visibility changes to its browser process: off and on at once would cancel each other out.
 #[cfg(windows)]
 const WEBVIEW_PAUSE: Duration = Duration::from_millis(50);
@@ -68,6 +75,8 @@ pub fn show_now(app: &AppHandle, label: &str) -> tauri::Result<()> {
 
 fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(windows)]
+    let _showing = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(windows)]
     let first = {
         let on_screen = is_on_screen(window);
         let first = !on_screen && !PAGES.confirmed(window.label());
@@ -81,6 +90,12 @@ fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     let webview: &tauri::Webview = window.as_ref();
     #[cfg(windows)]
     if first {
+        if !PAGES.wait_loaded(window.label(), LOAD_TIMEOUT) {
+            startup_trace::log(format_args!(
+                "page not loaded in time: showing {} without it",
+                log_name(window.label())
+            ));
+        }
         let _ = webview.hide();
         std::thread::sleep(WEBVIEW_PAUSE);
     }
@@ -205,6 +220,16 @@ impl Pages {
         page.painted = 0;
         page.asked += 1;
         self.answered.notify_all();
+    }
+
+    fn wait_loaded(&self, label: &str, timeout: Duration) -> bool {
+        let loading =
+            |pages: &mut HashMap<String, Page>| !pages.get(label).is_some_and(|p| p.loaded);
+        let (_pages, wait) = self
+            .answered
+            .wait_timeout_while(self.lock(), timeout, loading)
+            .unwrap_or_else(|e| e.into_inner());
+        !wait.timed_out()
     }
 
     fn confirmed(&self, label: &str) -> bool {
@@ -448,23 +473,42 @@ fn theme_file(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("window-background"))
 }
 
-/// Colors the main window before it is shown. The settings are only readable by the page, so the theme it last reported
-/// is used, or the system's at the first start.
+/// The background the main window is created with: until WebView2 takes a later change over, it can draw white. The
+/// settings are only readable by the page, so the theme it last reported is used, or the system's at the first start.
 #[cfg(windows)]
-pub fn init_background(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
+pub fn init_background(app: &AppHandle) -> tauri::utils::config::Color {
     let dark = match theme_file(app)
         .and_then(|f| std::fs::read_to_string(f).ok())
         .as_deref()
     {
         Some("dark") => true,
         Some("light") => false,
-        _ => matches!(window.theme(), Ok(tauri::Theme::Dark)),
+        _ => system_dark(),
     };
     DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
-    let _ = window.set_background_color(Some(background()));
+    page_color(dark)
+}
+
+/// The app theme of Windows, which the page sees as prefers-color-scheme. Light if it is not set.
+#[cfg(windows)]
+fn system_dark() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let mut light = 1u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the buffer is a u32 and `size` its length; only a DWORD is accepted.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut light).cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && light == 0
 }
 
 /// The page reports its theme: at start and whenever it changes.
@@ -620,6 +664,18 @@ mod tests {
         let answer = std::thread::spawn(move || page.wait("main", id, Duration::from_secs(20)));
         pages.painted("main", id);
         assert_eq!(answer.join().unwrap(), Answer::Painted);
+    }
+
+    #[test]
+    fn the_first_show_waits_for_the_page_but_not_forever() {
+        let pages = std::sync::Arc::new(Pages::default());
+        assert!(!pages.wait_loaded("main", Duration::from_millis(20)));
+        pages.set_loaded("main", false);
+        assert!(!pages.wait_loaded("main", Duration::from_millis(20)));
+        let page = pages.clone();
+        let shown = std::thread::spawn(move || page.wait_loaded("main", Duration::from_secs(20)));
+        pages.set_loaded("main", true);
+        assert!(shown.join().unwrap());
     }
 
     #[test]
