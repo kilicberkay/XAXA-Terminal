@@ -14,9 +14,9 @@ use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
-/// Keeps the writer thread from waiting forever if flow control stalls.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Covers a just-closed session's reader timeout (see open_port_retrying) with margin.
+/// How long a write waits for a stalled line before it looks whether the session was closed.
+const WRITE_TIMEOUT: Duration = Duration::from_millis(200);
+/// Covers a just-closed session's reader and writer timeouts (see open_port_retrying) with margin.
 const REOPEN_GRACE: Duration = Duration::from_secs(1);
 
 #[tauri::command]
@@ -29,6 +29,8 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         #[cfg(target_os = "linux")]
+        list.retain(|port| !unused_uart(std::path::Path::new("/sys/class/tty"), port));
+        #[cfg(target_os = "linux")]
         if let Ok(entries) = std::fs::read_dir("/dev/serial/by-id") {
             for entry in entries.flatten() {
                 if let Ok(target) = entry.path().canonicalize()
@@ -38,12 +40,27 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
                 }
             }
         }
-        list.sort();
+        list.sort_by_cached_key(|port| port_order(port));
         list.dedup();
         Ok(list)
     })
     .await
     .map_err(|e| crate::err!("err.serial.list", error = e))?
+}
+
+/// Linux keeps numbered ttyS* devices for UARTs the machine does not have; the driver gives those type 0.
+/// Ports without that information (USB adapters) are real.
+#[cfg(any(target_os = "linux", test))]
+fn unused_uart(sys: &std::path::Path, port: &str) -> bool {
+    let name = port.trim_start_matches("/dev/");
+    std::fs::read_to_string(sys.join(name).join("type")).is_ok_and(|kind| kind.trim() == "0")
+}
+
+/// COM3 before COM10
+fn port_order(port: &str) -> (String, u64, String) {
+    let name = port.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = port[name.len()..].parse().unwrap_or(0);
+    (name.into(), number, port.into())
 }
 
 /// Like LocalTerm, writes go to a separate thread over a bounded channel: commands and close
@@ -178,8 +195,25 @@ impl PortConfig {
         }
         s.set_stop_bits(self.stop_bits);
         s.set_flow_control(self.flow_control);
+        #[cfg(windows)]
+        {
+            let flags = &mut s.as_raw_dbc_mut()._bitfield;
+            *flags = windows_lines(*flags, self.flow_control == serial2::FlowControl::RtsCts);
+        }
         Ok(s)
     }
+}
+
+/// The flags of a Windows DCB with DTR and RTS on while the port is open, as Unix has them: many USB boards send nothing
+/// without DTR. With RTS/CTS the driver turns RTS off while its input buffer is full (serial2 has it on only while
+/// sending). `fAbortOnError`, left on by another program, would end the session at the first damaged byte.
+#[cfg(any(windows, test))]
+fn windows_lines(flags: u32, rts_cts: bool) -> u32 {
+    const DTR_CONTROL: u32 = 0b11 << 4;
+    const RTS_CONTROL: u32 = 0b11 << 12;
+    const ABORT_ON_ERROR: u32 = 1 << 14;
+    let rts = if rts_cts { 2 } else { 1 };
+    flags & !(DTR_CONTROL | RTS_CONTROL | ABORT_ON_ERROR) | 1 << 4 | rts << 12
 }
 
 fn validate_open_args(
@@ -261,8 +295,25 @@ fn open_error(e: std::io::Error) -> String {
     }
 }
 
-/// Ports open exclusively, and a session closed a moment ago releases the port only once its reader notices
-/// (within READ_TIMEOUT): a port in use is retried for a short while so close + reopen does not fail.
+/// Why an open port failed: a device that was pulled out is named, other errors keep the system's text.
+fn line_error(e: std::io::Error) -> String {
+    #[cfg(unix)]
+    let gone = matches!(
+        e.raw_os_error(),
+        Some(libc::EIO | libc::ENXIO | libc::ENODEV)
+    );
+    // Access denied, bad command, general failure, no such device, not connected, removed
+    #[cfg(windows)]
+    let gone = matches!(e.raw_os_error(), Some(5 | 22 | 31 | 433 | 1167 | 1617));
+    if gone {
+        "err.serial.gone".into()
+    } else {
+        e.to_string()
+    }
+}
+
+/// Ports open exclusively, and a session closed a moment ago releases the port only once its threads notice
+/// (within READ_TIMEOUT and WRITE_TIMEOUT): a port in use is retried for a short while so close + reopen does not fail.
 fn open_port_retrying(
     port_name: &str,
     config: PortConfig,
@@ -298,7 +349,11 @@ fn write_queued(
             }
             match write(rest) {
                 Ok(n) if n > 0 => rest = &rest[n..],
-                Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+                    ) => {}
                 result => {
                     closed.store(true, Ordering::SeqCst);
                     return result.err();
@@ -336,11 +391,13 @@ pub async fn serial_open<R: Runtime>(
         .try_clone()
         .map_err(|e| crate::err!("err.serial.open", error = e))?;
     let writer_closed = closed.clone();
-    let write_error = Arc::new(Mutex::new(None));
-    let failed = write_error.clone();
-    std::thread::spawn(move || {
-        let error = write_queued(write_rx, &writer_closed, |data| writer.write(data));
-        *failed.lock().unwrap() = error.map(|e| e.to_string());
+    // Each write is what the line sends in half a WRITE_TIMEOUT (10 bits a byte), so only a stalled line times out: not
+    // every Windows driver counts right what a write that timed out had already sent.
+    let piece = (baud / 100).max(1) as usize;
+    let writer = std::thread::spawn(move || {
+        write_queued(write_rx, &writer_closed, |data| {
+            writer.write(&data[..data.len().min(piece)])
+        })
     });
 
     let id = Terminals::new_id();
@@ -392,18 +449,20 @@ pub async fn serial_open<R: Runtime>(
                     continue;
                 }
                 Err(e) => {
-                    reason = Some(e.to_string());
+                    reason = Some(line_error(e));
                     break;
                 }
             }
         }
         handle.close();
+        // Before the port is free again: the old writer must not send into the next session. Ends within WRITE_TIMEOUT.
+        let write_error = writer.join().ok().flatten();
         set_exclusive(&reader, false);
         drop(reader);
         drop(chunk_tx);
         // The exit notice must follow the last output
         let _ = forwarder.join();
-        let reason = reason.or_else(|| write_error.lock().unwrap().take());
+        let reason = reason.or_else(|| write_error.map(line_error));
         term::ended(&app, &term_id, None, reason);
     });
 
@@ -489,6 +548,104 @@ mod tests {
         drop((device, pty));
         let exit = wait_event(&app, &exits, "termId", &id);
         assert!(!exit["reason"].is_null(), "{exit}");
+    }
+
+    /// The device takes nothing while a large paste waits: closing returns at once, and soon after nothing of the old
+    /// session has the port, so it can be opened again and none of the old paste reaches the next session.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn closing_a_stalled_port_is_bounded_and_drops_unsent_data() {
+        use crate::term::testing::{mock_app, wait_until};
+        use tauri::Manager;
+        let pty = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize::default())
+            .unwrap();
+        let path = pty.master.tty_name().unwrap();
+        let app = mock_app();
+        let open = || {
+            let (handle, port) = (app.handle().clone(), path.to_str().unwrap().to_string());
+            let on_data = Channel::new(|_| Ok(()));
+            serial_open(handle, app.state(), port, 9600, DEFAULTS, on_data, None)
+        };
+        let id = open().await.unwrap();
+        drop(pty.slave);
+        let handles = || {
+            let fds = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+            fds.filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == path))
+                .count()
+        };
+        assert_ne!(handles(), 0);
+        term::term_write(app.state(), id.clone(), "old ".repeat(64 * 1024)).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let start = Instant::now();
+        term::term_close(app.state(), id).unwrap();
+        assert!(start.elapsed() < Duration::from_millis(50));
+        wait_until(&app, "the port to be released", || handles() == 0);
+        assert!(start.elapsed() < REOPEN_GRACE, "{:?}", start.elapsed());
+        let id = open().await.unwrap();
+        term::term_close(app.state(), id).unwrap();
+    }
+
+    #[test]
+    fn windows_ports_open_with_dtr_and_rts_on() {
+        // What serial2 sets for no flow control (binary, DTR and RTS off) and for RTS/CTS (CTS checked, RTS toggled)
+        assert_eq!(windows_lines(0x0001, false), 0x1011);
+        assert_eq!(windows_lines(0x3005, true), 0x2015);
+        // Only DTR, RTS and abort-on-error change
+        let others = !(0b11 << 4 | 0b11 << 12 | 1 << 14);
+        assert_eq!(windows_lines(u32::MAX, false), others | 1 << 4 | 1 << 12);
+        assert_eq!(windows_lines(u32::MAX, true), others | 1 << 4 | 2 << 12);
+    }
+
+    #[test]
+    fn unused_uarts_are_left_out_and_everything_else_is_kept() {
+        let sys = tempfile::tempdir().unwrap();
+        for (name, kind) in [("ttyS0", "0\n"), ("ttyS1", "4\n"), ("ttyS2", "?\n")] {
+            std::fs::create_dir(sys.path().join(name)).unwrap();
+            std::fs::write(sys.path().join(name).join("type"), kind).unwrap();
+        }
+        std::fs::create_dir(sys.path().join("ttyUSB0")).unwrap();
+        let unused = |name: &str| unused_uart(sys.path(), &format!("/dev/{name}"));
+        assert!(unused("ttyS0"));
+        for kept in ["ttyS1", "ttyS2", "ttyUSB0", "ttyACM0"] {
+            assert!(!unused(kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn ports_are_listed_by_number() {
+        let mut ports = [
+            "COM10",
+            "COM3",
+            "/dev/ttyUSB10",
+            "/dev/ttyUSB2",
+            "/dev/ttyS1",
+            "COM1",
+        ];
+        ports.sort_by_cached_key(|p| port_order(p));
+        let sorted = [
+            "/dev/ttyS1",
+            "/dev/ttyUSB2",
+            "/dev/ttyUSB10",
+            "COM1",
+            "COM3",
+            "COM10",
+        ];
+        assert_eq!(ports, sorted);
+    }
+
+    #[test]
+    fn only_errors_of_a_lost_device_are_named_so() {
+        #[cfg(unix)]
+        let (gone, other) = ([libc::EIO, libc::ENXIO, libc::ENODEV], libc::ENOSPC);
+        #[cfg(windows)]
+        let (gone, other) = ([5, 22, 31, 433, 1167, 1617], 995);
+        for code in gone {
+            let error = std::io::Error::from_raw_os_error(code);
+            assert_eq!(line_error(error), "err.serial.gone", "{code}");
+        }
+        let error = || std::io::Error::from_raw_os_error(other);
+        assert_eq!(line_error(error()), error().to_string());
     }
 
     #[test]
@@ -669,6 +826,8 @@ mod tests {
         let mut results = Vec::<std::io::Result<usize>>::from([
             Err(ErrorKind::TimedOut.into()),
             Ok(1),
+            // XOFF came between the wait for room and the write
+            Err(ErrorKind::WouldBlock.into()),
             Err(ErrorKind::TimedOut.into()),
             Ok(3),
             Ok(2),

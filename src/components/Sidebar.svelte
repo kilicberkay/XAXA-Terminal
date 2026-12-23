@@ -746,6 +746,8 @@
   let serialOpen = $state(false);
   let serialPorts = $state<string[]>([]);
   let serialPort = $state("");
+  /** The device was typed or chosen by the user: the list never replaces it */
+  let serialTyped = false;
   let serialBaud = $state(115200);
   const serialLine = $state<SerialSettings>({ ...SERIAL_DEFAULTS });
   let serialLoading = $state(false);
@@ -754,7 +756,10 @@
     serialLoading = true;
     try {
       serialPorts = await api.serialPorts();
-      if (!serialPorts.includes(serialPort)) serialPort = serialPorts[0] ?? "";
+      if (!serialPort || (!serialTyped && !serialPorts.includes(serialPort))) {
+        serialPort = serialPorts[0] ?? "";
+        serialTyped = false;
+      }
     } catch (e) {
       serialPorts = [];
       toast(errorText(e), "error");
@@ -762,6 +767,11 @@
       serialLoading = false;
     }
   }
+
+  /** One device can have two names: a by-id link on Linux, tty.* and cu.* on macOS */
+  const serialDevices = $derived(
+    serialPorts.filter((p) => !p.startsWith("/dev/serial/") && !(p.startsWith("/dev/tty.") && serialPorts.includes(p.replace("tty.", "cu.")))).length,
+  );
 
   function showSerial(): void {
     serialOpen = true;
@@ -1603,6 +1613,7 @@
           dir="ltr"
           list="serial-ports"
           bind:value={serialPort}
+          oninput={() => (serialTyped = true)}
           placeholder="/dev/ttyUSB0 · COM3"
           spellcheck="false"
           autocomplete="off"
@@ -1621,11 +1632,11 @@
           <Icon name="refresh" size={14} class={serialLoading ? "animate-spin" : ""} />
         </button>
       </div>
-      <p class="help">{serialPorts.length ? t("sidebar.serialFound", { count: serialPorts.length }) : t("sidebar.serialNone")}</p>
+      <p class="help">{serialDevices ? t("sidebar.serialFound", { count: serialDevices }) : t("sidebar.serialNone")}</p>
     </div>
     <div>
       <label class="label" for="serial-baud">{t("sidebar.serialBaud")}</label>
-      <input id="serial-baud" class="field font-mono" dir="ltr" type="number" min="1" step="1" required list="serial-bauds" bind:value={serialBaud} />
+      <input id="serial-baud" class="field font-mono" dir="ltr" type="number" min="1" max="4294967295" step="1" required list="serial-bauds" bind:value={serialBaud} />
       <datalist id="serial-bauds">
         {#each BAUDS as b (b)}<option value={b}></option>{/each}
       </datalist>

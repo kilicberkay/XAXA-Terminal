@@ -2415,7 +2415,7 @@ export function moveActiveTab(dir: 1 | -1): void {
 export function tabStatus(tab: Tab): Status | null {
   if (tab.kind === "forwards") return null;
   if (tab.kind === "local" || tab.kind === "serial" || tab.kind === "telnet") {
-    if (tab.kind === "telnet" && tab.panes.some((p) => p.opening)) return "connecting";
+    if (tab.kind !== "local" && tab.panes.some((p) => p.opening)) return "connecting";
     return tab.panes.every((p) => p.exited) ? "closed" : "connected";
   }
   if (tab.connecting) return "connecting";

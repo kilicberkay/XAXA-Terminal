@@ -1912,3 +1912,19 @@ describe("ProfileDialog — linked identity, group defaults, transfer limit", ()
     expect(onclose).toHaveBeenCalledOnce();
   });
 });
+
+describe("ProfileDialog — serial port", () => {
+  it("names parity and flow control like the open dialog, and saves a baud rate the backend takes", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await tick();
+    await fireEvent.change(screen.getAllByLabelText("Protocol").at(-1)!, { target: { value: "serial" } });
+    const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.text);
+    expect(options("Parity")).toEqual(["None", "Odd", "Even", "Mark (1)", "Space (0)"]);
+    expect(options("Flow control")).toEqual(["None", "Software (XON/XOFF)", "Hardware (RTS/CTS)"]);
+    await type("Name", "Console");
+    await type("Device", "COM3");
+    await type("Baud rate", "5000000000");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "serial", serial: { baud: 4294967295, parity: "none" } });
+  });
+});
