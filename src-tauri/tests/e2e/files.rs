@@ -888,7 +888,8 @@ async fn ftp_folder_trees_use_parallel_sessions() {
     )
     .await
     .unwrap();
-    assert_eq!(server.count("RMD"), 1 + 12 * 4);
+    // Each one is tried twice: as it is, in case it is a link, and again once it is empty.
+    assert_eq!(server.count("RMD"), 2 * (1 + 12 * 4));
     assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }

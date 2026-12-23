@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "No se pudo guardar y el archivo original no se pudo restaurar: ahora está en {path} en el servidor ({error})",
   "err.ftp.resumeMismatch": "El archivo reanudado no coincide con el tamaño del origen. Vuelva a transferirlo.",
   "err.ftp.targetNotDir": "El destino existe y no es una carpeta: {path}",
+  "err.ftp.folderElsewhere": "«{path}» puede ser un enlace a otra carpeta, así que no se eliminó nada de su contenido",
   "err.ftp.certUntrusted": "El certificado TLS de {host}:{port} no es de confianza (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Huella de certificado no válida.",
   "err.ftp.tls": "Error en el protocolo TLS de FTPS: {error}",

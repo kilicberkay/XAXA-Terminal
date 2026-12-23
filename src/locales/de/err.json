@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "Speichern fehlgeschlagen, und die Originaldatei konnte nicht zurückgelegt werden: Sie liegt jetzt als {path} auf dem Server ({error})",
   "err.ftp.resumeMismatch": "Die fortgesetzte Datei hat nicht die Größe der Quelle. Übertragen Sie sie erneut.",
   "err.ftp.targetNotDir": "Das Ziel existiert und ist kein Ordner: {path}",
+  "err.ftp.folderElsewhere": "„{path}“ ist möglicherweise ein Link auf einen anderen Ordner, daher wurde darin nichts gelöscht",
   "err.ftp.certUntrusted": "Dem TLS-Zertifikat von {host}:{port} wird nicht vertraut (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Ungültiger Zertifikat-Fingerabdruck.",
   "err.ftp.tls": "FTPS-TLS-Handshake fehlgeschlagen: {error}",

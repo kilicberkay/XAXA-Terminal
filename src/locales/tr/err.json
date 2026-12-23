@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "Kaydetme başarısız oldu ve özgün dosya geri konulamadı: sunucuda artık {path} adında ({error})",
   "err.ftp.resumeMismatch": "Devam ettirilen dosyanın boyutu kaynakla eşleşmiyor. Dosyayı yeniden aktar.",
   "err.ftp.targetNotDir": "Hedef var ve klasör değil: {path}",
+  "err.ftp.folderElsewhere": "“{path}” başka bir klasöre bağlantı olabilir; bu yüzden içindeki hiçbir şey silinmedi",
   "err.ftp.certUntrusted": "{host}:{port} sunucusunun TLS sertifikası güvenilir değil (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Geçersiz sertifika parmak izi.",
   "err.ftp.tls": "FTPS TLS el sıkışması başarısız: {error}",

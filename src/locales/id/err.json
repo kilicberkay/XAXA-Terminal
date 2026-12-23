@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "Penyimpanan gagal dan file asli tidak dapat dikembalikan: sekarang berada di {path} pada server ({error})",
   "err.ftp.resumeMismatch": "Ukuran file yang dilanjutkan tidak sesuai dengan sumber. Transfer ulang file tersebut.",
   "err.ftp.targetNotDir": "Target sudah ada dan bukan folder: {path}",
+  "err.ftp.folderElsewhere": "“{path}” mungkin tautan ke folder lain, jadi tidak ada isinya yang dihapus",
   "err.ftp.certUntrusted": "Sertifikat TLS {host}:{port} tidak tepercaya (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Sidik jari sertifikat tidak valid.",
   "err.ftp.tls": "Handshake TLS FTPS gagal: {error}",

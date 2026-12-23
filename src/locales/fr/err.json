@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "L'enregistrement a échoué et le fichier d'origine n'a pas pu être remis en place : il se trouve maintenant à {path} sur le serveur ({error})",
   "err.ftp.resumeMismatch": "Le fichier repris n'a pas la taille de la source. Transférez-le à nouveau.",
   "err.ftp.targetNotDir": "La cible existe et n'est pas un dossier : {path}",
+  "err.ftp.folderElsewhere": "« {path} » est peut-être un lien vers un autre dossier : rien de son contenu n’a été supprimé",
   "err.ftp.certUntrusted": "Le certificat TLS de {host}:{port} n'est pas approuvé (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Empreinte de certificat invalide.",
   "err.ftp.tls": "Échec de la négociation TLS FTPS : {error}",

@@ -61,6 +61,7 @@
   "err.ftp.originalMoved": "Saving failed and the original file could not be put back: it is now {path} on the server ({error})",
   "err.ftp.resumeMismatch": "The resumed file does not match the source size. Transfer it again.",
   "err.ftp.targetNotDir": "Target exists and is not a folder: {path}",
+  "err.ftp.folderElsewhere": "“{path}” may be a link to another folder, so nothing inside it was deleted",
   "err.ftp.certUntrusted": "The TLS certificate of {host}:{port} is not trusted (SHA-256 {fingerprint}).",
   "err.ftp.certFingerprint": "Invalid certificate fingerprint.",
   "err.ftp.tls": "FTPS TLS handshake failed: {error}",
