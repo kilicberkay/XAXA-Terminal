@@ -821,6 +821,9 @@ struct Pool {
     waiting: AtomicUsize,
 }
 
+/// Steps under way that no cancel interrupts, as names on the server are changed until they end; a quit waits for them.
+static UNFINISHED: AtomicUsize = AtomicUsize::new(0);
+
 /// Counts a caller waiting for a place in the pool while it lives.
 struct Waiting<'a>(&'a AtomicUsize);
 
@@ -1325,6 +1328,16 @@ impl FtpState {
     /// On quit, before `drop_all`: the parts of transfers that can be restored at the next start are kept.
     pub fn quit(app: &AppHandle) {
         Self::close_all(app, true);
+        // A file being put in its place is not left halfway. A server that no longer answers ends it within one step.
+        // shortcut: one that answers every step only just in time can take longer, wait for the steps if that ever shows.
+        let _ = tauri::async_runtime::block_on(async {
+            let settled = async {
+                while UNFINISHED.load(Ordering::Relaxed) > 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(OP_TIMEOUT, settled).await
+        });
         // The process ends right after this: the list of parts must be on disk by then.
         let _ = tauri::async_runtime::block_on(app.state::<SftpState>().persist_parts());
     }
@@ -3449,6 +3462,7 @@ async fn swap_in<T: TokioTlsStream + Send>(
     if *closed.borrow() {
         return Err(FTP_CLOSED.into());
     }
+    let _unfinished = Waiting::new(&UNFINISHED);
     let id = Uuid::new_v4().simple().to_string();
     let backup = crate::sftp::sibling(target, ".", &format!(".xaxa-{}.bak", &id[..8]));
     let moved = |error| crate::err!("err.ftp.originalMoved", path = backup, error = error);
