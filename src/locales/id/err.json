@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "Server ini tidak menyediakan akses file lewat SFTP: {error}. Satu file tetap bisa dikirim dengan menjatuhkannya ke terminal.",
   "err.sftp.timeout": "Perintah jarak jauh melewati batas waktu.",
   "err.sftp.tooBig": "Ukuran berkas lebih dari 5 MiB",
+  "err.sftp.commandTooLong": "Ini terlalu panjang untuk satu perintah di server. Gunakan teks yang lebih pendek atau pilih lebih sedikit item.",
+  "err.sftp.archiveLineBreak": "Tidak dikemas: nama “{name}” berisi ganti baris yang tidak dapat dibaca alat arsip server dalam pilihan sebesar ini. Pilih lebih sedikit item atau ganti namanya.",
   "err.sftp.unsupportedArchive": "Jenis arsip tidak didukung. Gunakan .zip, .tar, .tar.gz, .tgz, .tar.bz2, atau .tar.xz.",
   "err.snippet.command": "Perintah harus 1–10000 karakter",
   "err.snippet.duplicate": "ID perintah duplikat",

@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "Este servidor no ofrece acceso a archivos por SFTP: {error}. Aún puedes enviar un archivo soltándolo en el terminal.",
   "err.sftp.timeout": "Se agotó el tiempo del comando remoto.",
   "err.sftp.tooBig": "El archivo supera los 5 MiB",
+  "err.sftp.commandTooLong": "Esto es demasiado largo para un solo comando en el servidor. Usa un texto más corto o selecciona menos elementos.",
+  "err.sftp.archiveLineBreak": "No se comprimió: el nombre «{name}» contiene un salto de línea que la herramienta de archivado del servidor no puede leer en una selección tan grande. Selecciona menos elementos o cámbiale el nombre.",
   "err.sftp.unsupportedArchive": "Tipo de archivo comprimido no compatible. Usa .zip, .tar, .tar.gz, .tgz, .tar.bz2 o .tar.xz.",
   "err.snippet.command": "El comando debe tener entre 1 y 10000 caracteres",
   "err.snippet.duplicate": "ID de comando duplicado",

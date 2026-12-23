@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "Bu sunucuda SFTP ile dosya erişimi yok: {error}. Tek bir dosyayı terminale sürükleyerek yine gönderebilirsin.",
   "err.sftp.timeout": "Uzak komut zaman aşımına uğradı.",
   "err.sftp.tooBig": "Dosya 5 MiB'tan büyük",
+  "err.sftp.commandTooLong": "Bu, sunucuda tek bir komut için çok uzun. Daha kısa metin kullan ya da daha az öğe seç.",
+  "err.sftp.archiveLineBreak": "Paketlenmedi: “{name}” adında satır sonu var; sunucudaki arşiv aracı bu kadar büyük bir seçimde bunu okuyamıyor. Daha az öğe seç ya da adını değiştir.",
   "err.sftp.unsupportedArchive": "Desteklenmeyen arşiv türü. .zip, .tar, .tar.gz, .tgz, .tar.bz2 veya .tar.xz kullan.",
   "err.snippet.command": "Komut 1-10000 karakter olmalı",
   "err.snippet.duplicate": "Yinelenen komut kimliği",

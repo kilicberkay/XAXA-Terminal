@@ -5174,6 +5174,61 @@ async fn sftp_reading_a_fifo_is_refused_without_opening_it() {
     disconnect(&c).await;
 }
 
+/// More names than fit into one command go to the input of tar (GNU here, BusyBox in the lab) and zip; no command,
+/// however long, ends the connection.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn remote_archive_of_more_names_than_a_command_holds() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let dir = exec_path(&b, &base);
+        let long = "n".repeat(200);
+        let mut names: Vec<String> = ["-rf", "--checkpoint=1", " lead", "trail ", "*", "it's"]
+            .map(String::from)
+            .into();
+        names.extend((0..1400).map(|i| format!("{long}{i}")));
+        for name in &names {
+            s.write(&format!("{base}/{name}"), "x").await.unwrap();
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let packed = remote_archive(&c, &dir, &refs, "all.tar.gz").await;
+        assert_eq!(packed, Ok(()), "{}", b.name);
+        s.mkdir(&format!("{base}/out")).await.unwrap();
+        let (archive, out) = (format!("{dir}/all.tar.gz"), format!("{dir}/out"));
+        remote_extract(&c, &archive, &out).await.unwrap();
+        let mut unpacked = s.names(&format!("{base}/out")).await;
+        unpacked.sort();
+        let mut packed = names.clone();
+        packed.sort();
+        assert!(unpacked == packed, "{}: {}", b.name, unpacked.len());
+
+        // zip, and a tar without --null, read one name per line
+        let mut refs = refs;
+        refs.push("a\nb");
+        let refused = Err(crate::err!("err.sftp.archiveLineBreak", name = "a b"));
+        assert_eq!(remote_archive(&c, &dir, &refs, "b.zip").await, refused);
+        if b.server.is_none() {
+            assert_eq!(remote_archive(&c, &dir, &refs, "b.tar").await, refused);
+        }
+        assert_eq!(
+            remote_find(&c, &format!("/{}", "d".repeat(300_000)), "x").await,
+            Err("err.sftp.commandTooLong".into())
+        );
+        assert_eq!(remote_find(&c, &dir, "no such name").await, Ok(vec![]));
+        let left = s.names(&base).await;
+        assert!(
+            !left
+                .iter()
+                .any(|n| n.contains(".part") || n.starts_with("b."))
+        );
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
 /// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
 fn open_fds() -> usize {
     std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())
