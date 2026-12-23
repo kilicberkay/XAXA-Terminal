@@ -38,7 +38,6 @@ pub(crate) fn parse_scp_header(line: &str) -> CmdResult<(u32, u64, String)> {
     let size = size_str.parse::<u64>().map_err(|_| bad())?;
     if name.is_empty()
         || name.contains('/')
-        || name.contains('\\')
         || name.chars().any(char::is_control)
         || name == "."
         || name == ".."
@@ -937,7 +936,7 @@ mod tests {
             if let Ok((_, _, name)) = parse_scp_header(&line) {
                 assert!(line.ends_with(&name));
                 assert!(!matches!(name.as_str(), "" | "." | ".."));
-                assert!(!name.contains(['/', '\\']));
+                assert!(!name.contains('/'));
                 assert!(!name.chars().any(char::is_control));
             }
         }
@@ -976,7 +975,11 @@ mod tests {
         );
         assert!(parse_scp_header("C0644 10 ../escape").is_err());
         assert!(parse_scp_header("C0644 10 sub/file").is_err());
-        assert!(parse_scp_header("C0644 10 sub\\file").is_err());
+        // A legal Linux name; the file is saved under the name the user asked for, never under this one
+        assert_eq!(
+            parse_scp_header("C0644 10 sub\\file"),
+            Ok((0o644, 10, "sub\\file".into()))
+        );
         assert!(parse_scp_header("C0644 10 bad\0name").is_err());
         assert!(parse_scp_header("C0644 -5 neg").is_err());
         assert!(parse_scp_header("C0644 99999999999999999999999999 huge").is_err());
