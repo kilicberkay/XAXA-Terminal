@@ -610,6 +610,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     // Items the conflict rule skipped are reported on the batch's first job (a batch with no job reports nothing)
     let skipped = 0;
     let batchJob: Transfer | undefined;
+    // Before the jobs start: a moved file is deleted only if it is still the same afterwards
+    const files = move ? await fileStates(direction, sources.filter((s) => s.kind !== "dir").map((s) => s.path)).catch(() => null) : null;
     for (const [i, s] of sources.entries()) {
       if (destroyed) throw GONE;
       // The server-provided name is appended to the local path: names like "../" are rejected
@@ -651,7 +653,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       const list = direction === "upload" ? (path: string) => api.fsList(path, true) : (path: string) => rfs.list(path);
       const whole = inner === undefined || inner === "overwrite";
       // null: not fully readable, so the source stays
-      const before = move && s.kind === "dir" && whole ? await snapshot(s.path, list).catch(() => null) : undefined;
+      const before = !move || !whole ? null : s.kind === "dir" ? await snapshot(s.path, list).catch(() => null) : (files?.get(s.path) ?? null);
       if (destroyed) throw GONE;
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
@@ -674,9 +676,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         },
         () => {
           // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files or split retries is kept
-          if (move && job.status === "done" && !job.retried && whole && before !== null) void removeSource(direction, s, before);
+          if (move && job.status === "done" && !job.retried && before !== null) {
+            if (typeof before !== "string") void removeSource(direction, s, before);
+            else {
+              movedFilesLeft.push({ direction, s, before });
+              void removeMovedFiles();
+            }
+          }
           // Skipped or failed entries (links, special files, no access): the source stays, said once
-          else if (move && (job.status === "error" ? job.retryAt === null : job.status === "done" && before === null) && !keptShown) {
+          else if (move && (job.status === "error" ? job.retryAt === null : job.status === "done" && whole && before === null) && !keptShown) {
             keptShown = true;
             sourceKept(moveBurstNow(), s.name);
           }
@@ -709,6 +717,52 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   function sourceKept(b: MoveBurst, name: string) {
     b.kept.push(name);
     showMoveBurst(b, "info", b.kept.length === 1 ? t("fm.moveSourceKept", { name }) : t("fm.moveSourceKeptMany", { count: b.kept.length }));
+  }
+
+  /** Size and date of files as they are now, by path; one that does not exist is left out */
+  async function fileStates(direction: TransferDirection, paths: string[]): Promise<Map<string, string>> {
+    const states = new Map<string, string>();
+    const add = (path: string, e: FileEntry) => states.set(path, `${e.kind}|${e.size}|${e.mtime}`);
+    if (direction === "download" && protocol === "sftp") {
+      for (let i = 0; i < paths.length; i += 100)
+        for (const e of await api.sftpStat(connId, paths.slice(i, i + 100), true)) add(e.path, e);
+      return states;
+    }
+    // The other protocols and the local side tell it only by listing the folder
+    const folders = new Map<string, Map<string, FileEntry>>();
+    for (const path of paths) {
+      const dir = parentPath(path) ?? path;
+      let entries = folders.get(dir);
+      if (!entries) {
+        const list = direction === "upload" ? await api.fsList(dir) : await rfs.list(dir);
+        folders.set(dir, (entries = new Map(list.filter((e) => e.kind !== "dir").map((e) => [e.name, e]))));
+      }
+      const e = entries.get(baseName(path));
+      if (e) add(path, e);
+    }
+    return states;
+  }
+
+  /** Transferred files of a move whose source is still to be deleted */
+  const movedFilesLeft: { direction: TransferDirection; s: Source; before: string }[] = [];
+  let removingMoved = false;
+  /** In groups, so a folder is not listed again for every single file of a big selection */
+  async function removeMovedFiles() {
+    if (removingMoved) return;
+    removingMoved = true;
+    while (movedFilesLeft.length) {
+      const { direction } = movedFilesLeft[0];
+      const end = movedFilesLeft.findIndex((x, i) => i === 50 || x.direction !== direction);
+      const group = movedFilesLeft.splice(0, end < 0 ? movedFilesLeft.length : end);
+      const now = await fileStates(direction, group.map(({ s }) => s.path)).catch(() => null);
+      await Promise.all(group.map(async ({ s, before }) => {
+        // Already gone: nothing is left to delete
+        if (now && !now.has(s.path)) return;
+        if (now?.get(s.path) === before) await removeSource(direction, s);
+        else if (!destroyed) sourceKept(moveBurstNow(), s.name);
+      }));
+    }
+    removingMoved = false;
   }
 
   /**

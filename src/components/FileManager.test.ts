@@ -1651,6 +1651,53 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     },
   );
 
+  /** Moves the files of one side to the other; `during` runs while each is transferred */
+  async function moveFiles(side: "Local" | "Remote", protocol: "sftp" | "ftp" | "s3" | "webdav", files: string[], during: (name: string) => void) {
+    settings.confirmTransfer = false;
+    const list = lister(remote);
+    const run = (a: Record<string, unknown>) => during(String(side === "Local" ? a.localPath : a.remotePath).split("/").pop()!);
+    const { ipc } = await setup({ protocol }, {
+      ftp_home: () => "/srv", s3_home: () => "/srv", webdav_home: () => "/srv",
+      ftp_list: list, s3_list: list, webdav_list: (a) => ({ entries: list(a), etags: {} }),
+      [`${protocol}_upload`]: run, [`${protocol}_download`]: run,
+      fs_remove: () => {}, sftp_remove: () => {}, ftp_remove: () => {}, s3_delete: () => {}, webdav_delete: () => {},
+    });
+    await fireEvent.click(rowIn(side, files[0]));
+    for (const name of files.slice(1)) await fireEvent.click(rowIn(side, name), { ctrlKey: true });
+    await fireEvent.keyDown(gridOf(side), { key: "F6", shiftKey: true });
+    await flush();
+    return (side === "Local" ? ["fs_remove"] : ["sftp_remove", "ftp_remove", "s3_delete", "webdav_delete"])
+      .flatMap((cmd) => ipc.argsOf(cmd).map((a) => a.path));
+  }
+  const kept = (name: string) => `“${name}” was not removed: some items were not moved (see Transfers).`;
+
+  it.each(["sftp", "ftp", "s3", "webdav"] as const)("%s: of several moved files, one that changed during its transfer is kept, on both sides", async (protocol) => {
+    const change = (dir: FileEntry[], name: string, by: Partial<FileEntry>) => Object.assign(dir.find((e) => e.name === name)!, by);
+    expect(await moveFiles("Local", protocol, ["a.txt", "c.txt"], (name) => {
+      if (name === "a.txt") change(local["/home/me"], name, { mtime: 5 });
+    })).toEqual(["/home/me/c.txt"]);
+    expect(toasts.map((x) => x.message)).toContain(kept("a.txt"));
+    cleanup();
+    toasts.length = 0;
+    expect(await moveFiles("Remote", protocol, ["b.txt", "d.txt"], (name) => {
+      if (name === "d.txt") change(remote["/srv"], name, { size: 99 });
+    })).toEqual(["/srv/b.txt"]);
+    expect(toasts.map((x) => x.message)).toContain(kept("d.txt"));
+  });
+
+  it("a moved file whose state cannot be read again is kept; one that is already gone is not reported", async () => {
+    const listing = local["/home/me"];
+    expect(await moveFiles("Local", "sftp", ["a.txt"], () => delete local["/home/me"])).toEqual([]);
+    expect(toasts.map((x) => x.message)).toContain(kept("a.txt"));
+    cleanup();
+    toasts.length = 0;
+    local["/home/me"] = listing;
+    expect(await moveFiles("Local", "sftp", ["c.txt"], () => {
+      local["/home/me"] = listing.filter((e) => e.name !== "c.txt");
+    })).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual([]);
+  });
+
   it("Ctrl+C in one pane and Ctrl+V in the other transfers after the confirmation", async () => {
     const { ipc } = await setup();
     await fireEvent.click(rowIn("Remote", "d.txt"));
