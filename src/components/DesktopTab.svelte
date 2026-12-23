@@ -1313,7 +1313,7 @@
         nativeRecording = recording = false;
         recordingPath = "";
         recordSecs = 0;
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
       }));
       track(listen<string>("rdp-monitor-activity", (e) => {
         if (tab.connId === e.payload) lastActivityAt = Date.now();
@@ -2053,6 +2053,22 @@
     await copyPngDataUrl(canvasEl.toDataURL("image/png"));
   }
 
+  let lockedRecording = $state<{ path: string | null } | null>(null);
+
+  /** `path` null: failed. The lock ends a recording; that is told after unlocking, when someone looks and may see the path. */
+  function tellRecorded(path: string | null): void {
+    if (app.vault === "locked") lockedRecording = { path };
+    else if (path === null) toast(t("err.rdp.recordFailed"), "error");
+    else toastSavedFile(t("desktop.recordSaved"), path);
+  }
+
+  $effect(() => {
+    if (app.vault === "locked" || !lockedRecording) return;
+    const { path } = lockedRecording;
+    lockedRecording = null;
+    untrack(() => tellRecorded(path));
+  });
+
   async function startRecording(): Promise<void> {
     if (!canvasEl || !connected || recording || recordingBusy || pendingStop || app.vault === "locked") return;
     recordingBusy = true;
@@ -2145,7 +2161,7 @@
       const fail = () => {
         if (failed) return;
         failed = true;
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
         if (finishBrowserRecording === finish) void stopRecording();
       };
       const finish = async () => {
@@ -2162,7 +2178,7 @@
           rec.stream.getTracks().forEach(track => track.stop());
           await writes;
           await api.desktopRecordClose(fileId).catch(fail);
-          if (!failed) toastSavedFile(t("desktop.recordSaved"), path);
+          if (!failed) tellRecorded(path);
         }
       };
       rec.ondataavailable = ({ data: chunk }) => {
@@ -2223,9 +2239,9 @@
       try {
         if (!tab.connId) throw new Error("err.rdp.closed");
         await api.rdpRecordStop(tab.connId);
-        toastSavedFile(t("desktop.recordSaved"), savedPath);
+        tellRecorded(savedPath);
       } catch {
-        toast(t("err.rdp.recordFailed"), "error");
+        tellRecorded(null);
       } finally {
         recordingBusy = false;
       }

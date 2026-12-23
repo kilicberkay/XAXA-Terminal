@@ -569,14 +569,8 @@ impl RdpManager {
     }
 
     pub(crate) fn lock_desktops(app: &AppHandle) {
-        let captures = std::mem::take(&mut *CAPTURE_FILES.lock().unwrap());
-        for (_, file) in captures {
-            tauri::async_runtime::spawn(async move {
-                let mut file = file.lock().await;
-                let _ = file.flush().await;
-                let _ = file.sync_all().await;
-            });
-        }
+        let captures: Vec<_> = CAPTURE_FILES.lock().unwrap().keys().cloned().collect();
+        tauri::async_runtime::spawn(close_captures(captures, CAPTURE_LOCK_GRACE));
         let Some(mgr) = app.try_state::<RdpManager>() else {
             return;
         };
@@ -4637,7 +4631,11 @@ fn fit_recording_frame(
 }
 
 impl RdpRecorder {
-    pub(crate) fn check(slot: &mut Option<Self>, app: &AppHandle, conn_id: &str) -> bool {
+    pub(crate) fn check<R: tauri::Runtime>(
+        slot: &mut Option<Self>,
+        app: &AppHandle<R>,
+        conn_id: &str,
+    ) -> bool {
         let Some(rec) = slot.as_ref() else {
             return false;
         };
@@ -4645,8 +4643,13 @@ impl RdpRecorder {
             return true;
         }
         if let Some(rec) = slot.take() {
-            tokio::task::spawn_blocking(move || rec.stop());
-            let _ = app.emit("rdp-record-failed", conn_id);
+            if rec.frame_tx.is_closed() {
+                tokio::task::spawn_blocking(move || rec.stop());
+                let _ = app.emit("rdp-record-failed", conn_id);
+            } else {
+                // Locked: the video ends here, complete; the window asks how it went
+                app.state::<RdpManager>().finish_recording(conn_id, rec);
+            }
         }
         false
     }
@@ -4809,6 +4812,8 @@ pub async fn rdp_record_start(
     if !std::path::Path::new(&trimmed).is_absolute() || !trimmed.to_lowercase().ends_with(".mp4") {
         return Err("err.common.invalidPath".into());
     }
+    // A result nobody asked for belongs to an older recording
+    state.ended_recordings.lock().unwrap().remove(&conn_id);
     let (reply, result) = tokio::sync::oneshot::channel();
     state.send_control(
         &conn_id,
@@ -4822,15 +4827,19 @@ pub async fn rdp_record_start(
 
 #[tauri::command]
 pub async fn rdp_record_stop(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
-    let ended = state.ended_recordings.lock().unwrap().remove(&conn_id);
-    let result = if let Some(result) = ended {
-        result
-    } else {
-        let (reply, result) = oneshot::channel();
-        state.send_control(&conn_id, RdpControl::StopRecord(reply))?;
-        result
+    let (reply, result) = oneshot::channel();
+    let stopped = match state.send_control(&conn_id, RdpControl::StopRecord(reply)) {
+        Ok(()) => result
+            .await
+            .unwrap_or_else(|_| Err("err.rdp.closed".into())),
+        Err(e) => Err(e),
     };
-    result.await.map_err(|_| "err.rdp.closed")?
+    // Looked up last: the session may have ended the recording itself (closed, or the vault locked) just before
+    let ended = state.ended_recordings.lock().unwrap().remove(&conn_id);
+    match ended {
+        Some(result) => result.await.map_err(|_| "err.rdp.closed")?,
+        None => stopped,
+    }
 }
 
 pub(crate) fn sanitize_capture_filename(filename: &str) -> Result<String, String> {
@@ -4915,6 +4924,17 @@ fn capture_file(id: &str) -> CmdResult<CaptureFile> {
         .get(id)
         .cloned()
         .ok_or_else(|| "err.rdp.recordFailed".into())
+}
+
+/// The lock ends browser recordings, but their last chunk only arrives after it: without that the file may not play.
+const CAPTURE_LOCK_GRACE: Duration = Duration::from_secs(10);
+
+/// Closes the files that their window has not closed by itself after `grace`.
+async fn close_captures(ids: Vec<String>, grace: Duration) {
+    tokio::time::sleep(grace).await;
+    for id in ids {
+        let _ = desktop_record_close(id).await;
+    }
 }
 
 /// Opens a new `.webm`/`.mp4` file for a browser recording; never overwrites an existing file.
@@ -5439,7 +5459,31 @@ mod tests {
         desktop_record_close(id.clone()).await.unwrap();
         assert!(desktop_record_close(id).await.is_err());
         assert_eq!(std::fs::read(&ok).unwrap(), b"chunk");
+        // After a lock: open for the last chunk, then closed also when the window never answers
+        let late = dir.join("b.webm").to_string_lossy().into_owned();
+        let id = desktop_record_open(late).await.unwrap();
+        let closing = tokio::spawn(close_captures(vec![id.clone()], Duration::from_millis(200)));
+        tokio::task::yield_now().await;
+        assert!(capture_file(&id).is_ok());
+        closing.await.unwrap();
+        assert!(capture_file(&id).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Without a vault the recorder sees a locked one
+    #[tokio::test]
+    async fn a_lock_ends_the_recording_and_the_window_gets_its_result() {
+        let app = tauri::test::mock_builder()
+            .manage(RdpManager::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let (frame_tx, mut frame_rx) = mpsc::channel::<RecordingFrame>(2);
+        let worker = std::thread::spawn(move || frame_rx.blocking_recv().is_none());
+        let mut slot = Some(RdpRecorder { frame_tx, worker });
+        assert!(!RdpRecorder::check(&mut slot, app.handle(), "r1"));
+        assert!(slot.is_none(), "no frame can reach the file any more");
+        rdp_record_stop(app.state(), "r1".into()).await.unwrap();
+        assert!(rdp_record_stop(app.state(), "r1".into()).await.is_err());
     }
 
     #[test]
