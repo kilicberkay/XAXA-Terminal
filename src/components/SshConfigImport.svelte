@@ -211,7 +211,7 @@
           (p.protocol ?? "ssh") === (h.protocol ?? "ssh") &&
           p.host.toLowerCase() === h.host.toLowerCase() &&
           p.port === h.port &&
-          p.username === (h.username ?? ""),
+          (p.username || p.telnet?.user || "") === (h.username ?? ""),
       );
       return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null, tunnels: [], dropped: [] };
     });
@@ -364,6 +364,7 @@
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
+          ...(proto === "telnet" && r.username.trim() ? { telnet: { ttype: "", user: r.username.trim() } } : {}),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,

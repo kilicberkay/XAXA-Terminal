@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile, SshConfigHost } from "../lib/api";
@@ -875,6 +875,19 @@ describe("SshConfigImport", () => {
       const saved = imported(m)[0].profile;
       expect(saved).not.toHaveProperty("forwardX11");
       expect(saved).not.toHaveProperty("forwardX11Trusted");
+    });
+
+    it("the user name of a Telnet session is the one Telnet sends", async () => {
+      const m = await importPutty(putty({ protocol: "telnet" }));
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(imported(m)[0].profile.telnet).toEqual({ ttype: "", user: "u" });
+      clearMocks();
+      cleanup();
+      // Saved in the profile editor since, which keeps only that one: still the same session
+      const again = await importPutty({ ...putty({ protocol: "telnet" }), profiles_list: () => [{ ...imported(m)[0].profile, id: "t1", username: "" }] });
+      expect(within(rowOf("pu")).getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+      expect(again.called("profiles_import")).toBe(false);
     });
   });
 
