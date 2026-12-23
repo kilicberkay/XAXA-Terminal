@@ -2539,6 +2539,10 @@ pub async fn s3_list(
 pub async fn s3_mkdir(state: State<'_, S3Manager>, conn_id: String, path: String) -> CmdResult<()> {
     let conn = state.get(&conn_id)?;
     let (bucket, key) = require_bucket_path(&path)?;
+    if let Some(fixed) = conn.cfg.bucket.as_ref().filter(|_| key.is_empty()) {
+        // `/` lists only the session's own bucket: a new one would never be seen.
+        return Err(crate::err!("err.s3.oneBucket", bucket = fixed));
+    }
     // An empty key creates the bucket: outside us-east-1 S3 needs the region in the request body.
     let (target_key, headers, body) = if key.is_empty() {
         if conn.cfg.region.eq_ignore_ascii_case("us-east-1") {
@@ -5229,5 +5233,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((xml.as_str(), seen.lock().unwrap().len()), ("<a/>", 3));
+    }
+
+    #[tokio::test]
+    async fn a_session_with_one_bucket_creates_no_other_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (base, seen) = raw_stub(|_| OK.into()).await;
+        let mut conn = stub_connection(&base);
+        conn.cfg.bucket = Some("mine".into());
+        let app = app_with(conn, dir.path());
+        let e = s3_mkdir(app.state(), "s".into(), "/other".into()).await;
+        assert!(e.unwrap_err().starts_with("err.s3.oneBucket|"));
+        assert!(seen.lock().unwrap().is_empty());
+        s3_mkdir(app.state(), "s".into(), "/mine/folder".into())
+            .await
+            .unwrap();
+        assert!(seen.lock().unwrap()[0].starts_with("PUT /mine/folder/ "));
     }
 }

@@ -315,6 +315,7 @@
   "err.s3.bucketNeeded": "Esta clave no puede listar buckets. Escribe el nombre del bucket en los ajustes de la sesión.",
   "err.s3.accessDenied": "La clave no tiene acceso a este bucket ({error}). Comprueba el nombre del bucket, la clave de acceso y sus permisos.",
   "err.s3.copiesLeft": "No se cambió el nombre de la carpeta: {error}. No se pudieron eliminar las copias ya hechas; elimina {path} antes de volver a intentarlo.",
+  "err.s3.oneBucket": "Esta sesión solo muestra el bucket {bucket}. Para crear otro, usa una sesión sin nombre de bucket.",
   "err.webdav.digestOnly": "El servidor solo acepta un método de inicio de sesión que esta aplicación no admite (como Digest). Activa la autenticación Basic en el servidor.",
   "err.webdav.needUsername": "El servidor pide iniciar sesión. Escribe un nombre de usuario en los ajustes de la sesión.",
   "err.webdav.pathMismatch": "El servidor lista los archivos en una ruta distinta de la solicitada. Revisa la ruta base de la sesión o los ajustes de ruta del proxy inverso.",

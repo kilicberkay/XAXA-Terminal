@@ -315,6 +315,7 @@
   "err.s3.bucketNeeded": "Kunci ini tidak boleh menampilkan daftar bucket. Masukkan nama bucket di pengaturan sesi.",
   "err.s3.accessDenied": "Kunci ini tidak punya akses ke bucket ini ({error}). Periksa nama bucket, access key, dan izinnya.",
   "err.s3.copiesLeft": "Folder tidak diganti namanya: {error}. Salinan yang sudah dibuat tidak dapat dihapus; hapus {path} sebelum mencoba lagi.",
+  "err.s3.oneBucket": "Sesi ini hanya menampilkan bucket {bucket}. Untuk membuat bucket lain, gunakan sesi tanpa nama bucket.",
   "err.webdav.digestOnly": "Server hanya menerima metode masuk yang tidak didukung aplikasi ini (misalnya Digest). Aktifkan autentikasi Basic di server.",
   "err.webdav.needUsername": "Server meminta masuk. Masukkan nama pengguna di pengaturan sesi.",
   "err.webdav.pathMismatch": "Server menampilkan berkas di jalur yang berbeda dari yang diminta. Periksa jalur dasar sesi atau pengaturan jalur reverse proxy.",
