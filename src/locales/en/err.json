@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "This server has no file access over SFTP: {error}. A single file can still be sent by dropping it on the terminal.",
   "err.sftp.timeout": "The remote command timed out.",
   "err.sftp.tooBig": "File is larger than 5 MiB",
+  "err.sftp.commandTooLong": "This is too long for one command on the server. Use shorter text or select fewer items.",
+  "err.sftp.archiveLineBreak": "Not packed: the name “{name}” contains a line break, which the server's archive tool cannot read in a selection this big. Select fewer items or rename it.",
   "err.sftp.unsupportedArchive": "Unsupported archive type. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 or .tar.xz.",
   "err.snippet.command": "Command must be 1–10000 characters",
   "err.snippet.duplicate": "Duplicate command ID",

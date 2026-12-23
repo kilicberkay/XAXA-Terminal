@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Seek as _, Write as _};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -582,7 +583,20 @@ impl server::Handler for Conn {
         let shell = std::process::Command::new("sh");
         session.channel_success(channel)?;
         let root = self.root.clone();
+        let mut ch = ch;
         tokio::spawn(async move {
+            let mut input = tempfile::tempfile().unwrap();
+            // Only a command that reads names gets its input; the others are never sent an EOF.
+            if cmd.contains(".names") {
+                while let Some(msg) = ch.wait().await {
+                    match msg {
+                        ChannelMsg::Data { data } => input.write_all(&data).unwrap(),
+                        ChannelMsg::Eof => break,
+                        _ => {}
+                    }
+                }
+                input.rewind().unwrap();
+            }
             let out = tokio::task::spawn_blocking(move || {
                 let mut process = shell;
                 process
@@ -590,6 +604,7 @@ impl server::Handler for Conn {
                     .arg(cmd)
                     .env("HOME", &root)
                     .current_dir(&root)
+                    .stdin(input)
                     .output()
             })
             .await;
@@ -1164,9 +1179,13 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
-        match self.dirs.get_mut(&key(&handle)).and_then(Option::take) {
-            Some(files) => Ok(Name { id, files }),
-            None => Err(StatusCode::Eof),
+        // 100 entries at a time like OpenSSH: a big folder does not fit into one packet
+        match self.dirs.get_mut(&key(&handle)) {
+            Some(Some(files)) if !files.is_empty() => {
+                let files = files.drain(..files.len().min(100)).collect();
+                Ok(Name { id, files })
+            }
+            _ => Err(StatusCode::Eof),
         }
     }
 

@@ -738,6 +738,14 @@ fn entry_io_err(e: std::io::Error) -> String {
     }
 }
 
+/// Why a folder copy goes on without this entry; None for an error that ends it.
+pub(crate) fn skip_reason(e: &std::io::Error) -> Option<String> {
+    let same = e
+        .raw_os_error()
+        .map_or_else(|| e.kind().into(), std::io::Error::from_raw_os_error);
+    Some(entry_io_err(same)).filter(|reason| skippable(reason))
+}
+
 /// Most skipped entries listed with their reason in a folder transfer's result (`count` stays the real total).
 const MAX_SKIPPED_ITEMS: usize = 500;
 
@@ -1520,6 +1528,14 @@ pub async fn sftp_read_text(
     String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
 }
 
+/// Opening a pipe or a device can block the server's SFTP process, and every other file action with it.
+pub(crate) fn refuse_special(meta: &FileAttributes) -> CmdResult<()> {
+    if meta.permissions.is_some() && meta.file_type() == FileType::Other {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(())
+}
+
 async fn read_bytes_capped_session(
     st: &SftpState,
     conn_id: &str,
@@ -1527,12 +1543,12 @@ async fn read_bytes_capped_session(
     path: &str,
 ) -> CmdResult<Vec<u8>> {
     let too_big = || "err.sftp.tooBig".to_string();
-    if s.metadata(path)
+    let meta = s
+        .metadata(path)
         .await
-        .map_err(|e| session_err(st, conn_id, s, e))?
-        .len()
-        > TEXT_LIMIT
-    {
+        .map_err(|e| session_err(st, conn_id, s, e))?;
+    refuse_special(&meta)?;
+    if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
     let mut buf = Vec::new();
@@ -1555,7 +1571,9 @@ async fn read_bytes_capped_session(
 
 async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
     let too_big = || "err.sftp.tooBig".to_string();
-    if s.metadata(path).await.map_err(sftp_err)?.len() > TEXT_LIMIT {
+    let meta = s.metadata(path).await.map_err(sftp_err)?;
+    refuse_special(&meta)?;
+    if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
     let mut buf = Vec::new();
@@ -1597,6 +1615,14 @@ fn remote_abs(p: &str) -> bool {
     p.starts_with('/') && !p.contains(['\0', '\n', '\r'])
 }
 
+/// Longest command sent to a server: RFC 4253 only promises room for 32,768 bytes, and a server may end the connection
+/// over a packet that is too big for it (OpenSSH does from 256 KiB).
+const COMMAND_LIMIT: usize = 32_000;
+
+fn wrap_command(cmd: &str) -> String {
+    format!("sh -c {}", shell_quote(cmd))
+}
+
 async fn run_ssh_exec(
     ssh: &SshState,
     conn_id: &str,
@@ -1604,13 +1630,28 @@ async fn run_ssh_exec(
     timeout: Duration,
     max_stdout: usize,
 ) -> CmdResult<(Vec<u8>, Vec<u8>, Option<u32>)> {
+    run_ssh_exec_with(ssh, conn_id, cmd, &[], timeout, max_stdout).await
+}
+
+/// `input` goes to the command's standard input, which is left open when there is none.
+async fn run_ssh_exec_with(
+    ssh: &SshState,
+    conn_id: &str,
+    cmd: &str,
+    input: &[u8],
+    timeout: Duration,
+    max_stdout: usize,
+) -> CmdResult<(Vec<u8>, Vec<u8>, Option<u32>)> {
+    let wrapped = wrap_command(cmd);
+    if wrapped.len() > COMMAND_LIMIT {
+        return Err("err.sftp.commandTooLong".into());
+    }
     let deadline = tokio::time::Instant::now() + timeout;
     let handle = ssh.handle(conn_id)?;
     let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.sftp.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    let wrapped = format!("sh -c {}", shell_quote(cmd));
     match tokio::time::timeout_at(deadline, ch.exec(true, wrapped)).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
@@ -1623,11 +1664,28 @@ async fn run_ssh_exec(
         }
     }
 
+    let mut writer = ch.make_writer();
+    let feed = async {
+        // A command that ends without reading everything reports why itself
+        if writer.write_all(input).await.is_ok() {
+            let _ = writer.shutdown().await;
+        }
+    };
+    tokio::pin!(feed);
+    let mut fed = input.is_empty();
     let res = tokio::time::timeout_at(deadline, async {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: Option<u32> = None;
-        while let Some(msg) = ch.wait().await {
+        loop {
+            let msg = tokio::select! {
+                () = &mut feed, if !fed => {
+                    fed = true;
+                    continue;
+                }
+                msg = ch.wait() => msg,
+            };
+            let Some(msg) = msg else { break };
             match msg {
                 ChannelMsg::Data { data } => {
                     let remain = max_stdout.saturating_sub(stdout.len());
@@ -1850,8 +1908,8 @@ pub struct RemoteFindResult {
 fn remote_find_result(stdout: &str) -> RemoteFindResult {
     let mut paths: Vec<String> = stdout
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        // The rest of a name with a line break
+        .filter(|l| l.starts_with('/'))
         .map(ToString::to_string)
         .collect();
     let truncated = paths.len() > REMOTE_FIND_LIMIT;
@@ -1862,20 +1920,74 @@ fn remote_find_result(stdout: &str) -> RemoteFindResult {
 /// Compressing or extracting a large folder takes long; a dead connection is noticed by the SSH keepalive before this.
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
+/// Exit status of `archive_command` for a tar that reads one name per line and a name that holds a line break.
+const LINE_BREAK_STATUS: u32 = 93;
+
+fn is_zip(archive_name: &str) -> bool {
+    archive_name.to_ascii_lowercase().ends_with(".zip")
+}
+
+/// The names for the input of `archive_command`. The `./` keeps one that starts with "-" from being read as an option.
+fn archive_names(names: &[String], zip: bool) -> CmdResult<Vec<u8>> {
+    if zip && names.iter().any(|n| n.contains(['\n', '\r'])) {
+        return Err(line_break_err(names));
+    }
+    let end = if zip { '\n' } else { '\0' };
+    Ok(names
+        .iter()
+        .flat_map(|n| format!("./{n}{end}").into_bytes())
+        .collect())
+}
+
+fn line_break_err(names: &[String]) -> String {
+    let name = names.iter().find(|n| n.contains(['\n', '\r']));
+    let name = name.map_or(String::new(), |n| n.replace(['\n', '\r'], " "));
+    crate::err!("err.sftp.archiveLineBreak", name = name)
+}
+
 /// Writes the archive to `tmp` (see `ssh_remote_archive`) and moves it to its final name once it is complete.
-fn archive_command(dir: &str, names: &[String], archive_name: &str, tmp: &str) -> String {
+/// `piped`: this many bytes of names come through the input (`archive_names`) instead of the command line.
+fn archive_command(
+    dir: &str,
+    names: &[String],
+    piped: Option<usize>,
+    archive_name: &str,
+    tmp: &str,
+) -> String {
+    let line_break = names.iter().any(|n| n.contains('\n'));
     let names: Vec<String> = names.iter().map(|n| shell_quote(n)).collect();
     let names = names.join(" ");
-    let (tmp, dest) = (
+    let (list, tmp, dest) = (
+        shell_quote(&join(dir, &format!("{tmp}.names"))),
         shell_quote(&join(dir, tmp)),
         shell_quote(&join(dir, archive_name)),
     );
     let dir = shell_quote(dir);
-    let pack = if archive_name.to_ascii_lowercase().ends_with(".zip") {
-        format!("cd {dir} && zip -rq {tmp} -- {names}")
-    } else {
-        let flag = tar_compress_flag(archive_name);
-        format!("tar -c{flag}f {tmp} -C {dir} -- {names}")
+    let zip = is_zip(archive_name);
+    let tar = format!("tar -c{}f {tmp} -C {dir}", tar_compress_flag(archive_name));
+    let pack = match (zip, piped) {
+        (true, None) => format!("cd {dir} && zip -rq {tmp} -- {names}"),
+        (true, Some(_)) => format!("cd {dir} && zip -rq {tmp} -@ < {list}"),
+        (false, None) => format!("{tar} -- {names}"),
+        (false, Some(_)) => {
+            // BusyBox tar has no --null, but takes each line as it is
+            let lines = if line_break {
+                format!("(exit {LINE_BREAK_STATUS})")
+            } else {
+                format!("tr '\\0' '\\n' < {list} | {tar} -T -")
+            };
+            format!(
+                "if tar --null -cf /dev/null -T /dev/null 2>/dev/null; then {tar} --null -T {list}; else {lines}; fi"
+            )
+        }
+    };
+    // Stored first: a connection that breaks off ends the input like its real end does, and the archive would miss files
+    let pack = match piped {
+        Some(len) => format!(
+            "cat > {list}; if [ \"$(wc -c < {list})\" -eq {len} ]; then {pack}; \
+             else echo 'the list of names is incomplete' >&2; (exit 2); fi; rc=$?; rm -f {list}; (exit $rc)"
+        ),
+        None => pack,
     };
     // mv would move the archive into a folder of that name. tar's status 1 (a file changed while it was read) leaves a
     // complete archive: it is kept and the warning still reported.
@@ -1902,9 +2014,17 @@ pub async fn ssh_remote_archive(
         return Err("err.fs.invalidPath".into());
     }
     let tmp = format!(".xaxa-{}.part", Uuid::new_v4());
-    let cmd = archive_command(dir, &names, &archive_name, &tmp);
+    let mut cmd = archive_command(dir, &names, None, &archive_name, &tmp);
+    let mut input = Vec::new();
+    if wrap_command(&cmd).len() > COMMAND_LIMIT {
+        input = archive_names(&names, is_zip(&archive_name))?;
+        cmd = archive_command(dir, &names, Some(input.len()), &archive_name, &tmp);
+    }
     let (_, stderr, exit_code) =
-        run_ssh_exec(&ssh, &conn_id, &cmd, ARCHIVE_TIMEOUT, 16 * 1024).await?;
+        run_ssh_exec_with(&ssh, &conn_id, &cmd, &input, ARCHIVE_TIMEOUT, 16 * 1024).await?;
+    if !input.is_empty() && exit_code == Some(LINE_BREAK_STATUS) {
+        return Err(line_break_err(&names));
+    }
     check_exec_status(exit_code, &stderr)
 }
 
@@ -1996,13 +2116,39 @@ async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<Str
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// GNU tar without a UTF-8 locale prints each byte of a non-ASCII character as `\` and three octal digits (0200 or
+/// higher). Only such a backslash is no path separator; after ".." it could still be one on a Windows server.
+fn mask_escaped_bytes(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(c) = rest.chars().next() {
+        if let [b'\\', b'2' | b'3', b'0'..=b'7', b'0'..=b'7', ..] = rest.as_bytes()
+            && !out.ends_with("..")
+        {
+            out.push('?');
+            rest = &rest[4..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
 /// `names`: one entry per line (`zipinfo -1` / `tar -tf`); `long`: the verbose listing (`zipinfo` / `tar -tvf`).
 /// Refuses what could be written outside the destination: absolute entries, `..` components, links that lead out and
 /// entries below a link. A listing that cannot be read for sure is refused too.
 fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
     let refuse = |entry: &str| Err(crate::err!("err.sftp.archiveUnsafe", entry = entry));
     let leads_out = |path: &str| {
-        path.starts_with(['/', '\\']) || path.split(['/', '\\']).any(|seg| seg == "..")
+        let path = if zip {
+            path.into()
+        } else {
+            mask_escaped_bytes(path)
+        };
+        path.starts_with(['/', '\\'])
+            || path.get(1..3) == Some(":\\")
+            || path.split(['/', '\\']).any(|seg| seg == "..")
     };
     let names: Vec<&str> = names.lines().collect();
     if let Some(entry) = names.iter().find(|name| leads_out(name.trim())) {
@@ -2081,12 +2227,15 @@ pub async fn sftp_write_text(
         return Err("err.sftp.tooBig".into());
     }
     let s = session(&ssh, &st, &conn_id).await?;
-    let res = if let Some(ref baseline) = expected_baseline {
-        let (target, _) = write_target(&s, &path, false).await?;
-        write_reviewed_text(&s, &path, &target, baseline, &content).await
-    } else {
-        write_file(&s, path, content.as_bytes()).await
-    };
+    let res = async {
+        if let Some(ref baseline) = expected_baseline {
+            let (target, _) = write_target(&s, &path, false).await?;
+            write_reviewed_text(&s, &path, &target, baseline, &content).await
+        } else {
+            write_file(&s, path, content.as_bytes()).await
+        }
+    }
+    .await;
     res.inspect_err(|e| {
         if !matches!(
             e.split_once('|').map(|(k, _)| k).unwrap_or(e.as_str()),
@@ -2346,6 +2495,7 @@ pub(crate) fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 
 /// Size and FNV-1a hash of a remote file; at most `cap + 1` bytes are read (a bigger file differs anyway).
 pub(crate) async fn fingerprint(s: &SftpSession, path: &str, cap: u64) -> CmdResult<(u64, u64)> {
+    refuse_special(&s.metadata(path).await.map_err(sftp_err)?)?;
     let mut file = s
         .open(path)
         .await
@@ -4680,14 +4830,26 @@ pub fn transfer_pause(st: State<'_, SftpState>, transfer_id: String) -> CmdResul
     Ok(())
 }
 
+/// Owner in `SftpState::parts` of what is only kept to be deleted once its connection is back.
+const DISCARDED: &str = "discarded";
+
 async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part) {
-    match part {
+    match &part {
         Part::Local { path, .. } => {
             let _ = tokio::fs::remove_file(path).await;
         }
-        Part::Remote { conn_id, path, .. } => {
-            if let Ok(s) = session(ssh, st, &conn_id).await {
+        Part::Remote {
+            conn_id,
+            path,
+            target,
+            ..
+        } => {
+            if let Ok(s) = session(ssh, st, conn_id).await {
                 let _ = s.remove_file(path).await;
+            } else if path != target {
+                // Someone may replace a file under its real name until then, so only a temp file is noted
+                let key = part_key(DISCARDED, path);
+                st.record_part(&key, part, true);
             }
         }
     }
@@ -4712,9 +4874,33 @@ pub fn transfer_rebind_conn(
             *conn_id = new_conn_id.clone();
         }
     }
+    let discarded: Vec<Part> = parts
+        .extract_if(|key, part| {
+            part_owner(key) == Some(DISCARDED)
+                && matches!(part, Part::Remote { conn_id, .. } if *conn_id == new_conn_id)
+        })
+        .map(|(_, part)| part)
+        .collect();
     drop(parts);
     st.persist_parts();
+    if !discarded.is_empty() {
+        tauri::async_runtime::spawn(async move {
+            for part in discarded {
+                discard_part(&app.state(), &app.state(), &app.state(), part).await;
+            }
+        });
+    }
     Ok(())
+}
+
+async fn discard_part(ssh: &SshState, st: &SftpState, ftp: &crate::ftp::FtpState, part: Part) {
+    // An FTP upload's part is deleted over its FTP connection.
+    if let Part::Remote { conn_id, path, .. } = &part
+        && ftp.remove_part(conn_id, path).await
+    {
+        return;
+    }
+    cleanup_part(ssh, st, part).await;
 }
 
 /// After a restart: the remote parts of a restored transfer are reached through its new connection.
@@ -4770,13 +4956,7 @@ pub async fn transfer_discard(
             }
             old.clone_from(new);
         }
-        // An FTP upload's part is deleted over its FTP connection.
-        if let Part::Remote { conn_id, path, .. } = &part
-            && ftp.remove_part(conn_id, path).await
-        {
-            continue;
-        }
-        cleanup_part(&ssh, &st, part).await;
+        discard_part(&ssh, &st, &ftp, part).await;
     }
     Ok(())
 }
@@ -4988,11 +5168,12 @@ mod tests {
         assert!(res.truncated);
         assert_eq!(res.paths.len(), super::REMOTE_FIND_LIMIT);
         assert_eq!(res.paths.last().unwrap(), "/srv/f99");
-        let res = super::remote_find_result("/srv/a\n\n  /srv/b  \n");
+        // A name may end with a space; the rest of a name with a line break is no path
+        let res = super::remote_find_result("/srv/a\n\n/srv/b  \nrest\n/srv/ c\n");
         assert_eq!(
             res,
             super::RemoteFindResult {
-                paths: vec!["/srv/a".into(), "/srv/b".into()],
+                paths: vec!["/srv/a".into(), "/srv/b  ".into(), "/srv/ c".into()],
                 truncated: false
             }
         );
@@ -5102,6 +5283,45 @@ mod tests {
         let link = "lrwxrwxrwx  3.0 unx        4 bx stor 24-Jan-01 00:00 link";
         assert!(check_archive_listing("link", link, true).is_err());
         assert!(check_archive_listing("../x", "", true).is_err());
+    }
+
+    /// GNU tar without a UTF-8 locale prints `Ş` as `\305\236`; no other backslash is taken for a part of a name.
+    #[test]
+    fn archive_listing_reads_the_escaped_bytes_of_gnu_tar() {
+        let check = |name: &str, rest: &str, kind: char| {
+            let long = format!("{kind}rw-r--r-- alice/alice 0 2024-01-01 00:00 {name}{rest}\n");
+            check_archive_listing(&format!("{name}\n"), &long, false)
+        };
+        assert_eq!(check(r"\305\236irket/", "", 'd'), Ok(()));
+        assert_eq!(check(r"\305\236irket/\303\274.txt", "", '-'), Ok(()));
+        assert_eq!(check(r"a/link", r" -> \303\274.txt", 'l'), Ok(()));
+        for bad in [
+            r"\056\056/",
+            r"\056\056/x",
+            r"\057etc",
+            r"\177x",
+            r"\\",
+            r"\\305\236x",
+            r"\",
+            r"\30",
+            r"\3x5y",
+            r"\400x",
+            r"\server\share",
+            r"\\server\share",
+            r"C:\",
+            r"C:\x",
+            r"..\305x",
+            r"\305\236/../x",
+            r"a/\305\236/../../x",
+            r"..\305x/../y",
+            r"\305\..\x",
+            "/\\305\\236",
+        ] {
+            assert!(check(bad, "", '-').is_err(), "{bad}");
+        }
+        assert!(check("link", r" -> \305\236/../../x", 'l').is_err());
+        // zip never prints such escapes
+        assert!(check_archive_listing(r"\305\236x", "", true).is_err());
     }
 
     #[test]
@@ -5615,7 +5835,7 @@ mod tests {
         std::fs::write(d.path().join("it's/a.txt"), "a").unwrap();
         let run = |names: &[&str], archive: &str| {
             let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-            let cmd = archive_command(dir, &names, archive, ".xaxa-1.part");
+            let cmd = archive_command(dir, &names, None, archive, ".xaxa-1.part");
             std::process::Command::new("sh")
                 .args(["-c", &cmd])
                 .output()
@@ -5648,7 +5868,7 @@ mod tests {
         }
         // tar fails: the old archive stays, the temp file goes, the error text arrives
         std::fs::write(d.path().join("b.tar"), "old").unwrap();
-        let script = archive_command(dir, &["it's".into()], "b.tar", ".xaxa-1.part").replace(
+        let script = archive_command(dir, &["it's".into()], None, "b.tar", ".xaxa-1.part").replace(
             "tar -cf",
             "false; echo cut >&2; sh -c 'echo half > \"$0\"; exit 2'",
         );
@@ -5670,6 +5890,105 @@ mod tests {
             0
         );
         assert_eq!(names(), ["-x.tar.gz", "b.tar", "d.tar", "it's"]);
+    }
+
+    /// Names from the input reach tar and zip as they are: no option, no pattern, nothing trimmed or split.
+    #[cfg(unix)]
+    #[test]
+    fn archive_names_from_the_input_are_taken_literally() {
+        use std::io::{Seek as _, Write as _};
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_str().unwrap();
+        let mut names: Vec<String> = [
+            "-rf",
+            "--exclude=*",
+            "-C",
+            " lead",
+            "trail ",
+            "it's",
+            "*",
+            "@",
+            "a\\b",
+            "\"q\"",
+            "Ş ü",
+            "sub",
+        ]
+        .map(String::from)
+        .into();
+        for name in names.iter().filter(|n| *n != "sub") {
+            std::fs::write(d.path().join(name), "x").unwrap();
+        }
+        std::fs::create_dir(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/f"), "x").unwrap();
+        std::fs::write(d.path().join("not selected"), "x").unwrap();
+        // `cut`: how much of the input does not arrive
+        let run = |names: &[String], archive: &str, cut: usize| {
+            let list = archive_names(names, archive.ends_with(".zip")).unwrap();
+            let mut input = tempfile::tempfile().unwrap();
+            input.write_all(&list[..list.len() - cut]).unwrap();
+            input.rewind().unwrap();
+            let cmd = archive_command(dir, names, Some(list.len()), archive, ".xaxa-1.part");
+            std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .stdin(input)
+                .output()
+                .unwrap()
+        };
+        let pack = |names: &[String], archive: &str| {
+            let out = run(names, archive, 0);
+            assert!(out.status.success(), "{archive}: {out:?}");
+        };
+        let unpacked = |tool: &str, args: &[&str]| {
+            let out = tempfile::tempdir().unwrap();
+            let done = std::process::Command::new(tool)
+                .args(args)
+                .current_dir(out.path())
+                .status()
+                .unwrap();
+            assert!(done.success());
+            assert!(out.path().join("sub/f").is_file());
+            let mut v: Vec<_> = std::fs::read_dir(out.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            v.sort();
+            v
+        };
+        names.sort();
+        if std::process::Command::new("zip").arg("-v").output().is_ok() {
+            pack(&names, "a.zip");
+            let zip = d.path().join("a.zip");
+            assert_eq!(unpacked("unzip", &["-q", zip.to_str().unwrap()]), names);
+        }
+        for bad in ["a\nb", "a\rb"] {
+            let e = archive_names(&[bad.into()], true).unwrap_err();
+            assert!(e.starts_with("err.sftp.archiveLineBreak|"), "{e}");
+        }
+        // tar takes a name with a line break too
+        names.push("a\nb".into());
+        names.sort();
+        std::fs::write(d.path().join("a\nb"), "x").unwrap();
+        // shortcut: only GNU tar and bsdtar read names this way; skipped where the local tar cannot.
+        let reads = ["--null", "-cf", "/dev/null", "-T", "/dev/null"];
+        if std::process::Command::new("tar")
+            .args(reads)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            pack(&names, "a.tar.gz");
+            let tar = d.path().join("a.tar.gz");
+            assert_eq!(unpacked("tar", &["-xzf", tar.to_str().unwrap()]), names);
+        }
+        // The connection broke off before all names arrived: no archive with files missing
+        std::fs::write(d.path().join("old.tar"), "old").unwrap();
+        for archive in ["cut.tar", "cut.zip", "old.tar"] {
+            let out = run(&["sub".into(), "@".into()], archive, 4);
+            assert_eq!(out.status.code(), Some(2), "{archive}: {out:?}");
+        }
+        assert_eq!(std::fs::read(d.path().join("old.tar")).unwrap(), b"old");
+        let left = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap());
+        let mut left = left.map(|e| e.file_name().into_string().unwrap());
+        assert!(!left.any(|n| n.starts_with("cut") || n.contains(".part")));
     }
 
     #[tokio::test(start_paused = true)]

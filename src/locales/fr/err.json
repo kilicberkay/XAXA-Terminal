@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "Ce serveur n’offre pas d’accès aux fichiers par SFTP : {error}. Vous pouvez toujours envoyer un fichier en le déposant sur le terminal.",
   "err.sftp.timeout": "La commande distante a expiré.",
   "err.sftp.tooBig": "Le fichier dépasse 5 Mio",
+  "err.sftp.commandTooLong": "C'est trop long pour une seule commande sur le serveur. Utilisez un texte plus court ou sélectionnez moins d'éléments.",
+  "err.sftp.archiveLineBreak": "Non compressé : le nom « {name} » contient un saut de ligne que l'outil d'archivage du serveur ne peut pas lire dans une sélection aussi grande. Sélectionnez moins d'éléments ou renommez-le.",
   "err.sftp.unsupportedArchive": "Type d'archive non pris en charge. Utilisez .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.",
   "err.snippet.command": "La commande doit comporter de 1 à 10000 caractères",
   "err.snippet.duplicate": "Identifiant de commande en double",

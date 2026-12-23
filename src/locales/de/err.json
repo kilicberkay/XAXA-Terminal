@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "Dieser Server bietet keinen Dateizugriff über SFTP: {error}. Einzelne Dateien lassen sich weiterhin durch Ziehen auf das Terminal senden.",
   "err.sftp.timeout": "Zeitüberschreitung beim Remote-Befehl.",
   "err.sftp.tooBig": "Die Datei ist größer als 5 MiB",
+  "err.sftp.commandTooLong": "Das ist zu lang für einen einzelnen Befehl auf dem Server. Verwende kürzeren Text oder wähle weniger Elemente aus.",
+  "err.sftp.archiveLineBreak": "Nicht gepackt: Der Name „{name}“ enthält einen Zeilenumbruch, den das Archivprogramm des Servers bei einer so großen Auswahl nicht lesen kann. Wähle weniger Elemente aus oder benenne es um.",
   "err.sftp.unsupportedArchive": "Nicht unterstützter Archivtyp. Verwende .zip, .tar, .tar.gz, .tgz, .tar.bz2 oder .tar.xz.",
   "err.snippet.command": "Der Befehl muss 1–10000 Zeichen lang sein",
   "err.snippet.duplicate": "Doppelte Befehls-ID",

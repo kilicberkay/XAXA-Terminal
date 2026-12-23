@@ -141,6 +141,8 @@
   "err.sftp.subsystem": "此服务器不支持通过 SFTP 访问文件：{error}。仍可将单个文件拖放到终端来发送。",
   "err.sftp.timeout": "远程命令超时。",
   "err.sftp.tooBig": "文件大于 5 MiB",
+  "err.sftp.commandTooLong": "内容过长，无法在服务器上作为一条命令执行。请使用更短的文本或选择更少的项目。",
+  "err.sftp.archiveLineBreak": "未打包：名称“{name}”包含换行符，选择的项目过多时服务器的归档工具无法读取它。请选择更少的项目或重命名。",
   "err.sftp.unsupportedArchive": "不支持的压缩包类型。请使用 .zip、.tar、.tar.gz、.tgz、.tar.bz2 或 .tar.xz。",
   "err.snippet.command": "命令必须为 1–10000 个字符",
   "err.snippet.duplicate": "命令 ID 重复",
