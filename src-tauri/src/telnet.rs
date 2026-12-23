@@ -159,6 +159,16 @@ fn com_settings(c: crate::profiles::SerialProfileConfig) -> [Vec<u8>; 5] {
     ]
 }
 
+/// Whether a NEW-ENVIRON SEND (RFC 1572) wants USER: it lists nothing, VAR without a name (all of them) or VAR USER.
+/// VAR (0) and USERVAR (3) start a name, ESC (2) makes the next byte part of it.
+fn asks_for_user(request: &[u8]) -> bool {
+    request.is_empty()
+        || request.iter().enumerate().any(|(i, &b)| {
+            let name = request[i + 1..].split(|&b| b == 0 || b == 3).next();
+            b == 0 && (i == 0 || request[i - 1] != 2) && matches!(name, Some(b"" | b"USER"))
+        })
+}
+
 struct TelnetParser {
     com_enabled: bool,
     binary_in: bool,
@@ -203,6 +213,10 @@ impl TelnetParser {
 
     fn feed(&mut self, input: &[u8], out_data: &mut Vec<u8>, out_reply: &mut Vec<u8>) {
         for &b in input {
+            // A command other than SE ends an unfinished subnegotiation, which is dropped
+            if self.state == ParseState::SubnegIac && !matches!(b, IAC | SE) {
+                self.state = ParseState::Iac;
+            }
             match self.state {
                 ParseState::Data => {
                     if b == IAC {
@@ -356,12 +370,9 @@ impl TelnetParser {
                         }
                         self.state = ParseState::Subneg;
                     }
-                    SE => {
-                        self.handle_subneg(out_reply);
-                        self.subneg.clear();
-                        self.state = ParseState::Data;
-                    }
+                    // SE
                     _ => {
+                        self.handle_subneg(out_reply);
                         self.subneg.clear();
                         self.state = ParseState::Data;
                     }
@@ -400,13 +411,7 @@ impl TelnetParser {
             && let Some(request) = self.subneg.strip_prefix(&[OPT_NEW_ENVIRON, 1])
         {
             out_reply.extend_from_slice(&[IAC, SB, OPT_NEW_ENVIRON, 0]);
-            if request.is_empty()
-                || request.strip_prefix(&[0]).is_some_and(|names| {
-                    names
-                        .split(|&b| b == 0 || b == 3)
-                        .any(|name| name.is_empty() || name == b"USER")
-                })
-            {
+            if asks_for_user(request) {
                 out_reply.extend_from_slice(b"\0USER\x01");
                 out_reply.extend_from_slice(self.options.user.as_bytes());
             }
@@ -857,6 +862,52 @@ mod tests {
         assert_eq!(reply, b"\xff\xfa\x18\x00VT100\xff\xf0");
         parser.options.user.push('\r');
         assert!(parser.options.validate().is_err());
+    }
+
+    #[test]
+    fn telnet_user_is_sent_wherever_the_request_asks_for_it() {
+        for (request, sent) in [
+            (&b""[..], true),
+            (b"\0\x03", true),
+            (b"\x03\0", true),
+            (b"\0USER", true),
+            (b"\x03X\0USER", true),
+            // IBM i (RFC 4777), with a seed that contains an escaped VAR
+            (b"\x03IBMRSEEDabc\x02\0efgh\0\x03", true),
+            (b"\x03IBMRSEEDabc\x02\0", false),
+            (b"\x03", false),
+            (b"\0DISPLAY", false),
+            (b"\x03USER", false),
+        ] {
+            let (mut parser, _) = make_parser(80, 24);
+            parser.options.user = "alice".into();
+            let mut input = vec![IAC, DO, OPT_NEW_ENVIRON, IAC, SB, OPT_NEW_ENVIRON, 1];
+            input.extend(request);
+            input.extend([IAC, SE]);
+            let mut reply = vec![];
+            parser.feed(&input, &mut vec![], &mut reply);
+            let answer: &[u8] = if sent {
+                b"\xff\xfb\x27\xff\xfa\x27\0\0USER\x01alice\xff\xf0"
+            } else {
+                b"\xff\xfb\x27\xff\xfa\x27\0\xff\xf0"
+            };
+            assert_eq!(reply, answer, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_ends_an_unfinished_subnegotiation() {
+        let (mut parser, _) = make_parser(80, 24);
+        let (mut data, mut reply) = (vec![], vec![]);
+        let input = [
+            &[IAC, SB, OPT_TTYPE, 1, IAC, WILL, OPT_ECHO][..],
+            b"ok",
+            &[IAC, SB, 99, IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+        ]
+        .concat();
+        parser.feed(&input, &mut data, &mut reply);
+        assert_eq!(data, b"ok");
+        assert_eq!(reply, b"\xff\xfd\x01\xff\xfa\x18\0xterm-256color\xff\xf0");
     }
 
     #[test]
