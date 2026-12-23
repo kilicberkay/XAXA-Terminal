@@ -2014,13 +2014,39 @@ async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<Str
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// GNU tar without a UTF-8 locale prints each byte of a non-ASCII character as `\` and three octal digits (0200 or
+/// higher). Only such a backslash is no path separator; after ".." it could still be one on a Windows server.
+fn mask_escaped_bytes(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(c) = rest.chars().next() {
+        if let [b'\\', b'2' | b'3', b'0'..=b'7', b'0'..=b'7', ..] = rest.as_bytes()
+            && !out.ends_with("..")
+        {
+            out.push('?');
+            rest = &rest[4..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
 /// `names`: one entry per line (`zipinfo -1` / `tar -tf`); `long`: the verbose listing (`zipinfo` / `tar -tvf`).
 /// Refuses what could be written outside the destination: absolute entries, `..` components, links that lead out and
 /// entries below a link. A listing that cannot be read for sure is refused too.
 fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
     let refuse = |entry: &str| Err(crate::err!("err.sftp.archiveUnsafe", entry = entry));
     let leads_out = |path: &str| {
-        path.starts_with(['/', '\\']) || path.split(['/', '\\']).any(|seg| seg == "..")
+        let path = if zip {
+            path.into()
+        } else {
+            mask_escaped_bytes(path)
+        };
+        path.starts_with(['/', '\\'])
+            || path.get(1..3) == Some(":\\")
+            || path.split(['/', '\\']).any(|seg| seg == "..")
     };
     let names: Vec<&str> = names.lines().collect();
     if let Some(entry) = names.iter().find(|name| leads_out(name.trim())) {
@@ -5154,6 +5180,45 @@ mod tests {
         let link = "lrwxrwxrwx  3.0 unx        4 bx stor 24-Jan-01 00:00 link";
         assert!(check_archive_listing("link", link, true).is_err());
         assert!(check_archive_listing("../x", "", true).is_err());
+    }
+
+    /// GNU tar without a UTF-8 locale prints `Ş` as `\305\236`; no other backslash is taken for a part of a name.
+    #[test]
+    fn archive_listing_reads_the_escaped_bytes_of_gnu_tar() {
+        let check = |name: &str, rest: &str, kind: char| {
+            let long = format!("{kind}rw-r--r-- alice/alice 0 2024-01-01 00:00 {name}{rest}\n");
+            check_archive_listing(&format!("{name}\n"), &long, false)
+        };
+        assert_eq!(check(r"\305\236irket/", "", 'd'), Ok(()));
+        assert_eq!(check(r"\305\236irket/\303\274.txt", "", '-'), Ok(()));
+        assert_eq!(check(r"a/link", r" -> \303\274.txt", 'l'), Ok(()));
+        for bad in [
+            r"\056\056/",
+            r"\056\056/x",
+            r"\057etc",
+            r"\177x",
+            r"\\",
+            r"\\305\236x",
+            r"\",
+            r"\30",
+            r"\3x5y",
+            r"\400x",
+            r"\server\share",
+            r"\\server\share",
+            r"C:\",
+            r"C:\x",
+            r"..\305x",
+            r"\305\236/../x",
+            r"a/\305\236/../../x",
+            r"..\305x/../y",
+            r"\305\..\x",
+            "/\\305\\236",
+        ] {
+            assert!(check(bad, "", '-').is_err(), "{bad}");
+        }
+        assert!(check("link", r" -> \305\236/../../x", 'l').is_err());
+        // zip never prints such escapes
+        assert!(check_archive_listing(r"\305\236x", "", true).is_err());
     }
 
     #[test]
