@@ -387,10 +387,11 @@ impl VncManager {
             messages.push(encode_fb_update_request(false, 0, 0, w, h));
         }
         if !messages.is_empty() {
-            let slots = s
-                .write_tx
-                .try_reserve_many(messages.len())
-                .map_err(|e| crate::rdp::queue_error(e, "err.vnc.closed"))?;
+            let slots = s.write_tx.try_reserve_many(messages.len()).map_err(|e| {
+                // Its frames are dropped either way: showing it again has to ask for the whole screen.
+                flow.hidden = true;
+                crate::rdp::queue_error(e, "err.vnc.closed")
+            })?;
             for (slot, message) in slots.zip(messages) {
                 slot.send(message);
             }
@@ -2250,6 +2251,11 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 on_frame,
             );
             sessions.insert(conn_id.clone(), handle);
+            drop(sessions);
+            // Locked while it connected: `lock_desktops` did not see this session.
+            if !crate::vault::is_unlocked() {
+                state.lock_desktops();
+            }
             return Ok(VncConnectResult::Connected {
                 conn_id,
                 width,
@@ -3451,6 +3457,13 @@ mod tests {
         mgr.lock_desktops();
         assert!(flow.lock().unwrap().hidden);
         assert_eq!(rx.try_recv().unwrap(), set_continuous(false, 800, 600));
+        mgr.set_output_visible("v1", true).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
+        assert_eq!(rx.try_recv().unwrap(), full);
+        // Also with a full write queue: frames are dropped while it is locked, so the picture has to be asked for again.
+        while mgr.send_cmd("v1", vec![0], false).is_ok() {}
+        mgr.lock_desktops();
+        while rx.try_recv().is_ok() {}
         mgr.set_output_visible("v1", true).unwrap();
         assert_eq!(rx.try_recv().unwrap(), set_continuous(true, 800, 600));
         assert_eq!(rx.try_recv().unwrap(), full);
