@@ -786,7 +786,6 @@ pub async fn telnet_open<R: Runtime>(
     let _ = stream.set_nodelay(true);
     // Keeps the DM of a Synch, sent as urgent data, in its place after the IAC
     let _ = socket2::SockRef::from(&stream).set_out_of_band_inline(true);
-    let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
     let (mut handle, mut parts) = prepare_session(stream, screen.cols, screen.rows);
@@ -810,6 +809,8 @@ pub async fn telnet_open<R: Runtime>(
             );
         });
     }
+    // After the negotiation: a refused session leaves no empty log
+    let log = crate::session_log::open_auto(&app, log).await?;
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
         log.start(id.clone());
@@ -1598,6 +1599,32 @@ mod tests {
             [true, false].map(|remote| serde_json::json!({"termId": id, "remote": remote}))
         );
         term::term_close(app.state(), id).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_rfc2217_session_leaves_no_log_file() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(&[IAC, DONT, COM_PORT]).await.unwrap();
+            let _ = sock.read_to_end(&mut Vec::new()).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log = serde_json::from_value(serde_json::json!({
+            "name": "sw", "dir": dir.path(), "plain": true, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let options = TelnetOptions {
+            rfc2217: Some(Default::default()),
+            ..Default::default()
+        };
+        let err = open_on(&app, port, Some(options), Some(log))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "err.serial.rfc2217");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.
