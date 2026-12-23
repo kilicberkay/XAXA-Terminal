@@ -496,6 +496,7 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                             fs.lock().unwrap().remove(&arg);
                             "250 OK\r\n".into()
                         }
+                        "RMD" if is_dir(&arg) => "550 Directory not empty.\r\n".into(),
                         "SIZE" => match fs.lock().unwrap().get(&arg) {
                             Some(Some(bytes)) => format!("213 {}\r\n", bytes.len()),
                             _ => "550 Not found\r\n".into(),

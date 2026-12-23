@@ -454,6 +454,8 @@ struct Listing {
     /// Seconds the server's LIST times are ahead of UTC (they carry no time zone); None until measured.
     shift: Option<i64>,
     recent: Option<RecentListing>,
+    /// The server's words for a refused RMD of a folder that holds something, see `not_empty_words`.
+    not_empty: Option<String>,
     /// The server has no SITE CHMOD: an existing file is overwritten in place without trying it again.
     no_chmod: bool,
 }
@@ -472,6 +474,7 @@ impl Listing {
             latin1,
             shift: None,
             recent: None,
+            not_empty: None,
             no_chmod: false,
         }
     }
@@ -2546,7 +2549,12 @@ async fn remove_moved<T: TokioTlsStream + Send>(
                 Some(Ok(_)) => {
                     entered.insert(dir);
                 }
-                Some(Err(e)) if e.starts_with("err.ftp.folderElsewhere") => failed.push((dir, e)),
+                Some(Err(e))
+                    if e.starts_with("err.ftp.folderElsewhere")
+                        || original_moved_cause(&e).is_some() =>
+                {
+                    failed.push((dir, e));
+                }
                 // Not there any more, or not readable: like any folder that stays.
                 Some(Err(_)) => {}
             }
@@ -2607,42 +2615,200 @@ async fn enter_folders<T: TokioTlsStream + Send>(
 ) -> CmdResult<Vec<Option<Outcome>>> {
     let errands: Vec<_> = dirs.iter().map(|(dir, _)| Errand::Unlink(dir)).collect();
     let removed = run_errands(stream, listing, closed, extra, &errands, done).await?;
-    // ProFTPD shows a link as entered in PWD, so its real path does not tell. Its RMD does: a folder that holds
-    // something is "not empty", a link is "not a directory". Permissions are checked before that, so without them it
-    // may be either.
-    let says = |refusal: &str, words: &[&str]| {
-        let refusal = refusal.to_ascii_lowercase();
-        // The reply may name the folder, and that name may hold one of the words.
-        !refusal.contains("not empty") && words.iter().any(|w| refusal.contains(w))
-    };
-    let is_link = |refusal: &str| says(refusal, &["not a directory"]);
-    let unsure = |refusal: &str| {
-        says(
-            refusal,
-            &["denied", "permission", "not permitted", "read-only"],
-        )
-    };
+    let mut tried = HashSet::new();
+    let mut found = Vec::with_capacity(dirs.len());
+    for (dir, removed) in dirs.iter().zip(removed) {
+        found.push(match removed {
+            Ok(_) => None,
+            Err(e) => Some(is_folder(stream, listing, closed, dir, e, &mut tried).await?),
+        });
+    }
     let errands: Vec<_> = dirs
         .iter()
-        .zip(&removed)
-        .filter(|(_, removed)| {
-            let refusal = removed.as_ref().err();
-            refusal.is_some_and(|e| !is_link(e) && !unsure(e))
+        .zip(&found)
+        .filter_map(|((dir, real), found)| match found {
+            Some(Ok(sure)) => Some(Errand::ListReal(dir, real, *sure)),
+            _ => None,
         })
-        .map(|((dir, real), _)| Errand::ListReal(dir, real))
         .collect();
     let listed = run_errands(stream, listing, closed, extra, &errands, |_| ()).await?;
     let mut listed = listed.into_iter();
-    Ok(dirs
-        .iter()
-        .zip(removed)
-        .map(|((dir, _), removed)| match removed {
-            Ok(_) => None,
-            Err(e) if is_link(&e) => Some(Err(folder_elsewhere(dir))),
-            Err(e) if unsure(&e) => Some(Err(e)),
-            Err(_) => listed.next(),
+    Ok(found
+        .into_iter()
+        .map(|found| match found? {
+            Ok(_) => listed.next(),
+            Err(e) => Some(Err(e)),
         })
         .collect())
+}
+
+/// Whether the refused RMD (`error`) proves that `dir` (path, `real_path`) is a folder and no link: Ok(false) if only
+/// together with `check_deletable`; Err: it is not entered, and why. The real path is not enough: ProFTPD shows a link
+/// as entered in PWD. But a folder that holds something is "not empty" and a link is "not a directory"; permissions
+/// come before both, so without them it may be either. `tried`: folders in which nothing could be created.
+async fn is_folder<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    (dir, real): &(String, String),
+    error: String,
+    tried: &mut HashSet<String>,
+) -> CmdResult<CmdResult<bool>> {
+    let reply = refusal_words(&error);
+    // vsftpd says this whatever the reason is. But it lists links as links, and its PWD resolves them.
+    if reply == " 550 remove directory operation failed " {
+        return Ok(Ok(true));
+    }
+    let refusal = without_names(&reply, dir, real);
+    let says = |text: &str| refusal.contains(text);
+    let link = says(" not a directory ");
+    let denied = [" denied ", " permission ", " not permitted ", " read only "]
+        .into_iter()
+        .any(says);
+    // At the end, as names of unknown folders may come before it; a name with these words may be sent in another encoding.
+    let not_empty = refusal.ends_with(" not empty ")
+        && ![dir, real]
+            .into_iter()
+            .any(|p| words(p).contains(" not empty "));
+    match (not_empty, link, denied) {
+        (true, false, false) => return Ok(Ok(true)),
+        (false, true, _) => return Ok(Err(folder_elsewhere(dir))),
+        (false, false, true) => return Ok(Err(error)),
+        _ => {}
+    }
+    // Another language: the server's own words are learned.
+    let learned = || {
+        let words = listing.lock().unwrap().not_empty.clone();
+        words.map(|words| without_names(&words, dir, real) == refusal)
+    };
+    if learned() == Some(true) {
+        return Ok(Ok(false));
+    }
+    if real_dir(stream, closed, dir, false).await?.is_none() {
+        // Not there any more, or not readable.
+        return Ok(Err(error));
+    }
+    let parent = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+    if learned().is_none() && tried.insert(parent.to_string()) {
+        let words = not_empty_words(stream, listing, dir.trim_end_matches('/'), real).await?;
+        listing.lock().unwrap().not_empty = words;
+        if learned() == Some(true) {
+            return Ok(Ok(false));
+        }
+    }
+    Ok(Err(folder_elsewhere(dir)))
+}
+
+/// What the server answers to the RMD of a folder that holds something, asked of a temporary one beside `dir`; without
+/// names, and empty if it says the same of a file, so that its words do not tell a folder from a link. None: it could
+/// not be asked here.
+/// shortcut: if the connection drops meanwhile the hidden folder stays, delete it over a new login if that ever shows.
+async fn not_empty_words<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    dir: &str,
+    real: &str,
+) -> CmdResult<Option<String>> {
+    // A cancel does not stop it before the folder is deleted again.
+    let _unfinished = Waiting::new(&UNFINISHED);
+    let steady = watch::channel(false).0;
+    let id = Uuid::new_v4().simple().to_string();
+    let suffix = format!(".xaxa-{}.tmp", &id[..8]);
+    let tmp = crate::sftp::sibling(dir, ".", &suffix);
+    let real_tmp = crate::sftp::sibling(real, ".", &suffix);
+    let file = join_remote(&tmp, file_name_of(&tmp));
+    match run_errand(stream, listing, &steady, &Errand::Mkdir(&tmp)).await {
+        Ok(_) => {}
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    }
+    let stored = store_bytes(stream, &steady, &file, b"").await;
+    if let Err(e) = &stored
+        && ends_session(e)
+        // The server's data port was not reached, which its control connection survives.
+        && !e.starts_with(FTP_DATA_UNREACHABLE)
+    {
+        return Err(e.clone());
+    }
+    let mut said = Vec::new();
+    let mut errands = vec![Errand::Rm(&file), Errand::Rmdir(&tmp)];
+    if stored.is_ok() {
+        errands.splice(..0, [Errand::Rmdir(&tmp), Errand::Rmdir(&file)]);
+    }
+    for errand in &errands {
+        match run_errand(stream, listing, &steady, errand).await {
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(e) => said.push(without_names(&refusal_words(&e), &tmp, &real_tmp)),
+            Ok(_) => said.push(String::new()),
+        }
+    }
+    match stored {
+        Ok(()) if said[0] != said[1] => Ok(Some(said.swap_remove(0))),
+        Ok(()) => Ok(Some(String::new())),
+        // Another data mode may work: the caller tries again with it.
+        Err(e) if ends_session(&e) || no_data_connection(&e) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Renames the folder and back: a server that says "cannot delete" both of a full folder and of one that may not be
+/// deleted would otherwise pass off somebody else's link in a shared folder (sticky bit) as a full folder. Renaming
+/// needs the same right as deleting.
+async fn check_deletable<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    dir: &str,
+) -> CmdResult<()> {
+    let _unfinished = Waiting::new(&UNFINISHED);
+    let steady = watch::channel(false).0;
+    let id = Uuid::new_v4().simple().to_string();
+    let aside = crate::sftp::sibling(
+        dir.trim_end_matches('/'),
+        "",
+        &format!(".xaxa-{}.tmp", &id[..8]),
+    );
+    let mut rename = async |from: &str, to: &str| {
+        ftp_step(&steady, async {
+            stream.rename(from, to).await.map_err(ftp_err)
+        })
+        .await
+    };
+    match rename(dir, &aside).await {
+        Ok(()) => {}
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Err(folder_elsewhere(dir)),
+    }
+    rename(&aside, dir)
+        .await
+        .map_err(|e| crate::err!("err.ftp.originalMoved", path = aside, error = e))
+}
+
+/// The words of a text in lower case, each between spaces.
+fn words(text: &str) -> String {
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    format!(" {} ", words.join(" ").to_lowercase())
+}
+
+/// The words of the reply in an error of `ftp_err`.
+fn refusal_words(error: &str) -> String {
+    let params = error.split_once('|').map_or("", |(_, params)| params);
+    let params: serde_json::Value = serde_json::from_str(params).unwrap_or_default();
+    let reply = params["reply"].as_str().or(params["error"].as_str());
+    words(reply.unwrap_or(error))
+}
+
+/// `text` (of `words`) without the folder's name in it, which may be any words.
+fn without_names(text: &str, path: &str, real: &str) -> String {
+    let mut text = text.to_string();
+    for name in [real, path, file_name_of(path)] {
+        let name = words(name);
+        while !name.trim().is_empty() && text.contains(&name) {
+            text = text.replace(&name, " ");
+        }
+    }
+    text
 }
 
 /// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
@@ -4134,8 +4300,9 @@ async fn download_on_extra(
 /// A command of a folder scan, upload or delete; any session can run it.
 enum Errand<'a> {
     List(&'a str),
-    /// Lists the folder only if it is really at the second path, see `enter_folders`.
-    ListReal(&'a str, &'a str),
+    /// Lists the folder only if it is really at the second path; without `true` only if it could also be deleted, see
+    /// `enter_folders`.
+    ListReal(&'a str, &'a str, bool),
     /// Deletes what is listed as a folder, but nothing inside it: a link or an empty folder.
     Unlink(&'a str),
     Mkdir(&'a str),
@@ -4155,10 +4322,14 @@ async fn run_errand<T: TokioTlsStream + Send>(
     if let Errand::List(path) = errand {
         return list_dir(stream, listing, closed, path).await;
     }
-    if let Errand::ListReal(path, real) = errand {
+    if let Errand::ListReal(path, real, sure) = errand {
+        // Some servers end it with a slash, and most double a quote in the name.
+        let same = |at: &str| at.trim_end_matches('/') == real.trim_end_matches('/');
         match real_dir(stream, closed, path, true).await? {
-            // PWD doubles a quote in the name, on most servers
-            Some(at) if at == *real || at.replace("\"\"", "\"") == *real => {
+            Some(at) if same(&at) || same(&at.replace("\"\"", "\"")) => {
+                if !sure {
+                    check_deletable(stream, path).await?;
+                }
                 return list_dir(stream, listing, closed, path).await;
             }
             Some(_) => return Err(folder_elsewhere(path)),
@@ -4175,7 +4346,7 @@ async fn run_errand<T: TokioTlsStream + Send>(
             },
             Errand::Mkdir(path) => stream.mkdir(path).await,
             Errand::Rm(path) => stream.rm(path).await,
-            Errand::Rmdir(path) | Errand::ListReal(path, _) => stream.rmdir(path).await,
+            Errand::Rmdir(path) | Errand::ListReal(path, ..) => stream.rmdir(path).await,
         }
         .map_err(ftp_err)
     })
@@ -9255,45 +9426,106 @@ mod tests {
         assert_eq!(seen.iter().filter(|c| *c == "SIZE /p").count(), 4);
     }
 
-    /// Deletes "/d" (as a folder, or as the end of a move) on a server that lists `link`, a link to "/precious", as a
-    /// folder like `sub`. `dele_link` and `rmd_link` are its answers to DELE and RMD on the link; `resolves`: PWD shows
-    /// where the link leads. Returns the result and the commands seen.
-    async fn delete_beside_link(
+    /// How the fake server of `delete_beside_link` answers. `{}` in a reply is the last name of the command's path.
+    #[derive(Clone, Copy)]
+    struct Beside {
+        /// The link in /d that is listed as a folder.
+        link: &'static str,
         dele_link: &'static str,
         rmd_link: &'static str,
+        /// PWD shows where the link leads.
         resolves: bool,
-        moved: bool,
-    ) -> (CmdResult<bool>, Vec<String>) {
-        let emptied = AtomicBool::new(false);
+        /// PWD ends with a slash.
+        slash: bool,
+        /// RMD of a folder that holds something, and of a file.
+        full: &'static str,
+        file: &'static str,
+        /// MKD and STOR beside the folders, and the renaming of the link.
+        mkd: &'static str,
+        stor: &'static str,
+        rename_link: &'static str,
+    }
+
+    const BESIDE: Beside = Beside {
+        link: "link",
+        dele_link: "550 no",
+        rmd_link: "550 no",
+        resolves: false,
+        slash: false,
+        full: "550 {}: Directory not empty",
+        file: "550 {}: Not a directory",
+        mkd: "257 created",
+        stor: "150",
+        rename_link: "553 no",
+    };
+
+    /// Deletes /d (or what was moved out of it), which holds the folder `sub` and a link listed as a folder. Every
+    /// temporary folder must be gone at the end.
+    async fn delete_beside_link(on: Beside, moved: bool) -> (CmdResult<bool>, Vec<String>) {
+        let gone = StdMutex::new(HashSet::new());
+        let renaming = StdMutex::new(String::new());
+        let link = format!("/d/{}", on.link);
+        let at_link = link.clone();
         let real = move |dir: &str| match dir {
-            "/d/link" if resolves => "/precious".into(),
+            dir if dir == at_link && on.resolves => "/precious".into(),
+            dir if on.slash && dir != "/" => format!("{dir}/"),
             _ => dir.to_string(),
         };
-        let reply = move |cmd: &str| match cmd {
-            "LIST -a /d" => (
-                "150",
-                vec![
-                    "drwxr-xr-x 1 a a 1 Jan 15 10:30 link",
-                    "drwxr-xr-x 1 a a 1 Jan 15 10:30 sub",
-                ],
-            ),
-            "LIST -a /d/link" | "LIST -a /d/sub" => {
-                ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"])
+        let at_link = link.clone();
+        let reply = move |cmd: &str| {
+            let (verb, path) = cmd.split_once(' ').unwrap_or((cmd, ""));
+            let mut gone = gone.lock().unwrap();
+            let is_link = path == at_link;
+            let is_temp = path.contains(".xaxa-");
+            let is_file =
+                path.rsplit('/').next() == Some("x") || path.matches(".xaxa-").count() > 1;
+            let (code, lines) = match verb {
+                "LIST" if path == "-a /d" => {
+                    let link = format!("drwxr-xr-x 1 a a 1 Jan 15 10:30 {}", on.link);
+                    let sub = "drwxr-xr-x 1 a a 1 Jan 15 10:30 sub";
+                    ("150", vec![&*link.leak(), sub])
+                }
+                "LIST" => ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"]),
+                "DELE" if is_link => (on.dele_link, vec![]),
+                "RMD" if is_link => (on.rmd_link, vec![]),
+                "RMD" if is_file => (on.file, vec![]),
+                "DELE" if !is_file => ("550 Is a directory", vec![]),
+                "RMD" => {
+                    let inside: &[&str] = match path {
+                        "/d" if on.dele_link == "250 ok" => &["/d/sub"],
+                        "/d" => &["/d/sub", "never"],
+                        "/d/sub" => &["/d/sub/x"],
+                        // Holds the file the client stored, until that is deleted.
+                        _ if !gone
+                            .iter()
+                            .any(|p: &String| p.starts_with(&format!("{path}/"))) =>
+                        {
+                            &["never"]
+                        }
+                        _ => &[],
+                    };
+                    if inside.iter().all(|p| gone.contains(*p)) {
+                        ("250 ok", vec![])
+                    } else {
+                        (on.full, vec![])
+                    }
+                }
+                "DELE" => ("250 ok", vec![]),
+                "MKD" if is_temp => (on.mkd, vec![]),
+                "STOR" if is_temp => (on.stor, vec![]),
+                "RNFR" => {
+                    *renaming.lock().unwrap() = path.to_string();
+                    ("350 ready", vec![])
+                }
+                "RNTO" if *renaming.lock().unwrap() == at_link => (on.rename_link, vec![]),
+                "RNTO" => ("250 ok", vec![]),
+                _ => ("550 no", vec![]),
+            };
+            if code.starts_with("250") {
+                gone.insert(path.to_string());
             }
-            "DELE /d/link" => (dele_link, vec![]),
-            "DELE /d" | "DELE /d/sub" => ("550 Is a directory", vec![]),
-            "RMD /d/link" => (rmd_link, vec![]),
-            "DELE /d/sub/x" => {
-                emptied.store(true, Ordering::Relaxed);
-                ("250 ok", vec![])
-            }
-            "RMD /d" if dele_link != "250 ok" => ("550 Directory not empty", vec![]),
-            "RMD /d" | "RMD /d/sub" if !emptied.load(Ordering::Relaxed) => {
-                ("550 denied.log: Directory not empty", vec![])
-            }
-            _ if cmd.starts_with("DELE ") => ("250 ok", vec![]),
-            _ if cmd.starts_with("RMD ") => ("250 ok", vec![]),
-            _ => ("550 no", vec![]),
+            let name = path.rsplit('/').next().unwrap_or_default();
+            (&*code.replace("{}", name).leak(), lines)
         };
         let (addr, server) = fake_server(logged_in(with_folders(real, reply))).await;
         let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
@@ -9304,8 +9536,8 @@ mod tests {
             panic!("plain FTP");
         };
         let result = if moved {
-            let files = ["/d/link/x".to_string(), "/d/sub/x".to_string()];
-            let dirs = ["/d", "/d/link", "/d/sub"].map(String::from);
+            let files = [format!("{link}/x"), "/d/sub/x".to_string()];
+            let dirs = ["/d".to_string(), link, "/d/sub".to_string()];
             remove_moved(s, &listing, &closed, "/d", &files, &dirs, None).await
         } else {
             let op = Op::silent();
@@ -9313,58 +9545,229 @@ mod tests {
             removed.map(|()| true)
         };
         drop(session);
-        (result, server.await.unwrap())
+        let seen = server.await.unwrap();
+        for made in seen.iter().filter_map(|c| c.strip_prefix("MKD ")) {
+            let last = seen.iter().rfind(|c| c.contains(made)).unwrap();
+            let refused = on.mkd != BESIDE.mkd;
+            assert!(refused || *last == format!("RMD {made}"), "{seen:?}");
+        }
+        (result, seen)
     }
 
-    /// What a link listed as a folder points to is never listed or deleted: only the link goes, or nothing.
+    /// Nothing behind the link was listed or deleted.
+    fn assert_link_not_entered(on: Beside, seen: &[String]) {
+        let link = format!("/d/{}", on.link);
+        let inside = |c: &&String| {
+            c.contains(&format!("{link}/")) || c.starts_with(&format!("LIST -a {link}"))
+        };
+        assert_eq!(seen.iter().find(inside), None, "{seen:?}");
+    }
+
+    /// `sub` was emptied and removed.
+    fn sub_is_gone(seen: &[String]) -> bool {
+        let deleted = seen.iter().position(|c| c == "DELE /d/sub/x");
+        deleted.is_some_and(|at| seen[at..].iter().any(|c| c == "RMD /d/sub"))
+    }
+
+    /// What a link listed as a folder points to is never listed or deleted: only the link goes, or nothing. The folder
+    /// beside it is emptied.
     #[tokio::test]
     async fn folder_delete_never_goes_through_a_link_listed_as_a_folder() {
-        for moved in [false, true] {
-            for (dele_link, rmd_link, resolves) in [
-                ("250 ok", "550 no", false),
-                ("550 no", "550 Not a directory", false),
-                ("550 no", "550 no", true),
-                ("550 no", "550 link: Permission denied", false),
-                ("550 no", "550 link: Operation not permitted", false),
+        const NOT_EMPTY: Beside = Beside {
+            link: "not empty",
+            ..BESIDE
+        };
+        for (on, dele_link, rmd_link, resolves) in [
+            (BESIDE, "250 ok", "550 no", false),
+            (BESIDE, "550 no", "550 Not a directory", false),
+            (BESIDE, "550 no", "550 no", true),
+            (BESIDE, "550 no", "550 link: Permission denied", false),
+            (BESIDE, "550 no", "550 link: Operation not permitted", false),
+            (BESIDE, "550 no", "550 no", false),
+            (BESIDE, "550 no", "550 link: Keine Berechtigung", false),
+            (BESIDE, "550 no", "550 Zugriff verweigert", false),
+            (NOT_EMPTY, "550 no", "550 not empty: Not a directory", false),
+            (
+                NOT_EMPTY,
+                "550 no",
+                "550 not empty: Keine Berechtigung",
+                false,
+            ),
+            (
+                NOT_EMPTY,
+                "550 no",
+                "550 Keine Berechtigung: /srv/d/not empty",
+                false,
+            ),
+        ] {
+            let on = Beside {
+                dele_link,
+                rmd_link,
+                resolves,
+                ..on
+            };
+            // The folder's owner lets others create files, but not delete those of somebody else (sticky bit); or not
+            // even that.
+            for (moved, mkd) in [
+                (false, BESIDE.mkd),
+                (true, BESIDE.mkd),
+                (false, "550 no"),
+                (true, "550 no"),
             ] {
-                let (result, seen) = delete_beside_link(dele_link, rmd_link, resolves, moved).await;
-                let inside =
-                    |c: &&String| c.contains("/d/link/") || c.starts_with("LIST -a /d/link");
-                assert_eq!(seen.iter().find(inside), None, "{seen:?}");
-                assert!(seen.iter().any(|c| c == "DELE /d/link"), "{seen:?}");
+                let (result, seen) = delete_beside_link(Beside { mkd, ..on }, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(seen.contains(&format!("DELE /d/{}", on.link)), "{seen:?}");
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                let denied =
+                    rmd_link.contains("ermi") && rmd_link.contains(':') && on.link == "link";
                 if dele_link == "250 ok" {
                     assert_eq!(result, Ok(true));
-                } else if moved && rmd_link.contains(':') {
+                } else if moved && denied {
                     // Kept like any folder that cannot be removed.
                     assert_eq!(result, Ok(false));
                 } else {
                     let error = result.unwrap_err();
-                    assert!(error.contains(r#""names":"link""#), "{error}");
-                    assert_eq!(
-                        error.contains("err.ftp.folderElsewhere"),
-                        !rmd_link.contains(':'),
-                        "{error}"
-                    );
+                    let named = format!(r#""names":"{}""#, on.link);
+                    assert!(error.contains(&named), "{error}");
+                    let elsewhere = error.contains("err.ftp.folderElsewhere");
+                    assert_eq!(elsewhere, !denied, "{error}");
                 }
             }
         }
     }
 
-    /// `sub` in the same tree is emptied and removed as before.
+    /// Servers whose words for a full folder are not known in advance: their own words, taken from a temporary folder,
+    /// tell a folder from a link.
+    #[tokio::test]
+    async fn folder_delete_learns_the_servers_words() {
+        for moved in [false, true] {
+            for (full, file, rmd_link) in [
+                (
+                    "550 {}: Das Verzeichnis ist nicht leer",
+                    "550 {}: Ist kein Verzeichnis",
+                    "550 link: Keine Berechtigung",
+                ),
+                (
+                    "550 Das Verzeichnis ist nicht leer.",
+                    "550 Der Verzeichnisname ist ungültig.",
+                    "550 Zugriff verweigert",
+                ),
+                // The same words without the right to delete the folder, which the renaming shows.
+                (
+                    "450 Can't remove directory.",
+                    "550 Not a valid directory.",
+                    "450 Can't remove directory.",
+                ),
+            ] {
+                let on = Beside {
+                    full,
+                    file,
+                    rmd_link,
+                    ..BESIDE
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(sub_is_gone(&seen), "{seen:?}");
+                // Learned once for all folders.
+                let made = seen.iter().filter(|c| c.starts_with("MKD ")).count();
+                assert_eq!(made, 1, "{seen:?}");
+                let error = result.unwrap_err();
+                assert!(error.contains(r#""names":"link""#), "{error}");
+                // The link can go: so does everything.
+                let on = Beside {
+                    dele_link: "250 ok",
+                    ..on
+                };
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_eq!(result, Ok(true), "{seen:?}");
+            }
+        }
+    }
+
+    /// The same words for every refusal prove nothing, and neither does a server that lets nothing be created: no
+    /// folder is entered.
+    #[tokio::test]
+    async fn folder_delete_stops_where_the_server_tells_nothing() {
+        let same = Beside {
+            full: "550 {}: failed",
+            file: "550 {}: failed",
+            rmd_link: "550 link: failed",
+            ..BESIDE
+        };
+        let no_stor = Beside {
+            full: "550 voll",
+            stor: "553 no",
+            ..BESIDE
+        };
+        for on in [same, no_stor] {
+            for moved in [false, true] {
+                let (result, seen) = delete_beside_link(on, moved).await;
+                assert_link_not_entered(on, &seen);
+                assert!(
+                    !seen.iter().any(|c| c.starts_with("DELE /d/sub/")),
+                    "{seen:?}"
+                );
+                assert!(result.unwrap_err().contains("err.ftp.folderElsewhere"));
+            }
+        }
+    }
+
+    /// vsftpd has one text for every refused RMD, but its listing shows links as such and its PWD resolves them.
+    #[tokio::test]
+    async fn folder_delete_works_on_vsftpd() {
+        const FAILED: &str = "550 Remove directory operation failed.";
+        let on = Beside {
+            full: FAILED,
+            file: FAILED,
+            rmd_link: FAILED,
+            resolves: true,
+            ..BESIDE
+        };
+        for moved in [false, true] {
+            let (_, seen) = delete_beside_link(on, moved).await;
+            assert_link_not_entered(on, &seen);
+            assert!(sub_is_gone(&seen), "{seen:?}");
+            assert!(!seen.iter().any(|c| c.starts_with("MKD ")), "{seen:?}");
+        }
+    }
+
+    /// `sub` in the same tree is emptied and removed as before, without anything created beside it.
     #[tokio::test]
     async fn folder_delete_empties_a_real_subfolder() {
-        for moved in [false, true] {
-            let (_, seen) = delete_beside_link("250 ok", "550 no", true, moved).await;
+        for (moved, slash) in [(false, false), (true, false), (false, true), (true, true)] {
+            let on = Beside {
+                dele_link: "250 ok",
+                slash,
+                ..BESIDE
+            };
+            let (result, seen) = delete_beside_link(on, moved).await;
+            assert_eq!(result, Ok(true), "{seen:?}");
             let deletes = seen.iter().rev().take(3).rev().collect::<Vec<_>>();
             assert_eq!(deletes, ["DELE /d/sub/x", "RMD /d/sub", "RMD /d"]);
+            assert!(!seen.iter().any(|c| c.starts_with("MKD ")), "{seen:?}");
         }
+    }
+
+    /// The probe needs a data connection. One the server refuses changes the mode of the connection, as everywhere, and
+    /// leaves no temporary folder.
+    #[tokio::test]
+    async fn folder_delete_reports_a_refused_data_connection() {
+        let on = Beside {
+            full: "550 voll",
+            stor: "425 Cannot open data connection.",
+            ..BESIDE
+        };
+        let (result, seen) = delete_beside_link(on, false).await;
+        assert_eq!(reply_code(&result.unwrap_err()), Some(425), "{seen:?}");
     }
 
     /// A folder delete goes on past an entry the server refuses and names it at the end.
     #[tokio::test]
     async fn folder_delete_reports_what_it_could_not_delete() {
-        let (addr, server) =
-            fake_server(logged_in(with_folders(str::to_string, |cmd| match cmd {
+        let emptied = AtomicBool::new(false);
+        let (addr, server) = fake_server(logged_in(with_folders(
+            str::to_string,
+            move |cmd| match cmd {
                 "LIST -a /d" => (
                     "150",
                     vec![
@@ -9374,11 +9777,17 @@ mod tests {
                     ],
                 ),
                 "LIST -a /d/sub" => ("150", vec!["-rw-r--r-- 1 a a 1 Jan 15 10:30 x"]),
-                "DELE /d/free" | "DELE /d/sub/x" => ("250 ok", vec![]),
-                "RMD /d/sub" => ("250 ok", vec![]),
+                "DELE /d/free" => ("250 ok", vec![]),
+                "DELE /d/sub/x" => {
+                    emptied.store(true, Ordering::Relaxed);
+                    ("250 ok", vec![])
+                }
+                "RMD /d/sub" if emptied.load(Ordering::Relaxed) => ("250 ok", vec![]),
+                "RMD /d" | "RMD /d/sub" => ("550 Directory not empty", vec![]),
                 _ => ("550 no", vec![]),
-            })))
-            .await;
+            },
+        )))
+        .await;
         let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
             .await
             .unwrap();
