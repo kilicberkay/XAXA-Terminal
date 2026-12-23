@@ -2,6 +2,7 @@
 # Start with ./lab.sh up; it creates the keys, waits until every service is healthy and prints the XAXA_E2E_* variables.
 #   2222 OpenSSH (password, keys, SFTP, forwarding, X11)   2223 jump host (ProxyJump)
 #   2121 FTP + FTPES (AUTH TLS)   2990 implicit FTPS   2323 Telnet   user xaxa / test-password
+#   2123 FTPES that requires TLS session reuse on data connections
 #   2224 Dropbear   2225 OpenSSH with only an ssh-rsa (SHA-1) host key   2226 OpenSSH with only SHA-1 key exchange
 #   2122 vsftpd (plain FTP, LIST only)
 #   3390 RDP (FreeRDP shadow, TLS + PAM)   5900 VNC (x11vnc, password)
@@ -80,11 +81,12 @@ services:
     command: ["proftpd", "-n"]
     healthcheck:
       <<: *health
-      # Both listeners answer with a 220 greeting, the implicit one inside TLS.
+      # All listeners answer with a 220 greeting, the implicit one inside TLS.
       test:
         - CMD-SHELL
         - >-
           printf 'QUIT\r\n' | nc -w 2 127.0.0.1 2121 | grep -q ^220 &&
+          printf 'QUIT\r\n' | nc -w 2 127.0.0.1 2123 | grep -q ^220 &&
           (sleep 1; printf 'QUIT\r\n') | openssl s_client -quiet -connect 127.0.0.1:2990 2>/dev/null | grep -q ^220
   telnet:
     image: xaxa-e2e-legacy:lab

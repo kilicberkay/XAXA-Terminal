@@ -257,6 +257,8 @@ function canAutoResume(t: Transfer): boolean {
 const failedAt = new Map<string, number>();
 /** A socket error may reach a transfer this long before the connection's close event */
 const CLOSE_GRACE_MS = 10_000;
+/** An FTP upload stopped while the file it replaces was moved aside: the error names where that file is, so no pause or cancel hides it */
+const movedAside = (e: unknown): boolean => typeof e === "string" && e.startsWith("err.ftp.originalMoved|");
 /** FTP runs whose first progress event is still due: it carries the offset the backend really starts from (0 if it
  * could not resume), which speed/ETA count from */
 const startPending = new Set<string>();
@@ -641,12 +643,12 @@ async function run(t: Transfer): Promise<void> {
     if (proto === "sftp")
       for (const [old, now] of [[connId, t.connId], [dstConnId, t.dstConnId]])
         if (old && now && old !== now) await api.transferRebindConn(old, now).catch(() => {});
-    if (cancelRequested.has(t.id)) {
+    if (cancelRequested.has(t.id) && !movedAside(e)) {
       // SFTP: a stop on a connection that no longer answers leaves the part to be deleted later
       if (proto === "sftp" || pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
       t.status = "cancelled";
       warnIncomplete(t);
-    } else if (pauseRequested.has(t.id) || e === PAUSED) {
+    } else if ((pauseRequested.has(t.id) && !movedAside(e)) || e === PAUSED) {
       t.status = "paused";
       setResume(t);
     } else {
@@ -1151,7 +1153,7 @@ export function pauseConnTransfers(connId: string): void {
   const now = Date.now();
   for (const t of transfers) {
     if (!usesConn(t, connId)) continue;
-    if (t.status === "error" && (t.retryAt !== null || now - (failedAt.get(t.id) ?? -Infinity) < CLOSE_GRACE_MS)) {
+    if (t.status === "error" && !movedAside(t.error) && (t.retryAt !== null || now - (failedAt.get(t.id) ?? -Infinity) < CLOSE_GRACE_MS)) {
       // Failed by the same disconnect just before the close event arrived, or waiting for an automatic retry:
       // resume it with the others
       failedAt.delete(t.id);

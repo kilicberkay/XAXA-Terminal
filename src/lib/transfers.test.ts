@@ -960,6 +960,22 @@ describe("resilience and connection close", () => {
     expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
   });
 
+  it.each(["cancel", "pause", "disconnect"])("a %s does not hide that the original file was moved aside", async (stop) => {
+    io.handlers.ftp_upload = io.handlers.sftp_upload;
+    io.handlers.ftp_transfer_cancel = () => undefined;
+    io.handlers.ftp_transfer_pause = () => undefined;
+    m.enqueue({ ...up("a"), protocol: "ftp" });
+    await settle();
+    const { id } = byName("a");
+    if (stop === "cancel") await m.cancelTransfer(id);
+    else if (stop === "pause") await m.pauseTransfer(id);
+    const error = 'err.ftp.originalMoved|{"path":"/remote/.a.bak","error":"err.ftp.notFound"}';
+    jobs.get(id)!.reject(error);
+    await settle();
+    m.pauseConnTransfers("c1");
+    expect(byName("a")).toMatchObject({ status: "error", error });
+  });
+
   it("an older failure is not resumed by a later disconnect", async () => {
     vi.useFakeTimers();
     try {
