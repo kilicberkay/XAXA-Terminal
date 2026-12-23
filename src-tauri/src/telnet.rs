@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, watch};
@@ -565,8 +565,20 @@ async fn telnet_writer(
     let _ = close_tx.send(true);
 }
 
+/// `read` that waits only once the socket is empty. A read ends early at urgent data (Telnet Synch); tokio's own `read`
+/// takes that for an empty socket, and what follows would show only with the server's next output.
+async fn read_some(reader: &OwnedReadHalf, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        reader.readable().await?;
+        match reader.try_read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            result => return result,
+        }
+    }
+}
+
 async fn telnet_reader<F, S>(
-    mut reader: OwnedReadHalf,
+    reader: OwnedReadHalf,
     mut parser: TelnetParser,
     ctrl_tx: mpsc::Sender<Vec<u8>>,
     close_tx: watch::Sender<bool>,
@@ -593,7 +605,7 @@ async fn telnet_reader<F, S>(
                     break;
                 }
             }
-            res = reader.read(&mut buf) => match res {
+            res = read_some(&reader, &mut buf) => match res {
                 Ok(0) => break,
                 Err(e) => {
                     reason = Some(e.to_string());
@@ -654,7 +666,9 @@ impl SessionParts {
         let mut early = Vec::new();
         let mut buf = [0; 4096];
         loop {
-            let n = self.read_half.read(&mut buf).await.map_err(|_| error)?;
+            let n = read_some(&self.read_half, &mut buf)
+                .await
+                .map_err(|_| error)?;
             if n == 0 {
                 return Err(error.into());
             }
@@ -758,6 +772,8 @@ pub async fn telnet_open<R: Runtime>(
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
     let _ = stream.set_nodelay(true);
+    // Keeps the DM of a Synch, sent as urgent data, in its place after the IAC
+    let _ = socket2::SockRef::from(&stream).set_out_of_band_inline(true);
     let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
@@ -826,6 +842,7 @@ pub async fn telnet_open<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
     #[test]
@@ -1419,6 +1436,117 @@ mod tests {
         }
         assert!(*got.lock().unwrap() == data);
         term::term_close(app.state(), id).unwrap();
+    }
+
+    /// Opens a session on a mock server; returns its id and what it shows.
+    async fn open_on(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        port: u16,
+        options: Option<TelnetOptions>,
+        log: Option<crate::session_log::AutoLog>,
+    ) -> CmdResult<(String, Arc<Mutex<Vec<u8>>>)> {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = shown.clone();
+        let id = telnet_open(
+            app.handle().clone(),
+            "127.0.0.1".into(),
+            port,
+            TelnetScreen {
+                cols: 80,
+                rows: 24,
+                options,
+            },
+            Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Raw(chunk) = body {
+                    sink.lock().unwrap().extend(chunk);
+                }
+                Ok(())
+            }),
+            log,
+        )
+        .await?;
+        Ok((id, shown))
+    }
+
+    async fn shows(shown: &Mutex<Vec<u8>>, text: &[u8]) {
+        let shows = async {
+            while !shown.lock().unwrap().ends_with(text) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(3), shows).await;
+        assert!(waited.is_ok(), "{:?}", shown.lock().unwrap());
+    }
+
+    /// netkit and inetutils telnetd send IAC normally and DM as urgent data. What follows is shown at once, not with
+    /// the server's next output, and the IAC does not take a byte of it.
+    // Linux only: where a read stops at urgent data differs between systems.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn text_after_urgent_data_is_complete_and_not_held_back() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (next_tx, mut next_rx) = mpsc::channel::<()>(1);
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.set_nodelay(true).unwrap();
+            for text in [&b"^C\r\n$ "[..], b"\xff\xfb\x01Password: "] {
+                sock.write_all(&[IAC]).await.unwrap();
+                socket2::SockRef::from(&sock)
+                    .send_out_of_band(&[242])
+                    .unwrap();
+                sock.write_all(text).await.unwrap();
+                next_rx.recv().await;
+            }
+            let mut reply = [0; 3];
+            sock.read_exact(&mut reply).await.unwrap();
+            reply
+        });
+        let (id, shown) = open_on(&app, port, None, None).await.unwrap();
+        shows(&shown, b"^C\r\n$ ").await;
+        next_tx.send(()).await.unwrap();
+        shows(&shown, b"^C\r\n$ Password: ").await;
+        next_tx.send(()).await.unwrap();
+        assert_eq!(server.await.unwrap(), [IAC, DO, OPT_ECHO]);
+        term::term_close(app.state(), id).unwrap();
+    }
+
+    /// Floods that show nothing leave the other tasks of the thread their turn, and closing ends them at once.
+    #[tokio::test]
+    async fn a_silent_flood_does_not_starve_other_tasks() {
+        let app = crate::term::testing::mock_app();
+        for (head, unit) in [(&[IAC, SB, 24][..], &b"z"[..]), (b"", &[IAC, 241])] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            // Its own thread: the session's thread must cope alone
+            let server = std::thread::spawn(move || {
+                use std::io::Write;
+                let (mut sock, _) = listener.accept().unwrap();
+                sock.write_all(head).unwrap();
+                let block = unit.repeat(256 * 1024);
+                while sock.write_all(&block).is_ok() {}
+            });
+            let (id, _) = open_on(&app, port, None, None).await.unwrap();
+            let started = std::time::Instant::now();
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                started.elapsed()
+            );
+            term::term_close(app.state(), id).unwrap();
+            let closed = async {
+                while !server.is_finished() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(3), closed)
+                .await
+                .unwrap();
+        }
     }
 
     /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.
