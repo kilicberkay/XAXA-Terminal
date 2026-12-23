@@ -5096,6 +5096,50 @@ async fn sftp_editor_save_recovers_from_a_closed_channel() {
     disconnect(&c).await;
 }
 
+/// A paused upload cancelled while its connection is down: the part is deleted once the connection is back, and only
+/// the part, not a file the user has there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_part_discarded_while_disconnected_is_deleted_after_the_reconnect() {
+    let data = pattern(4 * 1024 * 1024, 31);
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let old = connect_ok(&req(&b)).await;
+    let part = paused_upload(&old, &gate, &root, &src, &data, "e2e-offline").await;
+    std::fs::write(root.join("target.bin"), "someone else's").unwrap();
+    std::fs::write(root.join(".xaxa-other.part"), "not ours").unwrap();
+    disconnect(&old).await;
+    let discard = async || {
+        let id = "e2e-offline".to_string();
+        sftp::transfer_discard(app().state(), app().state(), app().state(), id, None)
+            .await
+            .unwrap()
+    };
+    discard().await;
+    assert!(part.exists());
+    let new = connect_ok(&req(&b)).await;
+    sftp::transfer_rebind_conn(
+        app().clone(),
+        app().state(),
+        app().state(),
+        old,
+        new.clone(),
+    )
+    .unwrap();
+    wait_until("the part is deleted", || !part.exists()).await;
+    let mut left = Sftp(new.clone()).names("/").await;
+    left.sort();
+    assert_eq!(left, [".xaxa-other.part", "target.bin"]);
+    disconnect(&new).await;
+}
+
 /// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
 fn open_fds() -> usize {
     std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())

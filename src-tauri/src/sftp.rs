@@ -4683,14 +4683,26 @@ pub fn transfer_pause(st: State<'_, SftpState>, transfer_id: String) -> CmdResul
     Ok(())
 }
 
+/// Owner in `SftpState::parts` of what is only kept to be deleted once its connection is back.
+const DISCARDED: &str = "discarded";
+
 async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part) {
-    match part {
+    match &part {
         Part::Local { path, .. } => {
             let _ = tokio::fs::remove_file(path).await;
         }
-        Part::Remote { conn_id, path, .. } => {
-            if let Ok(s) = session(ssh, st, &conn_id).await {
+        Part::Remote {
+            conn_id,
+            path,
+            target,
+            ..
+        } => {
+            if let Ok(s) = session(ssh, st, conn_id).await {
                 let _ = s.remove_file(path).await;
+            } else if path != target {
+                // Someone may replace a file under its real name until then, so only a temp file is noted
+                let key = part_key(DISCARDED, path);
+                st.record_part(&key, part, true);
             }
         }
     }
@@ -4715,9 +4727,33 @@ pub fn transfer_rebind_conn(
             *conn_id = new_conn_id.clone();
         }
     }
+    let discarded: Vec<Part> = parts
+        .extract_if(|key, part| {
+            part_owner(key) == Some(DISCARDED)
+                && matches!(part, Part::Remote { conn_id, .. } if *conn_id == new_conn_id)
+        })
+        .map(|(_, part)| part)
+        .collect();
     drop(parts);
     st.persist_parts();
+    if !discarded.is_empty() {
+        tauri::async_runtime::spawn(async move {
+            for part in discarded {
+                discard_part(&app.state(), &app.state(), &app.state(), part).await;
+            }
+        });
+    }
     Ok(())
+}
+
+async fn discard_part(ssh: &SshState, st: &SftpState, ftp: &crate::ftp::FtpState, part: Part) {
+    // An FTP upload's part is deleted over its FTP connection.
+    if let Part::Remote { conn_id, path, .. } = &part
+        && ftp.remove_part(conn_id, path).await
+    {
+        return;
+    }
+    cleanup_part(ssh, st, part).await;
 }
 
 /// After a restart: the remote parts of a restored transfer are reached through its new connection.
@@ -4773,13 +4809,7 @@ pub async fn transfer_discard(
             }
             old.clone_from(new);
         }
-        // An FTP upload's part is deleted over its FTP connection.
-        if let Part::Remote { conn_id, path, .. } = &part
-            && ftp.remove_part(conn_id, path).await
-        {
-            continue;
-        }
-        cleanup_part(&ssh, &st, part).await;
+        discard_part(&ssh, &st, &ftp, part).await;
     }
     Ok(())
 }
