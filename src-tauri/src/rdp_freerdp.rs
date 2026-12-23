@@ -810,15 +810,15 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         let cb = unsafe { &*(userdata as *const CallbackState) };
         // The bridge only reports text while the sync is off if it was asked for before the tab was left.
         let late = !cb.clipboard_enabled.load(Ordering::Acquire);
-        if !crate::vault::is_unlocked()
-            || late
-                && !cb
-                    .clipboard_late_until
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                    .is_some_and(|until| std::time::Instant::now() < until)
-        {
+        if !crate::rdp::may_take_text(
+            crate::vault::is_unlocked(),
+            !late,
+            &mut cb
+                .clipboard_late_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            std::time::Instant::now(),
+        ) {
             return;
         }
         let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };

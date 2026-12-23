@@ -1094,6 +1094,32 @@ describe("DesktopTab", () => {
     }
   });
 
+  it("takes over no late text in view only", async () => {
+    const m = mockApi({ rdp_set_clipboard: () => undefined, desktop_clipboard_write: () => undefined, rdp_set_view_only: () => undefined });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const vault = app.vault;
+    app.vault = "unlocked";
+    try {
+      const tab = makeRdpTab();
+      tab.rdpReq!.viewOnly = true;
+      render(DesktopTab, { tab });
+      await waitFor(() => expect(m.argsOf("rdp_set_clipboard")).toHaveLength(1));
+      app.activeId = "other";
+      await waitFor(() => expect(m.argsOf("rdp_set_clipboard")).toHaveLength(2));
+      expect(m.argsOf("rdp_set_clipboard").at(-1)).toEqual({ connId: "r1", enabled: false });
+      await emit("rdp-clipboard", { connId: "r1", text: "late", late: true });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(writeText).not.toHaveBeenCalled();
+      expect(m.argsOf("desktop_clipboard_write")).toEqual([]);
+    } finally {
+      app.vault = vault;
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("stops receiving the VNC clipboard when the tab changes or the user turns it off", async () => {
     const m = mockApi({ vnc_set_clipboard: () => undefined, vnc_set_view_only: () => undefined });
     const tab = makeVncTab();
