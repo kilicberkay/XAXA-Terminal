@@ -46,7 +46,7 @@
   import { record, type HistoryType } from "../lib/history.svelte";
   import { creds, identityOf, resolveProfile, usesLogin } from "../lib/credentials.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GroupDefaultsDialog from "./GroupDefaultsDialog.svelte";
   import GroupPicker from "./GroupPicker.svelte";
@@ -1212,6 +1212,7 @@
           data-menu-for="bulk-actions"
           aria-expanded={menu?.trigger?.dataset.menuFor === "bulk-actions"}
           onclick={(e) => {
+            if (closedByPress(e.currentTarget)) return;
             const r = e.currentTarget.getBoundingClientRect();
             openMenu(selectedProfiles[0], isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
           }}
@@ -1469,6 +1470,7 @@
                   aria-expanded={menu?.trigger?.dataset.menuFor === `more-${p.id}`}
                   title={t("sidebar.more")}
                   onclick={(e) => {
+                    if (closedByPress(e.currentTarget)) return;
                     // Same as right-click: a row outside the selection becomes the selection
                     if (!selected) selectedIds = [p.id];
                     const r = e.currentTarget.getBoundingClientRect();
@@ -1508,7 +1510,7 @@
   </nav>
 
   <!-- Bottom sections scroll together so they never squeeze the session list out on short windows -->
-  <div class="max-h-[40vh] shrink-0 overflow-y-auto">
+  <div class="max-h-[40vh] min-h-0 overflow-y-auto">
   <div class="border-t border-line p-1.5 text-sm">
     <div class="flex items-center">
       <button
@@ -1586,7 +1588,8 @@
 {/if}
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+  <!-- A row opened from the keyboard is a trigger too, but not a menu button -->
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} button={menu.trigger?.dataset.menuFor ? menu.trigger : undefined} onclose={closeMenu} />
 {/if}
 
 <svelte:window

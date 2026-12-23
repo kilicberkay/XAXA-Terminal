@@ -1,6 +1,6 @@
 // Shared helpers for component tests (not part of the app bundle; only *.test.ts files import it).
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { queryAllByRole } from "@testing-library/svelte";
+import { fireEvent, queryAllByRole, screen } from "@testing-library/svelte";
 import { expect } from "vitest";
 import mainCapability from "../../src-tauri/capabilities/default.json";
 
@@ -146,6 +146,16 @@ export function expectAccessibleNames(container: HTMLElement): void {
 }
 
 /** Flushes pending promises and Svelte updates */
+/** A second press on a menu's button closes the menu, and its click does not open it again; a third opens it */
+export async function expectMenuToggles(button: HTMLElement): Promise<void> {
+  for (const open of [true, false, true, false]) {
+    await fireEvent.pointerDown(button);
+    await fireEvent.pointerUp(button);
+    await fireEvent.click(button);
+    expect(!!screen.queryByRole("menu")).toBe(open);
+  }
+}
+
 export const flush = async (n = 5): Promise<void> => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
