@@ -1,5 +1,5 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, app, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openSerial, prompt, quickConnect, setLayout, setMultiExec, splitPane, startSessionLog } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
@@ -689,6 +689,43 @@ describe("TerminalTab — session end and reconnect", () => {
     expect(terms[0].disposed).toBe(false);
     expect(terms[0].text()).toContain("── reconnected ──");
     expect(ipc.argsOf("term_close")).toEqual([{ termId: "s-c1" }]);
+  });
+});
+
+describe("TerminalTab — server panel commands", () => {
+  it("run in a new pane when the focused pane is on another server, not in the hidden or busy one", async () => {
+    let n = 0;
+    const outputs: { onmessage: (b: ArrayBuffer) => void }[] = [];
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: (a) => {
+        outputs.push(a.onData as (typeof outputs)[number]);
+        return `s${++n}`;
+      },
+      local_open: () => "l1",
+      ssh_stats: () => ({ hostname: "srv", cpu: 1, cores: 1, load1: 0, memTotal: 1, memUsed: 0, netRx: 0, netTx: 0, uptime: 1, users: [], disks: [] }),
+      ssh_list_services: () => [{ unit: "sshd.service", load: "loaded", active: "active", sub: "running", description: "OpenSSH" }],
+    });
+    quickConnect("root@srv.example.com");
+    await flush();
+    const tab = app.tabs[0];
+    render(TerminalTab, { tab });
+    await flush();
+    await launchInNewPane(tab, { kind: "local", shell: null });
+    await flush();
+    const [ssh, local] = tab.panes;
+    expect(tab.focusedPane).toBe(local.id);
+    await fireEvent.click(screen.getByRole("group", { name: "Server status" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Services" }));
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Logs" }));
+    await flush();
+    outputs[1].onmessage(new TextEncoder().encode("$ ").buffer as ArrayBuffer);
+    await waitFor(() => expect(ipc.argsOf("term_write")).toEqual([{ termId: "s2", data: "journalctl -u sshd.service -f -n 100\r" }]));
+    expect(tab.panes).toHaveLength(3);
+    const added = tab.panes.find((p) => p !== ssh && p !== local)!;
+    expect(added.source).toBeUndefined();
+    expect(tab.focusedPane).toBe(added.id);
   });
 });
 

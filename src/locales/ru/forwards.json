@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Новый туннель",
   "forwards.needConnection": "Для создания туннеля нужно открытое соединение SSH. Подключитесь к серверу, затем вернитесь на эту вкладку.",
   "forwards.connection": "Соединение",
+  "forwards.chooseConnection": "Выберите соединение",
   "forwards.kind": "Тип",
   "forwards.kindLocal": "Локальный (-L)",
   "forwards.kindDynamic": "Динамический SOCKS (-D)",

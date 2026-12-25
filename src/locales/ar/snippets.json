@@ -1,5 +1,6 @@
 {
   "snippets.compose": "مسودة",
+  "snippets.targetGone": "لم يُرسل: أُغلقت الطرفية المقصودة.",
   "snippets.targets": "الجزء النشط لكل علامة تبويب",
   "snippets.sendDraft": "إرسال ({count})",
   "snippets.new": "مقتطف جديد",

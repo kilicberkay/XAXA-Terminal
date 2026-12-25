@@ -113,6 +113,7 @@
   "terminal.riskyPasteBody": {
     "other": "Çoklu komut açık: bu sudo / rm -rf komutu {count} terminale gidecek."
   },
+  "terminal.riskyProdBody": "Bu bir üretim oturumu (kırmızı): komutlar onun üzerinde çalışır.",
   "terminal.pasteOneLineNote": "Satır sonları olmadan satırlar boşlukla birleştirilip tek komut olur; Enter'a basana kadar hiçbir şey çalışmaz.",
   "terminal.commandDoneMany": {
     "other": "{count} sekmede komut tamamlandı"

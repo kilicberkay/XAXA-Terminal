@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Yeni tünel",
   "forwards.needConnection": "Tünel oluşturmak için önce açık bir SSH bağlantısı gerekir. Bir sunucuya bağlanıp bu sekmeye dön.",
   "forwards.connection": "Bağlantı",
+  "forwards.chooseConnection": "Bir bağlantı seç",
   "forwards.kind": "Tür",
   "forwards.kindLocal": "Yerel (-L)",
   "forwards.kindDynamic": "Dinamik SOCKS (-D)",

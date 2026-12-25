@@ -54,7 +54,7 @@ import {
 import { tabWindow } from "./windowRole";
 import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
-import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
+import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, RISKY_COMMAND, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
@@ -3373,6 +3373,18 @@ export function inputFor(modes: InputModes, data: string, paste: boolean): strin
   return key ? `\x1b${modes.appCursor ? "O" : "["}${key[1]}` : data;
 }
 
+/** Between two broadcast lines null; while one is typed, the shell each pane had when it began */
+let broadcastLine: Map<string, string | null> | null = null;
+
+/** The joined panes that have the whole line so far: one that reconnected in the middle of it waits for the next line */
+function wholeLine(members: Pane[], data: string): Pane[] {
+  const shell = (p: Pane) => (p.connecting ? null : p.termId);
+  const line = (broadcastLine ??= new Map());
+  for (const p of members) if (!line.has(p.id)) line.set(p.id, shell(p));
+  if (/[\r\x03]$/.test(data)) broadcastLine = null;
+  return members.filter((p) => line.get(p.id) === shell(p));
+}
+
 /** seen: the data is the user's input, which answers a finished agent in every pane it reaches */
 function writeAll(targets: Pane[], data: string, seen = false, encode?: (pane: Pane) => string): void {
   for (const p of targets) {
@@ -3416,8 +3428,9 @@ export function sendInput(pane: Pane, data: string, broadcast = true, seen = fal
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   // The pane typed into counts even if its shell has ended
   if (seen) markAgentSeen(pane);
+  if (!app.multiExec) broadcastLine = null;
   if (!members.includes(pane)) return writeAll([pane], data, seen);
-  writeAll(members, data, seen, (p) => {
+  writeAll(wholeLine(members, data), data, seen, (p) => {
     const modes = p === pane ? undefined : paneActions.get(p.id)?.modes?.();
     return modes ? inputFor(modes, data, paste) : data;
   });
@@ -3432,7 +3445,8 @@ export async function runSnippet(
 ): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
-  if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
+  if (!tab || !pane?.termId) return toast(tr("session.openTerminalFirst"));
+  const { termId, exited } = pane;
   // For a command with {{variables}} the values are asked first
   const vars = snippetVars(command);
   if (vars.length) {
@@ -3440,12 +3454,18 @@ export async function runSnippet(
     if (!values) return;
     command = fillSnippet(command, values);
   }
-  // The tab or focus may have changed while the dialog was open: get the current focused pane again
-  const targetTab = activeTab();
-  const targetPane = targetTab && focusedPane(targetTab);
-  if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
+  // The question a paste of the same text gets on a production pane; a broadcast was confirmed by the caller
+  const lines = /[\r\n]/.test(command);
+  const risky = RISKY_COMMAND.test(command) || (lines && settings.confirmMultilinePaste);
+  if (risky && (execute || lines) && isProdPane(tab, pane) && !(broadcast && app.multiExec && pane.joined)) {
+    const title = name || tr("snippets.broadcastRun");
+    if (!(await ask<boolean>({ type: "confirm", title, body: tr("terminal.riskyProdBody"), action: tr("snippets.broadcastRun") }))) return;
+  }
+  // Another tab may be in front by now, or the terminal gone: the command goes where it was started or nowhere
+  if (!app.tabs.includes(tab) || !tab.panes.includes(pane) || pane.termId !== termId || pane.exited !== exited)
+    return toast(tr("snippets.targetGone"), "error");
   // A command run from a focused pane removed from the group must not go to the other servers
-  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast, true);
+  sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast, true);
   // Only the name: the command may hold the values typed for its {{variables}}
   record("snippet.run", name);
 }
@@ -5200,6 +5220,8 @@ function newRestoreProgress() {
     next: 0,
     activeId: null as string | null,
     pending: [] as { tabId: string; paneId: string; profileId: string }[],
+    /** Tabs left out: their session was deleted, or the entry is damaged */
+    skipped: 0,
   };
 }
 let restoreProgress = newRestoreProgress();
@@ -5480,6 +5502,7 @@ async function openSavedTabs(
     if (i < progress.next) continue;
     if (interrupted()) return true;
     progress.next = i + 1;
+    progress.skipped++; // until its tab is open
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
     const known = new Set(app.tabs.map((t) => t.id));
@@ -5517,10 +5540,12 @@ async function openSavedTabs(
       await pending;
       if (interrupted()) {
         if (!created()) progress.next = i;
+        progress.skipped--;
         return true;
       }
       tab = created();
     }
+    progress.skipped--; // a FreeRDP window needs no tab
     if (!tab) continue;
     if (!tab.connId && tab.connecting) tab.restored = "connecting";
     if (tab.kind === "local" || tab.kind === "ssh") {
@@ -5668,8 +5693,11 @@ addEventListener("storage", (e) => {
 /**
  * Saves the current open tabs and split-pane layouts as a new workspace. A taken name gets a number ("bash (2)").
  * At the limit the oldest workspace is dropped: returned so the caller can say so; undo() takes the save back.
+ * skipped: this window's tabs that are not in it (quick connections have no session to open again).
  */
-export function saveWorkspace(rawName: string): { ws: SavedWorkspace; dropped: SavedWorkspace | null; undo: () => void } | null {
+export function saveWorkspace(
+  rawName: string,
+): { ws: SavedWorkspace; dropped: SavedWorkspace | null; skipped: number; undo: () => void } | null {
   const base = rawName.trim().slice(0, 60);
   if (!base) return null;
   const snap = snapshot();
@@ -5693,7 +5721,8 @@ export function saveWorkspace(rawName: string): { ws: SavedWorkspace; dropped: S
     if (dropped && !workspaces.some((w) => w.id === dropped.id)) workspaces.push(dropped);
     persistWorkspaces();
   };
-  return { ws, dropped, undo };
+  const elsewhere = [...otherWindows.values()].reduce((n, w) => n + (w.tabs?.length ?? 0), 0);
+  return { ws, dropped, skipped: app.tabs.length + elsewhere - snap.tabs.length, undo };
 }
 
 /** Deletes a workspace; the returned undo puts it back in its place (null if not found) */
@@ -5712,8 +5741,11 @@ export function deleteWorkspace(id: string): (() => void) | null {
 export async function openWorkspace(id: string): Promise<boolean> {
   const ws = workspaces.find((w) => w.id === id);
   if (!ws || app.vault !== "unlocked") return false;
-  await openSavedTabs(ws.session);
-  return true;
+  const progress = newRestoreProgress();
+  const locked = await openSavedTabs(ws.session, progress);
+  const missing = progress.skipped + (locked ? ws.session.tabs.length - progress.next : 0);
+  if (missing) toast(tr("palette.workspaceMissing", { count: missing, name: ws.name }), "info", locked ? 0 : 10_000);
+  return !locked;
 }
 
 // ---- Connect flow and dialogs ----

@@ -100,6 +100,7 @@
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
   import { forgetLocalCwd, loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
+  import { RISKY_COMMAND } from "../lib/snippets";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { dropPoint } from "../lib/dropPosition";
@@ -518,7 +519,12 @@
   /** Decides each dropped item's target name, then hands the uploads to the transfer queue (progress, cancel, quit guard) */
   async function uploadDropped(paths: string[]): Promise<void> {
     const connId = paneConnId(tab, pane);
-    if (disposed || !connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
+    if (disposed || !paths.length) return;
+    if (!connId || app.connections[connId]?.status !== "connected") {
+      // Also a drop that waited for another one's question while the connection went away
+      if (isSsh) toast(t("terminal.connectionLost"), "error");
+      return;
+    }
     let dir: string;
     let existing: Map<string, FileEntry>;
     try {
@@ -540,6 +546,8 @@
     // Same-name items follow the file manager's overwrite rule (ask by default) instead of being replaced
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwriteUpload === "ask" ? null : settings.overwriteUpload;
     const jobs: { from: string; name: string; resume: boolean; policy?: FolderPolicy }[] = [];
+    // Left out by the rule; what the user skipped in the question needs no notice
+    let skipped = 0;
     for (const localPath of paths) {
       const name = baseName(localPath);
       if (!name) continue;
@@ -566,13 +574,16 @@
           inner = policy === "resume" ? "overwrite" : policy;
           d = { action: "write", name, resume: policy === "resume" };
         } else d = decide(policy, src, dst, taken);
+        if (d.action === "skip" && (policy !== "skip" || settings.overwriteUpload === "skip")) skipped++;
       }
       if (d.action === "skip") continue;
       taken.add(d.name);
       reserved.add(d.name);
       jobs.push({ from: localPath, name: d.name, resume: d.resume, policy: inner });
     }
-    if (disposed || !jobs.length) return;
+    if (disposed) return;
+    if (skipped) toast(t("fmTransfers.skipped", { count: skipped }), "info");
+    if (!jobs.length) return;
     toast(
       jobs.length === 1
         ? t("terminal.uploadingFile", { name: jobs[0].name, dir })
@@ -646,7 +657,7 @@
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
     // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
-    pasteDanger = (broadcast || isProd) && RISKY_PASTE.test(text);
+    pasteDanger = (broadcast || isProd) && RISKY_COMMAND.test(text);
     const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /[\r\n]/.test(text);
     if (!ask && !pasteDanger) return false;
     pendingPaste = text;
@@ -796,10 +807,6 @@
       if (!disposed && target === pane.termId) pasteText(to, false);
     });
   }
-
-  // shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
-  const RISKY_PASTE =
-    /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*|reboot|shutdown|poweroff|mkfs(\.\w+)?|dd\s+if=|drop\s+(table|database)|truncate\s+table)(\s|$)/i;
 
   /** xterm mouse reports (X10 / SGR / URXVT encodings), one or more in a chunk */
   const MOUSE_REPORT = /^(?:\x1b\[M[\s\S]{3}|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M)+$/;
@@ -2315,7 +2322,7 @@
         <p class="text-subtle" data-paste-join-note>{t("terminal.pasteOneLineNote")}</p>
       {/if}
       {#if pasteDanger}
-        <p class="text-warning" data-paste-danger>{t("terminal.riskyPasteBody", { count: joinedCount() })}</p>
+        <p class="text-warning" data-paste-danger>{multi ? t("terminal.riskyPasteBody", { count: joinedCount() }) : t("terminal.riskyProdBody")}</p>
       {/if}
       <pre class="max-h-20 overflow-auto rounded bg-surface px-2 py-1 font-mono text-[11px] text-subtle">{pastePreview}</pre>
     </div>

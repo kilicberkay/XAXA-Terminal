@@ -1,5 +1,6 @@
 {
   "snippets.compose": "Черновик",
+  "snippets.targetGone": "Не отправлено: терминал, для которого предназначалась команда, закрыт.",
   "snippets.targets": "Активная панель каждой вкладки",
   "snippets.sendDraft": "Отправить ({count})",
   "snippets.new": "Новая команда",

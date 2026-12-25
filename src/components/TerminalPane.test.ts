@@ -1618,12 +1618,21 @@ describe("TerminalPane — clipboard", () => {
       term.pressCtrlShift("KeyV");
       await flush();
       const dialog = screen.getByRole("alertdialog", { name: "Paste a risky command?" });
-      expect(dialog.querySelector("[data-paste-danger]")).not.toBeNull();
+      expect(dialog.querySelector("[data-paste-danger]")?.textContent).toContain("Multi-exec is on");
       expect(screen.queryByRole("button", { name: "Paste without line breaks" })).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await flush();
     }
     expect(ipc.argsOf("term_write")).toHaveLength(1);
+    app.multiExec = false;
+    app.tabs[0].color = "red";
+    clipboard.readText.mockResolvedValue("sudo reboot");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(document.querySelector("[data-paste-danger]")?.textContent).toBe("This is a production session (red): the commands run on it.");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    app.tabs[0].color = null;
+    setMultiExec(true);
     clipboard.readText.mockResolvedValue("ls -rf; echo sudoers");
     term.pressCtrlShift("KeyV");
     await flush();
@@ -2601,7 +2610,7 @@ describe("TerminalPane — downloading a path selected in an SSH terminal", () =
 describe("TerminalPane — dropping files onto an SSH terminal", () => {
   const file = (dir: string, name: string) => ({ name, path: `${dir}/${name}`, kind: "file", size: 10, mtime: 100, perms: null });
 
-  async function mountDrop() {
+  async function mountDrop(names = ["a.txt"]) {
     osDrop.tauri = true;
     app.vault = "unlocked";
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500, x: 0, y: 0, toJSON() {} });
@@ -2609,8 +2618,8 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
       ssh_connect: () => ({ status: "connected", connId: "c1" }),
       ssh_open_shell: () => "s1",
       sftp_home: () => "/srv",
-      sftp_list: () => [file("/srv", "a.txt")],
-      fs_list: () => [file("/home/alice", "a.txt"), file("/home/alice", "new.txt")],
+      sftp_list: () => names.map((n) => file("/srv", n)),
+      fs_list: () => [...names, "new.txt"].map((n) => file("/home/alice", n)),
       sftp_upload: () => undefined,
     });
     quickConnect("alice@server.example");
@@ -2646,6 +2655,35 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(uploads().at(-1)).toEqual(["/home/alice/a.txt", "/srv/a.txt"]);
+  });
+
+  it("asks for each of 3 existing files, one after another", async () => {
+    const { drop, uploads } = await mountDrop(["a.txt", "b.txt", "c.txt"]);
+    await drop(["a.txt", "b.txt", "c.txt"].map((n) => `/home/alice/${n}`));
+    for (const [name, answer] of [["a.txt", "Overwrite"], ["b.txt", "Skip"], ["c.txt", "Overwrite"]]) {
+      expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain(`${name} already exists`);
+      await fireEvent.click(screen.getByRole("button", { name: answer }));
+      await flush();
+    }
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(uploads().map(([from]) => from)).toEqual(["/home/alice/a.txt", "/home/alice/c.txt"]);
+  });
+
+  it("says how many files the rule left out, and that the connection is gone", async () => {
+    const { drop, uploads } = await mountDrop(["a.txt", "b.txt"]);
+    settings.overwriteUpload = "skip";
+    await drop(["/home/alice/a.txt", "/home/alice/b.txt"]);
+    expect(uploads()).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual(["2 skipped"]);
+    toasts.length = 0;
+    settings.overwriteUpload = "ask";
+    void drop(["/home/alice/a.txt"]);
+    await drop(["/home/alice/new.txt"]); // waits for the first one's question
+    app.connections.c1.status = "closed";
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(uploads()).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual(["Connection lost"]);
   });
 
   it("follows the overwrite rule without asking: rename writes under a new name, skip uploads nothing", async () => {

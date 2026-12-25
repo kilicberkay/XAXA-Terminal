@@ -1,5 +1,6 @@
 {
   "snippets.compose": "Compose",
+  "snippets.targetGone": "Not sent: the terminal it was meant for has closed.",
   "snippets.targets": "Focused pane in each tab",
   "snippets.sendDraft": "Send ({count})",
   "snippets.new": "New snippet",

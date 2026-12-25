@@ -20,6 +20,7 @@
     paneShell,
     paneTarget,
     readStore,
+    queuePaneCommand,
     requestClosePane,
     resetPaneSizes,
     resizePanes,
@@ -118,6 +119,23 @@
   );
   // Folder following and "cd" only when the focused pane is on the panel's connection (no remote path into a local shell)
   const followPath = $derived(tab.follow && focusedConn === fileConn ? (focused?.cwd ?? null) : null);
+
+  /** A command of the server panel: in the focused pane if it is on that server, else in a new one, not in a pane the user is not looking at */
+  function runInServerPane(cmd: string): void {
+    const failed = (e: unknown) => toast(errorText(e), "error");
+    if (focusedConn === fileConn && focused?.termId && !focused.exited) {
+      api.termWrite(focused.termId, `${cmd}\r`).catch(failed);
+    } else {
+      const own = tab.panes.find((p) => paneConnId(tab, p) === fileConn);
+      if (!own) return toast(t("session.openTerminalFirst"));
+      // A split takes over the source of the focused pane; a pane without one is on the tab's server
+      tab.focusedPane = own.id;
+      const pane = splitPane(tab, undefined, own.source ? { source: $state.snapshot(own.source) } : {});
+      if (!pane) return;
+      queuePaneCommand(pane, cmd, failed);
+    }
+    app.focusSeq++;
+  }
 
   function openLauncher(el: HTMLElement): void {
     if (closedByPress(el)) return;
@@ -556,15 +574,7 @@
       <ServerStats
         connId={fileConn}
         active={app.activeId === tab.id && fileStatus === "connected" && !shellsOpening}
-        onRunCommand={(cmd) => {
-          const pane =
-            focusedConn === fileConn && focused?.termId
-              ? focused
-              : tab.panes.find((p) => paneConnId(tab, p) === fileConn && p.termId);
-          if (!pane?.termId) return;
-          api.termWrite(pane.termId, `${cmd}\r`).catch((e) => toast(errorText(e), "error"));
-          app.focusSeq++;
-        }}
+        onRunCommand={runInServerPane}
       />
     {/key}
   {/if}

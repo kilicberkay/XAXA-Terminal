@@ -1,5 +1,6 @@
 {
   "snippets.compose": "Rascunho",
+  "snippets.targetGone": "Não enviado: o terminal de destino foi fechado.",
   "snippets.targets": "Painel ativo de cada aba",
   "snippets.sendDraft": "Enviar ({count})",
   "snippets.new": "Novo comando",

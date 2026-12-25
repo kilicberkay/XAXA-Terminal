@@ -8,6 +8,7 @@
   "forwards.newTunnel": "نفق جديد",
   "forwards.needConnection": "إنشاء نفق يتطلب اتصال SSH مفتوحًا. اتصل بخادم ثم عد إلى هذا التبويب.",
   "forwards.connection": "الاتصال",
+  "forwards.chooseConnection": "اختر اتصالًا",
   "forwards.kind": "النوع",
   "forwards.kindLocal": "محلي (-L)",
   "forwards.kindDynamic": "SOCKS ديناميكي (-D)",

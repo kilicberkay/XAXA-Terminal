@@ -123,6 +123,25 @@ describe("ForwardsView", () => {
     expect(field("Destination port")).toBeTruthy();
   });
 
+  it("the form follows the chosen server to its new connection and never switches to another one", async () => {
+    const { m, rerender } = await setup();
+    await fireEvent.change(field("Connection"), { target: { value: "c2" } });
+    await type("Local port", "8080");
+    await type("Destination address", "db");
+    await type("Destination port", "5432");
+    await rerender({ connections: [conns[0]] });
+    await flush();
+    expect(field("Connection").value).toBe("");
+    expect(screen.getByRole("option", { name: "Choose a connection" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start tunnel" }) as HTMLButtonElement).disabled).toBe(true);
+    await rerender({ connections: [conns[0], { connId: "c3", label: "db-01" }] });
+    await flush();
+    expect(field("Connection").value).toBe("c3");
+    await submit();
+    await flush();
+    expect(m.argsOf("forward_start").map((a) => a.connId)).toEqual(["c3"]);
+  });
+
   it("submitting an empty form shows field errors and sends no request", async () => {
     const { m } = await setup();
     expect(alerts()).toEqual([]);
@@ -272,11 +291,12 @@ describe("ForwardsView", () => {
     expect(m.argsOf("forward_start")[0].connId).toBe("c2");
   });
 
-  it("switches to the first open connection when the selected one closes", async () => {
+  it("after the selected connection closed, another one is used only once it is chosen", async () => {
     const { m, rerender } = await setup();
     await fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "c2" } });
     await rerender({ connections: [conns[0]] });
-    expect((screen.getByLabelText("Connection") as HTMLSelectElement).value).toBe("c1");
+    expect((screen.getByLabelText("Connection") as HTMLSelectElement).value).toBe("");
+    await fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "c1" } });
     await fireEvent.click(screen.getByRole("radio", { name: "Dynamic SOCKS (-D)" }));
     await type("Local port", "1080");
     await submit();

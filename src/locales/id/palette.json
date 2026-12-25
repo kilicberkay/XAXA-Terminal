@@ -31,6 +31,13 @@
   "palette.saveWorkspace": "Simpan ruang kerja",
   "palette.workspaceDefault": "Ruang kerja {n}",
   "palette.workspaceSaved": "Ruang kerja disimpan: {name} ({tabs})",
+  "palette.workspaceEmpty": "Tidak ada yang disimpan: koneksi cepat tidak punya sesi tersimpan untuk dibuka lagi.",
+  "palette.workspaceSkipped": {
+    "other": "{count} koneksi cepat tidak termasuk."
+  },
+  "palette.workspaceMissing": {
+    "other": "{name}: {count} tab tidak dibuka (sesi dihapus atau brankas terkunci)."
+  },
   "palette.workspaceDropped": "Ruang kerja terlama, {name}, dihapus agar tetap dalam batas.",
   "palette.workspaceDeleted": "Ruang kerja dihapus: {name}",
   "palette.workspaceTabs": {

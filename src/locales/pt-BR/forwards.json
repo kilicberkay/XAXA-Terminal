@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Novo túnel",
   "forwards.needConnection": "Criar um túnel exige uma conexão SSH aberta. Conecte-se a um servidor e volte a esta aba.",
   "forwards.connection": "Conexão",
+  "forwards.chooseConnection": "Escolha uma conexão",
   "forwards.kind": "Tipo",
   "forwards.kindLocal": "Local (-L)",
   "forwards.kindDynamic": "SOCKS dinâmico (-D)",

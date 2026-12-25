@@ -29,9 +29,15 @@
   const stopped = $derived(stoppedForwards.filter((s) => !forwards.some((f) => f.connId === s.connId && sameForward(f.spec, s.spec))));
   let stopAllOpen = $state(false);
 
-  // If the selected connection closed, switch to the first one
+  /** The selected connection's server (saved session, else its label): a reconnect gives it a new connection id */
+  const serverOf = (id: string): string | undefined => app.connections[id]?.profileId ?? connections.find((c) => c.connId === id)?.label;
+  let server: string | null = null;
+  const reconnected = (): string => connections.find((c) => serverOf(c.connId) === server)?.connId ?? "";
+  // If the selected connection closed, follow its server to the new one; another server is never chosen for the user
   $effect(() => {
-    if (!connections.some((c) => c.connId === connId)) connId = connections[0]?.connId ?? "";
+    if (connections.some((c) => c.connId === connId)) server = serverOf(connId) ?? null;
+    else if (server === null) connId = connections[0]?.connId ?? "";
+    else connId = reconnected();
   });
 
   const exposed = $derived(bindHost.trim() !== "" && !isLoopback(bindHost));
@@ -158,7 +164,8 @@
   }
 
   function loadIntoForm(f: ActiveForward) {
-    if (connections.some((c) => c.connId === f.connId)) connId = f.connId;
+    if (!known(f.connId)) server = app.connections[f.connId]?.profileId ?? app.connections[f.connId]?.label ?? "";
+    connId = known(f.connId) ? f.connId : reconnected();
     kind = f.spec.kind;
     bindHost = f.spec.bindHost;
     bindPort = String(f.spec.bindPort);
@@ -232,6 +239,7 @@
             <div class="min-w-0">
               <label class="label" for="fw-conn">{t("forwards.connection")}</label>
               <select id="fw-conn" class="field" bind:value={connId}>
+                {#if !connId}<option value="" disabled>{t("forwards.chooseConnection")}</option>{/if}
                 {#each connections as c (c.connId)}<option value={c.connId}>{c.label}</option>{/each}
               </select>
             </div>

@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Neuer Tunnel",
   "forwards.needConnection": "Zum Erstellen eines Tunnels ist eine offene SSH-Verbindung erforderlich. Verbinden Sie sich mit einem Server und kehren Sie dann zu diesem Tab zurück.",
   "forwards.connection": "Verbindung",
+  "forwards.chooseConnection": "Verbindung auswählen",
   "forwards.kind": "Typ",
   "forwards.kindLocal": "Lokal (-L)",
   "forwards.kindDynamic": "Dynamisch, SOCKS (-D)",
