@@ -707,6 +707,7 @@ describe("quick connect", () => {
 
     const n = a.app.tabs.length;
     const draft = (text: string, d: Record<string, unknown>) => {
+      a.app.editor = null; // an open form is not replaced
       expect(a.quickConnect(text)).toBe(true);
       expect(a.app.editor).toEqual({ profile: null, draft: d });
     };
