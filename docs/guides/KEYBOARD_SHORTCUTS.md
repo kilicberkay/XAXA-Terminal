@@ -76,7 +76,7 @@
 | Shortcut | Context | Action |
 | --- | --- | --- |
 | `G` letters (`C` `P` `Shift+P` `F` `A` `N` `B` `W` `R`) | Git changes, focused project | The same as after `Ctrl+Shift+K` `G`; not in text fields |
-| Arrows, `Space`, `Enter`, `D`, `/` | Git changes, file list | Move, stage / unstage, open the diff, discard (asks), filter |
+| Arrows, `Space`, `Enter`, `D`, `/` | Git changes, file list | Move, stage / unstage, open the diff, discard (asks), filter (shown from six files on) |
 | `Ctrl+Enter` | Git changes, message | Commit |
 | `P` / `X` / `C` / `R` / `Delete` | Transfers | Pause or resume all / cancel all (asks) / clear finished / retry / remove |
 | `F6` / `F7` / `Delete` / `Space` | File Manager | Copy to the other side / New folder / Delete / Preview |

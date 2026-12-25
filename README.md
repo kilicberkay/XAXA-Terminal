@@ -63,6 +63,7 @@ Pre-built installers for every release are published on [GitHub Releases](https:
 
 - **Strictly local-first.** Zero accounts, zero cloud sync servers, zero analytics. All credentials, host keys, and snippets live in one local `vault.xaxa` encrypted with **Argon2id** + **XChaCha20-Poly1305**. Want multi-device sync? Point the vault at Syncthing, Nextcloud, iCloud, or OneDrive — XAXA merges per-entry changes automatically.
 - **Every remote protocol in one native window.** Local shells, SSH, SFTP/SCP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, and serial ports — paired with a dual-pane file manager, port-forwarding dashboard, git project workspaces, and live CLI agent monitoring.
+- **Everything by keyboard.** `Ctrl+Shift+K` opens a key menu from anywhere, also from a terminal: one or two more keys run an action for Git, tabs, panes, files, sessions, transfers, side panels or a remote desktop. No list to learn: it shows what works right now.
 - **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.86–10.26 MiB** native installers, **98.1 ms** warm window startup (**124.7 ms** cold), and **0.10%** idle CPU.
 - **Zero migration friction.** Import existing sessions directly from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP, and FileZilla.
 
@@ -131,13 +132,13 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
           <img alt="Dual-pane SFTP file manager with resumable transfer queue" src="docs/screenshots/file-manager-light.png" width="100%">
         </picture>
       </a>
-      <p align="center"><b>Dual-pane SFTP file manager</b> with resumable transfer queue, folder comparison &amp; mirror sync</p>
+      <p align="center"><b>Dual-pane SFTP file manager</b> with resumable transfer queue, one question per conflicting file, folder comparison &amp; mirror sync</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog with unified diff, staging, discard, and commit" src="docs/screenshots/git-changes-dark.png" width="100%"></a>
-      <p align="center"><b>Interactive Git diff &amp; review</b> — stage, discard, commit &amp; send review notes to agents</p>
+      <a href="docs/screenshots/git-changes-dark.png"><img alt="Git changes dialog with a focused file, its diff, and the key of every action on its button" src="docs/screenshots/git-changes-dark.png" width="100%"></a>
+      <p align="center"><b>Git changes by keyboard</b> (<code>Ctrl+Shift+G</code>) — arrows, <code>Space</code> stages, <code>D</code> discards after a question; send review notes to agents</p>
     </td>
     <td width="50%" valign="top">
       <a href="docs/screenshots/local-terminal-dark.png"><img alt="Local terminal running git commands with live per-terminal CPU and RAM monitor popover open" src="docs/screenshots/local-terminal-dark.png" width="100%"></a>
@@ -235,11 +236,15 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 
 Press **`Ctrl+Shift+K`** (`⌘⇧K` on macOS) anywhere, also in a terminal, and the key menu shows what the next key does. Menus, tooltips and the command palette name the keys too.
 
+<a href="docs/screenshots/key-menu-dark.png"><img alt="Key menu at the bottom of the window with the groups Git, tabs, panes, sessions, transfers and side panels" src="docs/screenshots/key-menu-dark.png" width="100%"></a>
+
 | Keys | Action |
 | --- | --- |
 | `Ctrl+Shift+K`, then `G` `T` `W` `F` `S` `Q` `V` `D` | Git, tabs, panes, files, sessions, transfers, side panels, remote desktop |
-| `Ctrl+Shift+G` | Git changes of the current project: arrows, `Space` stages, `Enter` opens the diff, `Ctrl+Enter` commits |
-| `Ctrl+Shift+Left` / `Right` | Previous / next tab |
+| `Ctrl+Shift+K`, then `G P` · `G Shift+P` · `G N` | Pull · push · new branch, in the project of the focused pane |
+| `Ctrl+Shift+K`, then `T` and `Left` / `Right` | Walk through the tabs until `Enter` or `Esc`; with `Shift` the tab moves |
+| `Ctrl+Shift+G` | Git changes of the current project: arrows, `Space` stages, `Enter` opens the diff, `D` discards after a question, `Ctrl+Enter` commits |
+| `Ctrl+Shift+Left` / `Right` | Tab on the left / right, also from a terminal |
 | `Ctrl+Shift+P` · `Ctrl+Shift+H` | Command palette · list of all shortcuts |
 
 33 shortcuts can be changed in Settings. Full list: **[docs/guides/KEYBOARD_SHORTCUTS.md](docs/guides/KEYBOARD_SHORTCUTS.md)**.

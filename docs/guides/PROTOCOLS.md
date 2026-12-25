@@ -58,6 +58,8 @@ Verified against `src/components/fm/capabilities.ts`:
 
 **Transfers after a restart**: transfers of a saved session can be restored on the next start. FTP continues downloads when the server gives file times, and uploads that replace a file through a temp file; uploads of new files and in-place writes start over. Declining the restore deletes the partial files, those on a server at the next connection to that profile.
 
+**Files that already exist**: every conflicting file gets its own question (skip, rename, resume, overwrite, or overwrite only if newer or of another size). One checkbox applies the answer to the rest of the transfer; closing the question skips the rest. Files left out are reported with their number.
+
 **Save & redirect behavior**:
 
 - **FTP / FTPS / FTPES**: Saves upload to a temp file in the same folder and renames it over the target, so an interrupted transfer never truncates the target. When the server refuses rename/mode preservation, the target is overwritten in place as a fallback (symlinks are always written in place so the link itself is kept). A refused data connection or a full server during the upload to the temp file never leads to that fallback: the original stays as it is. Deleting a folder never deletes what a link in it points to: a folder is entered only with proof that it is one (see [Known Limitations](KNOWN_LIMITATIONS.md)). Servers that refuse a data connection because they want the TLS session resumed get a new login with TLS 1.2.

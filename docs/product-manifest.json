@@ -385,6 +385,16 @@
         "title": "Interactive Git Changes & Diff Review"
       },
       {
+        "id": "key-menu-dark",
+        "path": "docs/screenshots/key-menu-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.40",
+        "title": "Key Menu"
+      },
+      {
         "id": "file-manager-dark",
         "path": "docs/screenshots/file-manager-dark.png",
         "theme": "dark",
