@@ -123,6 +123,12 @@ export class Terminal {
       getLinkData: (id: number) => this.oscLinks.get(id),
     },
   };
+  /** Handlers run after xterm parsed a write; the fake does not parse, so tests call them */
+  writeParsed: (() => void)[] = [];
+  onWriteParsed(h: () => void) {
+    this.writeParsed.push(h);
+    return disposable;
+  }
   registerLinkProvider(provider: Terminal["linkProviders"][number]) {
     this.linkProviders.push(provider);
     return disposable;

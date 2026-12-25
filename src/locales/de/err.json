@@ -359,5 +359,7 @@
   "err.broker.timeout": "Zeitüberschreitung beim Ausführen des Remote-Befehls.",
   "err.ssh.hostKeyUntrusted": "Der Host-Schlüssel des Servers ist noch nicht vertrauenswürdig. Verbinden Sie sich zuerst interaktiv in XAXA.",
   "err.ssh.interactiveAuthRequired": "Interaktive Authentifizierung (z. B. 2FA) erforderlich. Öffnen Sie das Profil zuerst in XAXA, damit der Broker die Sitzung mitnutzen kann.",
-  "err.broker.tunnelNotFound": "Broker-Tunnel nicht gefunden."
+  "err.broker.tunnelNotFound": "Broker-Tunnel nicht gefunden.",
+  "err.broker.approvalTimeout": "Keine Antwort in XAXA Terminal innerhalb von 3 Minuten. Bitten Sie den Benutzer, die App im Blick zu haben, und versuchen Sie es erneut.",
+  "err.broker.targetAmbiguous": "Mehrere Profile heißen {name}. Verwenden Sie die Profil-ID aus list_targets."
 }

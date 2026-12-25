@@ -98,6 +98,54 @@ describe("terminalLinks", () => {
     ]);
   });
 
+  it("resolves a long soft-wrapped URL whole from every row and in the picker, and never a cut one", () => {
+    const wrap = (text: string) =>
+      Array.from({ length: Math.ceil(text.length / 80) }, (_, i) => ({ text: text.slice(i * 80, (i + 1) * 80), wrapped: i > 0 }));
+    for (const length of [638, 1300]) {
+      const url = "https://login.example.com/oauth?state=".padEnd(length, "abc/def-");
+      const rows = wrap(url);
+      const buf = makeBuffer(rows);
+      rows.forEach((_, i) => expect(findLinksForRow(buf, i + 1, false).map((m) => m.target), `row ${i + 1}`).toEqual([url]));
+      expect(extractViewportLinks(buf, 0, rows.length, false).map((m) => m.target)).toEqual([url]);
+    }
+    // Longer than what is joined: no row offers a part of it, neighbors in the same line stay
+    const huge = wrap(`https://a.example ${"https://b.example/".padEnd(9000, "x/y")} https://c.example`);
+    const targets = extractViewportLinks(makeBuffer(huge), 0, huge.length, false).map((m) => m.target);
+    expect(targets).toEqual(["https://c.example", "https://a.example"]);
+    // The same for a box longer than the rows joined in it
+    const box = makeBuffer(["https://x.example/a/", ...Array.from({ length: 7 }, () => "bcd/")].map((s) => `│ ${s.padEnd(20)} │`));
+    expect(findLinksForRow(box, 1, false)).toEqual([]);
+    expect(findLinksForRow(box, 5, false)[0].target).toBe(`https://x.example/a/${"bcd/".repeat(7)}`);
+  });
+
+  it("ends URLs at Markdown emphasis, JSON escapes and CJK punctuation but keeps a URL's own underscore", () => {
+    const targets = (text: string) => findLinksForRow(makeBuffer([text]), 1, false).map((m) => m.target);
+    for (const text of [
+      "**https://x.com/a**",
+      "**Docs: https://x.com/a**",
+      "_https://x.com/a_",
+      "**_https://x.com/a_**.",
+      "~~https://x.com/a~~",
+      '{"u":"https://x.com/a\\nfoo"}',
+      "见 https://x.com/a。次",
+    ])
+      expect(targets(text), text).toEqual(["https://x.com/a"]);
+    expect(targets("https://x.com/token_")).toEqual(["https://x.com/token_"]);
+  });
+
+  it("never takes the rest of a path for an absolute one and cuts grep output after the line", () => {
+    const found = (text: string) => findLinksForRow(makeBuffer([text]), 1, false).map((m) => [m.target, m.line, m.col]);
+    expect(found("Masaüstü/Projects/a.ts")).toEqual([["Masaüstü/Projects/a.ts", undefined, undefined]]);
+    expect(found("src/routes/[id]/+page.svelte:3")).toEqual([]);
+    expect(found("app/(group)/page.tsx")).toEqual([]);
+    expect(found("/abs/a.ts:42:const x = 1")).toEqual([["/abs/a.ts", 42, undefined]]);
+    expect(found("/abs/a.ts:42:7:const x = 1")).toEqual([["/abs/a.ts", 42, 7]]);
+    expect(found("/abs/a.ts:42:7")).toEqual([["/abs/a.ts", 42, 7]]);
+    expect(found("C:\\p\\a.ts:42:const x")).toEqual([["C:\\p\\a.ts", 42, undefined]]);
+    // Slash commands look like paths: only the file system tells
+    expect(findLinksForRow(makeBuffer(["type /help"]), 1, false)[0].needsStat).toBe(true);
+  });
+
   it("does not stitch TUI lines across sentence terminators or list markers", () => {
     const buf = makeBuffer([
       "│ https://example.com/a; │",
@@ -173,7 +221,7 @@ describe("terminalLinks", () => {
     expect(r1[0]).toMatchObject({
       kind: "local-path",
       target: "./src/components/TerminalPane.svelte",
-      needsStat: false,
+      needsStat: true,
       line: 1025,
       col: 12,
     });
@@ -198,7 +246,7 @@ describe("terminalLinks", () => {
     const r5 = findLinksForRow(buf, 5, false);
     expect(r5.map((m) => ({ kind: m.kind, target: m.target, line: m.line, col: m.col, needsStat: m.needsStat }))).toEqual([
       { kind: "web", target: "https://example.com/docs", line: undefined, col: undefined, needsStat: undefined },
-      { kind: "local-path", target: "./src/foo.ts", line: undefined, col: undefined, needsStat: false },
+      { kind: "local-path", target: "./src/foo.ts", line: undefined, col: undefined, needsStat: true },
       { kind: "local-path", target: "src/app.ts", line: 12, col: 4, needsStat: true },
     ]);
   });

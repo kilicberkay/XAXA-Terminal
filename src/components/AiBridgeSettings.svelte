@@ -19,7 +19,6 @@
   import Rich from "./Rich.svelte";
 
   const FEATURED_AGENTS = BUILTIN_AGENTS.filter((a) => a.featured);
-  const OPENCODE_SNIPPET = '"experimental": { "terminal-results": true }';
 
   let mcpConfig = $state<BrokerMcpConfig | null>(null);
   let busy = $state(false);
@@ -32,7 +31,8 @@
   const jitAsk = $derived(brokerState.status?.jitAsk ?? readStoredJitAsk());
   const sshProfiles = $derived(app.profiles.filter((p) => (p.protocol ?? "ssh") === "ssh"));
   const accessibleCount = $derived(
-    sshProfiles.filter((p) => effectiveProfilePolicy(p.aiAccess) !== "off" || jitAsk).length,
+    // Just-in-time asks only for profiles left on the app default
+    sshProfiles.filter((p) => effectiveProfilePolicy(p.aiAccess) !== "off" || (jitAsk && !p.aiAccess)).length,
   );
 
   function policyShortLabel(p: AiAccessPolicy): string {
@@ -203,26 +203,35 @@
     <div class="space-y-2 rounded-md border border-line bg-raised p-3 text-xs">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-medium text-fg-strong">{t("broker.mcpConfigLabel")}</span>
-        <div class="flex gap-1.5">
-          <button
-            type="button"
-            class="btn btn-xs"
-            aria-label={t("broker.copyClaudeCli")}
-            onclick={() => void copySnippet(mcpConfig!.claudeCliCmd)}
-          >
-            <Icon name="copy" size={12} /> Claude CLI
-          </button>
-          <button
-            type="button"
-            class="btn btn-xs"
-            aria-label={t("broker.copyMcpJson")}
-            onclick={() => void copySnippet(mcpConfig!.genericJson)}
-          >
-            <Icon name="copy" size={12} /> JSON
-          </button>
-        </div>
+        {#if mcpConfig.binaryFound}
+          <div class="flex gap-1.5">
+            <button
+              type="button"
+              class="btn btn-xs"
+              aria-label={t("broker.copyClaudeCli")}
+              onclick={() => void copySnippet(mcpConfig!.claudeCliCmd)}
+            >
+              <Icon name="copy" size={12} /> Claude CLI
+            </button>
+            <button
+              type="button"
+              class="btn btn-xs"
+              aria-label={t("broker.copyMcpJson")}
+              onclick={() => void copySnippet(mcpConfig!.genericJson)}
+            >
+              <Icon name="copy" size={12} /> JSON
+            </button>
+          </div>
+        {/if}
       </div>
-      <pre class="overflow-x-auto rounded border border-line bg-sunken p-2 font-mono text-[11px] text-fg-2 select-all" dir="ltr">{mcpConfig.genericJson}</pre>
+      {#if mcpConfig.binaryFound}
+        <pre class="overflow-x-auto rounded border border-line bg-sunken p-2 font-mono text-[11px] text-fg-2 select-all" dir="ltr">{mcpConfig.genericJson}</pre>
+      {:else}
+        <p class="flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft p-2.5 text-warn-fg" role="alert">
+          <Icon name="alert" size={16} class="mt-0.5 shrink-0" />
+          <span>{t("broker.mcpMissing")}</span>
+        </p>
+      {/if}
       <p class="text-[11px] text-muted">{t("broker.perProfileHint", { sep: isRtl() ? "←" : "→" })}</p>
     </div>
   {/if}
@@ -280,7 +289,6 @@
         <p class="text-[11px] leading-5 text-muted">
           <Rich
             key={bridgeSnippet.instructionsKey}
-            params={bridgeSnippet.id === "opencode" ? { snippet: OPENCODE_SNIPPET } : undefined}
             tag="code"
             tagClass="rounded bg-wash px-1 py-0.5 font-mono text-[10px] text-fg-2"
             dir="ltr"

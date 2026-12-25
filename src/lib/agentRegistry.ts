@@ -155,13 +155,16 @@ export function findAgentDef(idOrAlias: string | null | undefined): AgentDef | n
   return BY_ALIAS.get(low) ?? null;
 }
 
+const isWindows = (): boolean => typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
 /** Matches an OS foreground process name against known coding agents (ignores Windows `cmd.exe` shell false positives) */
 export function matchAgentProcess(procName: string | null | undefined): AgentDef | null {
   if (!procName) return null;
-  const clean = procName.trim().toLowerCase().replace(/\.exe$/, "");
+  const name = procName.trim().toLowerCase();
+  const clean = name.replace(/\.exe$/, "");
   if (!clean) return null;
-  // On Windows `cmd.exe` is the standard system shell; only match explicit `command-code` / `commandcode` process hints
-  if (clean === "cmd") return null;
+  // On Windows `cmd` is the system shell, elsewhere it is Command Code's binary
+  if (clean === "cmd" && (name !== clean || isWindows())) return null;
   return BY_ALIAS.get(clean) ?? null;
 }
 
@@ -172,7 +175,7 @@ let detectInFlight: Promise<Set<string>> | null = null;
 export async function detectInstalledAgents(refresh = false): Promise<Set<string>> {
   if (!refresh && cachedInstalled) return cachedInstalled;
   if (!refresh && detectInFlight) return detectInFlight;
-  const isWin = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  const isWin = isWindows();
   // On Windows skip probing bare `cmd` so Windows `cmd.exe` never false-matches Command Code
   const bins = [
     ...new Set(BUILTIN_AGENTS.map((a) => a.bin).filter((b) => !(isWin && b.toLowerCase() === "cmd"))),

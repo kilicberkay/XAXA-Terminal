@@ -359,5 +359,7 @@
   "err.broker.timeout": "Tempo limite do comando remoto esgotado.",
   "err.ssh.hostKeyUntrusted": "A chave de host do servidor ainda não é confiável. Conecte-se interativamente no XAXA primeiro.",
   "err.ssh.interactiveAuthRequired": "Autenticação interativa (ex.: 2FA) necessária. Abra a aba do perfil no XAXA primeiro para que o broker possa reutilizá-la.",
-  "err.broker.tunnelNotFound": "Túnel do broker não encontrado."
+  "err.broker.tunnelNotFound": "Túnel do broker não encontrado.",
+  "err.broker.approvalTimeout": "Nenhuma resposta no XAXA Terminal em 3 minutos. Peça ao usuário que esteja no app e tente novamente.",
+  "err.broker.targetAmbiguous": "Há vários perfis com o nome {name}. Use o id do perfil de list_targets."
 }

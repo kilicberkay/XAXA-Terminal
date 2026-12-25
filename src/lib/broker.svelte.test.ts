@@ -1,3 +1,4 @@
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import type { BrokerActivityEntry, BrokerApprovalPrompt, BrokerStatus } from "./api";
@@ -55,11 +56,13 @@ function makePrompt(requestId = "req-1", overrides: Partial<BrokerApprovalPrompt
     client: "claude",
     profileId: "p1",
     profileName: "web-1",
+    host: "deploy@192.0.2.10:22",
     tool: "exec",
     detail: "systemctl restart nginx",
     risky: false,
     jit: false,
     readOnly: false,
+    replacesFile: false,
     ...overrides,
   };
 }
@@ -209,7 +212,7 @@ describe("broker.svelte.ts — unlock sync, serialization, and operations", () =
 
   it("respondBrokerApproval clears matching prompt, skips refresh on allow-once, and refreshes on lease if no status event arrived", async () => {
     io.handlers.broker_approve = () => true;
-    io.handlers.broker_status = () => makeStatus({ running: true, leases: [{ profileId: "p1", profileName: "web-1", expiresAt: 999 }] });
+    io.handlers.broker_status = () => makeStatus({ running: true, leases: [{ profileId: "p1", profileName: "web-1", expiresAt: 999, readOnly: false }] });
 
     brokerState.pendingPrompt = makePrompt("req-other");
     await respondBrokerApproval("req-1", "allow-once");
@@ -240,7 +243,7 @@ describe("broker.svelte.ts — unlock sync, serialization, and operations", () =
     brokerState.status = makeStatus({
       running: true,
       activeConns: 2,
-      leases: [{ profileId: "p1", profileName: "web", expiresAt: 123 }],
+      leases: [{ profileId: "p1", profileName: "web", expiresAt: 123, readOnly: false }],
       tunnels: [{ id: "t1", profileId: "p1", profileName: "web", localHost: "127.0.0.1", localPort: 5432, remoteHost: "127.0.0.1", remotePort: 5432 }],
       recent: [makeActivity("a1")],
       pendingApprovals: 1,
@@ -277,10 +280,10 @@ describe("broker.svelte.ts — separate recent array and Tauri listeners", () =>
     const onTraffic = vi.fn();
     unsub = await attachBrokerListeners(onTraffic);
 
-    // broker-approval-request sets pendingPrompt and bumps idle timer
+    // broker-approval-request sets pendingPrompt; asking is not user activity
     const prompt = makePrompt("req-42");
     await io.emit("broker-approval-request", prompt);
-    expect(onTraffic).toHaveBeenCalledTimes(1);
+    expect(onTraffic).not.toHaveBeenCalled();
     expect(brokerState.pendingPrompt).toEqual(prompt);
 
     // Non-matching approval-resolved leaves prompt open
@@ -293,7 +296,7 @@ describe("broker.svelte.ts — separate recent array and Tauri listeners", () =>
 
     // broker-activity updates brokerState.recent without cloning/replacing brokerState.status
     await io.emit("broker-activity", makeActivity("init-1", { summary: "updated" }));
-    expect(onTraffic).toHaveBeenCalledTimes(2);
+    expect(onTraffic).toHaveBeenCalledTimes(1);
     expect(brokerState.status).toBe(statusRef);
     expect(brokerState.recent).toHaveLength(1);
     expect(brokerState.recent[0].summary).toBe("updated");
@@ -359,7 +362,76 @@ describe("broker.svelte.ts — separate recent array and Tauri listeners", () =>
     const onTraffic = vi.fn();
     unsub = await attachBrokerListeners({ onActiveTraffic: onTraffic, handleApprovals: false });
     await io.emit("broker-approval-request", makePrompt("req-tab-win"));
+    await io.emit("broker-activity", makeActivity("tab-win"));
     expect(onTraffic).toHaveBeenCalledTimes(1);
     expect(brokerState.pendingPrompt).toBeNull();
+  });
+});
+
+describe("broker.svelte.ts — lock, lost prompts, kill and idle timer", () => {
+  it("clearBrokerUiOnLock inside an effect runs it once", () => {
+    brokerState.status = makeStatus({ running: true });
+    let runs = 0;
+    const stop = $effect.root(() => {
+      $effect(() => {
+        runs++;
+        clearBrokerUiOnLock();
+      });
+    });
+    flushSync();
+    stop();
+    expect(runs).toBe(1);
+    expect(brokerState.status?.running).toBe(false);
+  });
+
+  it("shows the prompt a status carries, but never one already answered or in a tab window", async () => {
+    io.handlers.broker_status = () => makeStatus({ running: true, pendingPrompt: makePrompt("req-missed") });
+    unsub = await attachBrokerListeners({ handleApprovals: false });
+    await refreshBrokerStatus();
+    expect(brokerState.pendingPrompt).toBeNull();
+    unsub();
+
+    unsub = await attachBrokerListeners();
+    await refreshBrokerStatus();
+    expect(brokerState.pendingPrompt?.requestId).toBe("req-missed");
+    io.handlers.broker_approve = () => true;
+    await respondBrokerApproval("req-missed", "allow-once");
+    await refreshBrokerStatus();
+    expect(brokerState.pendingPrompt).toBeNull();
+  });
+
+  it("asks for the status again when it changed while an answer was under way", async () => {
+    unsub = await attachBrokerListeners();
+    const old = deferred<BrokerStatus>();
+    let calls = 0;
+    io.handlers.broker_status = () => (++calls === 1 ? old.promise : makeStatus({ pendingApprovals: 2 }));
+    await io.emit("broker-status-changed", null);
+    await io.emit("broker-status-changed", null);
+    old.resolve(makeStatus({ pendingApprovals: 1 }));
+    await settle();
+    expect(brokerState.status?.pendingApprovals).toBe(2);
+  });
+
+  it("kill all also forgets the wish to run; a failed one keeps the prompt", async () => {
+    localStorage.setItem("xaxa.brokerEnabled", "1");
+    brokerState.pendingPrompt = makePrompt("req-kill");
+    io.handlers.broker_kill_all = () => Promise.reject("ipc-boom");
+    await expect(killAllBrokerConnections()).rejects.toBe("ipc-boom");
+    expect(brokerState.pendingPrompt?.requestId).toBe("req-kill");
+
+    io.handlers.broker_kill_all = () => makeStatus();
+    await killAllBrokerConnections();
+    expect(brokerState.pendingPrompt).toBeNull();
+    expect(localStorage.getItem("xaxa.brokerEnabled")).toBeNull();
+  });
+
+  it("only successful calls other than list_targets postpone auto-lock", async () => {
+    const onTraffic = vi.fn();
+    unsub = await attachBrokerListeners(onTraffic);
+    await io.emit("broker-activity", makeActivity("denied", { ok: false }));
+    await io.emit("broker-activity", makeActivity("poll", { tool: "list_targets" }));
+    expect(onTraffic).not.toHaveBeenCalled();
+    await io.emit("broker-activity", makeActivity("done"));
+    expect(onTraffic).toHaveBeenCalledOnce();
   });
 });

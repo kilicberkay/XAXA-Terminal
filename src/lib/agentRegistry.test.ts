@@ -47,7 +47,10 @@ describe("agentRegistry", () => {
     expect(matchAgentProcess("omp")?.id).toBe("oh-my-pi");
     expect(matchAgentProcess("pi")?.id).toBe("pi");
     expect(matchAgentProcess("command-code")?.id).toBe("command-code");
+    expect(matchAgentProcess("cmd")?.id).toBe("command-code");
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     expect(matchAgentProcess("cmd")).toBeNull();
+    ua.mockRestore();
     expect(matchAgentProcess("CMD.EXE")).toBeNull();
     expect(matchAgentProcess(null)).toBeNull();
     expect(matchAgentProcess("   ")).toBeNull();

@@ -70,6 +70,7 @@
     setJoined,
     setLocalCwd,
     setPaneCwd,
+    setPanelGoTo,
     setPaneLogPath,
     notifyPaneReady,
     setOpening,
@@ -202,6 +203,8 @@
   });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const isLocal = $derived(isLocalPane(tab, pane));
+  /** Printed paths are this machine's: a local shell with no ssh running in it */
+  const localPaths = $derived(isLocal && !pane.remoteHost);
   const shellId = $derived(effectivePaneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
@@ -420,7 +423,8 @@
       const svc = (term as unknown as {
         _core?: { _oscLinkService?: { getLinkData?: (id: number) => { uri?: string } | undefined } };
       })._core?._oscLinkService;
-      return svc?.getLinkData?.(urlId)?.uri ?? null;
+      const uri = svc?.getLinkData?.(urlId)?.uri ?? null;
+      return uri && !isSsh && !localPaths && /^file:/i.test(uri) ? null : uri;
     } catch {
       return null;
     }
@@ -463,6 +467,10 @@
     resetInterceptedClick();
   }
 
+  /** Paths from another machine that SFTP cannot reach (telnet, serial, ssh in a local shell) are no links */
+  const usableLinks = (links: TerminalLinkMatch[]): TerminalLinkMatch[] =>
+    isSsh || localPaths ? links : links.filter((l) => l.kind === "web");
+
   function rowLinksCached(row1: number): TerminalLinkMatch[] {
     const buf = term?.buffer?.active;
     if (!buf) return [];
@@ -475,11 +483,11 @@
       lastHoverRow.remote === isSsh &&
       lastHoverRow.text === lineText
     ) {
-      return lastHoverRow.links;
+      return usableLinks(lastHoverRow.links);
     }
     const links = findLinksForRow(buf, row1, isSsh);
     lastHoverRow = { row1, viewportY, text: lineText, remote: isSsh, links };
-    return links;
+    return usableLinks(links);
   }
 
   function linkAtCellCached(row1: number, col1: number): TerminalLinkMatch | null {
@@ -814,7 +822,7 @@
     if (!term) return;
     const buf = term.buffer?.active;
     if (!buf) return;
-    linkPickerLinks = extractViewportLinks(buf, buf.viewportY, term.rows, isSsh);
+    linkPickerLinks = usableLinks(extractViewportLinks(buf, buf.viewportY, term.rows, isSsh));
     if (!LinkPickerComp) {
       LinkPickerComp = (await import("./TerminalLinkPicker.svelte")).default;
     }
@@ -935,8 +943,8 @@
       const stats = await api.sftpStat(cId, [remotePath]).catch(() => []);
       const entry = stats[0];
       const targetDir = (entry && entry.kind === "dir" ? remotePath : parentPath(remotePath)) ?? "/";
+      setPanelGoTo(tab, { connId: cId, path: targetDir });
       if (!tab.sidePanel) toggleSidePanel(tab);
-      setPaneCwd(pane, targetDir);
       if (entry && entry.kind === "file") {
         await openSelectedInEditor(cId, remotePath);
       }
@@ -959,7 +967,7 @@
       await openRemoteTerminalPath(match.target);
       return;
     }
-    if (match.kind === "file-uri" && match.fileHost && !isLocalHost(match.fileHost, localHost())) {
+    if (!localPaths || (match.kind === "file-uri" && match.fileHost && !isLocalHost(match.fileHost, localHost()))) {
       toast(tr("err.fs.invalidPath"), "error");
       return;
     }
@@ -1654,6 +1662,8 @@
           });
         },
       });
+      // A link may go on in the next row, which the cached row's own text does not show
+      t.onWriteParsed?.(() => (lastHoverRow = null));
       search.onDidChangeResults(({ resultIndex, resultCount }) => {
         results = { index: resultIndex, count: resultCount };
       });
@@ -1704,7 +1714,7 @@
         const macCmd = mac && e.metaKey && !e.ctrlKey && !e.altKey;
         const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
         const macCmdShift = mac && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey;
-        if (e.code === "KeyU" && (ctrlShift || macCmdShift)) {
+        if (e.code === "KeyS" && (ctrlShift || macCmdShift)) {
           e.preventDefault();
           void openLinkPicker();
           return false;

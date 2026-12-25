@@ -927,12 +927,8 @@
           ...(linked ? { identityId: linked.id } : {}),
           ...((isSsh || isFileProto) && f.maxTransfers ? { maxTransfers: f.maxTransfers } : {}),
           ...(isSsh && f.aiAccess ? { aiAccess: f.aiAccess } : {}),
-          ...(isSsh &&
-          f.aiAccess !== "off" &&
-          ((f.aiAccess || effectiveBrokerDefault()) !== "off" || (brokerState.status?.jitAsk ?? readStoredJitAsk())) &&
-          f.aiNotes.trim()
-            ? { aiNotes: f.aiNotes.trim().slice(0, 500) }
-            : {}),
+          // Also while access is off and the field is hidden: turning it on again brings the note back
+          ...(isSsh && f.aiNotes.trim() ? { aiNotes: f.aiNotes.trim().slice(0, 500) } : {}),
           ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim() || f.rfc2217)
             ? { telnet: {
                 ttype: f.telnetType.trim(), user: f.telnetUser.trim(),

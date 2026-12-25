@@ -24,6 +24,7 @@ fi
 
 root=$tmp/root
 test -x "$root/usr/bin/xaxa-terminal" || { echo "Missing /usr/bin/xaxa-terminal" >&2; exit 1; }
+test -x "$root/usr/bin/xaxa-mcp" || { echo "Missing /usr/bin/xaxa-mcp" >&2; exit 1; }
 test -f "$root/usr/share/applications/xaxa-terminal.desktop" || { echo "Missing desktop entry" >&2; exit 1; }
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$root/usr/share/applications/xaxa-terminal.desktop"

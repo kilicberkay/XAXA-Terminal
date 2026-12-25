@@ -106,8 +106,27 @@ struct BrokerConn {
     writer: WriteHalf<BrokerStream>,
 }
 
+/// Without `XDG_RUNTIME_DIR` the folder is in the shared `/tmp`, where another user could have made it first.
+#[cfg(unix)]
+fn check_private_dir(dir: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    // A missing folder means that the broker is not running: reading the token says so
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return Ok(());
+    };
+    if meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is not a private folder of this user; not connecting.",
+        dir.display()
+    ))
+}
+
 impl BrokerConn {
     async fn connect(client: &str) -> Result<Self, String> {
+        #[cfg(unix)]
+        check_private_dir(&runtime_dir())?;
         let token = std::fs::read_to_string(token_path()).map_err(|_| {
             "XAXA Terminal AI Broker is not running (open XAXA Terminal, unlock the vault, and enable AI Bridge in Settings).".to_string()
         })?;
@@ -223,7 +242,8 @@ fn spawn_broker_session(conn: BrokerConn, stdout_tx: mpsc::Sender<String>) -> Ac
         }
         stdin_eof_w.store(true, Ordering::Release);
         eof_notify_w.notify_one();
-        let _ = writer.shutdown().await;
+        // No shutdown: the app takes the end of the stream as "client gone" and drops calls that still run. It ends when
+        // the reader, done with the last answer, lets go of its half.
         true
     });
 
@@ -378,18 +398,14 @@ fn parse_ctl_args(args: &[String]) -> Result<(&'static str, Value), String> {
                 Ok(("tunnel", json!({ "action": "close", "tunnelId": tid })))
             }
             Some("open") => {
-                let (Some(target), Some(rport)) = (
-                    args.get(2),
-                    args.get(3).and_then(|s| s.parse::<u16>().ok()),
-                ) else {
+                let (Some(target), Some(rport)) =
+                    (args.get(2), args.get(3).and_then(|s| s.parse::<u16>().ok()))
+                else {
                     return Err(
                         "Usage: xaxa-mcp ctl tunnel open <target> <remotePort> [localPort]".into(),
                     );
                 };
-                let lport = args
-                    .get(4)
-                    .and_then(|s| s.parse::<u16>().ok())
-                    .unwrap_or(0);
+                let lport = args.get(4).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
                 Ok((
                     "tunnel",
                     json!({ "action": "open", "target": target, "remotePort": rport, "localPort": lport }),
@@ -636,7 +652,10 @@ mod tests {
 
     #[test]
     fn parse_ctl_args_covers_valid_commands_and_rejects_invalid_usage() {
-        assert_eq!(parse_ctl_args(&s(&["ls"])).unwrap(), ("list_targets", json!({})));
+        assert_eq!(
+            parse_ctl_args(&s(&["ls"])).unwrap(),
+            ("list_targets", json!({}))
+        );
         assert_eq!(
             parse_ctl_args(&s(&["exec", "prod", "--", "df", "-h"])).unwrap(),
             ("exec", json!({ "target": "prod", "command": "df -h" }))
@@ -647,7 +666,10 @@ mod tests {
         );
         assert_eq!(
             parse_ctl_args(&s(&["cat", "prod:/var/log/app.log", "--tail", "50"])).unwrap(),
-            ("read_file", json!({ "target": "prod", "path": "/var/log/app.log", "tailLines": 50 }))
+            (
+                "read_file",
+                json!({ "target": "prod", "path": "/var/log/app.log", "tailLines": 50 })
+            )
         );
         assert_eq!(
             parse_ctl_args(&s(&["ls-files", "prod"])).unwrap(),
@@ -663,7 +685,10 @@ mod tests {
         );
         assert_eq!(
             parse_ctl_args(&s(&["tunnel", "open", "prod", "5432", "15432"])).unwrap(),
-            ("tunnel", json!({ "action": "open", "target": "prod", "remotePort": 5432, "localPort": 15432 }))
+            (
+                "tunnel",
+                json!({ "action": "open", "target": "prod", "remotePort": 5432, "localPort": 15432 })
+            )
         );
         assert_eq!(
             parse_ctl_args(&s(&["tunnel", "close", "tun-1"])).unwrap(),
@@ -688,20 +713,47 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn only_a_private_folder_of_this_user_is_trusted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("xaxa-mcp-dir-{}", std::process::id()));
+        let link = dir.with_extension("link");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o755);
+        assert!(check_private_dir(&dir).is_err());
+        mode(0o700);
+        assert!(check_private_dir(&dir).is_ok());
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(check_private_dir(&link).is_err());
+        std::fs::remove_file(&link).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(check_private_dir(&dir).is_ok());
+    }
+
     #[test]
     fn windows_endpoint_validator_accepts_only_broker_pipes() {
         assert_eq!(
-            validate_windows_endpoint("  \\\\.\\pipe\\xaxa-terminal-broker-1234-abcdef0123456789 \r\n"),
+            validate_windows_endpoint(
+                "  \\\\.\\pipe\\xaxa-terminal-broker-1234-abcdef0123456789 \r\n"
+            ),
             Some(r"\\.\pipe\xaxa-terminal-broker-1234-abcdef0123456789".into())
         );
         assert_eq!(validate_windows_endpoint(r"\\.\pipe\other-service"), None);
-        assert_eq!(validate_windows_endpoint(r"\\evil\pipe\xaxa-terminal-broker-1"), None);
+        assert_eq!(
+            validate_windows_endpoint(r"\\evil\pipe\xaxa-terminal-broker-1"),
+            None
+        );
         assert_eq!(
             validate_windows_endpoint("\\\\.\\pipe\\xaxa-terminal-broker-\x07bad"),
             None
         );
         assert_eq!(
-            validate_windows_endpoint(&format!(r"\\.\pipe\xaxa-terminal-broker-{}", "a".repeat(250))),
+            validate_windows_endpoint(&format!(
+                r"\\.\pipe\xaxa-terminal-broker-{}",
+                "a".repeat(250)
+            )),
             None
         );
     }

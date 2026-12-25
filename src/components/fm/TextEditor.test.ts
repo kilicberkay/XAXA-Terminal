@@ -506,11 +506,15 @@ describe("TextEditor", () => {
     expect(screen.getByText("Ln 2, Col 3")).toBeTruthy();
 
     const wrapBtn = screen.getByRole("button", { name: "Wrap" });
-    expect(wrapBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(el.getAttribute("wrap")).toBe("off");
-    await fireEvent.click(wrapBtn);
     expect(wrapBtn.getAttribute("aria-pressed")).toBe("true");
     expect(el.getAttribute("wrap")).toBe("soft");
+    // Every line keeps its number while it wraps
+    const numbers = () => [...document.querySelectorAll("[data-numbers] span")].map((e) => e.textContent);
+    expect(numbers()).toEqual(["1", "2"]);
+    await fireEvent.click(wrapBtn);
+    expect(wrapBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(el.getAttribute("wrap")).toBe("off");
+    expect(numbers()).toEqual([]);
   });
 
   it("Ctrl+F opens the find bar, counts matches, goes forward/back and closes with Esc", async () => {
@@ -538,6 +542,38 @@ describe("TextEditor", () => {
     await flush();
     expect(screen.queryByRole("textbox", { name: "Find in file" })).toBeNull();
     expect(dialog().open).toBe(true);
+  });
+
+  it("typing in the find bar shows the first match from the cursor on; Enter and F3 step, and closing leaves the cursor there", async () => {
+    await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
+    area().setSelectionRange(5, 5);
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    // Each letter searches from the cursor again, not from the hit before
+    for (const value of ["f", "fo", "foo"]) {
+      await fireEvent.input(input, { target: { value } });
+      expect(screen.getByRole("status").textContent?.trim()).toBe("2 / 3");
+    }
+    expect(document.activeElement).toBe(input);
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("status").textContent?.trim()).toBe("3 / 3");
+    await fireEvent.keyDown(input, { key: "F3" });
+    expect(screen.getByRole("status").textContent?.trim()).toBe("1 / 3");
+    await fireEvent.keyDown(input, { key: "F3", shiftKey: true });
+    await fireEvent.keyDown(input, { key: "Escape" });
+    await flush();
+    expect([document.activeElement, area().selectionStart, area().selectionEnd]).toEqual([area(), 16, 19]);
+
+    // A cursor placed in the text while the bar is open stays there
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    area().focus();
+    area().setSelectionRange(5, 5);
+    await fireEvent.keyDown(area(), { key: "Escape" });
+    await flush();
+    expect([area().selectionStart, area().selectionEnd]).toEqual([5, 5]);
   });
 
   it("find uses the original text's offsets when lowercasing changes length", async () => {
@@ -593,9 +629,10 @@ describe("TextEditor", () => {
     await fireEvent.input(input, { target: { value: "foo" } });
     await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
     await flush();
-    const mark = document.querySelector("mark")!;
-    expect(mark.textContent).toBe("FOO");
-    expect(mark.parentElement?.textContent).toBe("foo bar\nFOO baz");
+    // All matches are marked, the active one stands out; the layer holds the same text, so it wraps the same
+    const marks = [...document.querySelectorAll("mark")];
+    expect(marks.map((m) => [m.textContent, m.hasAttribute("data-active")])).toEqual([["foo", false], ["FOO", true], ["foo", false]]);
+    expect(marks[0].parentElement?.textContent).toBe("foo bar\nFOO baz\nfoo\n ");
     expect(area().scrollTop).toBe(400);
     offsetTop.mockRestore();
 

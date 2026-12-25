@@ -33,7 +33,9 @@ if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
     this.removeAttribute("open");
     this.__modal = false;
     // Browsers queue the event as a task: the dialog may already be open again when it arrives
-    queueTask(() => this.dispatchEvent(new Event("close")));
+    // The event is made now: after the last test the task can run when jsdom's own Event class is already gone
+    const closed = new Event("close");
+    queueTask(() => this.dispatchEvent(closed));
   };
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;

@@ -1910,7 +1910,7 @@ describe("TerminalPane — clipboard", () => {
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
     const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
-    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Open link or path Ctrl+Shift+U", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
+    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Open link or path Ctrl+Shift+S", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
@@ -3493,7 +3493,7 @@ describe("TerminalPane — universal links, link picker, fgProcPoller & signal a
       fs_stat_paths: (a) =>
         (a.paths as string[]).map((raw) => ({
           raw,
-          exists: raw === "src/App.svelte",
+          exists: raw === "src/App.svelte" || raw === "./run.sh",
           isDir: false,
           isExecutable: false,
           resolved: raw === "src/App.svelte" ? "/proj/src/App.svelte" : null,
@@ -3512,11 +3512,12 @@ describe("TerminalPane — universal links, link picker, fgProcPoller & signal a
     expect(row1?.map((l) => l.text)).toEqual(["src/App.svelte:12"]);
     expect(ipc.argsOf("fs_stat_paths")).toEqual([{ paths: ["src/App.svelte", "nope/missing.ts"], cwd: "/proj", distro: null }]);
 
-    // Explicit ./run.sh needs no stat; revealing an executable shows info toast
+    // Explicit paths are checked too; revealing an executable shows info toast
     const row2: Array<{ text: string; activate: (e: MouseEvent, t: string) => void }> = [];
     term.linkProviders[0].provideLinks(2, (links) => {
       if (links) row2.push(...links);
     });
+    await flush();
     expect(row2.map((l) => l.text)).toEqual(["./run.sh"]);
     row2[0].activate(new MouseEvent("click", { ctrlKey: true }), "./run.sh");
     await flush();
@@ -3600,6 +3601,9 @@ describe("TerminalPane — universal links, link picker, fgProcPoller & signal a
     expect(sshIpc.called("sftp_home")).toBe(true);
     expect(sshIpc.argsOf("sftp_stat")).toEqual([{ connId: "c1", paths: ["/home/deploy/logs"] }]);
     expect(ssh.tab.sidePanel).toBe(true);
+    // The panel is sent there; the shell's own folder (drops, relative paths) stays
+    expect(ssh.tab.panelGoTo).toEqual({ connId: "c1", path: "/home/deploy/logs" });
+    expect(ssh.tab.panes[0].cwd ?? null).toBeNull();
 
     // Right-click over file:// URI on SSH pane shows "Open in SFTP" (no "Reveal in folder") and Copy link works
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -3615,10 +3619,46 @@ describe("TerminalPane — universal links, link picker, fgProcPoller & signal a
     expect(toasts.at(-1)?.kind).toBe("success");
   });
 
-  it("Ctrl+Shift+U opens lazy TerminalLinkPicker, opens selected link, and restores terminal focus on close", async () => {
+  it("paths printed by another machine in a local shell are no local links; web links stay", async () => {
+    const { ipc, term, pane } = await mountLocal({
+      fs_open_path: () => ({ action: "opened", resolved: "/etc/hosts" }),
+      fs_stat_paths: (a) =>
+        (a.paths as string[]).map((raw) => ({ raw, exists: true, isDir: false, isExecutable: false, resolved: raw })),
+    });
+    term.lines = [{ text: "See /etc/hosts and file:///etc/hosts or https://example.com" }];
+    const texts = async () => {
+      let out: string[] = [];
+      term.linkProviders[0].provideLinks(1, (links) => (out = links?.map((l) => l.text) ?? []));
+      await flush();
+      return out;
+    };
+    expect(await texts()).toHaveLength(3);
+    pane.remoteHost = "web-01";
+    expect(await texts()).toEqual(["https://example.com"]);
+    const activate = (term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
+    activate(new MouseEvent("click", { ctrlKey: true }), "file:///etc/hosts");
+    await flush();
+    expect(ipc.called("fs_open_path")).toBe(false);
+  });
+
+  it("a link that goes on in the next row is read again after new output", async () => {
+    const { term } = await mountLocal();
+    const text = () => {
+      let out: string | undefined;
+      term.linkProviders[0].provideLinks(1, (links) => (out = links?.[0].text));
+      return out;
+    };
+    term.lines = [{ text: "https://example.com/ab" }];
+    expect(text()).toBe("https://example.com/ab");
+    term.lines.push({ text: "cd", wrapped: true });
+    for (const h of term.writeParsed) h();
+    expect(text()).toBe("https://example.com/abcd");
+  });
+
+  it("Ctrl+Shift+S opens lazy TerminalLinkPicker, opens selected link, and restores terminal focus on close", async () => {
     const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
     term.lines = [{ text: "Docs: https://docs.example.com" }];
-    expect(term.pressCtrlShift("KeyU")).toBe(false);
+    expect(term.pressCtrlShift("KeyS")).toBe(false);
     const combobox = await screen.findByRole("combobox");
     expect(combobox).toBeTruthy();
     const focusBefore = term.focusCount;
@@ -3639,7 +3679,7 @@ describe("TerminalPane — universal links, link picker, fgProcPoller & signal a
       // Simulate fgProcPoller detecting opencode (OSC 9/777 signal inference requires an active process/signal agent)
       const { setProcessAgent } = await import("../lib/app.svelte");
       setProcessAgent(pane, "opencode");
-      expect(pane.agent).toMatchObject({ app: "opencode", state: "working", source: "process" });
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "idle", source: "process" });
 
       // OSC 9;4;2;50 (error progress) transitions to error signal
       term.osc(9, "4;2;50");

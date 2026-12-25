@@ -217,7 +217,9 @@ async function finalizeReview(pane: Pane, keepBaseline: boolean): Promise<boolea
 /** Handles agent state transitions; exported for direct unit testing */
 export function handleAgentStateChange(pane: Pane, prev: AgentState | null, next: AgentState | null): void {
   let review: Promise<boolean> | undefined;
-  if (next === "working" && prev !== "working") {
+  // An agent known only by its process may never report "working": its first task starts when it does
+  const started = next === "idle" && !prev && pane.agent?.source === "process";
+  if (started || (next === "working" && prev !== "working")) {
     // Task-scoped: resuming from an approval pause (`blocked -> working`) keeps the original task baseline
     if (prev === "blocked" && (baselines.has(pane.id) || pendingBaselines.has(pane.id))) return;
     captureBaseline(pane);

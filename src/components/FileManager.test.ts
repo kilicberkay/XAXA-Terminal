@@ -1351,6 +1351,24 @@ describe("FileManager: following the terminal directory (OSC 7)", () => {
     expect(pathOf("Remote")).toBe("/");
   });
 
+  it("a requested folder is shown once, over the followed one, also when it is asked again", async () => {
+    const m = new SvelteMap<string, string | null>([["goTo", "/var/log"]]);
+    await setup({
+      layout: "single",
+      followPath: "/srv",
+      get goTo() {
+        return m.get("goTo") ?? null;
+      },
+      onwent: () => m.set("goTo", null),
+    });
+    expect(pathOf("Remote")).toBe("/var/log");
+    expect(m.get("goTo")).toBeNull();
+    await goTo("Remote", "/srv");
+    m.set("goTo", "/var/log");
+    await flush();
+    expect(pathOf("Remote")).toBe("/var/log");
+  });
+
   it("in dual panel only the remote panel follows", async () => {
     const f = follow(null, "dual");
     const { ipc } = await setup(f.props);

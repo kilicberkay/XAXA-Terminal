@@ -24,6 +24,7 @@ use crate::keygen::shell_quote;
 use crate::ops::Op;
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
+use crate::vault::versions::Eol;
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 /// Four of OpenSSH's largest writes (`limits@openssh.com`): 1 MiB would end in a 4 KiB one that takes a place in the
@@ -1529,11 +1530,42 @@ pub(crate) struct ReadTextWindow {
     pub(crate) returned_lines: usize,
     pub(crate) truncated: bool,
     pub(crate) file_bytes: u64,
+    /// Of the part that was read; `content` always uses LF.
+    pub(crate) eol: Eol,
 }
 
 const WINDOW_FAST_MAX: u64 = 256 * 1024;
 const MAX_TAIL_WINDOW: u64 = 2 * 1024 * 1024;
 const HEAD_READ_CHUNK: usize = 64 * 1024;
+
+/// CRLF only when every line ends with it, like `eolKind` in the frontend.
+pub(crate) fn detect_eol(text: &str) -> Eol {
+    let crlf = text.matches("\r\n").count();
+    let (cr, lf) = (text.matches('\r').count(), text.matches('\n').count());
+    if cr == 0 {
+        Eol::Lf
+    } else if crlf == cr && crlf == lf {
+        Eol::Crlf
+    } else {
+        Eol::Mixed
+    }
+}
+
+/// The whole lines of a window that starts somewhere in the file: the cut first line is left out, unless it is all
+/// there is. Skipping up to 3 continuation bytes then starts it at a character.
+fn align_tail(buf: &[u8]) -> &[u8] {
+    match buf.iter().position(|&b| b == b'\n') {
+        Some(pos) if pos + 1 < buf.len() => &buf[pos + 1..],
+        _ => {
+            let skip = buf
+                .iter()
+                .take(3)
+                .take_while(|&&b| (b & 0xC0) == 0x80)
+                .count();
+            &buf[skip..]
+        }
+    }
+}
 
 fn slice_text_window(
     text: &str,
@@ -1568,6 +1600,7 @@ fn slice_text_window(
             returned_lines: count,
             truncated: start > 0,
             file_bytes,
+            eol: detect_eol(text),
         };
     }
 
@@ -1593,6 +1626,7 @@ fn slice_text_window(
         returned_lines: count,
         truncated: clamped_start + count < total,
         file_bytes,
+        eol: detect_eol(text),
     }
 }
 
@@ -1694,19 +1728,8 @@ pub(crate) async fn read_text_window_on(
             ));
         }
 
-        // Align past the partial leading line (guaranteed UTF-8 boundary when `\n` exists).
-        let slice = if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            &buf[pos + 1..]
-        } else {
-            // Single line wider than window: skip up to 3 leading UTF-8 continuation bytes.
-            let skip = buf
-                .iter()
-                .take(3)
-                .take_while(|&&b| (b & 0xC0) == 0x80)
-                .count();
-            &buf[skip..]
-        };
-        let text = std::str::from_utf8(slice).map_err(|_| "err.sftp.notText".to_string())?;
+        let text =
+            std::str::from_utf8(align_tail(&buf)).map_err(|_| "err.sftp.notText".to_string())?;
         let mut ring: VecDeque<&str> = VecDeque::with_capacity(tail.min(256));
         for line in text.lines() {
             if ring.len() == tail {
@@ -1729,6 +1752,7 @@ pub(crate) async fn read_text_window_on(
             returned_lines: count,
             truncated: true,
             file_bytes,
+            eol: detect_eol(text),
         });
     }
 
@@ -1811,6 +1835,7 @@ pub(crate) async fn read_text_window_on(
         returned_lines: count,
         truncated: true,
         file_bytes,
+        eol: detect_eol(&text),
     })
 }
 
@@ -2524,24 +2549,58 @@ fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
     }
 }
 
+/// The path without symlinks. For a file that does not exist yet its folder is resolved.
+pub(crate) async fn real_path_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<String> {
+    let s = session(ssh, st, conn_id).await?;
+    match s.canonicalize(path).await {
+        Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => {}
+        other => return other.map_err(|e| session_err(st, conn_id, &s, e)),
+    }
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let dir = s
+        .canonicalize(if dir.is_empty() { "/" } else { dir })
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+    Ok(join(&dir, name))
+}
+
+/// What a text write may replace.
+#[derive(Clone, Copy)]
+pub(crate) enum Replaces<'a> {
+    Anything,
+    /// Nothing: a file that exists by then is a conflict.
+    Nothing,
+    /// Only a file that still holds this text.
+    Text(&'a str),
+}
+
 pub(crate) async fn write_text_on(
     ssh: &SshState,
     st: &SftpState,
     conn_id: &str,
     path: &str,
     content: &str,
-    expected_baseline: Option<&str>,
+    replaces: Replaces<'_>,
 ) -> CmdResult<()> {
     if content.len() as u64 > TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
     let s = session(ssh, st, conn_id).await?;
     let res = async {
-        if let Some(baseline) = expected_baseline {
-            let (target, _) = write_target(&s, path, false).await?;
-            write_reviewed_text(&s, path, &target, baseline, content).await
-        } else {
-            write_file(&s, path.to_owned(), content.as_bytes()).await
+        match replaces {
+            Replaces::Text(baseline) => {
+                let (target, _) = write_target(&s, path, false).await?;
+                write_reviewed_text(&s, path, &target, baseline, content).await
+            }
+            Replaces::Anything => write_file(&s, path.to_owned(), content.as_bytes()).await,
+            Replaces::Nothing => {
+                write_via_temp(&s, path, &mut content.as_bytes(), None, None, true).await
+            }
         }
     }
     .await;
@@ -2574,7 +2633,9 @@ pub async fn sftp_write_text(
         &conn_id,
         &path,
         &content,
-        expected_baseline.as_deref(),
+        expected_baseline
+            .as_deref()
+            .map_or(Replaces::Anything, Replaces::Text),
     )
     .await
 }
@@ -2771,7 +2832,7 @@ pub async fn sftp_write_text_sudo(
 }
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
-    write_via_temp(s, &path, &mut &data[..], None, None).await
+    write_via_temp(s, &path, &mut &data[..], None, None, false).await
 }
 
 /// Streams at most `limit` bytes to `path`. With a baseline (a canonical path), the target must still hold it right
@@ -2783,7 +2844,15 @@ pub(crate) async fn write_stream<R: AsyncRead + Unpin>(
     limit: u64,
     baseline: Option<Baseline<'_>>,
 ) -> CmdResult<()> {
-    write_via_temp(s, path, src, baseline.map(|b| (path, b)), Some(limit)).await
+    write_via_temp(
+        s,
+        path,
+        src,
+        baseline.map(|b| (path, b)),
+        Some(limit),
+        false,
+    )
+    .await
 }
 
 pub(crate) async fn write_reviewed_text(
@@ -2799,6 +2868,7 @@ pub(crate) async fn write_reviewed_text(
         &mut draft.as_bytes(),
         Some((target, Baseline::Text(baseline))),
         None,
+        false,
     )
     .await
 }
@@ -2964,8 +3034,12 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     src: &mut R,
     expected: Option<(&str, Baseline<'_>)>,
     limit: Option<u64>,
+    create_only: bool,
 ) -> CmdResult<()> {
     let (target, meta) = write_target(s, path, false).await?;
+    if create_only && meta.existed {
+        return Err("err.editor.conflict".into());
+    }
     if expected.is_some_and(|(original_target, _)| original_target != target) {
         return Err("err.editor.conflict".into());
     }
@@ -3033,7 +3107,11 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
         {
             return Err("err.editor.conflict".into());
         }
-        replace(s, &tmp, &target).await
+        if create_only {
+            create(s, &tmp, &target).await
+        } else {
+            replace(s, &tmp, &target).await
+        }
     }
     .await;
     if result.is_err() {
@@ -3061,6 +3139,19 @@ async fn keep_owner(s: &SftpSession, tmp: &str, meta: &TargetMeta) {
         && own.uid.is_some()
     {
         let _ = s.set_metadata(tmp, owner(own.uid, meta.gid)).await;
+    }
+}
+
+/// Moves the temp file to a name that must still be free. SFTPv3 rename refuses an existing target; the check before it
+/// covers servers whose rename overwrites.
+async fn create(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
+    let taken = async || s.symlink_metadata(target).await.is_ok();
+    if taken().await {
+        return Err("err.editor.conflict".into());
+    }
+    match s.rename(tmp, target).await {
+        Err(_) if taken().await => Err("err.editor.conflict".into()),
+        moved => moved.map_err(sftp_err),
     }
 }
 
@@ -5769,6 +5860,25 @@ mod tests {
         }
         for ok in ["/tmp/file", "/home/u/dir", "/dir/.", "file.txt"] {
             assert!(!is_protected_remove_path(ok), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn a_tail_window_keeps_a_last_line_longer_than_itself() {
+        assert_eq!(align_tail(b"cut\nwhole\n"), b"whole\n");
+        assert_eq!(align_tail(b"one very long line\n"), b"one very long line\n");
+        assert_eq!(align_tail(&"\u{20ac}x\n".as_bytes()[1..]), b"x\n");
+    }
+
+    #[test]
+    fn line_endings_are_told_apart_like_in_the_frontend() {
+        for (text, eol) in [
+            ("a\nb", Eol::Lf),
+            ("a\r\nb\r\n", Eol::Crlf),
+            ("a\r\nb\n", Eol::Mixed),
+            ("a\rb", Eol::Mixed),
+        ] {
+            assert_eq!(detect_eol(text), eol, "{text:?}");
         }
     }
 

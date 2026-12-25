@@ -150,6 +150,9 @@ pub struct ConnectRequest {
     /// Save `proxy_secret` to the target profile after a successful login (only without jump hosts)
     #[serde(default)]
     save_proxy_secret: bool,
+    /// Never set by the frontend, see `Conn::broker_owned`.
+    #[serde(skip)]
+    broker_owned: bool,
 }
 
 impl Drop for ConnectRequest {
@@ -240,6 +243,10 @@ pub(crate) type SshHandle = client::Handle<Client>;
 /// Registered connection: other modules only use the target session.
 struct Conn {
     profile_id: Option<String>,
+    /// Hops it was opened through, outermost first, the target last.
+    route: Vec<HopAddr>,
+    /// Opened by the agent broker: it can be closed at any time and never counts as a user's tab.
+    broker_owned: bool,
     conservative_sftp: bool,
     sftp_lanes: usize,
     target: Arc<SshHandle>,
@@ -450,18 +457,19 @@ impl SshState {
             .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 
-    /// Finds an already-connected live SSH session for `profile_id` matching `!exclude(id)`.
-    pub(crate) fn find_live_handle_by_profile(
+    /// A live connection of a user's tab for `profile_id` that still leads where the profile points (`route`).
+    pub(crate) fn find_live_tab_by_profile(
         &self,
         profile_id: &str,
-        exclude: impl Fn(&str) -> bool,
+        route: &[HopAddr],
     ) -> Option<(String, Arc<SshHandle>)> {
         let map = self.conns.lock().unwrap();
         map.iter()
-            .find(|(id, c)| {
-                c.profile_id.as_deref() == Some(profile_id)
+            .find(|(_, c)| {
+                !c.broker_owned
+                    && c.profile_id.as_deref() == Some(profile_id)
                     && !c.target.is_closed()
-                    && !exclude(id)
+                    && same_route(route, &c.route)
             })
             .map(|(id, c)| (id.clone(), c.target.clone()))
     }
@@ -1373,6 +1381,99 @@ pub(crate) fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// Where a hop leads and through what. Compared before a profile's open connection is reused: the profile may have been
+/// edited after it was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HopAddr {
+    host: String,
+    port: u16,
+    username: String,
+    proxy: Option<ProxyConfig>,
+    proxy_command: Option<String>,
+}
+
+impl HopAddr {
+    fn new(
+        host: &str,
+        port: u16,
+        username: &str,
+        proxy: Option<&ProxyConfig>,
+        proxy_command: Option<&str>,
+    ) -> Self {
+        Self {
+            host: host.to_lowercase(),
+            port,
+            username: username.into(),
+            proxy: proxy.cloned(),
+            proxy_command: proxy_command
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+        }
+    }
+
+    fn of_profile(p: &profiles::ProfileInput) -> Self {
+        Self::new(
+            &p.host,
+            p.port,
+            &p.username,
+            p.proxy.as_ref(),
+            p.proxy_command.as_deref(),
+        )
+    }
+}
+
+/// A profile without a user name leaves it to the login, so any name fits.
+pub(crate) fn same_route(wanted: &[HopAddr], open: &[HopAddr]) -> bool {
+    wanted.len() == open.len()
+        && wanted.iter().zip(open).all(|(w, o)| {
+            let any_user = w.username.is_empty();
+            *w == HopAddr {
+                username: if any_user {
+                    String::new()
+                } else {
+                    o.username.clone()
+                },
+                ..o.clone()
+            }
+        })
+}
+
+/// The jump hosts from the one next to the target outwards.
+async fn jump_chain(
+    target_id: Option<&str>,
+    mut next: Option<String>,
+) -> CmdResult<Vec<profiles::ProfileInput>> {
+    let mut chain = Vec::new();
+    let mut visited: std::collections::HashSet<String> =
+        target_id.map(String::from).into_iter().collect();
+    while let Some(id) = next {
+        if !visited.insert(id.clone()) || chain.len() >= profiles::MAX_JUMP_HOPS {
+            return Err("err.ssh.jumpChained".into());
+        }
+        let p = blocking(move || profiles::get(&id))
+            .await
+            .map_err(|e| crate::err!("err.ssh.jump", error = e))?;
+        next = p.jump_profile_id.clone();
+        chain.push(p);
+    }
+    Ok(chain)
+}
+
+/// The route a new connection of the (resolved) profile would take.
+pub(crate) async fn profile_route(p: &profiles::ProfileInput) -> CmdResult<Vec<HopAddr>> {
+    let first = p.jump_profile_id.clone().filter(|_| !p.no_jump);
+    let mut route = vec![HopAddr::of_profile(p)];
+    route.extend(
+        jump_chain(Some(&p.id), first)
+            .await?
+            .iter()
+            .map(HopAddr::of_profile),
+    );
+    route.reverse();
+    Ok(route)
+}
+
 /// Connection details of a single hop (jump host or target).
 struct Hop {
     host: String,
@@ -1943,6 +2044,16 @@ impl Hop {
             return Err("err.profile.proxyCommand".into());
         }
         Ok(self)
+    }
+
+    fn addr(&self) -> HopAddr {
+        HopAddr::new(
+            &self.host,
+            self.port,
+            &self.username,
+            self.proxy.as_ref(),
+            self.proxy_command.as_deref(),
+        )
     }
 
     fn jump_id(&self) -> Option<String> {
@@ -2550,6 +2661,7 @@ pub(crate) async fn connect_profile_headless(
         proxy_command: profile.proxy_command,
         proxy_secret: None,
         save_proxy_secret: false,
+        broker_owned: true,
     };
     match ssh_connect(app.clone(), req).await? {
         ConnectResult::Connected { conn_id, .. } => Ok(conn_id),
@@ -2636,26 +2748,12 @@ async fn connect(
     let compression = req.compression;
     // Resolve the multi-hop ProxyJump chain: read from innermost to outermost, then reverse to outermost first.
     let mut jumps: Vec<Hop> = Vec::new();
-    let mut next_jump_id = req.jump_profile_id.take();
     let mut jump_secrets: std::collections::HashMap<String, Zeroizing<String>> =
         std::mem::take(&mut req.jump_secrets)
             .into_iter()
             .map(|(id, s)| (id, Zeroizing::new(s)))
             .collect();
-    let mut visited_jumps = std::collections::HashSet::new();
-    if let Some(ref tid) = target.profile_id {
-        visited_jumps.insert(tid.clone());
-    }
-    while let Some(id) = next_jump_id {
-        if !visited_jumps.insert(id.clone()) || jumps.len() >= profiles::MAX_JUMP_HOPS {
-            return Err("err.ssh.jumpChained".into());
-        }
-        let get_id = id.clone();
-        let p = blocking(move || profiles::get(&get_id))
-            .await
-            .map_err(Stop::Fail)
-            .map_err(on_jump)?;
-        next_jump_id = p.jump_profile_id;
+    for p in jump_chain(target.profile_id.as_deref(), req.jump_profile_id.take()).await? {
         let hop = Hop {
             host: p.host,
             port: p.port,
@@ -2666,9 +2764,9 @@ async fn connect(
             proxy: p.proxy,
             proxy_command: p.proxy_command,
             // A typed secret wins over the saved one (which may be the wrong one that was just rejected)
-            secret: jump_secrets.remove(&id),
+            secret: jump_secrets.remove(&p.id),
             proxy_secret: None,
-            profile_id: Some(id),
+            profile_id: Some(p.id),
             label: HOP_JUMP,
         };
         jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
@@ -2771,6 +2869,7 @@ async fn connect(
         }
     }
     let conn_profile_id = target.profile_id.clone();
+    let route = jumps.iter().chain([&target]).map(Hop::addr).collect();
     if save_target_secret {
         save_secret(target.profile_id, to_save).await;
     }
@@ -2780,6 +2879,8 @@ async fn connect(
         conn_id.clone(),
         Conn {
             profile_id: conn_profile_id,
+            route,
+            broker_owned: req.broker_owned,
             conservative_sftp: req.conservative_sftp,
             sftp_lanes: match req.sftp_lanes {
                 Some(n @ (2 | 4)) if !req.conservative_sftp => usize::from(n),
@@ -3394,6 +3495,7 @@ async fn connect_jump_profile(app: &AppHandle, jump_id: &str) -> CmdResult<Strin
         proxy_command: profile.proxy_command,
         proxy_secret: None,
         save_proxy_secret: false,
+        broker_owned: false,
     };
     match ssh_connect(app.clone(), req).await? {
         ConnectResult::Connected { conn_id, .. } => Ok(conn_id),
@@ -3916,6 +4018,24 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_matches_only_the_same_hops() {
+        let hop = |host, user| HopAddr::new(host, 22, user, None, None);
+        let open = [hop("jump", "ops"), hop("web", "root")];
+        assert!(same_route(&[hop("JUMP", "ops"), hop("web", "root")], &open));
+        // No user in the profile: the one typed at login
+        assert!(same_route(&[hop("jump", "ops"), hop("web", "")], &open));
+        assert!(!same_route(
+            &[hop("jump", "ops"), hop("web", "deploy")],
+            &open
+        ));
+        assert!(!same_route(
+            &[hop("jump", "ops"), hop("web2", "root")],
+            &open
+        ));
+        assert!(!same_route(&[hop("web", "root")], &open));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn shell_queue_makes_a_file_transfer_wait_for_room() {

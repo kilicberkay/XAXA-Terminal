@@ -5,6 +5,7 @@
  * and resets auto-lock idle timers on active agent traffic.
  */
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { untrack } from "svelte";
 import {
   api,
   onBrokerActivity,
@@ -17,6 +18,7 @@ import {
   type BrokerApprovalPrompt,
   type BrokerStatus,
 } from "./api";
+import { notifyBrokerApproval } from "./notify";
 
 const BROKER_ENABLED_KEY = "xaxa.brokerEnabled";
 const BROKER_DEFAULT_POLICY_KEY = "xaxa.brokerDefaultPolicy";
@@ -84,6 +86,15 @@ let brokerOpChain: Promise<unknown> = Promise.resolve();
 let activeListenerCount = 0;
 let expectedSelfStatusEvents = 0;
 let suppressStatusUntil = 0;
+/** Only the main window asks; the others would show the same question again */
+let showsApprovals = false;
+/** Answered or withdrawn requests: a late status must not bring them back */
+const closedPrompts = new Set<string>();
+
+function showPrompt(prompt: BrokerApprovalPrompt): void {
+  brokerState.pendingPrompt = prompt;
+  notifyBrokerApproval(prompt.profileName);
+}
 
 function markSelfStatusMutation(): void {
   if (activeListenerCount > 0) {
@@ -95,6 +106,8 @@ function markSelfStatusMutation(): void {
 function applyStatus(st: BrokerStatus): void {
   brokerState.status = st;
   brokerState.recent = st.recent;
+  const waiting = st.pendingPrompt;
+  if (showsApprovals && waiting && !brokerState.pendingPrompt && !closedPrompts.has(waiting.requestId)) showPrompt(waiting);
 }
 
 export function effectiveBrokerDefault(): AiAccessPolicy {
@@ -192,12 +205,14 @@ export async function respondBrokerApproval(requestId: string, decision: Approva
   const prev = brokerState.pendingPrompt?.requestId === requestId ? brokerState.pendingPrompt : null;
   const genBefore = brokerOpGen;
   if (prev) {
+    closedPrompts.add(requestId);
     brokerState.pendingPrompt = null;
   }
   const seqBefore = statusEventSeq;
   try {
     await api.brokerApprove(requestId, decision);
   } catch (err) {
+    closedPrompts.delete(requestId);
     if (prev && brokerOpGen === genBefore && brokerState.pendingPrompt === null) {
       brokerState.pendingPrompt = prev;
     }
@@ -210,9 +225,16 @@ export async function respondBrokerApproval(requestId: string, decision: Approva
 }
 
 export async function killAllBrokerConnections(): Promise<void> {
-  brokerState.pendingPrompt = null;
+  // An unlock that is still starting the bridge must not go on after this
+  brokerOpGen++;
+  const prompt = brokerState.pendingPrompt;
   markSelfStatusMutation();
   const st = await api.brokerKillAll();
+  writeWanted(false);
+  if (prompt) {
+    closedPrompts.add(prompt.requestId);
+    if (brokerState.pendingPrompt?.requestId === prompt.requestId) brokerState.pendingPrompt = null;
+  }
   applyStatus(st);
 }
 
@@ -228,15 +250,18 @@ export function clearBrokerUiOnLock(): void {
   brokerState.pendingPrompt = null;
   brokerState.activityOpen = false;
   brokerState.recent = [];
-  if (brokerState.status) {
+  // Called from an effect: reading the status it writes would run that effect again without end
+  const status = untrack(() => brokerState.status);
+  if (status) {
     brokerState.status = {
-      ...brokerState.status,
+      ...status,
       running: false,
       activeConns: 0,
       leases: [],
       tunnels: [],
       recent: [],
       pendingApprovals: 0,
+      pendingPrompt: null,
     };
   }
 }
@@ -258,17 +283,11 @@ export async function attachBrokerListeners(
   const handleApprovals = opts.handleApprovals ?? true;
 
   const jobs: Array<Promise<UnlistenFn>> = [];
-  if (handleApprovals || onActiveTraffic) {
-    jobs.push(
-      onBrokerApproval((prompt) => {
-        onActiveTraffic?.();
-        if (handleApprovals) brokerState.pendingPrompt = prompt;
-      }),
-    );
-  }
   if (handleApprovals) {
     jobs.push(
+      onBrokerApproval(showPrompt),
       onBrokerApprovalResolved(({ requestId }) => {
+        closedPrompts.add(requestId);
         if (brokerState.pendingPrompt?.requestId === requestId) {
           brokerState.pendingPrompt = null;
         }
@@ -277,7 +296,8 @@ export async function attachBrokerListeners(
   }
   jobs.push(
     onBrokerActivity((entry) => {
-      onActiveTraffic?.();
+      // Denied calls and polling must not keep the vault open
+      if (entry.ok && entry.tool !== "list_targets") onActiveTraffic?.();
       brokerState.recent = [entry, ...brokerState.recent.filter((e) => e.id !== entry.id)].slice(
         0,
         MAX_RECENT_ACTIVITY,
@@ -290,17 +310,21 @@ export async function attachBrokerListeners(
         return;
       }
       expectedSelfStatusEvents = 0;
-      void refreshBrokerStatus();
+      // The answer under way may be older than this change
+      if (statusInFlight) void statusInFlight.then(refreshBrokerStatus);
+      else void refreshBrokerStatus();
     }),
   );
 
   const unsubs = await Promise.all(jobs);
   let active = true;
   activeListenerCount++;
+  if (handleApprovals) showsApprovals = true;
   return () => {
     if (!active) return;
     active = false;
     activeListenerCount = Math.max(0, activeListenerCount - 1);
+    if (handleApprovals) showsApprovals = false;
     for (const fn of unsubs) fn();
   };
 }

@@ -106,7 +106,7 @@ impl Drop for Version {
 }
 
 /// One editor save. A later save of the same session updates its version (the first `before` stays).
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VersionInput {
     pub session_id: String,

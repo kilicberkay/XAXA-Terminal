@@ -359,5 +359,7 @@
   "err.broker.timeout": "Remote command timed out.",
   "err.ssh.hostKeyUntrusted": "Server host key is not trusted yet. Connect interactively in XAXA first.",
   "err.ssh.interactiveAuthRequired": "Interactive authentication (e.g. 2FA) is required. Open the profile tab in XAXA first so the broker can reuse it.",
-  "err.broker.tunnelNotFound": "Broker tunnel not found."
+  "err.broker.tunnelNotFound": "Broker tunnel not found.",
+  "err.broker.approvalTimeout": "No answer in XAXA Terminal within 3 minutes. Ask the user to be at the app, then try again.",
+  "err.broker.targetAmbiguous": "Several profiles are named {name}. Use the profile id from list_targets."
 }

@@ -359,5 +359,7 @@
   "err.broker.timeout": "Истекло время ожидания удалённой команды.",
   "err.ssh.hostKeyUntrusted": "Ключ хоста сервера ещё не доверен. Сначала подключитесь интерактивно в XAXA.",
   "err.ssh.interactiveAuthRequired": "Требуется интерактивная аутентификация (например, 2FA). Сначала откройте профиль в XAXA, чтобы брокер мог переиспользовать сессию.",
-  "err.broker.tunnelNotFound": "Туннель брокера не найден."
+  "err.broker.tunnelNotFound": "Туннель брокера не найден.",
+  "err.broker.approvalTimeout": "В XAXA Terminal не ответили в течение 3 минут. Попросите пользователя быть у приложения и повторите попытку.",
+  "err.broker.targetAmbiguous": "Есть несколько профилей с именем {name}. Используйте id профиля из list_targets."
 }

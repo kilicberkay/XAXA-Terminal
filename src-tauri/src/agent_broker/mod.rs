@@ -11,8 +11,8 @@ pub mod protocol;
 pub mod tools;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rand::RngExt;
@@ -34,7 +34,8 @@ use crate::vault;
 
 const MAX_ACTIVITY: usize = 60;
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(180);
-const APPROVAL_DETAIL_CAP: usize = 2000;
+/// Holds the longest command (8192 bytes) with its folder (4096), so the user always sees all of what will run.
+const APPROVAL_DETAIL_CAP: usize = 12_400;
 const APPROVAL_DIFF_CAP: usize = 4000;
 const MAX_CONCURRENT_STREAM_RPCS: usize = 16;
 
@@ -70,6 +71,8 @@ pub struct BrokerApprovalPrompt {
     pub client: String,
     pub profile_id: String,
     pub profile_name: String,
+    /// `user@host:port`: profile names are not unique.
+    pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_color: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,6 +83,8 @@ pub struct BrokerApprovalPrompt {
     pub jit: bool,
     #[serde(rename = "readOnly")]
     pub read_only: bool,
+    /// `write_file` with full content: whatever the file holds now is replaced.
+    pub replaces_file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +101,7 @@ pub struct ApprovalRequest<'a> {
     pub client: &'a str,
     pub profile_id: &'a str,
     pub profile_name: &'a str,
+    pub host: String,
     pub profile_color: Option<String>,
     pub profile_tags: Vec<String>,
     pub tool: &'a str,
@@ -103,6 +109,7 @@ pub struct ApprovalRequest<'a> {
     pub risky: bool,
     pub jit: bool,
     pub read_only: bool,
+    pub replaces_file: bool,
     pub diff_before: Option<String>,
     pub diff_after: Option<String>,
 }
@@ -112,6 +119,7 @@ pub struct ApprovalRequest<'a> {
 pub struct BrokerLeaseInfo {
     pub profile_id: String,
     pub profile_name: String,
+    pub read_only: bool,
     pub expires_at: u64,
 }
 
@@ -127,13 +135,19 @@ pub struct BrokerStatus {
     pub leases: Vec<BrokerLeaseInfo>,
     pub tunnels: Vec<BrokerTunnel>,
     pub recent: Vec<BrokerActivityEntry>,
+    /// Requests that wait for the user, the one on screen included.
     pub pending_approvals: usize,
+    /// The one on screen, for a page that loaded after it was announced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_prompt: Option<BrokerApprovalPrompt>,
 }
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BrokerMcpConfig {
     pub binary_path: String,
+    /// False: the bridge program is not next to the app (an incomplete copy), the commands below cannot work.
+    pub binary_found: bool,
     pub endpoint: String,
     pub claude_cli_cmd: String,
     pub generic_json: String,
@@ -143,7 +157,9 @@ pub struct AgentBroker {
     enabled: AtomicBool,
     running: AtomicBool,
     generation: AtomicU64,
-    kill_epoch: AtomicU64,
+    kill_epoch: watch::Sender<u64>,
+    /// Starting and stopping write and remove the same files: one at a time.
+    lifecycle: tokio::sync::Mutex<()>,
     default_policy: Mutex<AiAccessPolicy>,
     jit_ask: AtomicBool,
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
@@ -156,6 +172,8 @@ pub struct AgentBroker {
     history_tx: Mutex<Option<mpsc::Sender<Value>>>,
     approvals: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
     approval_turn: tokio::sync::Mutex<()>,
+    waiting_approvals: AtomicUsize,
+    pending_prompt: Mutex<Option<BrokerApprovalPrompt>>,
 }
 
 impl Default for AgentBroker {
@@ -164,7 +182,8 @@ impl Default for AgentBroker {
             enabled: AtomicBool::new(false),
             running: AtomicBool::new(false),
             generation: AtomicU64::new(0),
-            kill_epoch: AtomicU64::new(0),
+            kill_epoch: watch::Sender::new(0),
+            lifecycle: tokio::sync::Mutex::new(()),
             default_policy: Mutex::new(AiAccessPolicy::Off),
             jit_ask: AtomicBool::new(false),
             shutdown_tx: Mutex::new(None),
@@ -177,6 +196,8 @@ impl Default for AgentBroker {
             history_tx: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
             approval_turn: tokio::sync::Mutex::new(()),
+            waiting_approvals: AtomicUsize::new(0),
+            pending_prompt: Mutex::new(None),
         }
     }
 }
@@ -240,7 +261,10 @@ fn generate_windows_pipe_name() -> String {
         use std::fmt::Write;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    format!(r"\\.\pipe\xaxa-terminal-broker-{}-{hex}", std::process::id())
+    format!(
+        r"\\.\pipe\xaxa-terminal-broker-{}-{hex}",
+        std::process::id()
+    )
 }
 
 fn write_private_file(path: &std::path::Path, content: &str) -> CmdResult<()> {
@@ -325,6 +349,7 @@ fn build_approval_prompt(request_id: String, req: &ApprovalRequest<'_>) -> Broke
         client: req.client.to_owned(),
         profile_id: req.profile_id.to_owned(),
         profile_name: req.profile_name.to_owned(),
+        host: req.host.clone(),
         profile_color: req.profile_color.clone(),
         profile_tags: req.profile_tags.clone(),
         tool: req.tool.to_owned(),
@@ -332,6 +357,7 @@ fn build_approval_prompt(request_id: String, req: &ApprovalRequest<'_>) -> Broke
         risky: req.risky,
         jit: req.jit,
         read_only: req.read_only,
+        replaces_file: req.replaces_file,
         detail_truncated: detail_truncated.then_some(true),
         detail_total_chars: detail_truncated.then_some(detail_total),
         diff_truncated: diff_was_truncated.then_some(true),
@@ -352,13 +378,60 @@ fn emit_approval_resolved(app: &AppHandle, request_id: &str) {
     );
 }
 
+/// Counts a request from the moment it queues until it is answered or its future is dropped.
+struct WaitingApproval<'a>(&'a AgentBroker);
+
+impl<'a> WaitingApproval<'a> {
+    fn new(broker: &'a AgentBroker) -> Self {
+        broker.waiting_approvals.fetch_add(1, Ordering::SeqCst);
+        Self(broker)
+    }
+}
+
+impl Drop for WaitingApproval<'_> {
+    fn drop(&mut self) {
+        self.0.waiting_approvals.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The prompt on screen; also gone when its request is dropped (kill switch, vault lock, agent gone).
+struct ShownPrompt<'a, R: FnOnce(&str)> {
+    broker: &'a AgentBroker,
+    request_id: &'a str,
+    on_gone: Option<R>,
+}
+
+impl<R: FnOnce(&str)> Drop for ShownPrompt<'_, R> {
+    fn drop(&mut self) {
+        self.broker
+            .approvals
+            .lock()
+            .unwrap()
+            .remove(self.request_id);
+        self.broker.pending_prompt.lock().unwrap().take();
+        if let Some(on_gone) = self.on_gone.take() {
+            on_gone(self.request_id);
+        }
+    }
+}
+
 impl AgentBroker {
     pub fn pool(&self) -> &BrokerPool {
         &self.pool
     }
 
     pub(crate) fn kill_epoch(&self) -> u64 {
-        self.kill_epoch.load(Ordering::SeqCst)
+        *self.kill_epoch.borrow()
+    }
+
+    fn bump_kill_epoch(&self) {
+        self.kill_epoch.send_modify(|e| *e += 1);
+    }
+
+    /// Completes once the kill switch or a vault lock came after `epoch` was read.
+    pub(crate) async fn killed(&self, epoch: u64) {
+        // The sender lives in `self`, so waiting cannot fail
+        let _ = self.kill_epoch.subscribe().wait_for(|e| *e != epoch).await;
     }
 
     pub(crate) fn active_lease_profiles(&self) -> HashSet<String> {
@@ -390,11 +463,13 @@ impl AgentBroker {
         self.jit_ask.store(jit_ask, Ordering::Relaxed);
     }
 
-    pub fn has_active_lease(&self, profile_id: &str) -> bool {
+    /// Whether an earlier approval covers this operation. One given for a read covers only reads.
+    pub fn has_active_lease(&self, profile_id: &str, read_only_op: bool) -> bool {
         let mut map = self.leases.lock().unwrap();
         let now = Instant::now();
         map.retain(|_, v| v.expires_at > now);
-        map.contains_key(profile_id)
+        map.get(profile_id)
+            .is_some_and(|l| read_only_op || !l.read_only)
     }
 
     pub fn register_tunnel(&self, t: BrokerTunnel) {
@@ -522,7 +597,6 @@ impl AgentBroker {
         let app_for_prompt = app.clone();
         let app_for_resolved = app.clone();
         let app_for_ro = app.clone();
-        let app_for_lease = app.clone();
         self.request_approval_inner(
             req,
             vault::is_unlocked,
@@ -555,21 +629,21 @@ impl AgentBroker {
                     let _ = app_ro.emit("broker-status-changed", ());
                 }
             },
-            move || {
-                let _ = app_for_lease.emit("broker-status-changed", ());
+            || {
+                let _ = app.emit("broker-status-changed", ());
             },
         )
         .await
     }
 
-    async fn request_approval_inner<U, P, R, Ro, RoFut, L>(
+    async fn request_approval_inner<U, P, R, Ro, RoFut>(
         &self,
         req: ApprovalRequest<'_>,
         is_unlocked: U,
         on_prompt: P,
         on_resolved: R,
         on_allow_read_only: Ro,
-        on_lease_granted: L,
+        on_status_changed: impl Fn(),
     ) -> CmdResult<()>
     where
         U: Fn() -> bool,
@@ -577,39 +651,43 @@ impl AgentBroker {
         R: FnOnce(&str),
         Ro: FnOnce(String) -> RoFut,
         RoFut: std::future::Future<Output = ()>,
-        L: FnOnce(),
     {
         let start_kill = self.kill_epoch();
+        let _waiting = WaitingApproval::new(self);
+        on_status_changed();
         let _turn = self.approval_turn.lock().await;
-        if self.kill_epoch() != start_kill
-            || !self.running.load(Ordering::SeqCst)
-            || !is_unlocked()
+        if self.kill_epoch() != start_kill || !self.running.load(Ordering::SeqCst) || !is_unlocked()
         {
             return Err("err.broker.denied".into());
         }
         // Re-check lease after acquiring turn (an earlier queued prompt may have granted a 15m lease).
-        if !req.risky && self.has_active_lease(req.profile_id) {
+        if !req.risky && self.has_active_lease(req.profile_id, req.read_only) {
             return Ok(());
         }
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
-        self.approvals.lock().unwrap().insert(request_id.clone(), tx);
+        self.approvals
+            .lock()
+            .unwrap()
+            .insert(request_id.clone(), tx);
 
         let prompt = build_approval_prompt(request_id.clone(), &req);
+        *self.pending_prompt.lock().unwrap() = Some(prompt.clone());
+        let shown = ShownPrompt {
+            broker: self,
+            request_id: &request_id,
+            on_gone: Some(on_resolved),
+        };
         on_prompt(&prompt);
 
-        let decision = tokio::time::timeout(APPROVAL_TIMEOUT, rx)
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .unwrap_or(ApprovalDecision::Deny);
-        self.approvals.lock().unwrap().remove(&request_id);
-        on_resolved(&request_id);
+        let answer = tokio::time::timeout(APPROVAL_TIMEOUT, rx).await;
+        drop(shown);
 
-        if decision == ApprovalDecision::Deny
-            || self.kill_epoch() != start_kill
-            || !is_unlocked()
-        {
+        let Ok(answer) = answer else {
+            return Err("err.broker.approvalTimeout".into());
+        };
+        let decision = answer.unwrap_or(ApprovalDecision::Deny);
+        if decision == ApprovalDecision::Deny || self.kill_epoch() != start_kill || !is_unlocked() {
             return Err("err.broker.denied".into());
         }
         if decision == ApprovalDecision::AllowReadOnly {
@@ -621,9 +699,12 @@ impl AgentBroker {
         } else if !req.risky
             && let Some(dur) = decision.lease_duration()
         {
+            // Never narrow a lease that already covers changes
+            let read_only = req.read_only && !self.has_active_lease(req.profile_id, false);
             let lease = SessionLease {
                 profile_id: req.profile_id.to_owned(),
                 profile_name: req.profile_name.to_owned(),
+                read_only,
                 expires_at: Instant::now() + dur,
                 expires_at_ms: now_ms() + dur.as_millis() as u64,
             };
@@ -631,7 +712,7 @@ impl AgentBroker {
                 .lock()
                 .unwrap()
                 .insert(req.profile_id.to_owned(), lease);
-            on_lease_granted();
+            on_status_changed();
         }
         Ok(())
     }
@@ -676,6 +757,7 @@ impl AgentBroker {
     }
 
     pub async fn start_async(&self, app: &AppHandle) -> CmdResult<()> {
+        let _lifecycle = self.lifecycle.lock().await;
         if !vault::is_unlocked() {
             return Err("err.vault.locked".into());
         }
@@ -696,7 +778,10 @@ impl AgentBroker {
         let (endpoint, endpoint_for_disk): (String, Option<String>) =
             (protocol::socket_endpoint(), None);
 
+        let app_for_copy = app.clone();
         let wrote = tokio::task::spawn_blocking(move || {
+            // Agents set up earlier run the AppImage's copy: after an update it must be the new one
+            let _ = mcp_binary_path(&app_for_copy);
             write_runtime_files(&tok_for_disk, endpoint_for_disk.as_deref())
         })
         .await
@@ -735,6 +820,12 @@ impl AgentBroker {
         }
         *self.token.lock().unwrap() = Some(tok);
         *self.active_endpoint.lock().unwrap() = Some(endpoint.clone());
+        // A vault lock does not wait for `lifecycle`: one that came before the lines above has nothing left to undo them
+        if !vault::is_unlocked() || self.generation.load(Ordering::SeqCst) != epoch {
+            self.teardown_state(Some(app));
+            let _ = tokio::task::spawn_blocking(cleanup_runtime_files).await;
+            return Err("err.vault.locked".into());
+        }
 
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -750,6 +841,7 @@ impl AgentBroker {
     }
 
     pub async fn stop_async(&self, app: &AppHandle) {
+        let _lifecycle = self.lifecycle.lock().await;
         self.enabled.store(false, Ordering::SeqCst);
         self.teardown_state(Some(app));
         let _ = tokio::task::spawn_blocking(cleanup_runtime_files).await;
@@ -763,7 +855,8 @@ impl AgentBroker {
 
     /// Kill switch: drops all active broker connections, leases, pending approvals, and tunnels.
     pub fn kill_all(&self, app: &AppHandle) {
-        self.kill_epoch.fetch_add(1, Ordering::SeqCst);
+        self.bump_kill_epoch();
+        self.pending_prompt.lock().unwrap().take();
         self.leases.lock().unwrap().clear();
         let drained: Vec<(String, oneshot::Sender<ApprovalDecision>)> =
             self.approvals.lock().unwrap().drain().collect();
@@ -791,7 +884,7 @@ impl AgentBroker {
     fn teardown_state(&self, app: Option<&AppHandle>) {
         self.running.store(false, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
-        self.kill_epoch.fetch_add(1, Ordering::SeqCst);
+        self.bump_kill_epoch();
         if let Some(tx) = self.shutdown_tx.lock().unwrap().take() {
             let _ = tx.send(true);
         }
@@ -841,6 +934,7 @@ impl AgentBroker {
                 .map(|l| BrokerLeaseInfo {
                     profile_id: l.profile_id.clone(),
                     profile_name: l.profile_name.clone(),
+                    read_only: l.read_only,
                     expires_at: l.expires_at_ms,
                 })
                 .collect()
@@ -861,7 +955,8 @@ impl AgentBroker {
             leases,
             tunnels: self.list_tunnels(),
             recent: self.recent.lock().unwrap().iter().cloned().collect(),
-            pending_approvals: self.approvals.lock().unwrap().len(),
+            pending_approvals: self.waiting_approvals.load(Ordering::SeqCst),
+            pending_prompt: self.pending_prompt.lock().unwrap().clone(),
         }
     }
 }
@@ -956,7 +1051,8 @@ async fn run_listener(
                             handle_stream(app_c, stream, rx_c).await;
                         });
                     }
-                    Err(_) => break,
+                    // Out of file descriptors, for example: it passes, and a closed listener would look like a running one
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
                 }
             }
         }
@@ -1051,9 +1147,7 @@ fn build_owner_only_sd() -> std::io::Result<OwnedSecurityDescriptor> {
     }
     let sid_str = sid_str?;
 
-    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid_str})\0")
-        .encode_utf16()
-        .collect();
+    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid_str})\0").encode_utf16().collect();
     let mut sd = PSECURITY_DESCRIPTOR::default();
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -1248,6 +1342,8 @@ async fn handle_stream_with<S, V, H, Fut>(
 
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_STREAM_RPCS));
     let dispatch_rpc = Arc::new(dispatch_rpc);
+    // Dropped with the connection: nobody is left to read the answers, so a waiting approval must not run later
+    let mut calls = tokio::task::JoinSet::new();
 
     loop {
         if *shutdown_rx.borrow() {
@@ -1328,7 +1424,8 @@ async fn handle_stream_with<S, V, H, Fut>(
         let mut rx_c = shutdown_rx.clone();
         let method = req.method;
         let params = req.params;
-        tokio::spawn(async move {
+        while calls.try_join_next().is_some() {}
+        calls.spawn(async move {
             let _permit = permit;
             let resp = tokio::select! {
                 biased;
@@ -1341,6 +1438,7 @@ async fn handle_stream_with<S, V, H, Fut>(
         });
     }
 
+    calls.shutdown().await;
     drop(reply_tx);
     if *shutdown_rx.borrow() {
         writer_task.abort();
@@ -1403,7 +1501,7 @@ async fn handle_rpc(
                 Err(err) => JsonRpcResponse::ok(
                     id,
                     json!({
-                        "content": [{ "type": "text", "text": err }],
+                        "content": [{ "type": "text", "text": english_error(&err) }],
                         "isError": true,
                     }),
                 ),
@@ -1413,21 +1511,70 @@ async fn handle_rpc(
     }
 }
 
-fn resolved_mcp_binary_path() -> String {
+/// Turns `err.key|{"name":"value"}` into the English text of the UI: an agent has no dictionary.
+fn english_error(raw: &str) -> String {
+    static TEXTS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/locales/en/err.json")).unwrap_or_default()
+    });
+    let (key, params) = raw.split_once('|').unwrap_or((raw, ""));
+    let Some(text) = TEXTS.get(key) else {
+        return raw.to_owned();
+    };
+    let params: HashMap<String, String> = serde_json::from_str(params).unwrap_or_default();
+    params.iter().fold(text.clone(), |text, (name, value)| {
+        text.replace(&format!("{{{name}}}"), &english_error(value))
+    })
+}
+
+/// The bridge program next to the app, or its bare name when it is missing.
+fn mcp_binary_path(app: &AppHandle) -> (String, bool) {
     let exe_name = if cfg!(windows) {
         "xaxa-mcp.exe"
     } else {
         "xaxa-mcp"
     };
-    if let Ok(cur) = std::env::current_exe()
-        && let Some(dir) = cur.parent()
-    {
-        let sibling = dir.join(exe_name);
-        if sibling.is_file() {
-            return sibling.to_string_lossy().into_owned();
-        }
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(exe_name)))
+        .filter(|p| p.is_file());
+    let Some(sibling) = sibling else {
+        return (exe_name.to_owned(), false);
+    };
+    // An AppImage is mounted under a new name at every start: agents get a copy that stays.
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() {
+        return match app
+            .path()
+            .app_local_data_dir()
+            .map_err(std::io::Error::other)
+            .and_then(|dir| install_copy(&sibling, &dir.join("bin")))
+        {
+            Ok(copy) => (copy.to_string_lossy().into_owned(), true),
+            Err(_) => (exe_name.to_owned(), false),
+        };
     }
-    exe_name.to_owned()
+    (sibling.to_string_lossy().into_owned(), true)
+}
+
+/// Copies `program` into `dir` under its own name. The rename also works while an agent runs the old copy.
+#[cfg(target_os = "linux")]
+fn install_copy(
+    program: &std::path::Path,
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    let name = program
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?;
+    std::fs::create_dir_all(dir)?;
+    let target = dir.join(name);
+    let staged = dir.join(format!(".{}", uuid::Uuid::new_v4()));
+    let done = std::fs::copy(program, &staged).and_then(|_| std::fs::rename(&staged, &target));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    done.map(|()| target)
 }
 
 // ---- Tauri IPC commands (all guarded by `guard_locked`) ----
@@ -1474,9 +1621,14 @@ pub fn broker_approve(
 }
 
 #[tauri::command]
-pub fn broker_kill_all(app: AppHandle, broker: State<'_, AgentBroker>) -> BrokerStatus {
+pub async fn broker_kill_all(
+    app: AppHandle,
+    broker: State<'_, AgentBroker>,
+) -> CmdResult<BrokerStatus> {
+    // At once, also while a start or stop holds the lifecycle lock; then off, or the agent's next call would run again
     broker.kill_all(&app);
-    broker.status()
+    broker.stop_async(&app).await;
+    Ok(broker.status())
 }
 
 #[tauri::command]
@@ -1491,8 +1643,8 @@ pub fn broker_revoke_lease(
 }
 
 #[tauri::command]
-pub async fn broker_mcp_config() -> CmdResult<BrokerMcpConfig> {
-    let bin = tokio::task::spawn_blocking(resolved_mcp_binary_path)
+pub async fn broker_mcp_config(app: AppHandle) -> CmdResult<BrokerMcpConfig> {
+    let (bin, binary_found) = tokio::task::spawn_blocking(move || mcp_binary_path(&app))
         .await
         .map_err(|e| e.to_string())?;
     let generic = json!({
@@ -1507,6 +1659,7 @@ pub async fn broker_mcp_config() -> CmdResult<BrokerMcpConfig> {
         claude_cli_cmd: format!("claude mcp add xaxa -- \"{bin}\""),
         generic_json: serde_json::to_string_pretty(&generic).unwrap_or_default(),
         binary_path: bin,
+        binary_found,
         endpoint: protocol::socket_endpoint(),
     })
 }
@@ -1520,6 +1673,7 @@ mod tests {
             client: "claude",
             profile_id: "p1",
             profile_name: "prod-api",
+            host: "deploy@192.0.2.1:22".into(),
             profile_color: Some("red".into()),
             profile_tags: vec!["prod".into()],
             tool: "exec",
@@ -1527,6 +1681,7 @@ mod tests {
             risky: false,
             jit: false,
             read_only: false,
+            replaces_file: false,
             diff_before: None,
             diff_after: None,
         }
@@ -1565,6 +1720,7 @@ mod tests {
                 SessionLease {
                     profile_id: "expired".into(),
                     profile_name: "old".into(),
+                    read_only: false,
                     expires_at: now - Duration::from_secs(5),
                     expires_at_ms: 0,
                 },
@@ -1574,6 +1730,7 @@ mod tests {
                 SessionLease {
                     profile_id: "live".into(),
                     profile_name: "new".into(),
+                    read_only: false,
                     expires_at: now + Duration::from_secs(60),
                     expires_at_ms: now_ms() + 60_000,
                 },
@@ -1581,8 +1738,86 @@ mod tests {
         }
         let active = broker.active_lease_profiles();
         assert_eq!(active, HashSet::from(["live".to_string()]));
-        assert!(!broker.has_active_lease("expired"));
-        assert!(broker.has_active_lease("live"));
+        assert!(!broker.has_active_lease("expired", true));
+        assert!(broker.has_active_lease("live", false));
+    }
+
+    #[test]
+    fn agents_get_english_error_texts() {
+        assert_eq!(
+            english_error("err.broker.accessDenied"),
+            "AI agent access is disabled for this profile."
+        );
+        assert_eq!(
+            english_error(&crate::err!("err.fs.read", error = "err.broker.timeout")),
+            english_error("err.fs.read").replace("{error}", "Remote command timed out.")
+        );
+        assert_eq!(
+            english_error("patch.newText required"),
+            "patch.newText required"
+        );
+        // Every key the broker returns itself has a text
+        for source in [
+            include_str!("mod.rs"),
+            include_str!("tools.rs"),
+            include_str!("pool.rs"),
+        ] {
+            let source = source.split("\nmod tests {").next().unwrap();
+            for (i, _) in source.match_indices("\"err.broker.") {
+                let key = source[i + 1..].split(['"', '|']).next().unwrap();
+                assert!(!english_error(key).starts_with("err."), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lease_from_a_read_covers_only_reads() {
+        let broker = AgentBroker::default();
+        broker.leases.lock().unwrap().insert(
+            "p1".into(),
+            SessionLease {
+                profile_id: "p1".into(),
+                profile_name: "p1".into(),
+                read_only: true,
+                expires_at: Instant::now() + Duration::from_secs(60),
+                expires_at_ms: 0,
+            },
+        );
+        assert!(broker.has_active_lease("p1", true));
+        assert!(!broker.has_active_lease("p1", false));
+    }
+
+    #[tokio::test]
+    async fn killed_completes_only_after_a_newer_kill() {
+        let broker = AgentBroker::default();
+        let epoch = broker.kill_epoch();
+        let wait = |ms| tokio::time::timeout(Duration::from_millis(ms), broker.killed(epoch));
+        assert!(wait(20).await.is_err());
+        broker.bump_kill_epoch();
+        assert!(wait(1000).await.is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn install_copy_replaces_the_old_copy_and_keeps_it_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("xaxa-copy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("xaxa-mcp");
+        std::fs::write(&program, "new").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("xaxa-mcp"), "old").unwrap();
+
+        let copy = install_copy(&program, &bin).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "new");
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1669,7 +1904,7 @@ mod tests {
         let rid2 = p2_rx.await.unwrap();
         assert!(broker.resolve_approval_raw(&rid2, ApprovalDecision::AllowLease15m));
         assert_eq!(waiter2.await.unwrap(), Ok(()));
-        assert!(!broker.has_active_lease("p1"));
+        assert!(!broker.has_active_lease("p1", true));
 
         // Queued approval is cancelled when teardown_state bumps kill_epoch
         let b3 = broker.clone();
@@ -1688,7 +1923,7 @@ mod tests {
             )
             .await
         });
-        let _rid3 = p3_rx.await.unwrap();
+        let rid3 = p3_rx.await.unwrap();
         // Second approval queues behind approval_turn
         let second_waiter = tokio::spawn(async move {
             b4.request_approval_inner(
@@ -1701,24 +1936,37 @@ mod tests {
             )
             .await
         });
-        tokio::task::yield_now().await;
-        broker.recent.lock().unwrap().push_front(BrokerActivityEntry {
-            id: "a1".into(),
-            at: 1,
-            client: "c".into(),
-            target: "t".into(),
-            tool: "exec".into(),
-            summary: "s".into(),
-            ok: true,
-            duration_ms: 1,
-        });
+        while broker.status().pending_approvals < 2 {
+            tokio::task::yield_now().await;
+        }
+        // The queued one is counted, the first one is what a freshly loaded page shows
+        assert_eq!(broker.status().pending_prompt.unwrap().request_id, rid3);
+        broker
+            .recent
+            .lock()
+            .unwrap()
+            .push_front(BrokerActivityEntry {
+                id: "a1".into(),
+                at: 1,
+                client: "c".into(),
+                target: "t".into(),
+                tool: "exec".into(),
+                summary: "s".into(),
+                ok: true,
+                duration_ms: 1,
+            });
         let epoch_before = broker.kill_epoch();
         broker.teardown_state(None);
         assert!(broker.kill_epoch() > epoch_before);
         assert!(broker.recent.lock().unwrap().is_empty());
         assert!(!broker.verify_token("any"));
         assert_eq!(first_waiter.await.unwrap(), Err("err.broker.denied".into()));
-        assert_eq!(second_waiter.await.unwrap(), Err("err.broker.denied".into()));
+        assert_eq!(
+            second_waiter.await.unwrap(),
+            Err("err.broker.denied".into())
+        );
+        assert_eq!(broker.status().pending_approvals, 0);
+        assert!(broker.status().pending_prompt.is_none());
     }
 
     #[cfg(unix)]
@@ -1728,7 +1976,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("run");
         ensure_private_runtime_dir(&dir).unwrap();
-        let mode = std::fs::symlink_metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let mode = std::fs::symlink_metadata(&dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o700);
 
         let link = tmp.path().join("run-link");
@@ -1749,8 +2001,9 @@ mod tests {
             rx,
             |tok| tok == "valid-token",
             |_, id, m, _| async move {
-                handle_builtin_rpc(id.clone(), &m)
-                    .unwrap_or_else(|| JsonRpcResponse::err(id, -32601, format!("Method not found: {m}")))
+                handle_builtin_rpc(id.clone(), &m).unwrap_or_else(|| {
+                    JsonRpcResponse::err(id, -32601, format!("Method not found: {m}"))
+                })
             },
         ));
         client
@@ -1798,12 +2051,13 @@ mod tests {
 
         let (read_half, mut write_half) = tokio::io::split(client);
         let mut reader = BufReader::new(read_half);
-        let read_json = async |reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>| {
-            let mut buf = String::new();
-            let n = reader.read_line(&mut buf).await.unwrap();
-            assert!(n > 0, "unexpected EOF");
-            serde_json::from_str::<Value>(buf.trim()).unwrap()
-        };
+        let read_json =
+            async |reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>| {
+                let mut buf = String::new();
+                let n = reader.read_line(&mut buf).await.unwrap();
+                assert!(n > 0, "unexpected EOF");
+                serde_json::from_str::<Value>(buf.trim()).unwrap()
+            };
 
         write_half
             .write_all(b"{\"auth\":\"valid-token\",\"client\":\"init\\u0007bot\"}\n")
@@ -1842,7 +2096,10 @@ mod tests {
             .await
             .unwrap();
         let init_resp = read_json(&mut reader).await;
-        assert_eq!(init_resp["result"]["protocolVersion"], json!(MCP_PROTOCOL_VERSION));
+        assert_eq!(
+            init_resp["result"]["protocolVersion"],
+            json!(MCP_PROTOCOL_VERSION)
+        );
         assert_eq!(*seen_client.lock().unwrap(), "claudecode");
 
         // Unknown method -> -32601
@@ -1870,6 +2127,72 @@ mod tests {
 
         let _ = shutdown_tx.send(true);
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_takes_its_prompt_off_the_screen() {
+        let broker = Arc::new(AgentBroker::default());
+        broker.running.store(true, Ordering::SeqCst);
+        let (shown_tx, shown_rx) = oneshot::channel();
+        let (gone_tx, gone_rx) = oneshot::channel();
+        let b = broker.clone();
+        let call = tokio::spawn(async move {
+            b.request_approval_inner(
+                sample_req("touch x"),
+                || true,
+                move |p| {
+                    let _ = shown_tx.send(p.request_id.clone());
+                },
+                move |id| {
+                    let _ = gone_tx.send(id.to_owned());
+                },
+                |_| async {},
+                || {},
+            )
+            .await
+        });
+        let id = shown_rx.await.unwrap();
+        call.abort();
+        assert_eq!(gone_rx.await.unwrap(), id);
+        assert_eq!(broker.status().pending_approvals, 0);
+    }
+
+    #[tokio::test]
+    async fn a_call_ends_with_the_client_that_made_it() {
+        struct Ended(Arc<AtomicBool>);
+        impl Drop for Ended {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let (_tx, rx) = watch::channel(false);
+        let ended = Arc::new(AtomicBool::new(false));
+        let seen = ended.clone();
+        let task = tokio::spawn(handle_stream_with(
+            server,
+            rx,
+            |_| true,
+            move |_, _, _, _| {
+                let guard = Ended(seen.clone());
+                async move {
+                    let _guard = guard;
+                    std::future::pending().await
+                }
+            },
+        ));
+        client
+            .write_all(b"{\"auth\":\"x\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"slow\"}\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!ended.load(Ordering::SeqCst));
+        drop(client);
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the stream ends")
+            .unwrap();
+        assert!(ended.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

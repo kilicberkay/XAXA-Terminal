@@ -359,5 +359,7 @@
   "err.broker.timeout": "远程命令执行超时。",
   "err.ssh.hostKeyUntrusted": "服务器主机密钥尚未受信任。请先在 XAXA 中交互式连接一次。",
   "err.ssh.interactiveAuthRequired": "需要交互式认证（例如 2FA）。请先在 XAXA 中打开该配置标签页，以便 Broker 复用会话。",
-  "err.broker.tunnelNotFound": "未找到 Broker 隧道。"
+  "err.broker.tunnelNotFound": "未找到 Broker 隧道。",
+  "err.broker.approvalTimeout": "XAXA Terminal 在 3 分钟内未收到答复。请让用户守在应用前，然后重试。",
+  "err.broker.targetAmbiguous": "有多个名为 {name} 的配置。请使用 list_targets 中的配置 ID。"
 }

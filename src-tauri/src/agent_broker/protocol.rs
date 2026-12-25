@@ -108,11 +108,7 @@ pub fn socket_endpoint() -> String {
         for b in raw.as_bytes().iter().take(16) {
             let _ = write!(&mut hex, "{b:02x}");
         }
-        if hex.is_empty() {
-            "user".into()
-        } else {
-            hex
-        }
+        if hex.is_empty() { "user".into() } else { hex }
     } else {
         filtered
     };

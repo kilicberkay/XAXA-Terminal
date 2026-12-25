@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrokerApprovalPrompt } from "../lib/api";
 import { brokerState } from "../lib/broker.svelte";
 import BrokerApprovalDialog from "./BrokerApprovalDialog.svelte";
@@ -11,17 +12,31 @@ function makePrompt(overrides: Partial<BrokerApprovalPrompt> = {}): BrokerApprov
     client: "claude-code",
     profileId: "p1",
     profileName: "staging-web",
+    host: "deploy@192.0.2.10:22",
     tool: "exec",
     detail: "systemctl restart nginx",
     risky: false,
     jit: false,
     readOnly: false,
+    replacesFile: false,
     ...overrides,
   };
 }
 
+/** The buttons work 600 ms after a request appears */
+async function arm(): Promise<void> {
+  await tick();
+  vi.advanceTimersByTime(600);
+  await tick();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   brokerState.status = null;
 });
 
@@ -50,6 +65,7 @@ describe("BrokerApprovalDialog", () => {
     expect(allowOnce.className).toContain("btn-primary");
     expect(allowOnce.className).not.toContain("btn-danger");
 
+    await arm();
     await fireEvent.click(screen.getByRole("button", { name: "Allow 15 min" }));
     expect(ondecide).toHaveBeenCalledTimes(1);
     expect(ondecide).toHaveBeenCalledWith("allow-lease15m");
@@ -90,6 +106,7 @@ describe("BrokerApprovalDialog", () => {
     expect(alerts.some((el) => el.textContent?.toLowerCase().includes("preview") && el.textContent?.toLowerCase().includes("truncated"))).toBe(true);
     expect(screen.getByText("+ new file line 1")).toBeTruthy();
 
+    await arm();
     await fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(ondecide).toHaveBeenCalledOnce();
     expect(ondecide).toHaveBeenCalledWith("deny");
@@ -129,6 +146,7 @@ describe("BrokerApprovalDialog", () => {
     expect(screen.getByRole("status").textContent).toContain("staging-web");
     expect(screen.queryByRole("button", { name: "Allow 15 min" })).toBeNull();
     const observerBtn = screen.getByRole("button", { name: "Enable Observer" });
+    await arm();
     await fireEvent.click(observerBtn);
     expect(ondecideReadOnly).toHaveBeenCalledWith("allow-read-only");
     unmount();
@@ -168,6 +186,7 @@ describe("BrokerApprovalDialog", () => {
     const { rerender } = render(BrokerApprovalDialog, { prompt: makePrompt({ requestId: "req-a" }), ondecide });
 
     const allow = screen.getByRole<HTMLButtonElement>("button", { name: "Allow once" });
+    await arm();
     await fireEvent.click(allow);
     await fireEvent.click(allow);
     await fireEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -180,9 +199,73 @@ describe("BrokerApprovalDialog", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled).toBe(false);
 
     // Escape closes modal and emits deny
+    await arm();
     await fireEvent.keyDown(document.body, { key: "Escape" });
     await flush();
     expect(ondecide).toHaveBeenCalledTimes(2);
     expect(ondecide).toHaveBeenLastCalledWith("deny");
+  });
+
+  it("ignores clicks, Escape and the X for 600 ms after each new request", async () => {
+    const ondecide = vi.fn();
+    const { rerender } = render(BrokerApprovalDialog, { prompt: makePrompt({ requestId: "req-a" }), ondecide });
+    await arm();
+    await fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await rerender({ prompt: makePrompt({ requestId: "req-b" }), ondecide });
+
+    const allow = screen.getByRole("button", { name: "Allow once" });
+    expect(allow.getAttribute("aria-disabled")).toBe("true");
+    await fireEvent.click(allow);
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Deny" }), { key: "Escape" });
+    expect(ondecide).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    await arm();
+    expect(allow.getAttribute("aria-disabled")).toBe("false");
+    await fireEvent.click(allow);
+    expect(ondecide).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that a full write replaces or empties the file", async () => {
+    const write = { tool: "write_file", detail: "write /etc/app.conf", replacesFile: true };
+    const { rerender } = render(BrokerApprovalDialog, { prompt: makePrompt({ ...write, diffAfter: "port=1" }), ondecide: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("replaced by the content below");
+    await rerender({ prompt: makePrompt({ ...write, diffAfter: "" }), ondecide: vi.fn() });
+    expect(screen.getByRole("alert").textContent).toContain("leaves the file empty");
+    expect(screen.queryByText("Proposed change preview")).toBeNull();
+  });
+
+  it("shows hidden and reordering characters by code in the names, the command and the diff", () => {
+    render(BrokerApprovalDialog, {
+      prompt: makePrompt({
+        client: "cla\u200Bude",
+        profileName: "web\n\u202Eprod",
+        detail: "echo a\n\tb \u202Egnp\u0007",
+        diffAfter: "x\u2066y",
+      }),
+      ondecide: vi.fn(),
+    });
+    expect(screen.getByText("cla\\u{200B}ude")).toBeTruthy();
+    expect(screen.getByText("web\\u{A}\\u{202E}prod")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Requested operation" }).textContent).toBe("echo a\n\tb \\u{202E}gnp\\u{7}");
+    expect(screen.getByText("+ x\\u{2066}y")).toBeTruthy();
+  });
+
+  it("hides the lease for a cut command and names the lease of a read-only request", async () => {
+    const { rerender } = render(BrokerApprovalDialog, { prompt: makePrompt({ detailTruncated: true }), ondecide: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Allow 15 min" })).toBeNull();
+    await rerender({ prompt: makePrompt({ readOnly: true }), ondecide: vi.fn() });
+    expect(screen.getByRole("button", { name: "Allow reads for 15 min" })).toBeTruthy();
+  });
+
+  it("names the server, says who named the client, and reads the command out with the focused Deny", () => {
+    render(BrokerApprovalDialog, { prompt: makePrompt({ diffAfter: "x" }), ondecide: vi.fn() });
+    expect(screen.getByText("deploy@192.0.2.10:22")).toBeTruthy();
+    expect(screen.getByText("(name given by the agent)")).toBeTruthy();
+    const command = document.getElementById(screen.getByRole("button", { name: "Deny" }).getAttribute("aria-describedby")!);
+    expect(command?.textContent).toBe("systemctl restart nginx");
+    for (const name of ["Requested operation", "Proposed change preview"])
+      expect(screen.getByRole("group", { name }).tabIndex).toBe(0);
   });
 });

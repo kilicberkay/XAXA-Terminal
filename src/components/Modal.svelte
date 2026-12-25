@@ -39,7 +39,8 @@
     const el = prevFocus;
     prevFocus = null;
     if (!el || !el.isConnected) return;
-    if (document.querySelector("dialog[open]")) return;
+    // Another dialog keeps the focus, unless this one was opened from it
+    if (document.querySelector("dialog[open]") && !el.closest("dialog[open]")) return;
     const active = document.activeElement;
     if (!active || active === document.body || dialog?.contains(active)) {
       el.focus({ preventScroll: true });

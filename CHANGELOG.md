@@ -4,6 +4,18 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.41]
+
+### Added
+
+- **AI Bridge**: local AI agents (Claude Code, Codex, OpenCode and other MCP clients) can work on SSH sessions you allow, without ever getting a password or key. Off by default. Each session can be closed, read-only, ask every time, or open; commands known to be destructive always ask, and the question shows the whole command, the server and what a file held before. One button ends everything and turns the bridge off. Turn it on in Settings.
+- **Links in every terminal**: `Ctrl`+click opens web addresses and file paths, also ones that wrap over several lines. In an SSH session a path opens in the file panel. `Ctrl+Shift+S` lists the links in view for the keyboard.
+- **Agents without status reports** are recognized by their process on Linux, and Settings has ready-made status hooks for several agents.
+
+### Changed
+
+- **The file editor** is as large as the Git changes window and wraps long lines, each with its line number. `Ctrl+F` goes to the first match while you type, marks all of them and shows which one you are on; `Enter` / `F3` and `Shift` with them go forward and back.
+
 ## [0.9.40]
 
 ### Added

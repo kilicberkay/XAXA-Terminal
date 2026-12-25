@@ -99,6 +99,8 @@ export interface BrokerApprovalPrompt {
   client: string;
   profileId: string;
   profileName: string;
+  /** user@host:port: tells two profiles with the same name apart */
+  host: string;
   profileColor?: string | null;
   profileTags?: string[];
   tool: string;
@@ -108,6 +110,8 @@ export interface BrokerApprovalPrompt {
   readOnly: boolean;
   risky: boolean;
   jit?: boolean;
+  /** write_file with the full content, not a patch */
+  replacesFile: boolean;
   diffBefore?: string | null;
   diffAfter?: string | null;
   diffTruncated?: boolean;
@@ -117,6 +121,7 @@ export interface BrokerLeaseInfo {
   profileId: string;
   profileName: string;
   expiresAt: number;
+  readOnly: boolean;
 }
 
 export interface BrokerStatus {
@@ -129,11 +134,16 @@ export interface BrokerStatus {
   leases: BrokerLeaseInfo[];
   tunnels: BrokerTunnel[];
   recent: BrokerActivityEntry[];
+  /** All waiting requests, the one on screen included */
   pendingApprovals: number;
+  /** The request on screen, for a window that missed its event (page reload) */
+  pendingPrompt?: BrokerApprovalPrompt | null;
 }
 
 export interface BrokerMcpConfig {
   binaryPath: string;
+  /** false: the commands below cannot work */
+  binaryFound: boolean;
   endpoint: string;
   claudeCliCmd: string;
   genericJson: string;

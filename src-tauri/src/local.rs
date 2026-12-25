@@ -989,9 +989,11 @@ fn read_term_cwds(_pairs: &[(String, u32)]) -> std::collections::HashMap<String,
 /// Checks which requested CLI agent binaries are available in PATH (read-only stat, never executes them).
 #[tauri::command]
 pub async fn local_detect_agents(binaries: Vec<String>) -> CmdResult<Vec<String>> {
-    tokio::task::spawn_blocking(move || detect_agents_in_path(&binaries, std::env::var_os("PATH").as_deref()))
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        detect_agents_in_path(&binaries, std::env::var_os("PATH").as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn detect_agents_in_path(
@@ -2622,7 +2624,11 @@ mod tests {
         fn extract_proc_hint_identifies_node_and_bun_wrapped_agents() {
             assert_eq!(extract_proc_hint(&[]), None);
             assert_eq!(
-                extract_proc_hint(&["node", "--no-warnings", "/usr/local/lib/node_modules/opencode/dist/index.js"]),
+                extract_proc_hint(&[
+                    "node",
+                    "--no-warnings",
+                    "/usr/local/lib/node_modules/opencode/dist/index.js"
+                ]),
                 Some("opencode".to_string())
             );
             assert_eq!(
@@ -2675,13 +2681,9 @@ mod tests {
             std::fs::set_permissions(&non_exe, std::fs::Permissions::from_mode(0o644)).unwrap();
 
             // Relative PATH entries ("", ".") must be ignored; duplicate PATH dirs deduped; invalid names rejected
-            let path_with_rel = std::env::join_paths([
-                Path::new("."),
-                Path::new(""),
-                dir.path(),
-                dir.path(),
-            ])
-            .unwrap();
+            let path_with_rel =
+                std::env::join_paths([Path::new("."), Path::new(""), dir.path(), dir.path()])
+                    .unwrap();
             let found = detect_agents_in_path(
                 &[
                     "opencode".into(),

@@ -48,6 +48,21 @@ describe("notification permission", () => {
   });
 });
 
+describe("AI Bridge approval", () => {
+  it("names only the profile, and follows the agent notification setting", async () => {
+    const { settings } = await import("./settings.svelte");
+    n.granted.mockResolvedValue(true);
+    settings.notifyAgent = false;
+    m.notifyBrokerApproval("web-1");
+    await settle();
+    expect(n.send).not.toHaveBeenCalled();
+    settings.notifyAgent = true;
+    m.notifyBrokerApproval("web-1");
+    await settle();
+    expect(n.send).toHaveBeenCalledExactlyOnceWith({ title: "Approve AI agent action", body: "web-1" });
+  });
+});
+
 describe("audible bell", () => {
   it("sounds with a sent notification only when chosen, not in the foreground, and not again for a bell's own notification", async () => {
     vi.useFakeTimers({ now: 1_000_000 });

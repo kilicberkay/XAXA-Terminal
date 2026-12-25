@@ -56,6 +56,8 @@ pub struct Opts {
     pub sftp_delay: std::time::Duration,
     /// SFTP subsystem requests accepted per connection; later ones are rejected (like OpenSSH's MaxSessions).
     pub sftp_channels: Option<usize>,
+    /// Session channels opened per connection; later ones are refused (OpenSSH's MaxSessions, but closed ones count).
+    pub session_channels: Option<usize>,
     /// SETSTAT with more than one attribute group is rejected (server without combined request support).
     pub reject_combined_setstat: bool,
     /// fsync@openssh.com is advertised/requested but answered with a failure.
@@ -445,8 +447,24 @@ impl server::Handler for Conn {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(left) = &mut self.opts.session_channels {
+            if *left == 0 {
+                reply.reject(ChannelOpenFailure::ResourceShortage).await;
+                return Ok(());
+            }
+            *left -= 1;
+        }
         self.channels.insert(channel.id(), channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        _channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        CLOSED_BY_CLIENT.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -842,6 +860,8 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
 pub(crate) static FSYNCS: AtomicU64 = AtomicU64::new(0);
 /// Most files one SFTP session of the in-process server had open at the same time.
 pub(crate) static OPEN_PEAK: AtomicU64 = AtomicU64::new(0);
+/// Channel closes received from clients.
+pub(crate) static CLOSED_BY_CLIENT: AtomicU64 = AtomicU64::new(0);
 pub(crate) static COPIES: AtomicU64 = AtomicU64::new(0);
 
 struct SftpFs {

@@ -53,7 +53,7 @@ describe("BrokerActivityModal", () => {
       enabled: true,
       running: true,
       activeConns: 2,
-      leases: [{ profileId: "p1", profileName: "api-prod", expiresAt: Date.now() + 60_000 }],
+      leases: [{ profileId: "p1", profileName: "api-prod", expiresAt: Date.now() + 60_000, readOnly: true }],
       tunnels: [
         {
           id: "tun-1",
@@ -86,6 +86,7 @@ describe("BrokerActivityModal", () => {
 
     // Section headings use <h3> under modal <h2>
     expect(screen.getByRole("heading", { level: 3, name: "Active session leases" })).toBeTruthy();
+    expect(screen.getByText(/reads only · until/)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "Active broker tunnels" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "Recent activity" })).toBeTruthy();
 
@@ -129,7 +130,7 @@ describe("BrokerActivityModal", () => {
       broker_status: () =>
         makeStatus({
           running: false,
-          leases: [{ profileId: "p1", profileName: "db-prod", expiresAt: Date.now() + 60_000 }],
+          leases: [{ profileId: "p1", profileName: "db-prod", expiresAt: Date.now() + 60_000, readOnly: false }],
         }),
       broker_revoke_lease: () => Promise.reject("revoke boom"),
       broker_kill_all: () => Promise.reject("kill boom"),

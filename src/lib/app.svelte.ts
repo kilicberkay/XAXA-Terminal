@@ -169,6 +169,8 @@ export interface Tab {
   layout: Layout;
   focusedPane: string;
   sidePanel: boolean;
+  /** Folder the file panel of that connection should show once (a clicked path); the panel clears it */
+  panelGoTo?: { connId: string; path: string } | null;
   /** Whether the file panel follows the terminal's folder */
   follow: boolean;
   /** Whether to show the "Save this session" offer for a quick connection */
@@ -2906,6 +2908,9 @@ export const setJoined = (pane: Pane, joined: boolean): void => {
 export const toggleSidePanel = (tab: Tab): void => {
   tab.sidePanel = !tab.sidePanel;
 };
+export const setPanelGoTo = (tab: Tab, request: Tab["panelGoTo"]): void => {
+  tab.panelGoTo = request;
+};
 export const dismissSaveOffer = (tab: Tab): void => {
   tab.offerSave = false;
 };
@@ -3107,14 +3112,16 @@ export function setCommandResult(pane: Pane, exitCode: number | null): void {
 export function setProcessAgent(pane: Pane, appId: string | null): void {
   if (agentRecords.has(pane.id)) return;
   if (!appId) {
-    if (pane.agent && (pane.agent.source === "process" || pane.agent.source === "signal")) {
+    // An ended done/error stays until the user answers it (endAgentWork)
+    if (pane.agent && !pane.agent.ended && (pane.agent.source === "process" || pane.agent.source === "signal")) {
       setAgent(pane, null);
     }
     return;
   }
   if (pane.agent?.source === "signal" && pane.agent.app === appId && !pane.agent.ended) return;
   if (pane.agent?.source === "process" && pane.agent.app === appId) return;
-  setAgent(pane, { app: appId, state: "working", since: Date.now(), source: "process" });
+  // A running process may just wait for input: only signals tell that it works
+  setAgent(pane, { app: appId, state: "idle", since: Date.now(), source: "process" });
 }
 
 /** Low-confidence signal fallback (OSC 9/777 notification or OSC 9;4 progress) while a known agent process runs */

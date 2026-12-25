@@ -936,6 +936,30 @@ describe("TerminalTab — accessibility", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it.each([true, false])("a clicked path's folder is shown in the file panel once (follow: %s)", async (follow) => {
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      ssh_stats: () => Promise.reject("unsupported"),
+      sftp_home: () => "/root",
+      sftp_list: () => [],
+    });
+    quickConnect("root@server.example");
+    const tab = app.tabs[0];
+    tab.sidePanel = true;
+    tab.follow = follow;
+    render(TerminalTab, { tab });
+    await flush();
+    tab.panes[0].cwd = "/proj";
+    await screen.findByRole("region", { name: "Remote files" });
+    await flush();
+    tab.panelGoTo = { connId: "c1", path: "/var/log" };
+    await flush();
+    expect(ipc.argsOf("sftp_list").at(-1)).toMatchObject({ path: "/var/log" });
+    expect(tab.panelGoTo).toBeNull();
+    expect(tab.panes[0].cwd).toBe("/proj");
+  });
+
   it("side panel resizing cleans up listeners on pointercancel", async () => {
     localStorage.clear();
     mockApi({

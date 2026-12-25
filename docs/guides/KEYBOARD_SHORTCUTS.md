@@ -55,7 +55,8 @@
 | `Ctrl+Shift+F` | `⌘F` | Search in terminal |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | `⌘⇧Up` / `⌘⇧Down` | Jump to previous / next shell prompt (OSC 133) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `⌘=` / `⌘-` / `⌘0` | Increase / decrease / reset terminal font size |
-| `Ctrl+Click` | `⌘Click` | Open link in terminal |
+| `Ctrl+Click` | `⌘Click` | Open link or file path in terminal |
+| `Ctrl+Shift+S` | `⌘⇧S` | List the links and paths in view (terminal) |
 
 ## Projects, AI Agents & UI
 

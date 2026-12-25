@@ -359,5 +359,7 @@
   "err.broker.timeout": "انتهت مهلة تنفيذ الأمر البعيد.",
   "err.ssh.hostKeyUntrusted": "مفتاح مضيف الخادم غير موثوق بعد. اتصل تفاعليًا عبر XAXA أولًا.",
   "err.ssh.interactiveAuthRequired": "مطلوب مصادقة تفاعلية (مثل 2FA). افتح تبويب الملف في XAXA أولًا ليتمكن الوسيط من مشاركته.",
-  "err.broker.tunnelNotFound": "نفق الوسيط غير موجود."
+  "err.broker.tunnelNotFound": "نفق الوسيط غير موجود.",
+  "err.broker.approvalTimeout": "لم يرد أي جواب في XAXA Terminal خلال 3 دقائق. اطلب من المستخدم أن يكون أمام التطبيق ثم أعد المحاولة.",
+  "err.broker.targetAmbiguous": "توجد عدة ملفات باسم {name}. استخدم معرّف الملف من list_targets."
 }

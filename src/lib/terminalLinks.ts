@@ -28,7 +28,7 @@ export interface TerminalLinkMatch {
   fileHost?: string;
   line?: number;
   col?: number;
-  /** True when the candidate needs `fsStatPaths` verification (e.g. bare relative `src/foo.ts`) */
+  /** True when the candidate needs `fsStatPaths` verification (every local path) */
   needsStat?: boolean;
   /** Character cell spans across one or more buffer rows */
   spans: LinkCellSpan[];
@@ -90,7 +90,13 @@ export interface LogicalLine {
   topRow0: number;
   /** 0-based bottommost row included in this logical line */
   bottomRow0: number;
+  /** The real line goes on above / below what was joined: a link reaching that edge is incomplete */
+  cutTop?: boolean;
+  cutBottom?: boolean;
 }
+
+/** Maximum logical line length scanned for links to avoid stalls on pathological unwrapped mega-lines */
+const MAX_SCAN_CHARS = 4096;
 
 /**
  * Extracts the inner content of a terminal row, stripping outer TUI box-drawing borders (`│ ... │`)
@@ -158,11 +164,11 @@ function isMiddleTuiContinuation(prev: string, next: string): boolean {
 }
 
 /**
- * Builds a stitched logical line covering `centerRow0` (0-based), joining xterm soft-wrapped rows
- * AND TUI box-wrapped URL/path continuations (up to 4 lines in each direction, including 3+ line TUI wraps).
+ * Builds a stitched logical line covering `centerRow0` (0-based), joining xterm soft-wrapped rows (up to
+ * MAX_SCAN_CHARS in total) AND TUI box-wrapped URL/path continuations (up to 4 lines in each direction).
  */
 export function buildLogicalLine(buffer: BufferLike, centerRow0: number): LogicalLine {
-  const maxSpan = 4;
+  const maxTuiRows = 4;
   const center = buffer.getLine(centerRow0);
   if (!center) return { text: "", slices: [], topRow0: centerRow0, bottomRow0: centerRow0 };
 
@@ -170,6 +176,8 @@ export function buildLogicalLine(buffer: BufferLike, centerRow0: number): Logica
   const centerFollowedByWrap = !!nextAfterCenter?.isWrapped;
   const centerRawTrimmed = center.translateToString(true);
   const centerInner = innerSlice(centerRawTrimmed);
+  /** Characters the soft-wrapped rows on each side may add */
+  const sideBudget = (MAX_SCAN_CHARS - center.translateToString(false).length) / 2;
 
   // Walk upward while soft-wrapped or TUI-box-stitched (supporting 3+ line TUI box wraps via bounded peek)
   let top = centerRow0;
@@ -178,19 +186,28 @@ export function buildLogicalLine(buffer: BufferLike, centerRow0: number): Logica
   let curLine = center;
   let curInner = centerInner;
   let pendingSuffix = centerInner.text;
+  let tuiRows = 0;
+  let wrappedChars = 0;
+  let cutTop = false;
 
-  while (top > 0 && centerRow0 - top < maxSpan) {
+  while (top > 0) {
     const prevLine = buffer.getLine(top - 1);
     if (!prevLine) break;
     if (curLine.isWrapped && pendingMiddle.length === 0) {
       // Soft-wrapped predecessor must keep trailing spaces so words don't merge across the wrap boundary
       const prevRawFull = prevLine.translateToString(false);
+      wrappedChars += prevRawFull.length;
+      if (wrappedChars > sideBudget) {
+        cutTop = true;
+        break;
+      }
       upSlices.push({ row0: top - 1, rawStart: 0, text: prevRawFull, rawLine: prevRawFull, line: prevLine });
       top--;
       curLine = prevLine;
       curInner = innerSlice(prevRawFull);
       pendingSuffix = curInner.text;
     } else {
+      if (tuiRows++ >= maxTuiRows) break;
       const prevRaw = prevLine.translateToString(true);
       const prevInner = innerSlice(prevRaw);
       if (!(curInner.hasBox && prevInner.hasBox)) break;
@@ -253,12 +270,20 @@ export function buildLogicalLine(buffer: BufferLike, centerRow0: number): Logica
   // Walk downward while soft-wrapped or TUI-box-stitched
   let bottom = centerRow0;
   let lastInner = centerInner;
-  while (bottom + 1 < buffer.length && bottom - centerRow0 < maxSpan) {
+  tuiRows = 0;
+  wrappedChars = 0;
+  let cutBottom = false;
+  while (bottom + 1 < buffer.length) {
     const nextLine = buffer.getLine(bottom + 1);
     if (!nextLine) break;
     if (nextLine.isWrapped) {
       const afterNext = bottom + 2 < buffer.length ? buffer.getLine(bottom + 2) : undefined;
       const nextRaw = nextLine.translateToString(!afterNext?.isWrapped);
+      wrappedChars += nextRaw.length;
+      if (wrappedChars > sideBudget) {
+        cutBottom = true;
+        break;
+      }
       rawSlices.push({ row0: bottom + 1, rawStart: 0, text: nextRaw, rawLine: nextRaw, line: nextLine });
       accText += nextRaw;
       bottom++;
@@ -267,6 +292,10 @@ export function buildLogicalLine(buffer: BufferLike, centerRow0: number): Logica
       const nextRaw = nextLine.translateToString(true);
       const nextInner = innerSlice(nextRaw);
       if (lastInner.hasBox && nextInner.hasBox && shouldStitchTui(accText, nextInner.text)) {
+        if (tuiRows++ >= maxTuiRows) {
+          cutBottom = true;
+          break;
+        }
         rawSlices.push({
           row0: bottom + 1,
           rawStart: nextInner.rawStart,
@@ -301,7 +330,7 @@ export function buildLogicalLine(buffer: BufferLike, centerRow0: number): Logica
 
   const topRow0 = slices.length ? slices[0].row0 : centerRow0;
   const bottomRow0 = slices.length ? slices[slices.length - 1].row0 : centerRow0;
-  return { text: accText, slices, topRow0, bottomRow0 };
+  return { text: accText, slices, topRow0, bottomRow0, cutTop, cutBottom };
 }
 
 /** True when every UTF-16 code unit maps 1:1 to a 1-cell terminal column (ASCII + BMP box-drawing U+2500..U+257F) */
@@ -467,7 +496,7 @@ export function trimUrlPunctuation(raw: string): string {
 
   while (end > 0) {
     const last = raw[end - 1];
-    if (".,;:!?\"'<>`".includes(last)) {
+    if (".,;:!?\"'<>`*".includes(last)) {
       end--;
       continue;
     }
@@ -496,6 +525,14 @@ export function trimUrlPunctuation(raw: string): string {
     break;
   }
   return end === raw.length ? raw : raw.slice(0, end);
+}
+
+/** Drops the closing `_` / `~~` of a Markdown-emphasized URL; without the opening one they belong to the URL */
+function trimEmphasis(url: string, before: string): string {
+  const opening = /[*_~]+$/.exec(before)?.[0].replaceAll("*", "") ?? "";
+  let out = url;
+  for (const ch of opening) if (out.endsWith(ch)) out = trimUrlPunctuation(out.slice(0, -1));
+  return out;
 }
 
 /** Parses `file://[host]/path[#L10 | :10:5]` into normalized filesystem path + optional host & line/col */
@@ -567,6 +604,11 @@ export function splitPathLocation(raw: string): { path: string; line?: number; c
   return { path: raw };
 }
 
+/** Cuts the matched text off grep-style output (`/a.ts:42:const x`, `/a.ts:42:7:const x`) */
+function cutGrepText(raw: string): string {
+  return /^(?:[A-Za-z]:)?[^:]+:\d+(?::\d+)?(?=:(?!\d+$))/.exec(raw)?.[0] ?? raw;
+}
+
 const MIME_PREFIXES = new Set([
   "application", "text", "image", "audio", "video", "font", "multipart", "message", "model",
 ]);
@@ -584,10 +626,11 @@ export function isLikelyPathCandidate(rawPath: string): boolean {
   return true;
 }
 
-const WEB_URL_RE = /https?:\/\/[^\s<>"'`\u0000-\u001f│┃║]+/gi;
+// CJK punctuation ends a URL: it is the surrounding sentence, a real one is percent-encoded
+const WEB_URL_RE = /https?:\/\/[^\s<>"'`\\|^\u0000-\u001f│┃║。、，；：！？（）「」『』【】《》]+/gi;
 // Bare localhost URLs without scheme (`localhost:5173`, `127.0.0.1:8080/api`, `0.0.0.0:3000`)
 const LOCALHOST_URL_RE =
-  /(?<![A-Za-z0-9_:/.-])((?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})(?:\/[^\s<>"'`\u0000-\u001f│┃║]*)?)/gi;
+  /(?<![A-Za-z0-9_:/.-])((?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})(?:\/[^\s<>"'`\\|^\u0000-\u001f│┃║。、，；：！？（）「」『』【】《》]*)?)/gi;
 const FILE_URI_RE = /file:\/\/[^\s<>"'`\u0000-\u001f│┃║]+/gi;
 // Quoted Windows paths with spaces, e.g. `"C:\Program Files\Foo\bar.txt"`
 const QUOTED_WIN_PATH_RE = /"([A-Za-z]:[\\/][^"\r\n\x00-\x1f]{1,400})"/g;
@@ -595,11 +638,9 @@ const QUOTED_WIN_PATH_RE = /"([A-Za-z]:[\\/][^"\r\n\x00-\x1f]{1,400})"/g;
 const WIN_PATH_RE = /(?<![A-Za-z0-9_:/\\])([A-Za-z]:[\\/][^\s"'<>`|;*?\x00-\x1f│┃║]+)/g;
 // POSIX absolute (`/...`), home (`~/...`), explicit relative (`./...`, `../...`), or relative with slash/ext (`src/app.ts:42`, `src/app.ts(12,4)`).
 // Excludes `[` and `]` so Markdown links `[./src/foo.ts](https://...)` stop cleanly before `](`.
+// The lookbehind takes letters of any script, `)` and `]`: a slash after them continues a path (`Masaüstü/a`, `[id]/a`).
 const POSIX_PATH_RE =
-  /(?<![A-Za-z0-9_:@.-])((?:~\/|\.\.?\/|\/[A-Za-z0-9_.+-])[^\s"'<>`|;*?[\]\x00-\x1f│┃║]*|[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.+-]+)+(?:(?::\d+(?::\d+)?)|(?:#L\d+(?::\d+)?)|(?:\(\d+(?:,\d+)?\)))?)/g;
-
-/** Maximum logical line length scanned for links to avoid stalls on pathological unwrapped mega-lines */
-const MAX_SCAN_CHARS = 4096;
+  /(?<![\p{L}\p{M}\p{N}_:@.\-)\]])((?:~\/|\.\.?\/|\/[\p{L}\p{N}_.+\-])[^\s"'<>`|;*?[\]\x00-\x1f│┃║]*|[\p{L}\p{M}\p{N}_.\-]+(?:\/[\p{L}\p{M}\p{N}_.+\-]+)+(?:(?::\d+(?::\d+)?)|(?:#L\d+(?::\d+)?)|(?:\(\d+(?:,\d+)?\)))?)/gu;
 
 /**
  * Finds all URL, `file://`, and filesystem path matches inside a LogicalLine.
@@ -615,6 +656,10 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
   const hasScheme = hasColon && text.includes("://");
   const hasWinDrive = hasColon && (text.includes("\\") || hasSlash);
 
+  // Beyond the last whitespace before a cut the text is part of something longer
+  const safeStart = logical.cutTop ? (/\s/.exec(text)?.index ?? text.length) : 0;
+  const safeEnd = logical.cutBottom ? text.search(/\s\S*$/) : text.length;
+
   const matches: TerminalLinkMatch[] = [];
   const occupied: Array<[number, number]> = [];
 
@@ -622,7 +667,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
     occupied.some(([a, b]) => start < b && end > a);
 
   const push = (start: number, end: number, match: Omit<TerminalLinkMatch, "spans">) => {
-    if (end <= start || overlaps(start, end)) return;
+    if (end <= start || start < safeStart || end > safeEnd || overlaps(start, end)) return;
     const spans = rangeToSpans(slices, start, end);
     if (!spans.length) return;
     occupied.push([start, end]);
@@ -633,7 +678,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
   if (hasScheme) {
     for (const m of text.matchAll(WEB_URL_RE)) {
       const start = m.index ?? 0;
-      const trimmed = trimUrlPunctuation(m[0]);
+      const trimmed = trimEmphasis(trimUrlPunctuation(m[0]), text.slice(Math.max(0, start - 8), start));
       if (trimmed.length <= 8) continue;
       push(start, start + trimmed.length, {
         kind: "web",
@@ -698,6 +743,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
           kind: "local-path",
           raw,
           target: path,
+          needsStat: true,
           ...(line !== undefined ? { line } : {}),
           ...(col !== undefined ? { col } : {}),
         });
@@ -707,7 +753,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
     // 4. Unquoted Windows paths
     for (const m of text.matchAll(WIN_PATH_RE)) {
       const start = m.index ?? 0;
-      const trimmed = trimUrlPunctuation(m[1]);
+      const trimmed = cutGrepText(trimUrlPunctuation(m[1]));
       const { path, line, col } = splitPathLocation(trimmed);
       if (!isLikelyPathCandidate(path)) continue;
       if (remote) {
@@ -720,6 +766,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
         kind: "local-path",
         raw: trimmed,
         target: path,
+        needsStat: true,
         ...(line !== undefined ? { line } : {}),
         ...(col !== undefined ? { col } : {}),
       });
@@ -730,7 +777,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
   if (hasSlash) {
     for (const m of text.matchAll(POSIX_PATH_RE)) {
       const start = m.index ?? 0;
-      const trimmed = trimUrlPunctuation(m[1]);
+      const trimmed = cutGrepText(trimUrlPunctuation(m[1]));
       const { path, line, col } = splitPathLocation(trimmed);
       if (!isLikelyPathCandidate(path)) continue;
       const isExplicit =
@@ -741,7 +788,7 @@ export function findLinksInLogicalLine(logical: LogicalLine, remote: boolean): T
         kind: remote ? "remote-path" : "local-path",
         raw: trimmed,
         target: path,
-        needsStat: !remote && !isExplicit,
+        needsStat: !remote,
         ...(line !== undefined ? { line } : {}),
         ...(col !== undefined ? { col } : {}),
       });
@@ -774,7 +821,7 @@ export function findLinkAtCell(
 
 /**
  * Extracts unique links/paths from the visible viewport (plus up to 80 scrollback lines above it),
- * ordered newest/bottom-most first for the Ctrl+Shift+U keyboard picker.
+ * ordered newest/bottom-most first for the keyboard picker.
  */
 export function extractViewportLinks(
   buffer: BufferLike,

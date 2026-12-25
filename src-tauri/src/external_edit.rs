@@ -1525,7 +1525,7 @@ fn sanitize_temp_name(name: &str) -> String {
 }
 
 /// "Opening" these types with the default app runs them (e.g. .bat on Windows); an editor must be chosen for them.
-fn runs_when_opened(name: &str) -> bool {
+pub(crate) fn runs_when_opened(name: &str) -> bool {
     runs_when_opened_for(name, std::env::consts::OS)
 }
 
@@ -1790,7 +1790,10 @@ fn editor_goto_args(
             stem,
             "code" | "code-insiders" | "cursor" | "windsurf" | "codium" | "vscodium" | "agy"
         ) {
-            vec![std::ffi::OsString::from("--goto"), std::ffi::OsString::from(target)]
+            vec![
+                std::ffi::OsString::from("--goto"),
+                std::ffi::OsString::from(target),
+            ]
         } else if matches!(stem, "zed" | "subl" | "sublime_text" | "helix" | "hx") {
             vec![std::ffi::OsString::from(target)]
         } else {
@@ -1845,16 +1848,30 @@ mod tests {
     #[test]
     fn editor_goto_args_formats_flags_by_editor_family() {
         let p = Path::new("/proj/src/main.rs");
-        for ed in ["code", "code-insiders", "cursor", "windsurf", "codium", "vscodium", "agy"] {
+        for ed in [
+            "code",
+            "code-insiders",
+            "cursor",
+            "windsurf",
+            "codium",
+            "vscodium",
+            "agy",
+        ] {
             assert_eq!(
                 editor_goto_args(ed, p, Some(42), Some(8)),
-                vec![std::ffi::OsString::from("--goto"), std::ffi::OsString::from("/proj/src/main.rs:42:8")],
+                vec![
+                    std::ffi::OsString::from("--goto"),
+                    std::ffi::OsString::from("/proj/src/main.rs:42:8")
+                ],
                 "{ed}"
             );
             // col == Some(0) is omitted
             assert_eq!(
                 editor_goto_args(ed, p, Some(42), Some(0)),
-                vec![std::ffi::OsString::from("--goto"), std::ffi::OsString::from("/proj/src/main.rs:42")],
+                vec![
+                    std::ffi::OsString::from("--goto"),
+                    std::ffi::OsString::from("/proj/src/main.rs:42")
+                ],
                 "{ed}"
             );
         }

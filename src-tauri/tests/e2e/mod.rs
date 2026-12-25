@@ -12,6 +12,8 @@
 //! The vault, HOME (user known_hosts) and SSH_AUTH_SOCK point to a per-process temp dir;
 //! the user's real vault, ~/.ssh files and agent are never touched.
 mod bench;
+#[cfg(unix)]
+mod broker;
 mod conn;
 mod faults;
 mod files;
@@ -78,6 +80,9 @@ fn app() -> &'static AppHandle {
                 std::env::set_var("USERPROFILE", home_dir());
                 std::env::set_var("XAXA_TEST_HOME", home_dir());
                 std::env::set_var("SSH_AUTH_SOCK", agent_sock());
+                // The agent broker removes its socket and token from here on a vault lock: never the running app's.
+                #[cfg(unix)]
+                std::env::set_var("XDG_RUNTIME_DIR", home_dir());
             }
             // E2E uploads are real; use production HTTP stall timeouts instead of the unit-test shortcuts.
             s3::use_production_timeouts();
@@ -100,6 +105,8 @@ fn app() -> &'static AppHandle {
                 .manage(external_edit::EditState::default())
                 .build(ctx)
                 .expect("could not build the Tauri app (no display? run with xvfb-run)");
+            #[cfg(unix)]
+            app.manage(crate::agent_broker::AgentBroker::default());
             vault::init(app.handle()).unwrap();
             // The pending event queue is only flushed by an emit that has a listener (see wait_event).
             app.listen_any(FLUSH_EVENT, |_| {});

@@ -392,3 +392,8 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
     // no Tauri window (tests, browser preview)
   }
 }
+
+/** A command waits for approval in the AI Bridge dialog: the profile name only, the command could show on a lock screen */
+export function notifyBrokerApproval(profile: string): void {
+  if (settings.notifyAgent) void sendIfBackground(tr("broker.approvalTitle"), profile);
+}

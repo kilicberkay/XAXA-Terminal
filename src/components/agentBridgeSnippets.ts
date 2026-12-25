@@ -6,8 +6,6 @@
 
 export interface AgentBridgeSnippet {
   id: string;
-  title: string;
-  filename: string;
   instructionsKey: string;
   code: string;
 }
@@ -25,11 +23,11 @@ export function generateAgentBridge(agentId: string): AgentBridgeSnippet | null 
     case "opencode":
       return {
         id: "opencode",
-        title: "OpenCode — OSC 7501 Plugin & Config",
-        filename: ".opencode/plugins/xaxa-status.ts",
         instructionsKey: "broker.bridgeInstrOpencode",
-        code: `// .opencode/plugins/xaxa-status.ts
+        // The terminal part of a plugin: the server part runs in a shared background process without a terminal
+        code: `// ~/.config/opencode/plugins/xaxa-status/tui.ts
 import { writeFileSync } from "node:fs";
+import { Plugin } from "@opencode/plugin/tui";
 
 const emit = (state: string, extra = "") => {
   try {
@@ -37,24 +35,27 @@ const emit = (state: string, extra = "") => {
   } catch {}
 };
 
-export default function xaxaStatusPlugin() {
-  return {
-    name: "xaxa-status",
-    "tool.execute.before": async () => emit("working"),
-    "permission.ask": async () => emit("blocked", ":kind=permission"),
-    "session.idle": async () => emit("done"),
-    "session.error": async () => emit("error"),
-  };
-}
+export default Plugin.define({
+  id: "xaxa-status",
+  setup(context) {
+    const stops = [
+      context.data.on("session.execution.started", () => emit("working")),
+      context.data.on("permission.asked", () => emit("blocked", ":kind=permission")),
+      context.data.on("permission.replied", () => emit("working")),
+      context.data.on("session.execution.succeeded", () => emit("done")),
+      context.data.on("session.execution.failed", () => emit("error")),
+      context.data.on("session.execution.interrupted", () => emit("idle")),
+    ];
+    return () => stops.forEach((stop) => stop());
+  },
+});
 `,
       };
     case "oh-my-pi":
       return {
         id: "oh-my-pi",
-        title: "Oh My Pi — OSC 7501 Extension",
-        filename: "~/.pi/agent/extensions/xaxa-status.ts",
         instructionsKey: "broker.bridgeInstrOmp",
-        code: `// xaxa-status.ts (Pi / Oh My Pi ExtensionAPI)
+        code: `// xaxa-status.ts (Oh My Pi ExtensionAPI)
 import { writeFileSync } from "node:fs";
 
 const APP = "oh-my-pi";
@@ -67,7 +68,9 @@ const emit = (state: string, extra = "") => {
 export default function xaxaStatus(pi: { on: (ev: string, fn: (...args: unknown[]) => void) => void }) {
   pi.on("agent_start", () => emit("working"));
   pi.on("tool_approval_requested", () => emit("blocked", ":kind=permission"));
+  pi.on("tool_approval_resolved", () => emit("working"));
   pi.on("plan_review_requested", () => emit("blocked", ":kind=question"));
+  pi.on("plan_review_resolved", () => emit("working"));
   pi.on("agent_end", () => emit("done"));
   pi.on("session_shutdown", () => emit("clear"));
 }
@@ -76,10 +79,8 @@ export default function xaxaStatus(pi: { on: (ev: string, fn: (...args: unknown[
     case "pi":
       return {
         id: "pi",
-        title: "Pi — OSC 7501 Extension",
-        filename: "~/.pi/agent/extensions/xaxa-status.ts",
         instructionsKey: "broker.bridgeInstrPi",
-        code: `// xaxa-status.ts (Pi / Oh My Pi ExtensionAPI)
+        code: `// xaxa-status.ts (Pi ExtensionAPI)
 import { writeFileSync } from "node:fs";
 
 const APP = "pi";
@@ -91,9 +92,8 @@ const emit = (state: string, extra = "") => {
 
 export default function xaxaStatus(pi: { on: (ev: string, fn: (...args: unknown[]) => void) => void }) {
   pi.on("agent_start", () => emit("working"));
-  pi.on("tool_approval_requested", () => emit("blocked", ":kind=permission"));
-  pi.on("plan_review_requested", () => emit("blocked", ":kind=question"));
-  pi.on("agent_end", () => emit("done"));
+  // Not agent_end: Pi may retry or go on with queued messages after it
+  pi.on("agent_settled", () => emit("done"));
   pi.on("session_shutdown", () => emit("clear"));
 }
 `,
@@ -101,19 +101,17 @@ export default function xaxaStatus(pi: { on: (ev: string, fn: (...args: unknown[
     case "command-code":
       return {
         id: "command-code",
-        title: "Command Code — OSC 7501 Hooks",
-        filename: "~/.commandcode/settings.json",
         instructionsKey: "broker.bridgeInstrCommandCode",
         code: `{
   "hooks": {
     "SessionStart": [
-      { "command": "printf '\\u001b]7501;app=command-code:state=idle\\u001b\\\\' > /dev/tty 2>/dev/null || true" }
+      { "hooks": [{ "type": "command", "command": "printf '\\u001b]7501;app=command-code:state=idle\\u001b\\\\' > /dev/tty 2>/dev/null || true" }] }
     ],
     "PreToolUse": [
-      { "command": "printf '\\u001b]7501;app=command-code:state=working\\u001b\\\\' > /dev/tty 2>/dev/null || true" }
+      { "hooks": [{ "type": "command", "command": "printf '\\u001b]7501;app=command-code:state=working\\u001b\\\\' > /dev/tty 2>/dev/null || true" }] }
     ],
     "Stop": [
-      { "command": "printf '\\u001b]7501;app=command-code:state=done\\u001b\\\\' > /dev/tty 2>/dev/null || true" }
+      { "hooks": [{ "type": "command", "command": "printf '\\u001b]7501;app=command-code:state=done\\u001b\\\\' > /dev/tty 2>/dev/null || true" }] }
     ]
   }
 }

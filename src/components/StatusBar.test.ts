@@ -848,7 +848,7 @@ describe("StatusBar", () => {
         jitAsk: false,
         endpoint: "/tmp/xaxa/broker.sock",
         activeConns: 1,
-        leases: [{ profileId: "p1", profileName: "api", expiresAt: Date.now() + 60_000 }],
+        leases: [{ profileId: "p1", profileName: "api", expiresAt: Date.now() + 60_000, readOnly: false }],
         tunnels: [
           {
             id: "tun-1",

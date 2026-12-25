@@ -359,5 +359,7 @@
   "err.broker.timeout": "Délai d'attente dépassé pour la commande distante.",
   "err.ssh.hostKeyUntrusted": "La clé d'hôte du serveur n'est pas encore approuvée. Connectez-vous d'abord de façon interactive dans XAXA.",
   "err.ssh.interactiveAuthRequired": "Authentification interactive requise (ex. 2FA). Ouvrez d'abord le profil dans XAXA pour que le broker puisse le réutiliser.",
-  "err.broker.tunnelNotFound": "Tunnel du broker introuvable."
+  "err.broker.tunnelNotFound": "Tunnel du broker introuvable.",
+  "err.broker.approvalTimeout": "Aucune réponse dans XAXA Terminal en 3 minutes. Demandez à l'utilisateur d'être devant l'application, puis réessayez.",
+  "err.broker.targetAmbiguous": "Plusieurs profils s'appellent {name}. Utilisez l'identifiant de profil fourni par list_targets."
 }

@@ -1937,11 +1937,11 @@ describe("per-pane mute persistence and unread tracking", () => {
     expect(a.applySignalAgent(pane, "blocked", "needs approval")).toBe(false);
     expect(pane.agent ?? null).toBeNull();
 
-    // setProcessAgent sets low-confidence working state and blocks setCommandResult from clobbering it
+    // setProcessAgent sets a low-confidence idle state (a running process may wait for input) and blocks setCommandResult from clobbering it
     a.setProcessAgent(pane, "opencode");
-    expect(pane.agent).toMatchObject({ app: "opencode", state: "working", source: "process" });
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "idle", source: "process" });
     a.setCommandResult(pane, 1);
-    expect(pane.agent).toMatchObject({ app: "opencode", state: "working", source: "process" });
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "idle", source: "process" });
 
     // applySignalAgent upgrades to signal and caps msg at 120 chars; repeated setProcessAgent(sameApp) does NOT downgrade it
     const longMsg = "x".repeat(200);
@@ -1964,9 +1964,12 @@ describe("per-pane mute persistence and unread tracking", () => {
     a.applySignalAgent(pane, "error", "failed");
     a.endAgentWork(pane);
     expect(pane.agent).toMatchObject({ app: "pi", state: "error", source: "signal", ended: true });
+    // The poll that finds no process anymore keeps the unseen result
+    a.setProcessAgent(pane, null);
+    expect(pane.agent).toMatchObject({ app: "pi", state: "error", ended: true });
     // A new process poll for the same app replaces an ended signal cleanly
     a.setProcessAgent(pane, "pi");
-    expect(pane.agent).toMatchObject({ app: "pi", state: "working", source: "process" });
+    expect(pane.agent).toMatchObject({ app: "pi", state: "idle", source: "process" });
 
     a.applySignalAgent(pane, "done");
     a.endAgentWork(pane);

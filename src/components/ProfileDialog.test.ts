@@ -2009,7 +2009,7 @@ describe("ProfileDialog — serial port", () => {
 });
 
 describe("ProfileDialog — AI agent access and context notes", () => {
-  it("shows AI access fields only for SSH, reveals AI notes under JIT Ask or enabled policy, omits notes when off, and auto-expands on edit", async () => {
+  it("shows AI access fields only for SSH, reveals AI notes under JIT Ask or enabled policy, keeps notes when off, and auto-expands on edit", async () => {
     const { brokerState, clearBrokerUiOnLock } = await import("../lib/broker.svelte");
     try {
       brokerState.status = {
@@ -2036,7 +2036,7 @@ describe("ProfileDialog — AI agent access and context notes", () => {
       expect(api.argsOf("profile_save")[0].profile).toMatchObject({ aiNotes: "Nginx + Postgres 16" });
       expect("aiAccess" in (api.argsOf("profile_save")[0].profile as Record<string, unknown>)).toBe(false);
 
-      // Explicitly setting aiAccess="off" hides AI notes and omits aiNotes from saved payload
+      // Explicitly setting aiAccess="off" hides the AI notes field; an empty note is not saved
       cleanup();
       render(ProfileDialog, { profile: null, onclose: vi.fn() });
       await fillValid();
@@ -2063,6 +2063,12 @@ describe("ProfileDialog — AI agent access and context notes", () => {
       expect(editSelect.closest("details")?.open).toBe(true);
       expect(editSelect.value).toBe("read-only");
       expect((screen.getByLabelText("AI context notes") as HTMLTextAreaElement).value).toBe("k8s node");
+
+      // The hidden note is kept while access is off
+      await fireEvent.change(editSelect, { target: { value: "off" } });
+      expect(screen.queryByLabelText("AI context notes")).toBeNull();
+      await submit();
+      expect(api.argsOf("profile_save")[2].profile).toMatchObject({ aiAccess: "off", aiNotes: "k8s node" });
     } finally {
       clearBrokerUiOnLock();
       brokerState.status = null;

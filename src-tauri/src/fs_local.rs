@@ -1114,6 +1114,13 @@ pub(crate) fn is_executable_file(p: &Path, meta: &std::fs::Metadata) -> bool {
         if !meta.is_file() {
             return false;
         }
+        // Opening a generated report in the browser is a main use of terminal links; `.js`: see below
+        if !matches!(low.as_str(), "html" | "htm" | "svg" | "js")
+            && let Some(name) = p.file_name()
+            && crate::external_edit::runs_when_opened(&name.to_string_lossy())
+        {
+            return true;
+        }
         if matches!(
             low.as_str(),
             "exe"
@@ -1232,8 +1239,7 @@ pub fn fs_open_path(
     if !meta.is_file() && !meta.is_dir() {
         return Err("err.fs.invalidPath".into());
     }
-    let canonical =
-        std::fs::canonicalize(&target).map_err(|_| "err.fs.notFound".to_string())?;
+    let canonical = std::fs::canonicalize(&target).map_err(|_| "err.fs.notFound".to_string())?;
     if is_unc_or_device_path(&canonical, distro.as_deref()) {
         return Err("err.fs.invalidPath".into());
     }
@@ -2491,6 +2497,29 @@ fn resolve_local_target_blocks_unc_and_expands_relative_and_home() {
     assert!(stats[1].exists && stats[1].is_executable);
     assert!(!stats[2].exists);
 
+    // Types the external editor refuses to open by default are revealed too; web documents still open
+    #[cfg(target_os = "linux")]
+    let risky = ["a.deb", "a.flatpakref", "a.pl"];
+    #[cfg(target_os = "macos")]
+    let risky = ["a.terminal", "a.inetloc", "a.mpkg"];
+    #[cfg(windows)]
+    let risky = ["a.application", "a.iso", "a.msp"];
+    for (name, expected) in risky
+        .map(|n| (n, true))
+        .into_iter()
+        .chain(["r.html", "r.htm", "r.svg"].map(|n| (n, false)))
+        .chain([("r.js", cfg!(windows))])
+    {
+        std::fs::write(cwd.join(name), "x").unwrap();
+        let stat = fs_stat_paths(
+            vec![format!("./{name}")],
+            Some(cwd.display().to_string()),
+            None,
+            Some(home.path().to_path_buf()),
+        );
+        assert_eq!(stat[0].is_executable, expected, "{name}");
+    }
+
     // Symlink with benign extension pointing to an executable script is still detected as executable
     #[cfg(unix)]
     {
@@ -2510,10 +2539,22 @@ fn resolve_local_target_blocks_unc_and_expands_relative_and_home() {
 #[test]
 fn unc_device_checks_wsl_expansion_batch_cap_and_symlink_safety() {
     // 1. is_unc_or_device_path: local extended-length allowed, UNC/device blocked, WSL UNC only for matching distro
-    assert!(!is_unc_or_device_path(Path::new(r"\\?\C:\Users\dev\a.txt"), None));
-    assert!(is_unc_or_device_path(Path::new(r"\\?\UNC\evil\share\a.txt"), None));
-    assert!(is_unc_or_device_path(Path::new(r"\\.\PhysicalDrive0"), None));
-    assert!(is_unc_or_device_path(Path::new(r"\\wsl.localhost\Ubuntu\home\u"), None));
+    assert!(!is_unc_or_device_path(
+        Path::new(r"\\?\C:\Users\dev\a.txt"),
+        None
+    ));
+    assert!(is_unc_or_device_path(
+        Path::new(r"\\?\UNC\evil\share\a.txt"),
+        None
+    ));
+    assert!(is_unc_or_device_path(
+        Path::new(r"\\.\PhysicalDrive0"),
+        None
+    ));
+    assert!(is_unc_or_device_path(
+        Path::new(r"\\wsl.localhost\Ubuntu\home\u"),
+        None
+    ));
     assert!(is_unc_or_device_path(
         Path::new(r"\\wsl.localhost\Ubuntu\home\u"),
         Some("Debian")
@@ -2531,10 +2572,32 @@ fn unc_device_checks_wsl_expansion_batch_cap_and_symlink_safety() {
     let home = tempfile::tempdir().unwrap();
     let cwd = home.path().join("a").join("b");
     std::fs::create_dir_all(&cwd).unwrap();
-    assert!(resolve_local_target("bad\x07path", Some(&cwd.display().to_string()), None, Some(home.path())).is_err());
-    assert!(resolve_local_target(&"a".repeat(4097), Some(&cwd.display().to_string()), None, Some(home.path())).is_err());
+    assert!(
+        resolve_local_target(
+            "bad\x07path",
+            Some(&cwd.display().to_string()),
+            None,
+            Some(home.path())
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_local_target(
+            &"a".repeat(4097),
+            Some(&cwd.display().to_string()),
+            None,
+            Some(home.path())
+        )
+        .is_err()
+    );
     assert_eq!(
-        resolve_local_target("../b/./file.txt", Some(&cwd.display().to_string()), None, Some(home.path())).unwrap(),
+        resolve_local_target(
+            "../b/./file.txt",
+            Some(&cwd.display().to_string()),
+            None,
+            Some(home.path())
+        )
+        .unwrap(),
         cwd.join("file.txt")
     );
     assert_eq!(
@@ -2545,7 +2608,10 @@ fn unc_device_checks_wsl_expansion_batch_cap_and_symlink_safety() {
         resolve_local_target("rel.txt", None, None, Some(home.path())).unwrap_err(),
         "err.fs.absolute"
     );
-    assert_eq!(wsl_home_from_cwd("/home/alice/proj"), Some("/home/alice".into()));
+    assert_eq!(
+        wsl_home_from_cwd("/home/alice/proj"),
+        Some("/home/alice".into())
+    );
     assert_eq!(wsl_home_from_cwd("/root/work"), Some("/root".into()));
     assert_eq!(wsl_home_from_cwd("/var/log"), None);
     assert!(is_windows_drive_path(r"C:\Users\dev"));

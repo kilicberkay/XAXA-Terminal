@@ -93,7 +93,9 @@
             <li class="flex items-center justify-between gap-2 px-2.5 py-1.5">
               <span class="min-w-0 truncate" title={lease.profileName}>
                 <strong class="text-fg-strong">{lease.profileName}</strong>
-                <span class="ms-2 text-muted">{t("broker.expiresAt", { time: fmtTime(lease.expiresAt) })}</span>
+                <span class="ms-2 text-muted"
+                  >{lease.readOnly ? `${t("broker.leaseReadOnly")} · ` : ""}{t("broker.expiresAt", { time: fmtTime(lease.expiresAt) })}</span
+                >
               </span>
               <button
                 type="button"

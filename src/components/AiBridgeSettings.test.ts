@@ -5,6 +5,7 @@ import { resetAgentRegistryCache } from "../lib/agentRegistry";
 import { app } from "../lib/app.svelte";
 import { brokerState, clearBrokerUiOnLock } from "../lib/broker.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { generateAgentBridge } from "./agentBridgeSnippets";
 import AiBridgeSettings from "./AiBridgeSettings.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
@@ -72,6 +73,7 @@ describe("AiBridgeSettings", () => {
       broker_status: () => makeStatus({ running }),
       broker_mcp_config: () => ({
         binaryPath: "/usr/bin/xaxa-mcp",
+        binaryFound: true,
         endpoint: "/tmp/xaxa/broker.sock",
         claudeCliCmd: 'claude mcp add xaxa -- "/usr/bin/xaxa-mcp"',
         genericJson: '{"mcpServers":{"xaxa":{"command":"/usr/bin/xaxa-mcp","args":[]}}}',
@@ -146,11 +148,17 @@ describe("AiBridgeSettings", () => {
     expect((ipc.argsOf("profile_save").at(-1)!.profile as Profile).aiAccess).toBe("off");
     expect(screen.getByText("Accessible SSH profiles: 1 / 2")).toBeTruthy();
 
-    // Enable JIT ask => both profiles accessible via JIT (2 / 2)
+    // Just-in-time never offers a profile set to Off itself
     const jitSwitch = screen.getByRole<HTMLInputElement>("switch", { name: "Ask on first access (Just-in-Time)" });
     await fireEvent.click(jitSwitch);
     await flush();
     expect(ipc.argsOf("broker_set_policy").at(-1)).toEqual({ defaultPolicy: "read-only", jitAsk: true });
+    expect(screen.getByText("Accessible SSH profiles: 1 / 2")).toBeTruthy();
+
+    // One left on the app default is offered even when that default is off
+    app.profiles = [makeSshProfile("p1", "Prod Web"), makeSshProfile("p2", "Staging DB", "read-only")];
+    await fireEvent.change(defaultSelect, { target: { value: "off" } });
+    await flush();
     expect(screen.getByText("Accessible SSH profiles: 2 / 2")).toBeTruthy();
   });
 
@@ -162,6 +170,7 @@ describe("AiBridgeSettings", () => {
       broker_status: () => makeStatus(),
       broker_mcp_config: () => ({
         binaryPath: "/usr/bin/xaxa-mcp",
+        binaryFound: true,
         endpoint: "/tmp/xaxa/broker.sock",
         claudeCliCmd: 'claude mcp add xaxa -- "/usr/bin/xaxa-mcp"',
         genericJson: '{"mcpServers":{"xaxa":{"command":"/usr/bin/xaxa-mcp"}}}',
@@ -191,9 +200,6 @@ describe("AiBridgeSettings", () => {
       const instrPara = pre.previousElementSibling!;
       expect(instrPara.querySelector("code")).not.toBeNull();
       expect(instrPara.textContent).not.toContain("`");
-      if (id === "opencode") {
-        expect(instrPara.textContent).toContain('"experimental": { "terminal-results": true }');
-      }
     }
 
     await fireEvent.click(screen.getByRole("button", { name: "Copy bridge" }));
@@ -266,5 +272,29 @@ describe("AiBridgeSettings", () => {
     await fireEvent.change(prodSelect, { target: { value: "" } });
     await flush();
     expect("aiAccess" in (ipc.argsOf("profile_save").at(-1)!.profile as Record<string, unknown>)).toBe(false);
+  });
+
+  it("warns instead of offering commands when the xaxa-mcp program is missing", async () => {
+    mockApi({
+      broker_status: () => makeStatus(),
+      broker_mcp_config: () => ({ binaryPath: "xaxa-mcp", binaryFound: false, endpoint: "", claudeCliCmd: "claude mcp add", genericJson: "{}" }),
+      local_detect_agents: () => [],
+    });
+    render(AiBridgeSettings);
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("xaxa-mcp helper program was not found");
+    expect(screen.queryByRole("button", { name: "Copy Claude CLI MCP command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy MCP JSON configuration" })).toBeNull();
+  });
+
+  it("the Command Code template is valid JSON in the documented hooks form", () => {
+    const { hooks } = JSON.parse(generateAgentBridge("command-code")!.code) as {
+      hooks: Record<string, { hooks: { type: string; command: string }[] }[]>;
+    };
+    expect(Object.keys(hooks)).toEqual(["SessionStart", "PreToolUse", "Stop"]);
+    for (const [entry] of Object.values(hooks)) {
+      expect(entry.hooks[0].type).toBe("command");
+      expect(entry.hooks[0].command).toContain("\x1b]7501;app=command-code:state=");
+    }
   });
 });

@@ -12,6 +12,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::agent_broker::AgentBroker;
+use crate::agent_broker::pool::InUse;
 use crate::ssh::{self, SshHandle, SshState, WideWindow};
 use crate::types::CmdResult;
 
@@ -351,9 +353,6 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in ids {
-        if let Some(broker) = app.try_state::<crate::agent_broker::AgentBroker>() {
-            broker.unregister_tunnel(Some(app), &id);
-        }
         if let Some(e) = map.remove(&id) {
             let app = app.clone();
             match e.kind {
@@ -971,10 +970,27 @@ async fn cancel_remote(handle: &SshHandle, host: &str, port: u32) -> CmdResult<(
     ))
 }
 
+/// Lives in the task of a broker tunnel. A stop aborts that task, so only a drop runs however the tunnel ends.
+struct BrokerTunnelEnd {
+    app: AppHandle,
+    id: String,
+    _in_use: Option<InUse>,
+}
+
+impl Drop for BrokerTunnelEnd {
+    fn drop(&mut self) {
+        if let Some(broker) = self.app.try_state::<AgentBroker>() {
+            broker.unregister_tunnel(Some(&self.app), &self.id);
+        }
+    }
+}
+
 /// Opens a localhost-only (`127.0.0.1`) port forward for the agent broker; `local_port == 0` binds an ephemeral port.
+/// `in_use` keeps the pooled connection open as long as the tunnel.
 pub(crate) async fn start_local_for_broker(
     app: &AppHandle,
     conn_id: &str,
+    in_use: Option<InUse>,
     local_port: u16,
     dest_host: String,
     dest_port: u16,
@@ -989,11 +1005,14 @@ pub(crate) async fn start_local_for_broker(
     let bind_ip: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
     let listener = TcpListener::bind((bind_ip, local_port))
         .await
-        .map_err(|e| crate::err!("err.forward.listen", addr = SocketAddr::from((bind_ip, local_port)), error = e))?;
-    let actual_port = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .port();
+        .map_err(|e| {
+            crate::err!(
+                "err.forward.listen",
+                addr = SocketAddr::from((bind_ip, local_port)),
+                error = e
+            )
+        })?;
+    let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let id = uuid::Uuid::new_v4().to_string();
     let traffic = Traffic::new(&ssh_state, conn_id);
     let handle_check = handle.clone();
@@ -1009,11 +1028,15 @@ pub(crate) async fn start_local_for_broker(
         let task = {
             let traffic = traffic.clone();
             let (app, id) = (app.clone(), id.clone());
+            let end = BrokerTunnelEnd {
+                app: app.clone(),
+                id: id.clone(),
+                _in_use: in_use,
+            };
             tokio::spawn(async move {
-                let error = run_listener(listener, handle, Some((dest_host, dest_port)), traffic).await;
-                if let Some(broker) = app.try_state::<crate::agent_broker::AgentBroker>() {
-                    broker.unregister_tunnel(Some(&app), &id);
-                }
+                let _end = end;
+                let error =
+                    run_listener(listener, handle, Some((dest_host, dest_port)), traffic).await;
                 if app
                     .state::<ForwardState>()
                     .inner

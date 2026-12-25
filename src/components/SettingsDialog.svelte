@@ -1483,7 +1483,7 @@
               <dd data-setting data-search={t("settings.shortcutZoom")}>{t("settings.shortcutZoom")}</dd>
               <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+")}{t("settings.click")}</span></dt>
               <dd data-setting data-search={t("settings.shortcutOpenLink")}>{t("settings.shortcutOpenLink")}</dd>
-              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Shift+U")}</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Shift+S")}</span></dt>
               <dd data-setting data-search={t("terminal.linkPickerTitle")}>{t("terminal.linkPickerTitle")}</dd>
             </dl>
           </div>

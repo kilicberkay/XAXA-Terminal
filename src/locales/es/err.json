@@ -359,5 +359,7 @@
   "err.broker.timeout": "Se agotó el tiempo de espera del comando remoto.",
   "err.ssh.hostKeyUntrusted": "La clave de host del servidor aún no es de confianza. Conéctate primero de forma interactiva en XAXA.",
   "err.ssh.interactiveAuthRequired": "Se requiere autenticación interactiva (p. ej., 2FA). Abre primero el perfil en XAXA para que el broker pueda reutilizarlo.",
-  "err.broker.tunnelNotFound": "No se encontró el túnel del broker."
+  "err.broker.tunnelNotFound": "No se encontró el túnel del broker.",
+  "err.broker.approvalTimeout": "No hubo respuesta en XAXA Terminal en 3 minutos. Pide al usuario que esté atento a la app y vuelve a intentarlo.",
+  "err.broker.targetAmbiguous": "Hay varios perfiles llamados {name}. Usa el id de perfil de list_targets."
 }
