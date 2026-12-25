@@ -45,5 +45,9 @@
   "palette.projectGitChanges": "{name}: Lihat perubahan git",
   "palette.projectNewWorktree": "{name}: Worktree baru",
   "palette.projectRestoreRecipe": "{name}: Pulihkan resep",
-  "palette.openFolder": "Buka folder sebagai proyek…"
+  "palette.openFolder": "Buka folder sebagai proyek…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Tab",
+  "palette.groupPanes": "Panel",
+  "palette.groupPanels": "Panel samping"
 }

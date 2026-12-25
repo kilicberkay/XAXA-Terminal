@@ -50,6 +50,8 @@ export function validX11Display(v: string, windows = onWindows()): boolean {
 
 /** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
 export const SHORTCUTS = {
+  // The key menu (leaderKeys.ts): K is next to the palette's Ctrl+K, and no system or input method uses it
+  leader: "Ctrl+Shift+K",
   newTab: "Ctrl+Shift+T",
   reopenTab: "Ctrl+Shift+Y",
   closeTab: "Ctrl+Shift+W",
@@ -60,6 +62,9 @@ export const SHORTCUTS = {
   zoomPane: "Ctrl+Shift+Z",
   nextTab: "Ctrl+Tab",
   prevTab: "Ctrl+Shift+Tab",
+  // The neighbor on that side of the strip, also in RTL; text fields keep the keys for selecting (App.svelte)
+  tabLeft: "Ctrl+Shift+ArrowLeft",
+  tabRight: "Ctrl+Shift+ArrowRight",
   moveTabLeft: "Ctrl+Shift+PageUp",
   moveTabRight: "Ctrl+Shift+PageDown",
   // No default: Ctrl+Shift+E is the IBus emoji picker; one keystroke must not start typing into every pane
@@ -83,10 +88,12 @@ export const SHORTCUTS = {
   nextWaitingAgent: "Ctrl+Shift+A",
   agentJumpBack: "Ctrl+Shift+Backspace",
   showProjects: "",
+  gitChanges: "Ctrl+Shift+G",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
+  leader: "settings.shortcutLeader",
   newTab: "settings.shortcutNewTab",
   reopenTab: "settings.shortcutReopenTab",
   closeTab: "settings.shortcutCloseTab",
@@ -97,6 +104,8 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   zoomPane: "settings.shortcutZoomPane",
   nextTab: "settings.shortcutNextTab",
   prevTab: "settings.shortcutPrevTab",
+  tabLeft: "settings.shortcutTabLeft",
+  tabRight: "settings.shortcutTabRight",
   moveTabLeft: "settings.shortcutMoveTabLeft",
   moveTabRight: "settings.shortcutMoveTabRight",
   toggleRecording: "settings.shortcutToggleRecording",
@@ -116,6 +125,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   nextWaitingAgent: "settings.shortcutNextWaitingAgent",
   agentJumpBack: "settings.shortcutAgentJumpBack",
   showProjects: "settings.shortcutShowProjects",
+  gitChanges: "settings.shortcutGitChanges",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */
@@ -130,9 +140,14 @@ export const FIXED_KEYS = {
 /** Assigning one of these counts as a conflict */
 export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
 
-/** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥; Ctrl+Tab stays ⌃Tab (⌘Tab is App Switcher) */
+/**
+ * Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥; Ctrl+Tab stays ⌃Tab (⌘Tab is App
+ * Switcher). Also of keys pressed one after the other ("Ctrl+Shift+K G P").
+ */
 export const keyLabel = (combo: string): string => {
+  combo = combo.replace(/Arrow(Left|Right|Up|Down)/, (_, d: string) => ({ Left: "←", Right: "→", Up: "↑", Down: "↓" })[d]!);
   if (!isMac()) return combo;
+  if (combo.includes(" ")) return combo.split(" ").map(keyLabel).join(" ");
   const ctrl = /^Ctrl\+(Shift\+)?Tab$/.test(combo) ? "⌃" : "⌘";
   return combo.replace(/^Ctrl\+/, ctrl).replace(/(^|\+|⌘|⌃)Alt\+/, "$1⌥").replace("Shift+", "⇧");
 };

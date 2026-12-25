@@ -258,5 +258,9 @@
   "settings.desktopIdleActionHelp": "Selecione um tempo de inatividade. O bloqueio de tela está disponível no RDP interativo; sessões VNC e somente visualização são desconectadas.",
   "settings.desktopGpuVideoUnavailable": "A decodificação de vídeo pela GPU requer FreeRDP 3. Esta instalação usa IronRDP.",
   "settings.displaySession": "Sessão gráfica: {session}",
-  "settings.click": "Clique"
+  "settings.click": "Clique",
+  "settings.shortcutLeader": "Menu de teclas",
+  "settings.shortcutGitChanges": "Alterações do Git",
+  "settings.shortcutTabLeft": "Aba à esquerda",
+  "settings.shortcutTabRight": "Aba à direita"
 }

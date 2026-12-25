@@ -257,5 +257,9 @@
   "settings.desktopIdleActionHelp": "Select an idle timeout to enable this action. Remote screen lock is available for interactive RDP; VNC and view-only sessions disconnect.",
   "settings.desktopGpuVideoUnavailable": "GPU video decoding requires FreeRDP 3. This installation uses IronRDP.",
   "settings.displaySession": "Display session: {session}",
-  "settings.click": "Click"
+  "settings.click": "Click",
+  "settings.shortcutLeader": "Key menu",
+  "settings.shortcutGitChanges": "Git changes",
+  "settings.shortcutTabLeft": "Tab on the left",
+  "settings.shortcutTabRight": "Tab on the right"
 }

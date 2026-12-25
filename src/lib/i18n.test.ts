@@ -110,6 +110,22 @@ describe("rich", () => {
   });
 });
 
+describe("{key:…}", () => {
+  it("a fixed shortcut in a text is written the way the system does", async () => {
+    const { t } = await load("en");
+    expect(t("fmEditor.saveTitle")).toBe("Save (Ctrl+S)");
+    expect(t("terminal.searchTitle")).toBe("Search (Ctrl+Shift+F)");
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      expect(t("fmEditor.saveTitle")).toBe("Save (⌘S)");
+      expect(t("fm.bookmarksEmpty")).toContain("Press ⌘D to");
+      expect(t("terminal.prevMatchTitle")).toBe("Previous (⇧Enter)");
+    } finally {
+      platform.mockRestore();
+    }
+  });
+});
+
 describe("translateError", () => {
   it("key, params, nested error and plain text", async () => {
     const { translateError } = await load("en");
@@ -131,6 +147,7 @@ describe("dictionary integrity", () => {
   const en = dicts.en;
   const holes = (v: unknown) =>
     [...new Set(JSON.stringify(v).match(/\{\w+\}/g) ?? [])].sort();
+  const keys = (v: unknown) => (JSON.stringify(v).match(/\{key:/g) ?? []).length;
   const tags = (v: unknown) => (JSON.stringify(v).match(/<\/?(b|code)>/g) ?? []).sort();
 
   it.each(Object.keys(dicts).filter((l) => l !== "en"))("%s: keys, placeholders and tags match en", (l) => {
@@ -140,6 +157,7 @@ describe("dictionary integrity", () => {
     for (const k of Object.keys(en)) {
       expect(holes(d[k]), `${l}: ${k}`).toEqual(holes(en[k]));
       expect(tags(d[k]), `${l}: ${k}`).toEqual(tags(en[k]));
+      expect(keys(d[k]), `${l}: ${k}`).toBe(keys(en[k]));
       if (typeof en[k] === "object") expect(d[k], `${l}: ${k}`).toHaveProperty("other");
     }
   });

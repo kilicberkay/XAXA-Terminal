@@ -13,7 +13,7 @@
   "terminal.closePane": "Fermer le volet",
   "terminal.searchPlaceholder": "Rechercher",
   "terminal.search": "Rechercher dans le terminal",
-  "terminal.searchTitle": "Rechercher (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Rechercher ({key:Ctrl+Shift+F})",
   "terminal.searchError": "erreur",
   "terminal.caseSensitive": "Respecter la casse",
   "terminal.caseSensitiveShort": "Casse",
@@ -21,7 +21,7 @@
   "terminal.regex": "Expression régulière",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Résultat précédent",
-  "terminal.prevMatchTitle": "Précédent (Shift+Entrée)",
+  "terminal.prevMatchTitle": "Précédent ({key:Shift+Entrée})",
   "terminal.nextMatch": "Résultat suivant",
   "terminal.nextMatchTitle": "Suivant (Entrée)",
   "terminal.closeSearch": "Fermer la recherche",
@@ -141,5 +141,6 @@
   "terminal.agentErrorMany": {
     "other": "Agents en erreur : {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab} : {state}"
+  "terminal.agentAnnounce": "{app}, {tab} : {state}",
+  "terminal.equalPanes": "Égaliser les volets"
 }

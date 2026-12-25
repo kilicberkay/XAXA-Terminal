@@ -50,5 +50,9 @@
   "palette.projectGitChanges": "{name}: عرض تغييرات git",
   "palette.projectNewWorktree": "{name}: worktree جديد",
   "palette.projectRestoreRecipe": "{name}: استعادة الوصفة",
-  "palette.openFolder": "فتح مجلد كمشروع…"
+  "palette.openFolder": "فتح مجلد كمشروع…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "التبويبات",
+  "palette.groupPanes": "الأجزاء",
+  "palette.groupPanels": "اللوحات الجانبية"
 }

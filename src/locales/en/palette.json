@@ -46,5 +46,9 @@
   "palette.projectGitChanges": "{name}: View git changes",
   "palette.projectNewWorktree": "{name}: New worktree",
   "palette.projectRestoreRecipe": "{name}: Restore recipe",
-  "palette.openFolder": "Open folder as project…"
+  "palette.openFolder": "Open folder as project…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Tabs",
+  "palette.groupPanes": "Panes",
+  "palette.groupPanels": "Side panels"
 }

@@ -2,7 +2,7 @@
   "fmEditor.saved": "Kaydedildi",
   "fmEditor.dialogLabel": "Düzenle: {path}",
   "fmEditor.unsavedMark": "kaydedilmemiş",
-  "fmEditor.saveTitle": "Kaydet (Ctrl+S)",
+  "fmEditor.saveTitle": "Kaydet ({key:Ctrl+S})",
   "fmEditor.save": "Kaydet",
   "fmEditor.close": "Kapat",
   "fmEditor.closeTitle": "Kapat (Esc)",

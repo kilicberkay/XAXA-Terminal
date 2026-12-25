@@ -257,5 +257,9 @@
   "settings.desktopIdleActionHelp": "Wähle eine Leerlaufzeit aus. Die Bildschirmsperre gilt für interaktive RDP-Sitzungen; VNC- und Nur-Lese-Sitzungen werden getrennt.",
   "settings.desktopGpuVideoUnavailable": "GPU-Videodekodierung benötigt FreeRDP 3. Diese Installation verwendet IronRDP.",
   "settings.displaySession": "Anzeigesitzung: {session}",
-  "settings.click": "Klick"
+  "settings.click": "Klick",
+  "settings.shortcutLeader": "Tastenmenü",
+  "settings.shortcutGitChanges": "Git-Änderungen",
+  "settings.shortcutTabLeft": "Tab links",
+  "settings.shortcutTabRight": "Tab rechts"
 }

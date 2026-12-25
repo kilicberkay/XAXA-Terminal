@@ -47,5 +47,9 @@
   "palette.projectGitChanges": "{name} : Voir les modifications git",
   "palette.projectNewWorktree": "{name} : Nouveau worktree",
   "palette.projectRestoreRecipe": "{name} : Restaurer la recette",
-  "palette.openFolder": "Ouvrir un dossier comme projet…"
+  "palette.openFolder": "Ouvrir un dossier comme projet…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Onglets",
+  "palette.groupPanes": "Volets",
+  "palette.groupPanels": "Panneaux latéraux"
 }

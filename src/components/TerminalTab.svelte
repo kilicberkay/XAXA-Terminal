@@ -36,6 +36,7 @@
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { paneHead, paneProject, shellDistro } from "../lib/projects.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
@@ -248,7 +249,7 @@
         class="btn-icon"
         aria-label={t("terminal.toggleFilePanel")}
         aria-pressed={tab.sidePanel}
-        title={t("terminal.filePanel")}
+        title={keyHint(t("terminal.filePanel"), actionKeys("togglePanels"))}
         onclick={() => toggleSidePanel(tab)}
       >
         <Icon name="panel-left" class="rtl:-scale-x-100" />
@@ -340,7 +341,7 @@
         type="button"
         class="btn-icon text-danger"
         aria-label={t("terminal.stopRecording")}
-        title={keyHint(t("terminal.stopRecordingShort"), shortcut("toggleRecording"))}
+        title={keyHint(t("terminal.stopRecordingShort"), actionKeys("toggleRecording"))}
         onclick={() => stopSessionLog(focused)}
       >
         <Icon name="stop" />
@@ -352,7 +353,7 @@
         aria-label={t("terminal.recordSession")}
         aria-haspopup="menu"
         aria-expanded={logMenu?.kind === "log"}
-        title={keyHint(t("terminal.recordSession"), shortcut("toggleRecording"))}
+        title={keyHint(t("terminal.recordSession"), actionKeys("toggleRecording"))}
         disabled={!focused?.termId || focused.connecting || focused.exited || tab.connecting}
         onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
       >

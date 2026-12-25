@@ -48,5 +48,9 @@
   "palette.projectGitChanges": "{name}: Показать изменения git",
   "palette.projectNewWorktree": "{name}: Новый worktree",
   "palette.projectRestoreRecipe": "{name}: Восстановить рецепт",
-  "palette.openFolder": "Открыть папку как проект…"
+  "palette.openFolder": "Открыть папку как проект…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Вкладки",
+  "palette.groupPanes": "Панели",
+  "palette.groupPanels": "Боковые панели"
 }

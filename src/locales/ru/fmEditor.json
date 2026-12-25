@@ -2,7 +2,7 @@
   "fmEditor.saved": "Сохранено",
   "fmEditor.dialogLabel": "Редактирование: {path}",
   "fmEditor.unsavedMark": "не сохранено",
-  "fmEditor.saveTitle": "Сохранить (Ctrl+S)",
+  "fmEditor.saveTitle": "Сохранить ({key:Ctrl+S})",
   "fmEditor.save": "Сохранить",
   "fmEditor.close": "Закрыть",
   "fmEditor.closeTitle": "Закрыть (Esc)",

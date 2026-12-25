@@ -441,6 +441,22 @@ describe("CommandPalette", () => {
     }
   });
 
+  it("both lists show the key menu's keys: beside the shortcut in the shortcut list, instead of a missing one in the palette", async () => {
+    const caps = (o: Element) => [...o.querySelectorAll("kbd")].map((k) => k.textContent!.trim());
+    const list = render(CommandPalette, { props: { open: true, mode: "shortcuts" } });
+    await flush();
+    const row = (label: string) => list.getAllByRole("option").find((o) => o.textContent?.includes(label))!;
+    expect(caps(row("New local terminal tab"))).toEqual(["Ctrl+Shift+T", "Ctrl+Shift+K", "T", "N"]);
+    expect(caps(row("Push"))).toEqual(["Ctrl+Shift+K", "G", "Shift+P"]);
+    list.unmount();
+    await flush();
+    const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    await fireEvent.input(getByRole("combobox"), { target: { value: "History" } });
+    await flush();
+    expect(getAllByRole("option").map(caps)).toContainEqual(["Ctrl+Shift+K", "V", "H"]);
+  });
+
   it("Shift+Enter on a profile opens an SFTP tab", async () => {
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();

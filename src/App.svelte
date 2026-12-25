@@ -62,6 +62,8 @@
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
+  import { runAction } from "./components/actions";
+  import { skipRepeat } from "./lib/leaderKeys";
   import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, ui, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { dismiss, errorText, toast, toasts } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
@@ -86,6 +88,7 @@
   import ProjectRecipeDialogs from "./components/ProjectRecipeDialogs.svelte";
   import Modal from "./components/Modal.svelte";
   import SshConfigImport from "./components/SshConfigImport.svelte";
+  import KeyMenu from "./components/KeyMenu.svelte";
   import KnownHostsDialog from "./components/security/KnownHostsDialog.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
@@ -104,9 +107,11 @@
 
   const locked = $derived(app.vault !== "unlocked");
   let paletteMode = $state<"commands" | "shortcuts">("commands");
+  let keyMenuOpen = $state(false);
+  let keyMenu = $state<KeyMenu>();
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
-    if (locked) app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
+    if (locked) keyMenuOpen = app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   });
 
   // Screen readers hear only agents that start waiting; transitions less than 3 s apart are read as one message
@@ -371,6 +376,13 @@
   function onKey(e: KeyboardEvent): void {
     touch();
     if (rdpMonitorParams) return;
+    // The key menu takes every key: none may reach a shell or a text field
+    if (keyMenuOpen && !locked) {
+      e.preventDefault();
+      e.stopPropagation();
+      keyMenu?.press(e);
+      return;
+    }
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
     const desktopCapture = e.target instanceof Element ? e.target.closest("[data-desktop-capture]") : null;
@@ -418,6 +430,7 @@
         : SHORTCUT_IDS.find(
             (x) => shortcut(x) === combo && !(shellKey && altPrintable && settings.shortcuts[x] === undefined),
           );
+    const inEditable = !inTerminal && e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
@@ -430,21 +443,39 @@
       paletteMode = mode;
     } else if (id) {
       // Only Ctrl+Shift+Z stays redo inside editable text fields
-      const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
-      if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && !inTerminal && inEditable) return blockBrowserKeys(e, inTerminal);
+      if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && inEditable) return blockBrowserKeys(e, inTerminal);
+      // Ctrl+Shift+Left/Right selects by word in text fields and on a remote screen (its canvas has the focus)
+      if ((id === "tabLeft" || id === "tabRight") && /\+Arrow(Left|Right)$/.test(combo) && (inEditable || e.target instanceof HTMLCanvasElement))
+        return blockBrowserKeys(e, inTerminal);
+      // The key menu would leave an open context menu hanging behind it
+      if (id === "leader" && e.target instanceof Element && e.target.closest('[role="menu"]')) return blockBrowserKeys(e, inTerminal);
       // Without shell integration marks the keys stay the terminal program's
       if (id === "prevCommand" || id === "nextCommand") {
         const pane = tab && focusedPane(tab);
         if (!pane || !paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1)) return;
-      } else runShortcut(id);
+      } else if (!TAB_STEPS.has(id) || !skipRepeat(e)) runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
     // Pinned projects: like Ctrl+1..9, Alt+1..9 stays the shell's in the terminal (readline digit arguments, tmux)
     else if (/^Alt\+[1-9]$/.test(combo) && !shellKey) {
-      const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
       if (inEditable || !jumpToPinnedProject(Number(combo.slice(-1)))) return blockBrowserKeys(e, inTerminal);
     } else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  const TAB_STEPS = new Set<ShortcutId>(["tabLeft", "tabRight", "nextTab", "prevTab"]);
+
+  /** After a switch by keyboard: the terminal takes the focus itself; a file list, else the tab, gets it here */
+  async function focusTabContent(): Promise<void> {
+    app.focusSeq++;
+    await tick();
+    const panel = document.querySelector<HTMLElement>(`[data-tab-panel="${CSS.escape(app.activeId ?? "")}"]`);
+    const active = document.activeElement;
+    if (!panel || panel.contains(active)) return;
+    // The search of the sidebar keeps the focus, as with a terminal
+    if (active?.matches("input, textarea") && !active.closest("[data-tab-panel]")) return;
+    // Not the remote screen: it would take the next press
+    (panel.querySelector<HTMLElement>("table[role=grid]") ?? panel).focus({ preventScroll: true });
   }
 
   function switchTab(key: string): void {
@@ -465,7 +496,11 @@
     else if (id === "renameTab") tab && (app.renameId = tab.id);
     else if (id === "splitPane" || id === "splitDown") tab && splitPane(tab, id === "splitDown" ? "col" : "row");
     else if (id === "zoomPane") tab && toggleZoom(tab);
-    else if (id === "nextTab" || id === "prevTab") cycleTab(id === "prevTab" ? -1 : 1);
+    else if (TAB_STEPS.has(id)) {
+      // Left and right as on screen: the strip runs right to left in RTL
+      cycleTab(id === "prevTab" || id === (isRtl() ? "tabRight" : "tabLeft") ? -1 : 1);
+      void focusTabContent();
+    }
     else if (id === "moveTabLeft" || id === "moveTabRight") moveActiveTab(id === "moveTabLeft" ? -1 : 1);
     else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
     else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
@@ -483,6 +518,13 @@
     else if (id === "nextWaitingAgent") focusNextAgent("blocked");
     else if (id === "agentJumpBack") jumpBack();
     else if (id === "showProjects") showProjects();
+    else if (id === "gitChanges") runAction(id);
+    else if (id === "leader") keyMenuOpen = true;
+    else if (id === "palette" || id === "shortcutList") {
+      // From the key menu; the keys themselves toggle in onKey
+      paletteMode = id === "palette" ? "commands" : "shortcuts";
+      app.paletteOpen = true;
+    }
   }
 
   /**
@@ -529,7 +571,7 @@
       {#if !app.activeId && !tabWindow}<Home />{/if}
       <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
-        <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
+        <div class="absolute inset-0 outline-none {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId} data-tab-panel={tab.id} tabindex="-1">
           {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet"}
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}
@@ -743,6 +785,7 @@
   {/await}
 {/if}
 <CommandPalette bind:open={app.paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
+<KeyMenu bind:this={keyMenu} bind:open={keyMenuOpen} onshortcut={runShortcut} onfocuscontent={focusTabContent} />
 {#if settingsLoaded}
   {#await import("./components/SettingsDialog.svelte") then { default: SettingsDialog }}
     <SettingsDialog />

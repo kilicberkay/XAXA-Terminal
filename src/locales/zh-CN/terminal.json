@@ -13,7 +13,7 @@
   "terminal.closePane": "关闭窗格",
   "terminal.searchPlaceholder": "搜索",
   "terminal.search": "在终端中搜索",
-  "terminal.searchTitle": "搜索 (Ctrl+Shift+F)",
+  "terminal.searchTitle": "搜索 ({key:Ctrl+Shift+F})",
   "terminal.searchError": "错误",
   "terminal.caseSensitive": "区分大小写",
   "terminal.caseSensitiveShort": "区分大小写",
@@ -21,7 +21,7 @@
   "terminal.regex": "正则表达式",
   "terminal.regexShort": "正则",
   "terminal.prevMatch": "上一个匹配项",
-  "terminal.prevMatchTitle": "上一个 (Shift+Enter)",
+  "terminal.prevMatchTitle": "上一个 ({key:Shift+Enter})",
   "terminal.nextMatch": "下一个匹配项",
   "terminal.nextMatchTitle": "下一个 (Enter)",
   "terminal.closeSearch": "关闭搜索",
@@ -137,5 +137,6 @@
   "terminal.agentErrorMany": {
     "other": "出错的代理：{count}"
   },
-  "terminal.agentAnnounce": "{app}，{tab}：{state}"
+  "terminal.agentAnnounce": "{app}，{tab}：{state}",
+  "terminal.equalPanes": "均分窗格"
 }

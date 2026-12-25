@@ -261,5 +261,9 @@
   "settings.desktopIdleActionHelp": "اختر مهلة الخمول لتفعيل هذا الإجراء. يتاح قفل الشاشة في RDP التفاعلي، أما جلسات VNC والعرض فقط فيتم قطع اتصالها.",
   "settings.desktopGpuVideoUnavailable": "يتطلب فك ترميز الفيديو عبر GPU محرك FreeRDP 3. يستخدم هذا التثبيت IronRDP.",
   "settings.displaySession": "جلسة العرض: {session}",
-  "settings.click": "نقرة"
+  "settings.click": "نقرة",
+  "settings.shortcutLeader": "قائمة المفاتيح",
+  "settings.shortcutGitChanges": "تغييرات Git",
+  "settings.shortcutTabLeft": "التبويب على اليسار",
+  "settings.shortcutTabRight": "التبويب على اليمين"
 }

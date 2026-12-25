@@ -45,5 +45,9 @@
   "palette.projectGitChanges": "{name}: Git değişikliklerini görüntüle",
   "palette.projectNewWorktree": "{name}: Yeni çalışma ağacı",
   "palette.projectRestoreRecipe": "{name}: Tarifi geri yükle",
-  "palette.openFolder": "Klasörü proje olarak aç…"
+  "palette.openFolder": "Klasörü proje olarak aç…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Sekmeler",
+  "palette.groupPanes": "Bölmeler",
+  "palette.groupPanels": "Yan paneller"
 }

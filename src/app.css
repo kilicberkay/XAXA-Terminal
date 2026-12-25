@@ -826,6 +826,15 @@
   .modal[open] {
     animation: modal-in 160ms var(--ease-smooth);
   }
+  /* After a moment only: who knows the keys never sees the menu flash */
+  @media (prefers-reduced-motion: no-preference) {
+    .key-menu[open] {
+      animation: fade-in 80ms 200ms both;
+    }
+  }
+  .key-menu {
+    box-shadow: var(--shadow-pop);
+  }
   .modal[open]::backdrop {
     animation: fade-in 160ms var(--ease-smooth);
   }

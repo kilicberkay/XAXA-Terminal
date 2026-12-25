@@ -256,5 +256,9 @@
   "settings.desktopIdleActionHelp": "选择空闲超时以启用此操作。交互式 RDP 支持锁屏；VNC 和仅查看会话将断开连接。",
   "settings.desktopGpuVideoUnavailable": "GPU 视频解码需要 FreeRDP 3。当前安装使用 IronRDP。",
   "settings.displaySession": "显示会话：{session}",
-  "settings.click": "点击"
+  "settings.click": "点击",
+  "settings.shortcutLeader": "按键菜单",
+  "settings.shortcutGitChanges": "Git 更改",
+  "settings.shortcutTabLeft": "左侧标签页",
+  "settings.shortcutTabRight": "右侧标签页"
 }

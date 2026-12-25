@@ -83,5 +83,6 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Своя",
-  "git.customCommand": "Команда"
+  "git.customCommand": "Команда",
+  "git.branchCreated": "{name}: теперь на новой ветке {branch}"
 }

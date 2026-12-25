@@ -999,6 +999,24 @@ describe("shortcuts", () => {
     expect(both.shortcut("shortcutList")).toBe("Ctrl+Shift+F11");
   });
 
+  it("settings from before the key menu load, and whoever already used its keys keeps them", async () => {
+    const old = await load({ shortcuts: { newTab: "Ctrl+Shift+N" } });
+    expect(old.shortcut("newTab")).toBe("Ctrl+Shift+N");
+    expect(["leader", "gitChanges", "tabLeft", "tabRight"].map((id) => old.shortcut(id as "leader"))).toEqual([
+      "Ctrl+Shift+K", "Ctrl+Shift+G", "Ctrl+Shift+ArrowLeft", "Ctrl+Shift+ArrowRight",
+    ]);
+    const shortcuts = { newTab: "Ctrl+Shift+K", closeTab: "Ctrl+Shift+G", prevTab: "Ctrl+Shift+ArrowLeft", nextTab: "Ctrl+Shift+ArrowRight" };
+    const own = await load({ shortcuts });
+    for (const [id, keys] of Object.entries(shortcuts)) expect(own.shortcut(id as "newTab")).toBe(keys);
+    for (const id of ["leader", "gitChanges", "tabLeft", "tabRight"] as const) expect(own.shortcut(id)).toBe("");
+    // The same through an import of an older export
+    const fresh = await load();
+    const preview = fresh.previewVaultSettings({ shortcuts });
+    expect(preview?.apply(true)).toBe(true);
+    expect(fresh.shortcut("newTab")).toBe("Ctrl+Shift+K");
+    expect(fresh.shortcut("leader")).toBe("");
+  });
+
   it("zoom is a session offset: the saved font size never changes and reset goes back to it", async () => {
     const m = await load({ fontSize: 16 });
     m.zoomFont(1);
@@ -1023,6 +1041,8 @@ describe("shortcuts", () => {
       expect(m.keyLabel("Ctrl+Shift+T")).toBe("⌘⇧T");
       expect(m.keyLabel("Ctrl+Alt+K")).toBe("⌘⌥K");
       expect(m.keyLabel("Alt+K")).toBe("⌥K");
+      expect(m.keyLabel("Ctrl+Shift+ArrowLeft")).toBe("⌘⇧←");
+      expect(m.keyLabel("Ctrl+Shift+K G Shift+P")).toBe("⌘⇧K G ⇧P");
       expect(m.keyLabel("Ctrl+Tab")).toBe("⌃Tab");
       expect(m.keyLabel("Ctrl+Shift+Tab")).toBe("⌃⇧Tab");
       expect(m.isFixedShortcut("Ctrl+V")).toBe(true);

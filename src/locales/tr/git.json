@@ -79,5 +79,6 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Özel",
-  "git.customCommand": "Komut"
+  "git.customCommand": "Komut",
+  "git.branchCreated": "{name}: artık yeni {branch} dalında"
 }

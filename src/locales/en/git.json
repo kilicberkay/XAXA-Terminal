@@ -79,5 +79,6 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Custom",
-  "git.customCommand": "Command"
+  "git.customCommand": "Command",
+  "git.branchCreated": "{name}: now on the new branch {branch}"
 }

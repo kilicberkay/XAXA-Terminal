@@ -2,7 +2,7 @@
   "fmEditor.saved": "已保存",
   "fmEditor.dialogLabel": "编辑：{path}",
   "fmEditor.unsavedMark": "未保存",
-  "fmEditor.saveTitle": "保存 (Ctrl+S)",
+  "fmEditor.saveTitle": "保存 ({key:Ctrl+S})",
   "fmEditor.save": "保存",
   "fmEditor.close": "关闭",
   "fmEditor.closeTitle": "关闭 (Esc)",
