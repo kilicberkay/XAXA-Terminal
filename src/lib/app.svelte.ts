@@ -3381,7 +3381,9 @@ export function inputFor(modes: InputModes, data: string, paste: boolean): strin
 let broadcastLine: Map<string, string | null> | null = null;
 
 /** The joined panes that have the whole line so far: one that reconnected in the middle of it waits for the next line */
-function wholeLine(members: Pane[], data: string): Pane[] {
+function wholeLine(members: Pane[], data: string, seen: boolean): Pane[] {
+  // A terminal reply or mouse report does not begin a line
+  if (!seen && !broadcastLine) return members;
   const shell = (p: Pane) => (p.connecting ? null : p.termId);
   const line = (broadcastLine ??= new Map());
   for (const p of members) if (!line.has(p.id)) line.set(p.id, shell(p));
@@ -3434,7 +3436,7 @@ export function sendInput(pane: Pane, data: string, broadcast = true, seen = fal
   if (seen) markAgentSeen(pane);
   if (!app.multiExec) broadcastLine = null;
   if (!members.includes(pane)) return writeAll([pane], data, seen);
-  writeAll(wholeLine(members, data), data, seen, (p) => {
+  writeAll(wholeLine(members, data, seen), data, seen, (p) => {
     const modes = p === pane ? undefined : paneActions.get(p.id)?.modes?.();
     return modes ? inputFor(modes, data, paste) : data;
   });

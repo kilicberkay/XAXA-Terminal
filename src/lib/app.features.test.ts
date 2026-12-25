@@ -204,11 +204,11 @@ describe("broadcast input", () => {
     a.setMultiExec(true);
     for (const p of [p1, p2, p3]) a.setJoined(p, true);
     a.app.tabs[0].layout = { cols: 2, rows: 1 };
-    a.sendInput(p1, "rm old");
+    a.sendInput(p1, "rm old", true, true);
     await settle();
     a.setPaneTerm(p2, "t2b");
     for (const data of [".log\r", "ls\r"]) {
-      a.sendInput(p1, data);
+      a.sendInput(p1, data, true, true);
       await settle();
     }
     const got = (id: string) => writes().filter(([t]) => t === id).map(([, d]) => d);
