@@ -305,7 +305,7 @@
       {
         "id": "overview",
         "path": "docs/demos/overview.gif",
-        "durationSec": 19.0,
+        "durationSec": 19.2,
         "platform": "linux",
         "version": "0.9.40",
         "title": "Complete Product Walkthrough"
@@ -313,7 +313,7 @@
       {
         "id": "ssh-sftp-transfer",
         "path": "docs/demos/ssh-sftp-transfer.gif",
-        "durationSec": 13.2,
+        "durationSec": 13.3,
         "platform": "linux",
         "version": "0.9.40",
         "title": "SSH + SFTP Session"
@@ -321,7 +321,7 @@
       {
         "id": "split-multi-exec",
         "path": "docs/demos/split-multi-exec.gif",
-        "durationSec": 8.5,
+        "durationSec": 8.4,
         "platform": "linux",
         "version": "0.9.40",
         "title": "Split Panes & Multi-Exec Broadcast"
@@ -329,7 +329,7 @@
       {
         "id": "command-palette-themes",
         "path": "docs/demos/command-palette-themes.gif",
-        "durationSec": 9.6,
+        "durationSec": 9.7,
         "platform": "linux",
         "version": "0.9.40",
         "title": "Command Palette & Theme Switching"
@@ -337,7 +337,7 @@
       {
         "id": "remote-desktop",
         "path": "docs/demos/remote-desktop.gif",
-        "durationSec": 8.1,
+        "durationSec": 8.0,
         "platform": "linux",
         "version": "0.9.40",
         "title": "Embedded RDP & Session Stats"
