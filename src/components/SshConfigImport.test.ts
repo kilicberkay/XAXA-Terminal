@@ -210,6 +210,18 @@ describe("SshConfigImport", () => {
     await flush();
     expect(tabs[1].getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tabs[1]);
+    await fireEvent.keyDown(tabs[1], { key: "End" });
+    await flush();
+    expect(document.activeElement).toBe(tabs.at(-1));
+    await fireEvent.keyDown(tabs.at(-1)!, { key: "Home" });
+    await flush();
+    expect(document.activeElement).toBe(tabs[0]);
+    // Down (or Enter) goes on to the content
+    await fireEvent.keyDown(tabs[0], { key: "ArrowDown" });
+    const next = document.activeElement!;
+    expect(next.closest("[role=tablist]")).toBeNull();
+    expect(dialog().contains(next)).toBe(true);
+    expect(tabs[0].compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("partial failure: successful ones are not resent; the error shows in the row and a toast", async () => {

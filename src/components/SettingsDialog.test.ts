@@ -805,6 +805,8 @@ describe("SettingsDialog", () => {
     await fireEvent.keyDown(tabs.at(-1)!, { key: "Home" });
     await tick();
     expect(document.activeElement).toBe(tabs[0]);
+    await fireEvent.keyDown(tabs[0], { key: "Enter" });
+    expect(screen.getByRole("tabpanel").contains(document.activeElement)).toBe(true);
   });
 
   it("in a narrow window the tabs are horizontal and follow Left/Right", async () => {

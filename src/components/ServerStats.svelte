@@ -262,9 +262,15 @@
     else if (next === "services") void loadServices();
   }
 
-  /** Horizontal tablist: arrows follow reading direction, Home/End jump to the ends */
+  /** Horizontal tablist: arrows follow reading direction, Home/End jump to the ends, Enter or Down goes into the panel */
   function tabKey(e: KeyboardEvent, current: PopoverTab): void {
     if (e.isComposing) return;
+    if (e.key === "Enter" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const panel = rootEl?.querySelector<HTMLElement>('[role="tabpanel"]');
+      (panel?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled)") ?? panel)?.focus();
+      return;
+    }
     const i = STATS_TABS.findIndex((x) => x.id === current);
     const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
     const back = isRtl() ? "ArrowRight" : "ArrowLeft";
@@ -401,7 +407,7 @@
           {/each}
         </div>
 
-        <div id="{uid}-stats-tabpanel" role="tabpanel" aria-labelledby="{uid}-stats-tab-{popoverTab}">
+        <div id="{uid}-stats-tabpanel" role="tabpanel" tabindex="-1" aria-labelledby="{uid}-stats-tab-{popoverTab}">
         {#if popoverTab === "overview"}
         <div class="grid grid-cols-1 gap-x-4 gap-y-2 @xs:grid-cols-2">
           <div>
