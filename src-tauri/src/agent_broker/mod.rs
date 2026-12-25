@@ -1077,6 +1077,13 @@ fn peer_uid_matches(stream: &tokio::net::UnixStream) -> bool {
 #[cfg(windows)]
 struct OwnedSecurityDescriptor(windows::Win32::Security::PSECURITY_DESCRIPTOR);
 
+// SAFETY: it owns a plain memory block that nothing changes after it is made; LocalFree works from any thread.
+#[cfg(windows)]
+unsafe impl Send for OwnedSecurityDescriptor {}
+// SAFETY: as above; shared use only reads the pointer.
+#[cfg(windows)]
+unsafe impl Sync for OwnedSecurityDescriptor {}
+
 #[cfg(windows)]
 impl Drop for OwnedSecurityDescriptor {
     fn drop(&mut self) {
@@ -1191,18 +1198,22 @@ async fn run_listener(
         let mut opts = ServerOptions::new();
         opts.first_pipe_instance(first).reject_remote_clients(true);
         first = false;
-        let mut sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd.0.0,
-            bInheritHandle: false.into(),
+        // In a block of its own: the raw pointers must not live across an await
+        let created = {
+            let mut sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd.0.0,
+                bInheritHandle: false.into(),
+            };
+            // SAFETY: `sa` and `sd` remain valid for the duration of `create_with_security_attributes_raw`.
+            unsafe {
+                opts.create_with_security_attributes_raw(
+                    &pipe_name,
+                    (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
+                )
+            }
         };
-        // SAFETY: `sa` and `sd` remain valid for the duration of `create_with_security_attributes_raw`.
-        let server = match unsafe {
-            opts.create_with_security_attributes_raw(
-                &pipe_name,
-                (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
-            )
-        } {
+        let server = match created {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("xaxa agent_broker pipe failed: {e}");

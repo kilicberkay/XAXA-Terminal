@@ -1107,7 +1107,7 @@ fn read_term_fg_procs(pairs: &[(String, u32)]) -> std::collections::HashMap<Stri
     out
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn parse_linux_stat_tpgid(stat: &str, shell_pid: u32) -> Option<u32> {
     let rparen = stat.rfind(')')?;
     // Fields after `)`: 0=state, 1=ppid, 2=pgrp, 3=session, 4=tty_nr, 5=tpgid
@@ -1142,7 +1142,7 @@ fn linux_fg_proc_name(shell_pid: u32) -> Option<String> {
 }
 
 /// Extracts the meaningful executable/script name from argv (handles `node /.../opencode`, `bun .../omp`, etc.).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn extract_proc_hint(argv: &[&str]) -> Option<String> {
     let first = Path::new(*argv.first()?)
         .file_name()
