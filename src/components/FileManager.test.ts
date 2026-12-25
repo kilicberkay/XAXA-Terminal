@@ -870,6 +870,20 @@ describe("FileManager: overwrite prompt", () => {
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/proj"]);
   });
 
+  it("three conflicts: each one is asked about, and each Overwrite sends its own file", async () => {
+    remote["/srv"].push(ent("/srv/d.txt"));
+    local["/home/me"].push(ent("/home/me/d.txt"));
+    const { ipc } = await setup();
+    await dragTo("Local", ["a.txt", "c.txt", "d.txt"], "Remote");
+    for (const name of ["a.txt", "c.txt", "d.txt"]) {
+      expect(ow().textContent).toContain(`${name} already exists`);
+      await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+      await flush();
+    }
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt", "/srv/c.txt", "/srv/d.txt"]);
+  });
+
   it("without the checkbox the second conflict is asked too", async () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");

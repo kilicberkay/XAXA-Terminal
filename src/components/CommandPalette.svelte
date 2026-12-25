@@ -1133,7 +1133,7 @@
     close();
   }}
   onclose={() => {
-    if (open) close();
+    if (open && !dialogEl?.open) close();
   }}
   onmousedown={(e) => {
     if (e.target === e.currentTarget) close();

@@ -544,7 +544,9 @@
     if (findOpen) closeFind();
     else requestClose();
   }}
-  onclose={() => (open = false)}
+  onclose={() => {
+    if (!dialog?.open) open = false;
+  }}
   {onkeydown}
 >
   <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-4 pe-2">

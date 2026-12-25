@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
 
@@ -36,7 +36,11 @@
     if (open && !dialog.open) {
       dialog.showModal();
       focusContent(dialog);
-    } else if (!open && dialog.open) dialog.close();
+    } else if (!open && dialog.open) {
+      dialog.close();
+      // Reported here, not from the browser's queued event: by then the dialog may show the next question
+      untrack(() => onclose?.());
+    }
   });
 
   /** showModal focuses the first button (the header's X): start in the content instead, unless something has autofocus */
@@ -72,6 +76,8 @@
     if (onBeforeClose?.() === false) e.preventDefault();
   }}
   onclose={() => {
+    // Only the browser's own close (Esc) is news here; the late event of a close from the code must not touch a reopened or replaced dialog
+    if (!open || !dialog || dialog.open) return;
     open = false;
     onclose?.();
   }}

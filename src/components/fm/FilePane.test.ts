@@ -1257,6 +1257,7 @@ describe("FilePane: context menu", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Search" }));
       await flush();
       if (query === "old") await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await flush();
     }
     finish({ paths: ["/old"], truncated: false });
     await flush();
@@ -1941,6 +1942,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     const dlg = modal("a.txt");
     expect(within(dlg).getByLabelText("Contents of a.txt").textContent).toBe("hello\nworld");
     await fireEvent.keyDown(dlg, { key: "Escape" });
+    await flush();
     await fireEvent.click(row("big.log"));
     await key(" ");
     await flush();
@@ -1974,6 +1976,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     await fireEvent.dblClick(row("logo.png"));
     await flush();
     await fireEvent.keyDown(modal("logo.png"), { key: "Escape" });
+    await flush();
     fail("timeout");
     await flush();
     expect(toastMessages()).toEqual([]);

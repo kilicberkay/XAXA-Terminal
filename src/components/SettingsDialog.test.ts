@@ -244,7 +244,7 @@ describe("SettingsDialog", () => {
     await openCat("Terminal");
     await fireEvent.input(num("Font size"), { target: { value: "18" } });
     await fireEvent.keyDown(document.body, { key: "Escape" });
-    await tick();
+    await flush();
     expect(app.settingsOpen).toBe(false);
     expect(settings.fontSize).toBe(18);
   });

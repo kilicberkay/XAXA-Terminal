@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import Modal from "./Modal.svelte";
-import { expectAccessibleNames, isModal } from "./test-utils";
+import { expectAccessibleNames, flush, isModal } from "./test-utils";
 
 const children = createRawSnippet(() => ({ render: () => `<p>Content <input aria-label="Field" /></p>` }));
 const footer = createRawSnippet(() => ({ render: () => `<button type="button">OK</button>` }));
@@ -44,7 +44,7 @@ describe("Modal", () => {
     const onclose = vi.fn();
     render(Modal, { open: true, title: "X", children, onclose });
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await tick();
+    await flush();
     expect(dialog().open).toBe(false);
     expect(onclose).toHaveBeenCalledTimes(1);
   });
@@ -56,6 +56,16 @@ describe("Modal", () => {
     await rerender({ open: true });
     expect(dialog().open).toBe(true);
     expect(screen.getByText(/Content/)).toBeTruthy();
+  });
+
+  it("reopened before the browser's queued close event arrives: stays open and the close is reported once", async () => {
+    const onclose = vi.fn();
+    const { rerender } = render(Modal, { open: true, title: "X", children, onclose });
+    await rerender({ open: false });
+    await rerender({ open: true });
+    await new Promise((r) => setTimeout(r));
+    expect(dialog().open).toBe(true);
+    expect(onclose).toHaveBeenCalledTimes(1);
   });
 
   it("focuses the first field of the content instead of the Close button", async () => {
@@ -109,7 +119,7 @@ describe("Modal", () => {
 
     allow = true;
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await tick();
+    await flush();
     expect(dialog().open).toBe(false);
     expect(onclose).toHaveBeenCalledTimes(1);
   });

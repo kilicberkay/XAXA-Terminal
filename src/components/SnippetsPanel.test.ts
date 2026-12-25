@@ -283,6 +283,7 @@ describe("SnippetsPanel", () => {
     setup();
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
     await fireEvent.keyDown(document.body, { key: "Escape" });
+    await flush();
     expect(openDialogs()).toEqual([]);
 
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
