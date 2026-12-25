@@ -31,6 +31,17 @@
   "palette.saveWorkspace": "Enregistrer l'espace de travail",
   "palette.workspaceDefault": "Espace de travail {n}",
   "palette.workspaceSaved": "Espace de travail enregistré : {name} ({tabs})",
+  "palette.workspaceEmpty": "Rien à enregistrer : les connexions rapides n’ont pas de session enregistrée à rouvrir.",
+  "palette.workspaceSkipped": {
+    "one": "{count} connexion rapide n’en fait pas partie.",
+    "many": "{count} connexions rapides n’en font pas partie.",
+    "other": "{count} connexions rapides n’en font pas partie."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name} : {count} onglet n’a pas été ouvert (session supprimée ou coffre verrouillé).",
+    "many": "{name} : {count} onglets n’ont pas été ouverts (sessions supprimées ou coffre verrouillé).",
+    "other": "{name} : {count} onglets n’ont pas été ouverts (sessions supprimées ou coffre verrouillé)."
+  },
   "palette.workspaceDropped": "L'espace de travail le plus ancien, {name}, a été supprimé pour respecter la limite.",
   "palette.workspaceDeleted": "Espace de travail supprimé : {name}",
   "palette.workspaceTabs": {

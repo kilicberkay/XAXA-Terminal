@@ -33,6 +33,7 @@
   "clipboard.pinned": "Disematkan",
   "clipboard.delete": "Hapus",
   "clipboard.deleteFor": "Hapus: {text}",
+  "clipboard.deleted": "Dihapus: {text}",
   "clipboard.expand": "Tampilkan teks lengkap",
   "clipboard.collapse": "Sembunyikan teks lengkap",
   "clipboard.expandFor": "Tampilkan teks lengkap: {text}"

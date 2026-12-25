@@ -18,7 +18,7 @@
     openForwards,
     openLocal,
     reconnectState,
-    reconnectTab,
+    requestReconnect,
     renameTab,
     reopenClosedTab,
     setMultiExec,
@@ -68,14 +68,19 @@
   const movable = (kind: TabKind): boolean => hasTerminal(kind) || kind === "rdp" || kind === "vnc";
   /** Another window can take it: a terminal or desktop tab, and not the only tab of a tab window */
   const detachable = (tab: Tab): boolean => movable(tab.kind) && (!tabWindow || app.order.length > 1);
-  let press: { x: number; y: number; from: number; pointer: number } | null = null;
+  /** By id: tabs may open or close during the drag */
+  let press: { x: number; y: number; tab: string; pointer: number } | null = null;
   let dragging = $state(false);
   let dropAt = $state(-1);
   /** Pointer position while a release would move the dragged tab to a new window (the hint follows it) */
   let detachAt = $state<{ x: number; y: number } | null>(null);
   let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
-  let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  /** tab: the one the menu is for (none for the tab list) */
+  let menu = $state.raw<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement; tab?: Tab } | null>(null);
+  $effect(() => {
+    if (menu?.tab && !app.tabs.includes(menu.tab)) menu = null;
+  });
   let tabListBtn = $state<HTMLButtonElement | undefined>(undefined);
   let editingId = $state<string | null>(null);
   let editTitle = $state("");
@@ -122,10 +127,10 @@
     return Number.isInteger(idx) ? idx : -1;
   }
 
-  function onTabPointerDown(e: PointerEvent, index: number): void {
+  function onTabPointerDown(e: PointerEvent, tab: Tab): void {
     if (e.button !== 0) return;
     if ((e.target as Element | null)?.closest("[data-tab-close]")) return;
-    press = { x: e.clientX, y: e.clientY, from: index, pointer: e.pointerId };
+    press = { x: e.clientX, y: e.clientY, tab: tab.id, pointer: e.pointerId };
   }
 
   function endDrag(): void {
@@ -133,6 +138,15 @@
     dragging = false;
     dropAt = -1;
     detachAt = null;
+  }
+
+  const pressedIndex = (): number => ordered.findIndex((tab) => tab.id === press?.tab);
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key !== "Escape" || !dragging) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endDrag();
   }
 
   /** Released here, off the tabs, the dragged tab would move to a new window */
@@ -146,19 +160,21 @@
   function onWindowPointerMove(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointer) return;
     if (e.pointerType === "mouse" && !(e.buttons & 1)) return endDrag();
+    const from = pressedIndex();
+    if (from < 0) return endDrag();
     if (!dragging) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
       dragging = true;
     }
     const hit = tabIndexAt(e);
-    const target = hit < 0 ? -1 : tabDropIndex(orderIndex(press.from), orderIndex(hit));
+    const target = hit < 0 ? -1 : tabDropIndex(orderIndex(from), orderIndex(hit));
     dropAt = target < 0 ? -1 : ordered.findIndex((_, i) => orderIndex(i) === target);
-    detachAt = dropAt < 0 && detachesAt(e, press.from) ? { x: e.clientX, y: e.clientY } : null;
+    detachAt = dropAt < 0 && detachesAt(e, from) ? { x: e.clientX, y: e.clientY } : null;
   }
 
   function onWindowPointerUp(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointer) return;
-    const from = press.from;
+    const from = pressedIndex();
     const wasDragging = dragging;
     const hit = wasDragging ? tabIndexAt(e) : -1;
     const target = hit >= 0 ? hit : dropAt;
@@ -166,6 +182,7 @@
     if (!wasDragging) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
+    if (from < 0) return;
     if (hit < 0 && detachesAt(e, from)) void moveTabToWindow(ordered[from]);
     else if (target >= 0 && target !== from) moveTab(orderIndex(from), orderIndex(target));
   }
@@ -186,9 +203,10 @@
   async function requestClose(tab: Tab): Promise<void> {
     if (await confirmCloseTabs([tab])) closeTab(tab.id);
   }
-  // Bulk close leaves pinned tabs open
-  const othersOf = (tab: Tab) => ordered.filter((t) => t.id !== tab.id && !t.pinned && !inProjects(t));
+  // Bulk close leaves pinned tabs open. The tab of an open menu may have closed: it has no others and none after it
+  const othersOf = (tab: Tab) => (app.tabs.includes(tab) ? ordered.filter((t) => t.id !== tab.id && !t.pinned && !inProjects(t)) : []);
   function afterOf(tab: Tab): Tab[] {
+    if (!app.tabs.includes(tab)) return [];
     const ids = new Set(app.order.slice(app.order.indexOf(tab.id) + 1));
     return ordered.filter((t) => ids.has(t.id) && !t.pinned && !inProjects(t));
   }
@@ -220,7 +238,7 @@
     if (reconnect) {
       const terminalOnly = tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial";
       const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
-      items.push({ label: t(label), icon: "refresh", run: () => reconnectTab(tab) });
+      items.push({ label: t(label), icon: "refresh", run: () => void requestReconnect(tab) });
     }
     if (hasTerminal(tab.kind)) {
       const watch = (kind: WatchKind, label: string, icon: MenuItem["icon"]): MenuItem => ({
@@ -259,7 +277,7 @@
         ],
       });
     }
-    menu = { x, y, items, opener };
+    menu = { x, y, items, opener, tab };
   }
 
   function menuAtElement(tab: Tab, el: HTMLElement): void {
@@ -320,6 +338,7 @@
 </script>
 
 <svelte:window
+  onkeydowncapture={onWindowKeydown}
   onpointermove={onWindowPointerMove}
   onpointerup={onWindowPointerUp}
   onpointercancel={endDrag}
@@ -392,7 +411,7 @@
           : 'text-subtle hover:bg-wash hover:text-fg'} {i === 0 ? 'border-s' : ''}"
         role="group"
         aria-label={title}
-        onpointerdown={(e) => editingId !== tab.id && onTabPointerDown(e, i)}
+        onpointerdown={(e) => editingId !== tab.id && onTabPointerDown(e, tab)}
       >
         {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
         {#if color}<span class="absolute inset-x-0 bottom-0 h-[3px] {COLOR_CLASS[color]}" data-tab-color={color} aria-hidden="true"></span>{/if}

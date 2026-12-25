@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectRequest, ConnectResult, Profile, Protocol } from "./api";
 import type { Tab } from "./app.svelte";
-import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { answering, deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -206,10 +206,10 @@ describe("connected", () => {
     await a.openProfile(jump);
     a.io.handlers.ssh_sign_reply = () => null;
     a.app.vault = "unlocked";
-    a.io.handlers["plugin:dialog|message"] = () => "Yes";
-    await a.handleSshSign({ id: "s1", connId: "c1", host: "h", fingerprint: "SHA256:k" });
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
-    expect(a.io.of("ssh_sign_reply")).toEqual([{ id: "s1", allow: true }]);
+    const ask = () => a.handleSshSign({ id: "s1", connId: "c1", host: "h", fingerprint: "SHA256:k" });
+    expect(await answering(a, ask(), true)).toContain("SHA256:k");
+    await answering(a, ask(), false);
+    expect(a.io.of("ssh_sign_reply")).toEqual([{ id: "s1", allow: true }, { id: "s1", allow: false }]);
   });
 
   it("connect warnings: one labeled toast each, once per successful connect (noCookie is info, 15 s)", async () => {

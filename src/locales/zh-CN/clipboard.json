@@ -33,6 +33,7 @@
   "clipboard.pinned": "已固定",
   "clipboard.delete": "删除",
   "clipboard.deleteFor": "删除：{text}",
+  "clipboard.deleted": "已删除：{text}",
   "clipboard.expand": "显示全文",
   "clipboard.collapse": "隐藏全文",
   "clipboard.expandFor": "显示全文：{text}"

@@ -1,8 +1,13 @@
 /** Tunnels of the SSH connections: what each connection should have open, so a reconnect brings it back */
-import { api, type ActiveForward, type ForwardSpec } from "./api";
+import { api, type ActiveForward, type ForwardClosedEvent, type ForwardSpec } from "./api";
+import { t } from "./i18n.svelte";
+import { errorText, toast } from "./toast.svelte";
 
 /** Tunnels opened on each connection (saved, typed in or from the server panel); they move with it on a reconnect */
 const opened = new Map<string, ForwardSpec[]>();
+
+/** Tunnels this window opened, by id: the backend names only the id when one closes, and tells every window */
+const running = new Map<string, ActiveForward>();
 
 /** Tunnels that ended while the app runs, kept so they can be started again. byUser: a reconnect leaves them stopped */
 export const stoppedForwards = $state<(ActiveForward & { byUser?: boolean })[]>([]);
@@ -29,15 +34,30 @@ function remember(connId: string, spec: ForwardSpec): void {
 }
 
 export async function startForward(connId: string, spec: ForwardSpec): Promise<void> {
-  await api.forwardStart(connId, spec).finally(() => forwardChanges.n++);
+  const id = await api.forwardStart(connId, spec).finally(() => forwardChanges.n++);
+  running.set(id, { id, connId, spec });
   remember(connId, spec);
   forgetStopped((f) => f.connId === connId && sameForward(f.spec, spec));
 }
 
 export async function stopForward(f: ActiveForward): Promise<void> {
   await api.forwardStop(f.id).finally(() => forwardChanges.n++);
+  running.delete(f.id);
   opened.set(f.connId, (opened.get(f.connId) ?? []).filter((s) => !sameForward(s, f.spec)));
   noteStopped(f, true);
+}
+
+/** A tunnel ended on its own. connections: this window's; a tunnel of another one is reported there */
+export function handleForwardClosed(e: ForwardClosedEvent, connections: Record<string, unknown>): void {
+  forwardChanges.n++;
+  const f = running.get(e.forwardId);
+  running.delete(e.forwardId);
+  if (!f || !(f.connId in connections)) return;
+  noteStopped(f);
+  // The loss of the connection has its own message
+  if (!e.error || e.error === "err.ssh.closed") return;
+  const label = `${f.spec.bindHost}:${f.spec.bindPort}`;
+  toast(t("forwards.closed", { error: t("session.labeledError", { label, error: errorText(e.error) }) }), "error");
 }
 
 /** Adds a tunnel that ended to the stopped list, once */
@@ -69,5 +89,9 @@ export const dropForwards = (connId: string): void => void opened.delete(connId)
 /** A tab from another window brought its connection: its tunnels are now this window's to bring back */
 export async function adoptForwards(connId: string): Promise<void> {
   const list = await api.forwardList().catch((): ActiveForward[] => []);
-  for (const f of list) if (f.connId === connId) remember(connId, f.spec);
+  for (const f of list) {
+    if (f.connId !== connId) continue;
+    remember(connId, f.spec);
+    running.set(f.id, f);
+  }
 }

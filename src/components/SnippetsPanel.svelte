@@ -1,3 +1,21 @@
+<script module lang="ts">
+  interface PendingDelete {
+    id: string;
+    undo: () => void;
+  }
+  // Outside the component: the delete and its Undo go on while the panel is closed
+  /** Deleted snippets stay hidden until the Undo toast expires */
+  let hiddenIds = $state<string[]>([]);
+  let pendingDelete: PendingDelete | null = null;
+  let flushHook: (() => Promise<void>) | null = null;
+  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
+  $effect.root(() => {
+    $effect(() => {
+      if (app.vault !== "unlocked") untrack(() => pendingDelete?.undo());
+    });
+  });
+</script>
+
 <script lang="ts">
   import { untrack } from "svelte";
   import { activeTab, app, beforeLock, beforeQuit, draftTargets, sendDraft, saveSnippets, tabProfile } from "../lib/app.svelte";
@@ -7,6 +25,7 @@
   import { recordClip } from "../lib/clipboard.svelte";
   import { drawer } from "../lib/drawer.svelte";
   import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
+  import DiscardNotice from "./DiscardNotice.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -22,8 +41,24 @@
   const targets = $derived(composing ? draftTargets() : []);
   const tags = $derived([...new Set(targets.flatMap((target) => target.tags))]);
   const chosen = $derived(targets.filter((target) => selected.includes(target.id)));
+  let confirmDraft = $state(false);
   $effect(() => {
-    if (app.vault !== "unlocked") composing = false;
+    void [draft, selected, execute];
+    confirmDraft = false;
+  });
+  function beforeComposeClose(): boolean {
+    if (!draft.trim() || confirmDraft) return true;
+    confirmDraft = true;
+    return false;
+  }
+
+  /** The text must leave the memory with the vault: a notice says so, it stays until dismissed */
+  const textDropped = () => toast(t("snippets.textDropped"), "info", 0);
+  $effect(() => {
+    if (app.vault !== "unlocked") {
+      if (composing && draft.trim()) untrack(textDropped);
+      composing = false;
+    }
     if (composing && selected.length !== chosen.length) {
       selected = [];
       toast(t("terminal.connectionLost"), "error");
@@ -36,8 +71,6 @@
   });
 
   const uid = $props.id();
-  /** Deleted snippets stay hidden until the Undo toast expires */
-  let hiddenIds = $state<string[]>([]);
   const snippets = $derived.by(() => {
     const visible = app.snippets.filter((s) => !hiddenIds.includes(s.id));
     const tab = activeTab();
@@ -154,12 +187,6 @@
   }
 
   // ---- Delete with Undo: hidden at once, saved when the Undo toast expires ----
-  interface PendingDelete {
-    id: string;
-    undo: () => void;
-  }
-  let pendingDelete: PendingDelete | null = null;
-
   function deleteSnippet(s: Snippet) {
     // shortcut: one pending delete at a time; a new delete commits the previous one at once
     void flushDelete();
@@ -195,23 +222,12 @@
     hiddenIds = hiddenIds.filter((id) => id !== entry.id);
   }
 
-  // The panel unmounts when its section collapses; quitting must not drop the delete either
-  $effect(() => {
-    beforeQuit.add(flushDelete);
-    beforeLock.add(flushDelete);
-    return () => {
-      beforeQuit.delete(flushDelete);
-      beforeLock.delete(flushDelete);
-      void flushDelete();
-    };
-  });
-
-  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
-  $effect(() => {
-    if (app.vault === "unlocked" || !pendingDelete) return;
-    const entry = pendingDelete;
-    entry.undo();
-  });
+  // Quitting and locking commit it, also while the panel is closed: the hook stays until the next panel's replaces it
+  for (const hooks of [beforeQuit, beforeLock]) {
+    if (flushHook) hooks.delete(flushHook);
+    hooks.add(flushDelete);
+  }
+  flushHook = flushDelete;
 
   /**
    * Ctrl/Cmd+Z in this panel (or with focus lost after the deleted row went) undoes the pending delete. Not from the
@@ -230,6 +246,7 @@
   // A lock clears the vault's snippets from memory: the form drops its copy too
   $effect(() => {
     if (app.vault !== "locked" && app.vault !== "setup") return;
+    untrack(() => formOpen && dirty && textDropped());
     const empty = { id: "", name: "", command: "", execute: false };
     initial = JSON.stringify(empty);
     form = empty;
@@ -372,26 +389,7 @@
   width="max-w-lg"
   onBeforeClose={beforeClose}
 >
-  {#if confirmDiscard}
-    <div
-      class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg"
-      role="alert"
-    >
-      <span class="flex items-center gap-2">
-        <Icon name="alert" size={14} class="text-warn-strong" />
-        {t("profile.unsavedChanges")}
-      </span>
-      <div class="flex shrink-0 gap-1.5">
-        <!-- svelte-ignore a11y_autofocus -->
-        <button type="button" class="btn btn-sm" autofocus onclick={() => (confirmDiscard = false)}>
-          {t("profile.keepEditing")}
-        </button>
-        <button type="button" class="btn btn-danger btn-sm" onclick={() => (formOpen = false)}>
-          {t("profile.discard")}
-        </button>
-      </div>
-    </div>
-  {/if}
+  {#if confirmDiscard}<DiscardNotice onkeep={() => (confirmDiscard = false)} ondiscard={() => (formOpen = false)} />{/if}
   <form id="{uid}-form" class="space-y-3" onsubmit={save} novalidate>
     <div>
       <label class="label" for="{uid}-name">{t("snippets.name")}</label>
@@ -440,7 +438,8 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={composing} title={t("snippets.compose")} width="max-w-lg">
+<Modal bind:open={composing} title={t("snippets.compose")} width="max-w-lg" onBeforeClose={beforeComposeClose}>
+  {#if confirmDraft}<DiscardNotice onkeep={() => (confirmDraft = false)} ondiscard={() => (composing = false)} />{/if}
   <label class="label" for="{uid}-draft">{t("snippets.command")}</label>
   <input id="{uid}-draft" class="field font-mono" dir="ltr" autocomplete="off" spellcheck="false" bind:value={draft} aria-invalid={draftBad} aria-describedby={draftBad ? `${uid}-draft-err` : undefined} />
   <p id="{uid}-draft-err" class="field-error min-h-4" role="alert">{draftBad ? t("snippets.controlChars") : ""}</p>
@@ -467,9 +466,10 @@
   </fieldset>
   <label class="check"><input type="checkbox" bind:checked={execute} />{t("snippets.executeOnEnter")}</label>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (composing = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn" onclick={() => beforeComposeClose() && (composing = false)}>{t("common.cancel")}</button>
     <button type="button" class="btn btn-primary" disabled={!draft.trim() || draftBad || !chosen.length} onclick={() => {
       if (sendDraft(selected, draft, execute)) composing = false;
+      else toast(t("snippets.targetGone"), "error");
     }}>{t("snippets.sendDraft", { count: chosen.length })}</button>
   {/snippet}
 </Modal>

@@ -113,6 +113,7 @@
   "terminal.riskyPasteBody": {
     "other": "Multi-eksekusi aktif: perintah sudo / rm -rf ini akan dikirim ke {count} terminal."
   },
+  "terminal.riskyProdBody": "Ini sesi produksi (merah): perintah dijalankan di sana.",
   "terminal.pasteOneLineNote": "Tanpa jeda baris, baris-baris digabung dengan spasi menjadi satu perintah; tidak ada yang berjalan sampai Anda menekan Enter.",
   "terminal.commandDoneMany": {
     "other": "Perintah selesai di {count} tab"

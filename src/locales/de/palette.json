@@ -31,6 +31,15 @@
   "palette.saveWorkspace": "Arbeitsbereich speichern",
   "palette.workspaceDefault": "Arbeitsbereich {n}",
   "palette.workspaceSaved": "Arbeitsbereich gespeichert: {name} ({tabs})",
+  "palette.workspaceEmpty": "Nichts zu speichern: Schnellverbindungen haben keine gespeicherte Sitzung, die sich wieder öffnen lässt.",
+  "palette.workspaceSkipped": {
+    "one": "{count} Schnellverbindung ist nicht enthalten.",
+    "other": "{count} Schnellverbindungen sind nicht enthalten."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name}: {count} Tab wurde nicht geöffnet (gelöschte Sitzung oder gesperrter Tresor).",
+    "other": "{name}: {count} Tabs wurden nicht geöffnet (gelöschte Sitzungen oder gesperrter Tresor)."
+  },
   "palette.workspaceDropped": "Der älteste Arbeitsbereich, {name}, wurde wegen des Limits entfernt.",
   "palette.workspaceDeleted": "Arbeitsbereich gelöscht: {name}",
   "palette.workspaceTabs": {

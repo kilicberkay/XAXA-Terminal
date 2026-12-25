@@ -31,6 +31,17 @@
   "palette.saveWorkspace": "Guardar espacio de trabajo",
   "palette.workspaceDefault": "Espacio de trabajo {n}",
   "palette.workspaceSaved": "Espacio de trabajo guardado: {name} ({tabs})",
+  "palette.workspaceEmpty": "No hay nada que guardar: las conexiones rápidas no tienen una sesión guardada que volver a abrir.",
+  "palette.workspaceSkipped": {
+    "one": "No incluye {count} conexión rápida.",
+    "many": "No incluye {count} conexiones rápidas.",
+    "other": "No incluye {count} conexiones rápidas."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name}: no se abrió {count} pestaña (sesión eliminada o bóveda bloqueada).",
+    "many": "{name}: no se abrieron {count} pestañas (sesiones eliminadas o bóveda bloqueada).",
+    "other": "{name}: no se abrieron {count} pestañas (sesiones eliminadas o bóveda bloqueada)."
+  },
   "palette.workspaceDropped": "Se eliminó el espacio de trabajo más antiguo, {name}, para no superar el límite.",
   "palette.workspaceDeleted": "Espacio de trabajo eliminado: {name}",
   "palette.workspaceTabs": {

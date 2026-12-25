@@ -1,5 +1,7 @@
 {
   "snippets.compose": "Entwurf",
+  "snippets.targetGone": "Nicht gesendet: Das vorgesehene Terminal ist geschlossen.",
+  "snippets.textDropped": "Der Befehl, den du gerade geschrieben hast, wurde beim Sperren der App verworfen.",
   "snippets.targets": "Fokussierter Bereich je Tab",
   "snippets.sendDraft": "Senden ({count})",
   "snippets.new": "Neues Snippet",

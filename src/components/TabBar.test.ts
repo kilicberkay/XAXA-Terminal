@@ -17,7 +17,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { app, type Pane, type Tab } from "../lib/app.svelte";
+import { answer, app, prompt, type Pane, type Tab } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import TabBar from "./TabBar.svelte";
 
@@ -274,6 +274,46 @@ describe("TabBar — drag to reorder", () => {
     await fireEvent.pointerCancel(window, { pointerId: 1 });
   });
 
+  it("the dragged tab moves, not its neighbor, when a tab to its left closes; it closing ends the drag, and so does Escape", async () => {
+    render(TabBar);
+    const start = async (title: string) => {
+      await fireEvent.pointerDown(tabGroup(title), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+      await fireEvent.pointerMove(tabGroup(title), { clientX: 20, clientY: 10, pointerId: 1, buttons: 1 });
+    };
+    const remove = async (id: string) => {
+      app.tabs = app.tabs.filter((t) => t.id !== id);
+      app.order = app.order.filter((x) => x !== id);
+      await flush();
+    };
+    setTabs([...app.tabs, tab({ id: "t4", kind: "local", title: "zsh" })]);
+    await flush();
+    await start("web-1");
+    await remove("t1");
+    await fireEvent.pointerUp(tabGroup("zsh"), { clientX: 200, clientY: 10, pointerId: 1 });
+    expect(app.order).toEqual(["t3", "t4", "t2"]);
+
+    await start("web-1");
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.pointerUp(tabGroup("SFTP: web-1"), { clientX: 10, clientY: 10, pointerId: 1 });
+    expect(app.order).toEqual(["t3", "t4", "t2"]);
+
+    await start("SFTP: web-1");
+    await remove("t3");
+    await fireEvent.pointerUp(tabGroup("web-1"), { clientX: 200, clientY: 10, pointerId: 1 });
+    expect(app.order).toEqual(["t4", "t2"]);
+  });
+
+  it("the menu of a tab goes with the tab: its bulk actions would hit every other tab", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(screen.getByRole("menuitem", { name: "Close tabs to the right" })).toBeTruthy();
+    app.tabs = app.tabs.filter((t) => t.id !== "t2");
+    app.order = ["t1", "t3"];
+    await flush();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(tabTitles()).toEqual(["bash", "SFTP: web-1"]);
+  });
+
   it("movement below the drag threshold keeps the order", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
@@ -408,18 +448,14 @@ describe("TabBar — tab menu", () => {
 
   it("keeps a tab opened while the bulk close confirmation is pending", async () => {
     app.tabs[0].panes[0].agent = { app: "codex", state: "working", source: "osc7501", since: 1 };
-    ipc = mockApi({
-      "plugin:dialog|message": () => {
-        app.tabs.push(tab({ id: "new", kind: "local", title: "Yeni" }));
-        app.order.push("new");
-        return "Yes";
-      },
-    });
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await flush();
-    expect(ipc.called("plugin:dialog|message")).toBe(true);
+    app.tabs.push(tab({ id: "new", kind: "local", title: "Yeni" }));
+    app.order.push("new");
+    answer(prompt.current!, true);
+    await flush();
     expect(app.order).toEqual(["new"]);
   });
 

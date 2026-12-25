@@ -47,7 +47,7 @@
     joinedCount,
     markExited,
     movedTerms,
-    openInPane,
+    requestOpenInPane,
     openSearch,
     paneActions,
     paneColor,
@@ -100,6 +100,7 @@
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
   import { forgetLocalCwd, loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
+  import { RISKY_COMMAND } from "../lib/snippets";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { dropPoint } from "../lib/dropPosition";
@@ -518,7 +519,12 @@
   /** Decides each dropped item's target name, then hands the uploads to the transfer queue (progress, cancel, quit guard) */
   async function uploadDropped(paths: string[]): Promise<void> {
     const connId = paneConnId(tab, pane);
-    if (disposed || !connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
+    if (disposed || !paths.length) return;
+    if (!connId || app.connections[connId]?.status !== "connected") {
+      // Also a drop that waited for another one's question while the connection went away
+      if (isSsh) toast(t("terminal.connectionLost"), "error");
+      return;
+    }
     let dir: string;
     let existing: Map<string, FileEntry>;
     try {
@@ -540,6 +546,8 @@
     // Same-name items follow the file manager's overwrite rule (ask by default) instead of being replaced
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwriteUpload === "ask" ? null : settings.overwriteUpload;
     const jobs: { from: string; name: string; resume: boolean; policy?: FolderPolicy }[] = [];
+    // Left out by the rule; what the user skipped in the question needs no notice
+    let skipped = 0;
     for (const localPath of paths) {
       const name = baseName(localPath);
       if (!name) continue;
@@ -566,13 +574,16 @@
           inner = policy === "resume" ? "overwrite" : policy;
           d = { action: "write", name, resume: policy === "resume" };
         } else d = decide(policy, src, dst, taken);
+        if (d.action === "skip" && (policy !== "skip" || settings.overwriteUpload === "skip")) skipped++;
       }
       if (d.action === "skip") continue;
       taken.add(d.name);
       reserved.add(d.name);
       jobs.push({ from: localPath, name: d.name, resume: d.resume, policy: inner });
     }
-    if (disposed || !jobs.length) return;
+    if (disposed) return;
+    if (skipped) toast(t("fmTransfers.skipped", { count: skipped }), "info");
+    if (!jobs.length) return;
     toast(
       jobs.length === 1
         ? t("terminal.uploadingFile", { name: jobs[0].name, dir })
@@ -596,6 +607,7 @@
   function confirmPaste(oneLine = false): void {
     const text = pendingPaste;
     pendingPaste = null;
+    if (!pane.termId) return toast(t("session.openTerminalFirst"));
     if (text && pendingRecord) notePaste(text);
     if (text) pasteText(oneLine ? text.replace(/[\r\n]+$/, "").replace(/\r\n|[\r\n]/g, " ") : text);
     term?.focus();
@@ -643,10 +655,15 @@
    * record: the text came from the OS clipboard and goes into the clipboard history once pasted.
    */
   function holdMultiline(text: string, record = true): boolean {
+    // One question at a time: the text it is about stays
+    if (pendingPaste !== null) {
+      cancelPasteBtn?.focus();
+      return true;
+    }
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
     // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
-    pasteDanger = (broadcast || isProd) && RISKY_PASTE.test(text);
+    pasteDanger = (broadcast || isProd) && RISKY_COMMAND.test(text);
     const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /[\r\n]/.test(text);
     if (!ask && !pasteDanger) return false;
     pendingPaste = text;
@@ -796,10 +813,6 @@
       if (!disposed && target === pane.termId) pasteText(to, false);
     });
   }
-
-  // shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
-  const RISKY_PASTE =
-    /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*|reboot|shutdown|poweroff|mkfs(\.\w+)?|dd\s+if=|drop\s+(table|database)|truncate\s+table)(\s|$)/i;
 
   /** xterm mouse reports (X10 / SGR / URXVT encodings), one or more in a chunk */
   const MOUSE_REPORT = /^(?:\x1b\[M[\s\S]{3}|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M)+$/;
@@ -963,7 +976,7 @@
         label: t("terminal.openInPane"),
         icon: "terminal",
         // When the menu closes, the launcher opens in the same place
-        run: () => (menu = { x, y, items: launchItems((target) => void openInPane(tab, pane, target)) }),
+        run: () => (menu = { x, y, items: launchItems((target) => void requestOpenInPane(tab, pane, target)) }),
       });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
@@ -1066,7 +1079,7 @@
         if (e.type !== "keydown") return true;
         // Enter / R that confirm an IME composition are not shortcuts
         if (e.isComposing) return true;
-        if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Enter" || e.code === "KeyR")) {
+        if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && !multi && (e.key === "Enter" || e.code === "KeyR")) {
           e.preventDefault();
           restart();
           return false;
@@ -1546,13 +1559,16 @@
   let ignoredUntil = 0;
   let declineButton: HTMLButtonElement | undefined = $state();
   $effect(() => {
-    if (offer && (app.vault !== "unlocked" || app.activeId !== tab.id || !focused || ended || multi)) clearOffer();
+    if (offer && ended) clearOffer();
   });
 
   function stopTransfer() {
     if (transferring) void api.termZmodemCancel(transferring.id, transferring.generation).catch((e) => toast(errorText(e), "error"));
   }
   let offerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Out of view it only hides: the remote program still waits for an answer
+  const offerShown = $derived(!!offer && !ended && app.vault === "unlocked" && app.activeId === tab.id && focused && !multi);
 
   function clearOffer() {
     clearTimeout(offerTimer);
@@ -1614,6 +1630,7 @@
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     clearOffer();
+    ignoredUntil = 0;
     clearTimeout(expectTimer);
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
@@ -1707,7 +1724,10 @@
         if (crc) continue;
         offer = { id, upload: hex.startsWith("01") };
         ignoredUntil = Date.now() + 30000;
-        offerTimer = setTimeout(clearOffer, 30000);
+        offerTimer = setTimeout(() => {
+          if (offer) declineTransfer(offer.id);
+          clearOffer();
+        }, 30000);
         if (!document.querySelector("dialog[open]") && host?.contains(document.activeElement)) {
           void tick().then(() => declineButton?.focus());
         }
@@ -2250,7 +2270,7 @@
     </div>
   {/if}
 
-  {#if offer && !ended && app.vault === "unlocked" && !multi}
+  {#if offer && offerShown}
     <div class="absolute inset-x-3 bottom-6 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-raised p-2 text-sm text-fg shadow-lg">
       <span role="status">ZMODEM · {offer.upload ? t("fm.upload") : t("fm.download")} · <bdi>{ownSource?.title ?? tab.title}</bdi></span>
       <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { if (offer) declineTransfer(offer.id); clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>
@@ -2315,7 +2335,7 @@
         <p class="text-subtle" data-paste-join-note>{t("terminal.pasteOneLineNote")}</p>
       {/if}
       {#if pasteDanger}
-        <p class="text-warning" data-paste-danger>{t("terminal.riskyPasteBody", { count: joinedCount() })}</p>
+        <p class="text-warning" data-paste-danger>{multi ? t("terminal.riskyPasteBody", { count: joinedCount() }) : t("terminal.riskyProdBody")}</p>
       {/if}
       <pre class="max-h-20 overflow-auto rounded bg-surface px-2 py-1 font-mono text-[11px] text-subtle">{pastePreview}</pre>
     </div>
@@ -2380,7 +2400,8 @@
       <div class="toast max-w-full flex-wrap items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
         <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>
-        <span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>
+        <!-- While broadcasting the keys go to the other terminals -->
+        {#if !multi}<span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>{/if}
         <button type="button" class="btn btn-primary btn-sm ms-1" onclick={restart}>
           <Icon name="refresh" size={14} />
           {lost ? t("terminal.reconnect") : t("terminal.restart")}

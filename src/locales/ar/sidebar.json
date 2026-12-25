@@ -127,6 +127,14 @@
   "sidebar.openAll": "فتح الكل",
   "sidebar.openEachTab": "كل واحدة في علامة تبويب جديدة",
   "sidebar.openTiled": "متجاورة في علامة تبويب واحدة (تنفيذ متعدد)",
+  "sidebar.tiledLeftOut": {
+    "zero": "لم تُفتح {count} جلسة في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet.",
+    "one": "لم تُفتح جلسة واحدة ({count}) في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet.",
+    "two": "لم تُفتح جلستان ({count}) في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet.",
+    "few": "لم تُفتح {count} جلسات في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet.",
+    "many": "لم تُفتح {count} جلسة في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet.",
+    "other": "لم تُفتح {count} جلسة في التبويب المتجاور: {names}. يتسع التبويب لما يصل إلى 9 طرفيات SSH أو Telnet."
+  },
   "sidebar.bulkEdit": "تعديل الحقول…",
   "sidebar.bulkEditTitle": {
     "zero": "تعديل {count} جلسة",
@@ -146,6 +154,15 @@
   "sidebar.copySshCommand": "نسخ أمر ssh",
   "sidebar.copyHost": "نسخ المضيف",
   "sidebar.connectAll": "اتصال بالكل",
+  "sidebar.openManyTitle": {
+    "zero": "فتح {count} جلسة؟",
+    "one": "فتح جلسة واحدة ({count})؟",
+    "two": "فتح جلستين ({count})؟",
+    "few": "فتح {count} جلسات؟",
+    "many": "فتح {count} جلسة؟",
+    "other": "فتح {count} جلسة؟"
+  },
+  "sidebar.openManyBody": "تُفتح كل واحدة في علامة تبويب خاصة بها، وتسجّل جميعها الدخول في آن واحد.",
   "sidebar.selectAll": "تحديد الكل",
   "sidebar.colorAll": "تعيين اللون للكل",
   "sidebar.newSessionInGroup": "جلسة جديدة في هذه المجموعة",

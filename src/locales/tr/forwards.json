@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Yeni tünel",
   "forwards.needConnection": "Tünel oluşturmak için önce açık bir SSH bağlantısı gerekir. Bir sunucuya bağlanıp bu sekmeye dön.",
   "forwards.connection": "Bağlantı",
+  "forwards.chooseConnection": "Bir bağlantı seç",
   "forwards.kind": "Tür",
   "forwards.kindLocal": "Yerel (-L)",
   "forwards.kindDynamic": "Dinamik SOCKS (-D)",
@@ -50,6 +51,10 @@
   "forwards.stopAllWarning": {
     "other": "{count} etkin tünel durdurulacak."
   },
+  "forwards.stopAllOthers": {
+    "other": "{count} tanesi başka pencerelere ait."
+  },
+  "forwards.stoppedSome": "{count} tünelden {done} tanesi durduruldu: {error}",
   "forwards.stopped": "Durdurulan tüneller",
   "forwards.restart": "Yeniden başlat",
   "forwards.restartLabel": "{addr} tünelini yeniden başlat",

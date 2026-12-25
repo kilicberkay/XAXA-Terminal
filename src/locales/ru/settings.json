@@ -104,7 +104,7 @@
   "settings.startMinimized": "Запускать свёрнутым в трей",
   "settings.startMinimizedHelp": "Скрывать окно в системном трее при автозапуске.",
   "settings.confirmCloseTab": "Подтверждать закрытие активных вкладок",
-  "settings.confirmCloseTabHelp": "Запрашивать подтверждение при закрытии вкладки с активной сессией.",
+  "settings.confirmCloseTabHelp": "Запрашивать подтверждение при закрытии вкладки с активной сессией, в том числе удалённого рабочего стола.",
   "settings.notifications": "Уведомления рабочего стола",
   "settings.notifyDisconnect": "Разрыв соединения",
   "settings.notifyDisconnectHelp": "Уведомлять при обрыве соединения в фоновом режиме.",

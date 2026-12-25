@@ -37,7 +37,7 @@ import {
   paneActions,
   profileTarget,
   reconnectState,
-  reconnectTab,
+  requestReconnect,
   reopenClosedTab,
   requestClosePane,
   resetPaneSizes,
@@ -393,12 +393,14 @@ export function commandItems(from: Element | null = null): ActionItem[] {
       icon: "split-h",
       run: () => {
         const saved = saveWorkspace(activeTab()?.title || t("palette.workspaceDefault", { n: workspaces.length + 1 }));
-        if (!saved) return;
-        const { ws, dropped, undo } = saved;
-        const msg = t("palette.workspaceSaved", { name: ws.name, tabs: t("palette.workspaceTabs", { count: ws.session.tabs.length }) });
+        if (!saved) return toast(t("palette.workspaceEmpty"), "info");
+        const { ws, dropped, skipped, undo } = saved;
+        const msg =
+          t("palette.workspaceSaved", { name: ws.name, tabs: t("palette.workspaceTabs", { count: ws.session.tabs.length }) }) +
+          (skipped ? ` ${t("palette.workspaceSkipped", { count: skipped })}` : "");
         // Dropping the oldest workspace at the limit is said, with Undo
         if (dropped) toast(`${msg} ${t("palette.workspaceDropped", { name: dropped.name })}`, "info", UNDO_MS, { label: t("common.undo"), run: undo });
-        else toast(msg, "success", 2000);
+        else toast(msg, "success", skipped ? 8000 : 2000);
       },
     });
   }
@@ -898,7 +900,7 @@ export function commandItems(from: Element | null = null): ActionItem[] {
       categoryLabel: actionCat,
       label: t(terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect"),
       icon: "refresh",
-      run: () => reconnectTab(cur),
+      run: () => void requestReconnect(cur),
     });
   }
   const fontItem = (id: ShortcutId, delta: number): ActionItem => ({

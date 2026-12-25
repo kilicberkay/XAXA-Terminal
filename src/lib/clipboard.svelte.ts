@@ -168,6 +168,17 @@ export async function editClipboard(edit: ClipEdit): Promise<void> {
   clips.entries = withQueued(all);
 }
 
+/** Undo of a delete: the entry comes back at the top, pinned as it was */
+export async function restoreClip(entry: ClipEntry): Promise<void> {
+  if (app.vault !== "unlocked") return;
+  const gen = sessionGen;
+  await flushClipboard();
+  if (gen !== sessionGen) return;
+  let all = await api.clipboardAdd([entry]);
+  if (entry.pinned) all = await api.clipboardEdit({ pin: { id: entry.id, pinned: true } });
+  if (gen === sessionGen && clips.loaded) clips.entries = withQueued(all);
+}
+
 /** Pending TOTP auto-clear timers: cleared early if the vault locks before TOTP_CLEAR_MS elapses */
 const pendingSecrets = new Map<ReturnType<typeof setTimeout>, string>();
 

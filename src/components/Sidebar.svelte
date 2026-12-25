@@ -1,5 +1,23 @@
+<script module lang="ts">
+  interface PendingDelete {
+    list: Profile[];
+    undo: () => void;
+  }
+  // Outside the component: the delete and its Undo go on while the sidebar is hidden
+  let hiddenIds = $state<string[]>([]);
+  let pendingDelete: PendingDelete | null = null;
+  let flushingDelete: Promise<void> = Promise.resolve();
+  let flushHook: (() => Promise<void>) | null = null;
+  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
+  $effect.root(() => {
+    $effect(() => {
+      if (app.vault !== "unlocked") untrack(() => pendingDelete?.undo());
+    });
+  });
+</script>
+
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     api,
     PROFILE_COLORS,
@@ -24,11 +42,17 @@
     beforeQuit,
     closeTab,
     COLOR_CLASS,
-    confirmCloseTabs,
+    ask,
+    disconnectProfile,
     forgetRecent,
     launchInNewPane,
     loadProfiles,
+    MAX_PANES,
     otherWaiting,
+    profileSessions,
+    showPane,
+    type Pane,
+    type Tab,
     openLocal,
     openProfile,
     openSerial,
@@ -340,28 +364,42 @@
    * Saves a change for many profiles one by one (change null = nothing to do for that one), then refreshes the list once.
    * A failed save does not stop the rest; a partial result is reported as "X of N updated".
    */
-  async function saveMany(
+  function saveMany(
     list: Profile[],
     change: (p: Profile) => Partial<ProfileInput> | null,
     done: (count: number) => string,
   ): Promise<Set<string>> {
-    const todo = list.flatMap((p) => {
-      const c = change(p);
-      return c ? [{ id: p.id, input: { ...profileInput(p), ...c } }] : [];
-    });
+    const run = saving.then(() => saveEach(list, change, done));
+    saving = run.catch(() => {});
+    return run;
+  }
+  /** A save replaces the whole profile: the next action waits for the one before it and its reload */
+  let saving: Promise<unknown> = Promise.resolve();
+
+  async function saveEach(
+    list: Profile[],
+    change: (p: Profile) => Partial<ProfileInput> | null,
+    done: (count: number) => string,
+  ): Promise<Set<string>> {
     const saved = new Set<string>();
-    if (!todo.length) return saved;
+    let count = 0;
     let error: unknown = null;
-    for (const { id, input } of todo) {
+    for (const { id } of list) {
+      // As it is now: `list` may be older than another action or a sync
+      const p = app.profiles.find((x) => x.id === id);
+      const c = p && change(p);
+      if (!c) continue;
+      count++;
       try {
-        await api.profileSave(input);
+        await api.profileSave({ ...profileInput(p), ...c });
         saved.add(id);
       } catch (e) {
         error ??= e;
       }
     }
+    if (!count) return saved;
     if (error === null) toast(done(saved.size), "success");
-    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count: todo.length, error: errorText(error) }), "error");
+    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count, error: errorText(error) }), "error");
     else toast(errorText(error), "error");
     await loadProfiles();
     return saved;
@@ -395,13 +433,18 @@
     defaults?: { from: string; to: string },
   ): Promise<boolean> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
+    // Read now: removing a group deletes the defaults its sessions take along
+    const plan = new Map(list.map((p) => [p.id, { to: target(p), own: ownDefaults(p), before: ownBefore(p) }]));
     // History restores each profile's old group and the fields leaving it copied in
-    const moves = list
-      .filter((p) => (p.group?.trim() || null) !== target(p))
-      .map((p) => ({ id: p.id, group: p.group ?? null, ...(!target(p) && { before: ownBefore(p) }) }));
+    const moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[] = [];
     const saved = await saveMany(
       list,
-      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p), ...(!target(p) && ownDefaults(p)) }),
+      (p) => {
+        const { to, own, before } = plan.get(p.id)!;
+        if ((p.group?.trim() || null) === to) return null;
+        moves.push({ id: p.id, group: p.group ?? null, ...(!to && { before }) });
+        return { group: to, ...(!to && own) };
+      },
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));
@@ -526,29 +569,39 @@
 
   const copy = (text: string, target?: string) => copyText(text, t("sidebar.copied"), "app", target);
 
-  const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
+  /** Above this many logins at once the user is asked */
+  const MANY = 10;
+  async function openEach(list: Profile[]): Promise<void> {
+    if (list.length > MANY) {
+      const title = t("sidebar.openManyTitle", { count: list.length });
+      if (!(await ask<boolean>({ type: "confirm", title, body: t("sidebar.openManyBody"), action: t("sidebar.connectAll") }))) return;
+    }
+    for (const p of list) void openProfile(p, "ssh");
+  }
 
   const tileable = (list: Profile[]): Profile[] => list.filter((p) => isSshProfile(p) || p.protocol === "telnet");
 
   /** SSH and Telnet profiles side by side in one tab with broadcast input on; the tab itself is the first SSH profile's */
-  function openTiled(list: Profile[]): void {
+  async function openTiled(list: Profile[]): Promise<void> {
     const all = tileable(list);
     const first = all.find(isSshProfile);
     if (!first) return;
-    void openProfile(first, "ssh");
+    const open = [first, ...all.filter((p) => p !== first)].slice(0, MAX_PANES);
+    const out = list.filter((p) => !open.includes(p));
+    if (out.length) {
+      const names = out.slice(0, 5).map((p) => p.name).join(", ") + (out.length > 5 ? ", …" : "");
+      toast(t("sidebar.tiledLeftOut", { count: out.length, names }), "info", 10_000);
+    }
+    const opening = [openProfile(first, "ssh")];
     const tab = activeTab();
     if (!tab) return;
-    for (const p of all)
-      if (p !== first) void launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p });
+    for (const p of open.slice(1)) opening.push(launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p }));
+    const before = app.multiExec;
     setMultiExec(true);
-  }
-
-  const profileTabs = (id: string) =>
-    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.rdpReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
-
-  async function disconnect(id: string): Promise<void> {
-    const tabs = profileTabs(id);
-    if (await confirmCloseTabs(tabs)) for (const tab of tabs) closeTab(tab.id);
+    await Promise.allSettled(opening);
+    // None of them connected: neither the tab nor broadcast input stays for the next terminals
+    if (!tab.connId && !tab.connecting && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
+    if (!before && !app.tabs.includes(tab) && !app.tabs.some((x) => x.panes.some((p) => p.joined))) app.multiExec = false;
   }
 
   // ---- Bulk edit: only ticked fields are applied ----
@@ -843,8 +896,8 @@
             icon: "plug",
             label: t("sidebar.openAll"),
             children: [
-              { icon: "plus", label: t("sidebar.openEachTab"), run: () => openEach(list) },
-              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => openTiled(list) },
+              { icon: "plus", label: t("sidebar.openEachTab"), run: () => void openEach(list) },
+              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => void openTiled(list) },
             ],
           },
           colorItem,
@@ -865,11 +918,11 @@
           { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
       : [{ icon: meta.icon, label: meta.label, run: () => openProfile(p, "ssh") }];
-    const live = profileTabs(p.id);
+    const live = profileSessions(p.id);
     const liveItems: MenuItem[] = live.length
       ? [
-          { icon: "arrow-right", label: t("sidebar.goToSession"), run: () => (app.activeId = live[0].id) },
-          { icon: "unplug", label: t("sidebar.disconnect"), run: () => void disconnect(p.id) },
+          { icon: "arrow-right", label: t("sidebar.goToSession"), run: () => goTo(live[0]) },
+          { icon: "unplug", label: t("sidebar.disconnect"), run: () => void disconnectProfile(p.id) },
         ]
       : [];
     const sshItems: MenuItem[] = isSshProfile(p)
@@ -892,6 +945,12 @@
         { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
       ],
     };
+  }
+
+  function goTo({ tab, pane }: { tab: Tab; pane?: Pane }): void {
+    app.activeId = tab.id;
+    if (pane) showPane(tab, pane);
+    app.focusSeq++;
   }
 
   /** Profiles under a header: the favorites, the ungrouped ones or a group with its subgroups */
@@ -925,7 +984,7 @@
       y,
       trigger,
       items: [
-        { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => openEach(members) },
+        { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => void openEach(members) },
         {
           icon: "list-checks",
           label: t("sidebar.selectAll"),
@@ -965,12 +1024,6 @@
   }
 
   // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
-  let hiddenIds = $state<string[]>([]);
-  interface PendingDelete {
-    list: Profile[];
-    undo: () => void;
-  }
-  let pendingDelete: PendingDelete | null = null;
 
   /** Other sessions using a deleted one as their jump host would block the delete: asked first, listing them */
   function askDelete(list: Profile[]): void {
@@ -1016,7 +1069,6 @@
     );
   }
 
-  let flushingDelete: Promise<void> = Promise.resolve();
   function flushDelete(): Promise<void> {
     const entry = pendingDelete;
     if (!entry) return flushingDelete;
@@ -1058,23 +1110,12 @@
     hiddenIds = hiddenIds.filter((id) => !ids.includes(id));
   }
 
-  // Unmounting or quitting must not drop a delete the user already made
-  $effect(() => {
-    beforeQuit.add(flushDelete);
-    beforeLock.add(flushDelete);
-    return () => {
-      beforeQuit.delete(flushDelete);
-      beforeLock.delete(flushDelete);
-      void flushDelete();
-    };
-  });
-
-  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
-  $effect(() => {
-    if (app.vault === "unlocked" || !pendingDelete) return;
-    const entry = pendingDelete;
-    entry.undo();
-  });
+  // Quitting and locking commit it, also while the sidebar is hidden: the hook stays until the next sidebar's replaces it
+  for (const hooks of [beforeQuit, beforeLock]) {
+    if (flushHook) hooks.delete(flushHook);
+    hooks.add(flushDelete);
+  }
+  flushHook = flushDelete;
 
   /**
    * Ctrl/Cmd+Z in this panel (or with focus lost after the deleted row went) undoes the pending delete. Not from the

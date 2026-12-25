@@ -109,6 +109,11 @@
   "sidebar.openAll": "Abrir todas",
   "sidebar.openEachTab": "Cada uma em uma nova aba",
   "sidebar.openTiled": "Lado a lado em uma aba (multiexecução)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} sessão não foi aberta na aba lado a lado: {names}. Uma aba comporta até 9 terminais SSH ou Telnet.",
+    "many": "{count} sessões não foram abertas na aba lado a lado: {names}. Uma aba comporta até 9 terminais SSH ou Telnet.",
+    "other": "{count} sessões não foram abertas na aba lado a lado: {names}. Uma aba comporta até 9 terminais SSH ou Telnet."
+  },
   "sidebar.bulkEdit": "Editar campos…",
   "sidebar.bulkEditTitle": {
     "one": "Editar {count} sessão",
@@ -125,6 +130,12 @@
   "sidebar.copySshCommand": "Copiar comando ssh",
   "sidebar.copyHost": "Copiar host",
   "sidebar.connectAll": "Conectar todas",
+  "sidebar.openManyTitle": {
+    "one": "Abrir {count} sessão?",
+    "many": "Abrir {count} sessões?",
+    "other": "Abrir {count} sessões?"
+  },
+  "sidebar.openManyBody": "Cada uma abre em sua própria aba, e todas fazem login ao mesmo tempo.",
   "sidebar.selectAll": "Selecionar todas",
   "sidebar.colorAll": "Cor para todas",
   "sidebar.newSessionInGroup": "Nova sessão neste grupo",

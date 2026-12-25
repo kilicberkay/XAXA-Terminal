@@ -2,12 +2,12 @@
   import { onMount, tick } from "svelte";
   import type { ClipEdit, ClipEntry, ClipSource } from "../lib/api";
   import { activeTab, focusedPane, paneActions } from "../lib/app.svelte";
-  import { CLIP_SOURCES, clips, editClipboard, loadClipboard, unloadClipboard } from "../lib/clipboard.svelte";
+  import { CLIP_SOURCES, clips, editClipboard, loadClipboard, restoreClip, unloadClipboard } from "../lib/clipboard.svelte";
   import { drawer, openDrawer } from "../lib/drawer.svelte";
   import { fold } from "../lib/fold";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
-  import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import ClipboardClearDialog from "./ClipboardClearDialog.svelte";
   import Icon from "./Icon.svelte";
 
@@ -109,7 +109,7 @@
     const tab = activeTab();
     const pane = tab && focusedPane(tab);
     const paste = pane ? paneActions.get(pane.id)?.paste : undefined;
-    if (paste) paste(e.text);
+    if (paste && pane?.termId) paste(e.text);
     else toast(t("clipboard.noTerminal"), "info");
   }
 
@@ -125,7 +125,12 @@
   /** The deleted row's buttons are gone: focus moves to the next row, or the search field */
   async function remove(e: ClipEntry): Promise<void> {
     const i = shown.indexOf(e);
+    const entry = $state.snapshot(e);
     if (!(await edit({ remove: [e.id] }))) return;
+    toast(t("clipboard.deleted", { text: short(entry) }), "info", UNDO_MS, {
+      label: t("sidebar.undo"),
+      run: () => void restoreClip(entry).catch((err) => toast(errorText(err), "error")),
+    });
     await tick();
     const all = rows();
     (all[Math.min(i, all.length - 1)] ?? search)?.focus();

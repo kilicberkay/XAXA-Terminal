@@ -117,6 +117,7 @@
     "many": "A multiexecução está ativa: este comando sudo / rm -rf irá para {count} de terminais.",
     "other": "A multiexecução está ativa: este comando sudo / rm -rf irá para {count} terminais."
   },
+  "terminal.riskyProdBody": "Esta é uma sessão de produção (vermelho): os comandos são executados nela.",
   "terminal.pasteOneLineNote": "Sem quebras de linha, as linhas são unidas com espaços em um único comando; nada é executado até você pressionar Enter.",
   "terminal.commandDoneMany": {
     "other": "Comando concluído em {count} abas"

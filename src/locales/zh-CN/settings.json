@@ -104,7 +104,7 @@
   "settings.startMinimized": "启动时最小化到托盘",
   "settings.startMinimizedHelp": "自动启动时将窗口隐藏在系统托盘中。",
   "settings.confirmCloseTab": "关闭活动标签页前确认",
-  "settings.confirmCloseTabHelp": "关闭包含正在运行的 Shell 或 SSH 会话的标签页时请求确认。",
+  "settings.confirmCloseTabHelp": "关闭包含正在运行的 Shell、SSH 会话或远程桌面的标签页时请求确认。",
   "settings.notifications": "桌面通知",
   "settings.notifyDisconnect": "连接断开",
   "settings.notifyDisconnectHelp": "窗口在后台时连接断开时通知。",

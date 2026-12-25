@@ -97,6 +97,9 @@
   "sidebar.openAll": "Tümünü aç",
   "sidebar.openEachTab": "Her biri yeni sekmede",
   "sidebar.openTiled": "Tek sekmede yan yana (çoklu komut)",
+  "sidebar.tiledLeftOut": {
+    "other": "{count} oturum döşeli sekmede açılmadı: {names}. Bir sekmeye en fazla 9 SSH veya Telnet terminali sığar."
+  },
   "sidebar.bulkEdit": "Alanları düzenle…",
   "sidebar.bulkEditTitle": {
     "other": "{count} oturumu düzenle"
@@ -111,6 +114,10 @@
   "sidebar.copySshCommand": "ssh komutunu kopyala",
   "sidebar.copyHost": "Sunucu adresini kopyala",
   "sidebar.connectAll": "Tümüne bağlan",
+  "sidebar.openManyTitle": {
+    "other": "{count} oturum açılsın mı?"
+  },
+  "sidebar.openManyBody": "Her biri kendi sekmesinde açılır ve hepsi aynı anda giriş yapar.",
   "sidebar.selectAll": "Tümünü seç",
   "sidebar.colorAll": "Tümünün rengini ayarla",
   "sidebar.newSessionInGroup": "Bu grupta yeni oturum",

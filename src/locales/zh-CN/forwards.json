@@ -8,6 +8,7 @@
   "forwards.newTunnel": "新建隧道",
   "forwards.needConnection": "创建隧道需要一个已打开的 SSH 连接。请先连接到服务器，然后回到此标签页。",
   "forwards.connection": "连接",
+  "forwards.chooseConnection": "选择连接",
   "forwards.kind": "类型",
   "forwards.kindLocal": "本地 (-L)",
   "forwards.kindDynamic": "动态 SOCKS (-D)",
@@ -50,6 +51,10 @@
   "forwards.stopAllWarning": {
     "other": "将停止 {count} 个活动隧道。"
   },
+  "forwards.stopAllOthers": {
+    "other": "其中 {count} 个属于其他窗口。"
+  },
+  "forwards.stoppedSome": "已停止 {done}/{count} 个隧道：{error}",
   "forwards.stopped": "已停止的隧道",
   "forwards.restart": "重新启动",
   "forwards.restartLabel": "重新启动隧道 {addr}",
