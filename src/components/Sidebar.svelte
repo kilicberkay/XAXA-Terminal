@@ -34,6 +34,7 @@
     type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
+  import { actionKeys } from "../lib/leaderKeys";
   import { isMac, keyHint, shortcut } from "../lib/settings.svelte";
   import {
     activeTab,
@@ -851,6 +852,16 @@
     serialOpen = false;
   }
 
+  /** Down (and Enter on the view switch) goes to the first row of the list, or its search while it is empty */
+  function intoList(e: KeyboardEvent): void {
+    const row =
+      undoScope?.querySelector<HTMLElement>("nav :is([data-header], [data-row], [data-inactive-project])") ??
+      undoScope?.querySelector<HTMLElement>("#sessions-search, #projects-filter");
+    if (!row || row === e.target) return;
+    e.preventDefault();
+    row.focus();
+  }
+
   function submitQuick(e: SubmitEvent): void {
     e.preventDefault();
     if (!quick.trim()) return;
@@ -906,7 +917,7 @@
           { icon: "pencil", label: t("sidebar.bulkEdit"), run: () => startBulk(list) },
           { icon: "copy", label: t("sidebar.copySshConfig"), disabled: !ssh.length, run: () => void copy(sshConfig(list)) },
           ...groupItems,
-          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, run: () => askDelete(list) },
+          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, keys: "Delete", run: () => askDelete(list) },
         ],
       };
       return;
@@ -914,10 +925,10 @@
     const meta = getProtocolMeta(p.protocol);
     const connectItems: MenuItem[] = meta.canSftp
       ? [
-          { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
+          { icon: "terminal", label: t("sidebar.sshTerminal"), keys: "Enter", run: () => openProfile(p, "ssh") },
           { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
-      : [{ icon: meta.icon, label: meta.label, run: () => openProfile(p, "ssh") }];
+      : [{ icon: meta.icon, label: meta.label, keys: "Enter", run: () => openProfile(p, "ssh") }];
     const live = profileSessions(p.id);
     const liveItems: MenuItem[] = live.length
       ? [
@@ -935,14 +946,14 @@
       items: [
         ...connectItems,
         ...liveItems,
-        { icon: "pencil", label: t("sidebar.edit"), sep: true, run: () => (app.editor = { profile: p }) },
-        { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
+        { icon: "pencil", label: t("sidebar.edit"), sep: true, keys: "F2", run: () => (app.editor = { profile: p }) },
+        { icon: "copy", label: t("sidebar.duplicate"), keys: "Ctrl+D", run: () => duplicate(p) },
         favItem,
         colorItem,
         ...sshItems,
         { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host, p.name) },
         ...groupItems,
-        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
+        { icon: "trash", label: t("common.delete"), danger: true, sep: true, keys: "Delete", run: () => askDelete([p]) },
       ],
     };
   }
@@ -1163,10 +1174,12 @@
       role="radiogroup"
       aria-label={t("sidebar.view")}
       onkeydown={(e) => {
-        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+        if (e.key === "ArrowDown" || e.key === "Enter") return intoList(e);
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
         e.preventDefault();
         const group = e.currentTarget;
-        app.sidebarView = app.sidebarView === "projects" ? "connections" : "projects";
+        const at = e.key === "Home" ? 0 : e.key === "End" ? VIEWS.length - 1 : VIEWS.findIndex((v) => v.id !== app.sidebarView);
+        app.sidebarView = VIEWS[at].id;
         void tick().then(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
       }}
     >
@@ -1203,7 +1216,7 @@
     <div class="flex items-center gap-0.5">
     <div class="relative min-w-0 flex-1">
       <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-      <input class="field field-sm ps-7" type="search" placeholder={t("sidebar.search")} title={t("sidebar.searchHint")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
+      <input class="field field-sm ps-7" id="sessions-search" type="search" placeholder={t("sidebar.search")} title={keyHint(t("sidebar.searchHint"), actionKeys("sessionSearch"))} onkeydown={(e) => e.key === "ArrowDown" && !e.isComposing && intoList(e)} aria-label={t("sidebar.searchSessions")} bind:value={search} />
     </div>
     <!-- A single button that toggles between the two modes, to save space in the narrow sidebar -->
     <button
@@ -1228,7 +1241,7 @@
       type="button"
       class="btn-icon"
       aria-label={t("sidebar.newSession")}
-      title={t("sidebar.newSession")}
+      title={keyHint(t("sidebar.newSession"), actionKeys("newSession"))}
       onclick={() => (app.editor = { profile: null })}
     >
       <Icon name="plus" />
@@ -1238,13 +1251,14 @@
       <div class="relative">
         <Icon name="zap" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
         <input
+          id="quick-connect"
           class="field field-sm ps-7 font-mono text-xs"
           dir="ltr"
           placeholder={t("sidebar.quickPlaceholder")}
           aria-label={t("sidebar.quickLabel")}
           aria-invalid={quickError}
           aria-describedby={quickError ? "quick-error" : undefined}
-          title={t("sidebar.quickHelp")}
+          title={keyHint(t("sidebar.quickHelp"), actionKeys("quickConnect"))}
           spellcheck="false"
           autocomplete="off"
           bind:value={quick}

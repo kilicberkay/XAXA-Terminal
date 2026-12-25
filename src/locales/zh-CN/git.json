@@ -80,5 +80,6 @@
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "自定义",
   "git.customCommand": "命令",
-  "git.branchCreated": "{name}：现已切换到新分支 {branch}"
+  "git.branchCreated": "{name}：现已切换到新分支 {branch}",
+  "git.commit": "提交"
 }

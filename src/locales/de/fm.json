@@ -255,5 +255,8 @@
   },
   "fm.pasteOtherConnection": "Diese Elemente können nur in der Verbindung eingefügt werden, aus der sie kopiert wurden.",
   "fm.stoppedEarly": "Der Dateibereich wurde geschlossen, bevor alles erledigt war. Nicht verarbeitete Elemente: {count}.",
-  "fm.dropBehindDialog": "Die abgelegten Dateien wurden ignoriert, weil ein Dialog geöffnet ist. Schließen Sie ihn und legen Sie sie erneut ab."
+  "fm.dropBehindDialog": "Die abgelegten Dateien wurden ignoriert, weil ein Dialog geöffnet ist. Schließen Sie ihn und legen Sie sie erneut ab.",
+  "fm.focusList": "Zur Dateiliste / anderen Seite",
+  "fm.copyOther": "Auf die andere Seite kopieren",
+  "fm.moveOther": "Auf die andere Seite verschieben"
 }

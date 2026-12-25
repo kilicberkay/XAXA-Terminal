@@ -268,5 +268,8 @@
   },
   "fm.pasteOtherConnection": "Estes itens só podem ser colados na conexão de onde foram copiados.",
   "fm.stoppedEarly": "O painel de arquivos foi fechado antes de terminar. Itens não processados: {count}.",
-  "fm.dropBehindDialog": "Os arquivos soltos foram ignorados porque há uma janela de diálogo aberta. Feche-a e solte-os novamente."
+  "fm.dropBehindDialog": "Os arquivos soltos foram ignorados porque há uma janela de diálogo aberta. Feche-a e solte-os novamente.",
+  "fm.focusList": "Ir para a lista de arquivos / o outro lado",
+  "fm.copyOther": "Copiar para o outro lado",
+  "fm.moveOther": "Mover para o outro lado"
 }

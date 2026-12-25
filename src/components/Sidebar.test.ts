@@ -241,24 +241,45 @@ describe("Sidebar — opening sessions", () => {
   });
 });
 
+describe("Sidebar — keyboard", () => {
+  it("Down goes from the view switch and from the search into the list; Home and End switch the view", async () => {
+    render(Sidebar);
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const list = screen.getByRole("navigation", { name: "Session list" });
+    radio("Connections").focus();
+    await fireEvent.keyDown(radio("Connections"), { key: "ArrowDown" });
+    expect(list.contains(document.activeElement)).toBe(true);
+    const search = document.getElementById("sessions-search")!;
+    search.focus();
+    await fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(list.contains(document.activeElement)).toBe(true);
+    const before = app.sidebarView;
+    await fireEvent.keyDown(radio("Connections"), { key: "Home" });
+    const first = app.sidebarView;
+    await fireEvent.keyDown(screen.getAllByRole("radio")[0], { key: "End" });
+    expect(new Set([first, app.sidebarView])).toEqual(new Set(["connections", "projects"]));
+    app.sidebarView = before;
+  });
+});
+
 describe("Sidebar — context menu", () => {
   it("right-click opens the menu; the first item gets focus; Esc closes it", async () => {
     render(Sidebar);
     await fireEvent.contextMenu(screen.getByText("web-1"));
     const menu = screen.getByRole("menu");
-    const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
-      "SSH terminal",
+      "SSH terminal Enter",
       "SFTP",
-      "Edit",
-      "Duplicate",
+      "Edit F2",
+      "Duplicate Ctrl+D",
       "Add to favorites",
       "Color label",
       "Copy ssh command",
       "Copy host",
       "Move to group…",
       "Remove from group",
-      "Delete",
+      "Delete Delete",
     ]);
     expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "SSH terminal" }));
     await fireEvent.keyDown(menu, { key: "Escape" });
@@ -933,8 +954,8 @@ describe("Sidebar — multi-select and grouping", () => {
     expect(actions.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(actions);
     expect(actions.getAttribute("aria-expanded")).toBe("true");
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(items).toContain("Delete (2)");
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toContain("Delete (2) Delete");
   });
 
   it("with multi-select the context menu shows bulk actions; Move to group saves the selection in order", async () => {
@@ -942,7 +963,7 @@ describe("Sidebar — multi-select and grouping", () => {
     await fireEvent.click(profileButton("db-1"));
     await fireEvent.click(profileButton("nas"), { ctrlKey: true });
     await fireEvent.contextMenu(screen.getByText("nas"));
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
       "Open all",
       "Color label",
@@ -952,7 +973,7 @@ describe("Sidebar — multi-select and grouping", () => {
       "Copy as ~/.ssh/config",
       "Move to group (2)…",
       "Remove from group",
-      "Delete (2)",
+      "Delete (2) Delete",
     ]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Move to group (2)…" }));
     const dlg = screen.getByRole("dialog", { name: "Move to group" });
@@ -1027,7 +1048,7 @@ describe("Sidebar — multi-select and grouping", () => {
     ]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.keyDown(header(/^Üretim/), { key: "F10", shiftKey: true });
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
       "Connect all",
       "Select all",
@@ -1180,7 +1201,7 @@ describe("Sidebar — multi-select and grouping", () => {
 describe("Sidebar — bulk actions and copy", () => {
   const saves = () => ipc.argsOf("profile_save").map((a) => a.profile as Record<string, unknown>);
   const header = (name: RegExp) => within(nav()).getByRole("button", { name });
-  const menuItems = () => within(screen.getAllByRole("menu").at(-1)!).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const menuItems = () => within(screen.getAllByRole("menu").at(-1)!).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
   let writeText: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {

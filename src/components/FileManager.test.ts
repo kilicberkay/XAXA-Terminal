@@ -7,6 +7,8 @@ import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { pauseTransfer, retryFailedItems, transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
+import type { ActionId } from "../lib/leaderKeys";
+import { commandItems, runAction } from "./actions";
 import FileManager, { mirrorPlan } from "./FileManager.svelte";
 import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -1468,6 +1470,35 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     osDrop.cb?.({ payload: { type: "enter", paths: [], position: { x: 200, y: 100 } } });
     await flush();
     expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
+  });
+
+  it("its commands act on the pane focused last and are listed only while the file manager is in view", async () => {
+    const { container, ipc } = await setup();
+    const has = (id: ActionId) => commandItems().some((i) => i.action === id);
+    const run = async (id: ActionId) => {
+      runAction(id);
+      await flush();
+    };
+    expect(has("newFolder")).toBe(true);
+    expect(has("fileCopy")).toBe(false);
+    await fireEvent.focusIn(gridOf("Local"));
+    await fireEvent.click(rowIn("Local", "a.txt"));
+    await run("fileFocus");
+    expect(document.activeElement).toBe(gridOf("Local"));
+    await run("fileCopy");
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm upload" })).getByRole("button", { name: uploadCount(1) }));
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toHaveLength(1);
+    // Already in the list: the other side
+    gridOf("Local").focus();
+    await run("fileFocus");
+    expect(document.activeElement).toBe(gridOf("Remote"));
+    await run("newFolder");
+    expect(screen.getByRole("dialog", { name: "New folder" })).toBeTruthy();
+    container.dataset.tabPanel = "t1";
+    app.activeId = "t2";
+    expect(has("newFolder")).toBe(false);
+    app.activeId = null;
   });
 
   it("dual-panel arrow buttons are disabled without a selection and show a count badge with one", async () => {

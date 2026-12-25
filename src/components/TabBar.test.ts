@@ -19,6 +19,7 @@ vi.hoisted(() => {
 
 import { answer, app, prompt, type Pane, type Tab } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
+import { runAction } from "./actions";
 import TabBar from "./TabBar.svelte";
 
 const pane = (o: Partial<Pane> = {}): Pane => ({
@@ -57,6 +58,7 @@ function setTabs(tabs: Tab[], activeId: string | null = tabs[0]?.id ?? null): vo
 
 let ipc: ReturnType<typeof mockApi>;
 const scrollIntoView = vi.fn();
+const onenter = vi.fn();
 
 beforeEach(() => {
   localStorage.clear();
@@ -85,7 +87,7 @@ describe("TabBar — tabs", () => {
     openLocalIn(null, "/work/api");
     openLocalIn(null, "/work/web");
     const last = app.activeId;
-    render(TabBar);
+    render(TabBar, { onenter });
     await flush();
     expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Projects"]);
     expect(tabGroup("Projects").querySelector("[data-tab-close]")).toBeNull();
@@ -113,14 +115,14 @@ describe("TabBar — tabs", () => {
   it("renders tabs in app.order order; the active tab has aria-current=page", () => {
     app.order = ["t3", "t1", "t2"];
     app.activeId = "t2";
-    render(TabBar);
+    render(TabBar, { onenter });
     expect(tabTitles()).toEqual(["SFTP: web-1", "bash", "web-1"]);
     expect(tabButton("web-1").getAttribute("aria-current")).toBe("page");
     expect(tabButton("bash").hasAttribute("aria-current")).toBe(false);
   });
 
   it("clicking a tab activates it and scrolls it into view", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     scrollIntoView.mockClear();
     await fireEvent.click(tabButton("SFTP: web-1"));
     expect(app.activeId).toBe("t3");
@@ -137,7 +139,7 @@ describe("TabBar — tabs", () => {
       tab({ id: "t7", kind: "local", title: "zsh", panes: [pane({ exited: true })] }),
     );
     app.order.push("t4", "t5", "t6", "t7");
-    render(TabBar);
+    render(TabBar, { onenter });
     // A local tab is connected while it runs: a green dot there would only look like an agent's "done"
     expect(tabButton("bash").textContent).not.toContain("(connected)");
     expect(tabGroup("bash").querySelector('[title="connected"]')).toBeNull();
@@ -150,7 +152,7 @@ describe("TabBar — tabs", () => {
   });
 
   it("vertical mouse wheel scrolls the tab strip horizontally; horizontal scrolling is left alone", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const strip = tabGroup("bash").parentElement!;
     await fireEvent.wheel(strip, { deltaY: 40 });
     expect(strip.scrollLeft).toBe(40);
@@ -159,7 +161,7 @@ describe("TabBar — tabs", () => {
   });
 
   it("a program's OSC 9;4 progress shows as a bar on its tab; clearing it removes the bar", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const pane = app.tabs[0].panes[0];
     pane.progress = { state: 1, value: 40 };
     await tick();
@@ -174,7 +176,7 @@ describe("TabBar — tabs", () => {
   });
 
   it("updates the tab text when the state changes", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     app.connections.c1.status = "closed";
     await tick();
     expect(tabButton("web-1").textContent).toContain("(closed)");
@@ -183,7 +185,7 @@ describe("TabBar — tabs", () => {
 
 describe("TabBar — closing", () => {
   it("the close button closes the tab; closing the active tab activates the one to its right", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: bash" }));
     expect(tabTitles()).toEqual(["web-1", "SFTP: web-1"]);
     expect(app.activeId).toBe("t2");
@@ -191,7 +193,7 @@ describe("TabBar — closing", () => {
 
   it("closing the last tab activates the one to its left; no active tab remains when all are closed", async () => {
     app.activeId = "t3";
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: SFTP: web-1" }));
     expect(app.activeId).toBe("t2");
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: web-1" }));
@@ -202,7 +204,7 @@ describe("TabBar — closing", () => {
 
   it("closing an inactive tab keeps the active tab; terminal focus is requested back", async () => {
     app.activeId = "t3";
-    render(TabBar);
+    render(TabBar, { onenter });
     const seq = app.focusSeq;
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: bash" }));
     await flush();
@@ -211,7 +213,7 @@ describe("TabBar — closing", () => {
   });
 
   it("disconnects SSH when the last tab using the connection closes", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: web-1" }));
     await flush();
     expect(ipc.called("ssh_disconnect")).toBe(false); // the SFTP tab still uses it
@@ -222,7 +224,7 @@ describe("TabBar — closing", () => {
   });
 
   it("middle click closes the tab; other buttons do not", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent(tabButton("web-1"), new MouseEvent("auxclick", { bubbles: true, button: 2 }));
     expect(tabTitles()).toHaveLength(3);
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 });
@@ -235,7 +237,7 @@ describe("TabBar — closing", () => {
 
 describe("TabBar — drag to reorder", () => {
   it("dragging a tab onto another with the pointer reorders them", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     expect(tabGroup("bash").getAttribute("draggable")).toBeNull();
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
@@ -245,7 +247,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("dropping in the same place or releasing without dragging keeps the order", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.pointerDown(tabGroup("web-1"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 20, clientY: 10, pointerId: 1, buttons: 1 });
     await fireEvent.pointerUp(tabGroup("web-1"), { clientX: 20, clientY: 10, pointerId: 1 });
@@ -254,7 +256,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("a drag cancelled with pointercancel does not affect the next drop", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
     await fireEvent.pointerCancel(window, { pointerId: 1 });
@@ -263,7 +265,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("dragged far below the tab bar, a hint says a release moves the tab to a new window; back on the tabs it goes", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(window, { clientX: 10, clientY: 60, pointerId: 1, buttons: 1 });
     expect(document.querySelector("[data-detach-hint]")).toBeNull();
@@ -275,7 +277,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("the dragged tab moves, not its neighbor, when a tab to its left closes; it closing ends the drag, and so does Escape", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const start = async (title: string) => {
       await fireEvent.pointerDown(tabGroup(title), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
       await fireEvent.pointerMove(tabGroup(title), { clientX: 20, clientY: 10, pointerId: 1, buttons: 1 });
@@ -304,7 +306,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("the menu of a tab goes with the tab: its bulk actions would hit every other tab", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("web-1"));
     expect(screen.getByRole("menuitem", { name: "Close tabs to the right" })).toBeTruthy();
     app.tabs = app.tabs.filter((t) => t.id !== "t2");
@@ -315,7 +317,7 @@ describe("TabBar — drag to reorder", () => {
   });
 
   it("movement below the drag threshold keeps the order", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 12, clientY: 10, pointerId: 1, buttons: 1 });
     await fireEvent.pointerUp(tabGroup("SFTP: web-1"), { clientX: 12, clientY: 10, pointerId: 1 });
@@ -325,7 +327,7 @@ describe("TabBar — drag to reorder", () => {
 
 describe("TabBar — toolbar buttons", () => {
   it("the sidebar button toggles its state and reports it with aria-pressed", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const btn = screen.getByRole("button", { name: "Toggle sidebar" });
     expect(btn.getAttribute("aria-pressed")).toBe("true");
     await fireEvent.click(btn);
@@ -334,14 +336,14 @@ describe("TabBar — toolbar buttons", () => {
   });
 
   it("the + button opens and activates a new local terminal tab", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: "New local terminal" }));
     expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Local terminal"]);
     expect(tabButton("Local terminal").getAttribute("aria-current")).toBe("page");
   });
 
   it("turning on multi-exec joins only the active tab's panes and shows a badge; clicking again turns it off", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const btn = screen.getByRole("button", { name: "Multi-exec" });
     expect(btn.getAttribute("aria-pressed")).toBe("false");
     await fireEvent.click(btn);
@@ -359,7 +361,7 @@ describe("TabBar — toolbar buttons", () => {
 
   it("bell activity in a background tab shows a dot that hides when the tab is activated", async () => {
     app.tabs[1].bell = true;
-    render(TabBar);
+    render(TabBar, { onenter });
     expect(tabGroup("web-1").querySelector("[data-bell-dot]")).not.toBeNull();
     await fireEvent.click(tabButton("web-1"));
     await tick();
@@ -369,7 +371,7 @@ describe("TabBar — toolbar buttons", () => {
   it("an agent dot replaces the bell and connection dots; idle agents and the steady bell keep theirs", async () => {
     app.tabs[1].bell = true;
     app.tabs[1].panes = [pane(), pane()];
-    render(TabBar);
+    render(TabBar, { onenter });
     const web = () => tabGroup("web-1");
     const agentDot = () => web().querySelector("[data-agent-state]");
     // No agent: steady bell dot (pulse is only for waiting agents) and the SSH connection dot
@@ -395,14 +397,14 @@ describe("TabBar — toolbar buttons", () => {
   });
 
   it("double-clicking empty space opens a new local terminal", async () => {
-    const { container } = render(TabBar);
+    const { container } = render(TabBar, { onenter });
     const spacer = container.querySelector("[data-tab-spacer]")!;
     await fireEvent.dblClick(spacer);
     expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Local terminal"]);
   });
 
   it("the port forwarding button opens the forwarding tab, or switches to it if open", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const btn = screen.getByRole("button", { name: "Port forwarding" });
     await fireEvent.click(btn);
     await fireEvent.click(tabButton("bash"));
@@ -413,12 +415,12 @@ describe("TabBar — toolbar buttons", () => {
 });
 
 describe("TabBar — tab menu", () => {
-  const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
   // The color submenu closes every tab menu, the notify submenu every terminal tab menu
   const labels = () => allLabels().filter((l) => l !== "Color label" && l !== "Notify me");
 
   it("pins a background tab from the menu, keeps the drag boundary and unpins", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Pin tab" }));
     expect(tabTitles()).toEqual(["web-1", "bash", "SFTP: web-1"]);
@@ -435,7 +437,7 @@ describe("TabBar — tab menu", () => {
 
   it("reopens the last closed terminal with its name and color from the tab menu", async () => {
     Object.assign(app.tabs[0], { title: "Yerel iş", renamed: true, color: "blue" });
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: Yerel iş" }));
     await flush();
     expect(tabTitles()).not.toContain("Yerel iş");
@@ -448,7 +450,7 @@ describe("TabBar — tab menu", () => {
 
   it("keeps a tab opened while the bulk close confirmation is pending", async () => {
     app.tabs[0].panes[0].agent = { app: "codex", state: "working", source: "osc7501", since: 1 };
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await flush();
@@ -460,14 +462,14 @@ describe("TabBar — tab menu", () => {
   });
 
   it("context menu: close items depend on position and work", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Reopen closed tab", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Reopen closed tab Ctrl+Shift+Y", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Reopen closed tab", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Reopen closed tab Ctrl+Shift+Y", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
@@ -475,7 +477,7 @@ describe("TabBar — tab menu", () => {
 
   it("context menu: bulk close leaves pinned tabs open", async () => {
     app.tabs[0].pinned = true;
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
@@ -495,7 +497,7 @@ describe("TabBar — tab menu", () => {
   });
 
   it("Move to new window: offered for terminal tabs only; a tab sharing its connection stays and says why", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("SFTP: web-1"));
     expect(labels()).not.toContain("Move to new window");
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -515,7 +517,7 @@ describe("TabBar — tab menu", () => {
   });
 
   it("dropping a dragged tab far below the tab bar moves it to a new window; dropping on the strip only reorders", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(document.body, { clientX: 10, clientY: 400, pointerId: 1, buttons: 1 });
     await fireEvent.pointerUp(document.body, { clientX: 10, clientY: 400, pointerId: 1 });
@@ -533,7 +535,7 @@ describe("TabBar — tab menu", () => {
 
   it("renaming a tab and closing all tabs work; a connected SSH tab offers a forced Reconnect", async () => {
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
-    render(TabBar);
+    render(TabBar, { onenter });
 
     // A connected SSH tab only offers the forced reconnect
     await fireEvent.contextMenu(tabButton("web-1"));
@@ -564,7 +566,7 @@ describe("TabBar — tab menu", () => {
   });
 
   it("Shift+F10 opens the menu; closing with Esc returns focus to the tab", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const b = tabButton("bash");
     b.focus();
     await fireEvent.keyDown(b, { key: "F10", shiftKey: true });
@@ -578,7 +580,7 @@ describe("TabBar — tab menu", () => {
     ipc = mockApi({ local_open: () => "x", ssh_connect: () => ({ status: "connected", connId: "c9" }) });
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
     app.connections = {};
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("bash"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     await tick();
@@ -592,10 +594,10 @@ describe("TabBar — tab menu", () => {
 });
 
 describe("TabBar — colors, restart and indicators", () => {
-  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
 
   it("the tab menu sets a color for this tab only and goes back to the profile's", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("bash"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
     const radios = () => screen.getAllByRole("menuitemradio");
@@ -617,7 +619,7 @@ describe("TabBar — colors, restart and indicators", () => {
 
   it("the notify submenu arms on/off watches for terminal tabs only", async () => {
     const { toggleWatch, watching } = await import("../lib/notify");
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("SFTP: web-1"));
     expect(labels()).not.toContain("Notify me");
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -639,21 +641,42 @@ describe("TabBar — colors, restart and indicators", () => {
     toggleWatch(app.tabs[0].id, "silence");
   });
 
+  it("Enter and Down on a tab go into it; the tab list and the active tab's menu open by their keys", async () => {
+    render(TabBar, { onenter });
+    onenter.mockClear();
+    await fireEvent.keyDown(tabButton("web-1"), { key: "ArrowDown" });
+    expect(app.activeId).toBe("t2");
+    await fireEvent.keyDown(tabButton("bash"), { key: "Enter" });
+    expect(app.activeId).toBe("t1");
+    expect(onenter).toHaveBeenCalledTimes(2);
+    await fireEvent.keyDown(tabButton("bash"), { key: "End", ctrlKey: true, altKey: true });
+    expect(app.activeId).toBe("t1");
+    runAction("allTabs");
+    await tick();
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "web-1" }));
+    expect(app.activeId).toBe("t2");
+    expect(onenter).toHaveBeenCalledTimes(3);
+    runAction("tabMenu");
+    await tick();
+    // The keys act on the active tab, so only its menu shows them
+    expect(labels()).toContain("Close Ctrl+Shift+W");
+  });
+
   it("a local tab with an ended pane offers Restart; a live one does not", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.contextMenu(tabButton("bash"));
-    expect(labels()).not.toContain("Restart");
+    expect(labels()).not.toContain("Restart Ctrl+Shift+K S C");
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     app.tabs[0].panes[0].exited = true;
     await tick();
     await fireEvent.contextMenu(tabButton("bash"));
-    expect(labels()).toContain("Restart");
+    expect(labels()).toContain("Restart Ctrl+Shift+K S C");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Restart" }));
     expect(app.tabs[0].panes[0]).toMatchObject({ exited: false, key: 1 });
   });
 
   it("the broadcast badge is an icon, unlike the status dot; the close tooltip names the close-tab shortcut", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.click(screen.getByRole("button", { name: /Multi-exec/ }));
     const badge = tabGroup("bash").querySelector("[data-broadcast-badge]");
     expect(badge?.querySelector("svg")).not.toBeNull();
@@ -667,7 +690,7 @@ describe("TabBar — colors, restart and indicators", () => {
 
 describe("TabBar — overflow and rename request", () => {
   it("Home and End activate the first and last tab and move focus", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     await fireEvent.keyDown(tabButton("web-1"), { key: "End" });
     expect(app.activeId).toBe("t3");
     expect(document.activeElement).toBe(tabButton("SFTP: web-1"));
@@ -689,7 +712,7 @@ describe("TabBar — overflow and rename request", () => {
       },
     );
     try {
-      render(TabBar);
+      render(TabBar, { onenter });
       await flush();
       expect(screen.queryByRole("button", { name: "All tabs" })).toBeNull();
       const strip = tabGroup("bash").parentElement!;
@@ -719,7 +742,7 @@ describe("TabBar — overflow and rename request", () => {
   });
 
   it("app.renameId (command palette) opens the tab's name field", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     app.renameId = "t2";
     await flush();
     const input = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
@@ -728,7 +751,7 @@ describe("TabBar — overflow and rename request", () => {
   });
 
   it("a rename ended by a click elsewhere leaves the focus there; Enter returns it to the tab", async () => {
-    render(TabBar);
+    render(TabBar, { onenter });
     const field = async () => {
       app.renameId = "t2";
       await flush();
@@ -753,7 +776,7 @@ describe("TabBar — overflow and rename request", () => {
     resetProjectColors();
     app.tabs[0].panes[0].localCwd = "/home/user/xaxa-terminal";
     setProjectColor("\n/home/user/xaxa-terminal", "blue");
-    render(TabBar);
+    render(TabBar, { onenter });
     await flush();
     const group = tabGroup("xaxa-terminal");
     expect(group.querySelector("[data-tab-color='blue']")).not.toBeNull();
@@ -768,10 +791,10 @@ describe("TabBar — overflow and rename request", () => {
 
 describe("TabBar — accessibility", () => {
   it("all controls have accessible names (with and without tabs)", () => {
-    const { container, unmount } = render(TabBar);
+    const { container, unmount } = render(TabBar, { onenter });
     expectAccessibleNames(container);
     unmount();
     setTabs([]);
-    expectAccessibleNames(render(TabBar).container);
+    expectAccessibleNames(render(TabBar, { onenter }).container);
   });
 });

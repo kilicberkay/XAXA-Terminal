@@ -62,5 +62,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Abas",
   "palette.groupPanes": "Painéis",
-  "palette.groupPanels": "Painéis laterais"
+  "palette.groupPanels": "Painéis laterais",
+  "palette.groupFiles": "Arquivos",
+  "palette.toastAction": "Ação da última mensagem (Desfazer…)"
 }

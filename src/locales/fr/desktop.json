@@ -126,5 +126,6 @@
   "desktop.lockRequested": "Demande de verrouillage envoyée",
   "desktop.clipboardTextOnly": "Seul du texte peut être collé sur l'ordinateur distant. Les images et fichiers copiés ici ne sont pas envoyés.",
   "desktop.resizeUnsupported": "Ce serveur ne peut pas modifier la taille du bureau pendant une session.",
-  "desktop.clipboardUnsupported": "Cette session n’a pas de presse-papiers partagé."
+  "desktop.clipboardUnsupported": "Cette session n’a pas de presse-papiers partagé.",
+  "desktop.sendCtrlAltDel": "Envoyer Ctrl+Alt+Suppr"
 }

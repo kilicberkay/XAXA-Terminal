@@ -1897,8 +1897,8 @@ describe("TerminalPane — clipboard", () => {
     const { ipc, container, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
-    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(labels()).toEqual(["Paste", "Select all", "Find…", "Clear", "Reset terminal", "Split side by side", "Split top and bottom", "Open in this pane…"]);
+    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
@@ -1906,7 +1906,7 @@ describe("TerminalPane — clipboard", () => {
 
     term.selection = "selected";
     await fireEvent.contextMenu(host);
-    expect(labels()[0]).toBe("Copy");
+    expect(labels()[0]).toBe("Copy Ctrl+Shift+C");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
     expect(clipboard.writeText).toHaveBeenCalledWith("selected");
 

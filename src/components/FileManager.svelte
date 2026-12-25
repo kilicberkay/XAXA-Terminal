@@ -150,7 +150,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, fmtNumber, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
-  import { settings } from "../lib/settings.svelte";
+  import { actionKeys, actionLabel, type ActionId } from "../lib/leaderKeys";
+  import { keyHint, settings } from "../lib/settings.svelte";
 
   import { errorText, failuresText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { cancelTransfer, enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
@@ -159,7 +160,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   import TransferList from "./fm/TransferList.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, formatSize, parentPath, relativeParts } from "./fm/util";
-  import Icon from "./Icon.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
+  import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import { movedFiles, snapshot, type Snapshot } from "./fm/moveSource";
@@ -232,6 +234,32 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
     pane?.focusFilter();
   }
+  /** The file commands of the palette and the key menu, for the pane focused last; only of the file manager in view */
+  function fileItems(): ActionItem[] {
+    const tab = root?.closest<HTMLElement>("[data-tab-panel]")?.dataset.tabPanel;
+    if (!root || (tab && tab !== app.activeId)) return [];
+    const dual = layout === "dual";
+    const local = dual && activeSide === "local";
+    const pane = local ? localPane : remotePane;
+    const selection = pane?.getSelected() ?? [];
+    const item = (action: ActionId, icon: IconName, run: () => void): ActionItem =>
+      viewItem(t("palette.groupFiles"), icon, actionLabel(action), run, action);
+    const send = (move: boolean) => () => requestTransfer(local ? "upload" : "download", selection, move);
+    return [
+      item("fileFocus", "folder", () => {
+        const inside = (local ? localBox : remoteBox)?.contains(document.activeElement);
+        (dual && inside ? (local ? remotePane : localPane) : pane)?.focusList();
+      }),
+      ...(selection.length ? [item("fileCopy", local ? "upload" : "download", send(false)), item("fileMove", "folder", send(true))] : []),
+      item("newFolder", "folder-plus", () => pane?.newFolder()),
+      ...(selection.length === 1 ? [item("fileRename", "pencil", () => pane?.rename())] : []),
+      item("hiddenFiles", "eye", () => pane?.toggleShowHidden()),
+      ...(dual ? [item("fileCompare", "check", () => (comparing = !comparing))] : []),
+      item("fileFilter", "search", () => pane?.focusFilter()),
+    ];
+  }
+  onMount(() => addViewItems(fileItems));
+
   /** OS drag over a pane: the side and the folder a drop would go to */
   let osDrop = $state<{ side: "local" | "remote"; dir: string; row: boolean } | null>(null);
 
@@ -1366,7 +1394,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 <div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
   {#if layout === "dual"}
     <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
-      <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
+      <button type="button" class="btn btn-xs" title={keyHint(t("fm.compare"), actionKeys("fileCompare"))} aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
       {#if comparing}
@@ -1420,7 +1448,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           type="button"
           class="btn relative size-8 p-0"
           aria-label={t("fm.upload")}
-          title={t("fm.uploadSelectionTitle")}
+          title={keyHint(t("fm.uploadSelectionTitle"), "F6")}
           disabled={localSelectedCount === 0}
           onclick={() => requestTransfer("upload")}
         >
@@ -1436,7 +1464,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           type="button"
           class="btn relative size-8 p-0"
           aria-label={t("fm.download")}
-          title={t("fm.downloadSelectionTitle")}
+          title={keyHint(t("fm.downloadSelectionTitle"), "F6")}
           disabled={remoteSelectedCount === 0}
           onclick={() => requestTransfer("download")}
         >

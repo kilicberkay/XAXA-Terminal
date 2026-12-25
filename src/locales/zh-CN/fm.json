@@ -242,5 +242,8 @@
   },
   "fm.pasteOtherConnection": "这些项目只能粘贴到复制它们时所用的连接。",
   "fm.stoppedEarly": "文件面板在全部完成之前已关闭。未处理的项目：{count} 个。",
-  "fm.dropBehindDialog": "由于有对话框打开，已忽略拖放的文件。请关闭对话框后重新拖放。"
+  "fm.dropBehindDialog": "由于有对话框打开，已忽略拖放的文件。请关闭对话框后重新拖放。",
+  "fm.focusList": "转到文件列表 / 另一侧",
+  "fm.copyOther": "复制到另一侧",
+  "fm.moveOther": "移动到另一侧"
 }

@@ -17,5 +17,6 @@
   "tabMenu.notify": "Notificarme",
   "tabMenu.notifyActivity": "Con nueva salida",
   "tabMenu.notifySilence": "Cuando la salida se detenga (30 s)",
-  "tabMenu.notifyCommand": "Cuando termine el comando"
+  "tabMenu.notifyCommand": "Cuando termine el comando",
+  "tabMenu.open": "Menú de la pestaña"
 }

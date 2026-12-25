@@ -445,7 +445,9 @@
         : SHORTCUT_IDS.find(
             (x) => shortcut(x) === combo && !(shellKey && altPrintable && settings.shortcuts[x] === undefined),
           );
-    const inEditable = !inTerminal && e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
+    // A view-only remote screen takes no keys, though its hidden field has the focus
+    const watching = e.target instanceof Element && !!e.target.closest("[data-desktop-view-only]");
+    const inEditable = !inTerminal && !watching && e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
@@ -460,7 +462,7 @@
       // Only Ctrl+Shift+Z stays redo inside editable text fields
       if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && inEditable) return blockBrowserKeys(e, inTerminal);
       // Ctrl+Shift+Left/Right selects by word in text fields and on a remote screen (its canvas has the focus)
-      if ((id === "tabLeft" || id === "tabRight") && /\+Arrow(Left|Right)$/.test(combo) && (inEditable || e.target instanceof HTMLCanvasElement))
+      if ((id === "tabLeft" || id === "tabRight") && /\+Arrow(Left|Right)$/.test(combo) && (inEditable || (e.target instanceof HTMLCanvasElement && !watching)))
         return blockBrowserKeys(e, inTerminal);
       // The key menu would leave an open context menu hanging behind it
       if (id === "leader" && e.target instanceof Element && e.target.closest('[role="menu"]')) return blockBrowserKeys(e, inTerminal);
@@ -481,10 +483,10 @@
   const TAB_STEPS = new Set<ShortcutId>(["tabLeft", "tabRight", "nextTab", "prevTab"]);
 
   /** After a switch by keyboard: the terminal takes the focus itself; a file list, else the tab, gets it here */
-  async function focusTabContent(): Promise<void> {
+  async function focusTabContent(remote = false): Promise<void> {
     const kind = activeTab()?.kind;
     // A remote screen would take the focus, and with it the next press of the arrow
-    if (kind !== "rdp" && kind !== "vnc") app.focusSeq++;
+    if (remote || (kind !== "rdp" && kind !== "vnc")) app.focusSeq++;
     await tick();
     const panel = document.querySelector<HTMLElement>(`[data-tab-panel="${CSS.escape(app.activeId ?? "")}"]`);
     const active = document.activeElement;
@@ -582,7 +584,7 @@
   <div class="relative flex min-h-0 flex-1">
     {#if app.sidebarOpen && !tabWindow}<Sidebar />{/if}
     <div class="flex min-w-0 flex-1 flex-col">
-      <TabBar />
+      <TabBar onenter={() => void focusTabContent(true)} />
       <div class="relative flex min-h-0 flex-1">
         <main class="relative min-w-0 flex-1">
       {#if !app.activeId && !tabWindow}<Home />{/if}

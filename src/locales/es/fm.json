@@ -270,5 +270,8 @@
   },
   "fm.pasteOtherConnection": "Estos elementos solo se pueden pegar en la conexión desde la que se copiaron.",
   "fm.stoppedEarly": "El panel de archivos se cerró antes de terminar. Elementos sin procesar: {count}.",
-  "fm.dropBehindDialog": "Se ignoraron los archivos soltados porque hay un cuadro de diálogo abierto. Ciérralo y vuelve a soltarlos."
+  "fm.dropBehindDialog": "Se ignoraron los archivos soltados porque hay un cuadro de diálogo abierto. Ciérralo y vuelve a soltarlos.",
+  "fm.focusList": "Ir a la lista de archivos / al otro lado",
+  "fm.copyOther": "Copiar al otro lado",
+  "fm.moveOther": "Mover al otro lado"
 }

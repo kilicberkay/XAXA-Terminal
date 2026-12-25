@@ -24,6 +24,7 @@ import {
   jumpBack,
   jumpToPane,
   showProjects,
+  showSessions,
   lockVault,
   moveActiveTab,
   openForwards,
@@ -55,11 +56,12 @@ import {
   workspaces,
   type Tab,
 } from "../lib/app.svelte";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { version } from "../../package.json";
 import { countAgents } from "../lib/agentStatus";
 import { api } from "../lib/api";
 import { closeDrawer, drawer, openDrawer } from "../lib/drawer.svelte";
-import { isRtl, t } from "../lib/i18n.svelte";
+import { fmtNumber, isRtl, t } from "../lib/i18n.svelte";
 import { actionLabel, LEADER_KEYS, type ActionId } from "../lib/leaderKeys";
 import { getRecipe } from "../lib/projectRecipes.svelte";
 import { openSavedProject, pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
@@ -68,11 +70,11 @@ import { getProtocolMeta, tabKindIcon } from "../lib/protocols";
 import { FIXED_KEYS, settings, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
 import { rankSnippetsForProfile } from "../lib/snippets";
 import { moveTabToWindow } from "../lib/tabWindows.svelte";
-import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
-import { canPauseTransfer, clearFinished, pauseAll, resumeAll, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
+import { actionToast, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
+import { cancelTransfers, canPauseTransfer, clearFinished, pauseAll, resumeAll, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
 import { bugReportUrl } from "../lib/updates.svelte";
 import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
-import { openGitBranch, openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
+import { openGitBranch, openGitChanges, openGitWorktree, syncRepo } from "./GitDialogs.svelte";
 import type { IconName } from "./Icon.svelte";
 import { layoutLabel } from "./LayoutPicker.svelte";
 import { requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
@@ -96,33 +98,27 @@ export interface ActionItem {
 
 /** Actions that only a mounted view can run (file manager, remote desktop…); each view adds one function, [] while hidden */
 export const viewItems = new Set<() => ActionItem[]>();
+/** For onMount: the view's commands are listed until it goes */
+export function addViewItems(items: () => ActionItem[]): () => void {
+  viewItems.add(items);
+  return () => void viewItems.delete(items);
+}
+/** A command of a view; without an action id it is in the palette only */
+export const viewItem = (categoryLabel: string, icon: IconName, label: string, run: () => void, action?: ActionId): ActionItem => ({
+  id: `action:${action ?? label}`,
+  category: "action",
+  categoryLabel,
+  label,
+  icon,
+  action,
+  run,
+});
 
 /** The project a git command is about: the one focused in the Projects view, else the focused pane's */
 function currentProjectKey(from: Element | null): string | undefined {
-  const row = from?.closest<HTMLElement>("[data-project-header], [data-inactive-project]")?.dataset;
+  const row = from?.closest<HTMLElement>("[data-project-header], [data-inactive-project], [data-group]")?.dataset;
   const tab = activeTab();
-  return row?.projectHeader ?? row?.inactiveProject ?? (tab && paneProject(tab, focusedPane(tab))?.key);
-}
-
-const syncing = new Set<string>();
-
-/** Fetch, pull or push without the Git changes dialog; one at a time per repository */
-async function syncRepo(repo: { root: string; distro: string | null; name: string }, op: "fetch" | "pull" | "push"): Promise<void> {
-  const key = projectKey(repo.root, repo.distro);
-  if (syncing.has(key)) return;
-  syncing.add(key);
-  toast(`${repo.name}: ${t(`git.${op}`)}…`, "info", 0);
-  const running = toasts.at(-1)?.id;
-  try {
-    await api.gitSync(repo.root, repo.distro, op);
-    toast(`${repo.name}: ${t(`git.syncDone.${op}`)}`, "success");
-  } catch (e) {
-    toast(`${repo.name}: ${errorText(e)}`, "error");
-  } finally {
-    syncing.delete(key);
-    if (running !== undefined) dismiss(running);
-    forceRefreshRepo(repo.root, repo.distro);
-  }
+  return row?.projectHeader ?? row?.inactiveProject ?? row?.group ?? (tab && paneProject(tab, focusedPane(tab))?.key);
 }
 
 /** Moves the focused pane's divider one step in the arrow's direction (the one after it, or before it at the end) */
@@ -208,13 +204,21 @@ export function commandItems(from: Element | null = null): ActionItem[] {
       branch: head?.branch ?? head?.sha ?? undefined,
     });
   }
-  // Recent ones without their branch: reading HEAD of every recent folder is not worth it here
+  // Recent ones without their branch, but for the focused one: reading HEAD of every recent folder is not worth it here
   for (const r of recentProjects()) {
     const distro = r.distro ?? shellDistro(r.shell ?? null);
     const k = projectKey(r.path, distro);
     if (seenProjectKeys.has(k)) continue;
     seenProjectKeys.add(k);
-    projectEntries.push({ key: k, name: r.name, path: r.path, distro, shell: r.shell ?? (distro ? `wsl:${distro}` : null) });
+    const head = k === currentKey && !distro ? folderHead(r.path, distro) : null;
+    projectEntries.push({
+      key: k,
+      name: r.name,
+      path: r.path,
+      distro,
+      shell: r.shell ?? (distro ? `wsl:${distro}` : null),
+      branch: head?.branch ?? head?.sha ?? undefined,
+    });
   }
   for (const p of projectEntries) {
     const pinIdx = pinnedIndex(p.path, p.distro);
@@ -297,7 +301,7 @@ export function commandItems(from: Element | null = null): ActionItem[] {
           run: () => openGitWorktree(repo),
         },
       );
-      // Only for the current project: the same four for every project would bury the rest of the list
+      // Only for the current project: the same for every project would bury the rest of the list
       if (current) {
         const item = (action: ActionId, icon: IconName, run: () => void): ActionItem => ({
           id: `project:${action}:${p.key}`,
@@ -311,6 +315,10 @@ export function commandItems(from: Element | null = null): ActionItem[] {
           run,
         });
         items.push(
+          item("commit", "check", () => openGitChanges(repo, "commit")),
+          item("stageAll", "plus", () => openGitChanges(repo, "stageAll")),
+          item("switchBranch", "git-branch", () => openGitChanges(repo, "switchBranch")),
+          item("gitRefresh", "refresh", () => openGitChanges(repo)),
           item("newBranch", "git-branch", () => openGitBranch(repo)),
           item("gitFetch", "refresh", () => void syncRepo(repo, "fetch")),
           item("gitPull", "arrow-down", () => void syncRepo(repo, "pull")),
@@ -617,6 +625,8 @@ export function commandItems(from: Element | null = null): ActionItem[] {
         action: "showProjects",
         run: showProjects,
       },
+      viewItem(t("sidebar.sessions"), "search", actionLabel("sessionSearch"), () => showSessions("sessions-search"), "sessionSearch"),
+      viewItem(t("sidebar.sessions"), "zap", actionLabel("quickConnect"), () => showSessions("quick-connect"), "quickConnect"),
     );
   if (drawer.open)
     items.push({
@@ -752,6 +762,23 @@ export function commandItems(from: Element | null = null): ActionItem[] {
       detail: t("status.transfers"),
       icon: active.length ? "pause" : "play",
       run: () => connsWith("queued", "running", "paused").forEach((c) => (active.length ? pauseAll(c) : resumeAll(c))),
+    });
+
+  const cancellable = () => transfers.filter((x) => ["running", "queued", "paused"].includes(x.status) || (x.status === "error" && x.retryAt !== null));
+  if (cancellable().length)
+    items.push({
+      id: "action:cancel-transfers",
+      action: "cancelTransfers",
+      category: "action",
+      categoryLabel: actionCat,
+      label: t("fmTransfers.cancelAll"),
+      detail: t("status.transfers"),
+      icon: "x",
+      run: () =>
+        void ask(t("fmTransfers.cancelAllConfirm", { count: fmtNumber(cancellable().length) }), { title: t("fmTransfers.cancelAll"), kind: "warning" }).then(
+          (ok) => ok && cancelTransfers(cancellable()),
+          (e: unknown) => toast(errorText(e), "error"),
+        ),
     });
 
   const cur = activeTab();
@@ -1004,6 +1031,21 @@ export function commandItems(from: Element | null = null): ActionItem[] {
         icon: "x",
         run: () => void requestCloseUnpinned(others),
       });
+  }
+
+  // Undo and the like go with their toast, which a key must reach in time
+  const last = actionToast();
+  if (last?.action) {
+    const { id, action, message } = last;
+    items.push({
+      ...viewItem(actionCat, "undo", action.label, () => {
+        // It may be gone by now, and its action with it
+        if (!toasts.some((x) => x.id === id)) return;
+        action.run();
+        dismiss(id);
+      }, "toastAction"),
+      detail: message,
+    });
   }
 
   for (const view of viewItems) items.push(...view());

@@ -5,6 +5,7 @@ import { answer, app, handleSshClosed, handleTermExit, launchInNewPane, openLoca
 import { settings } from "../lib/settings.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
+import { commandItems } from "./actions";
 import TerminalTab from "./TerminalTab.svelte";
 import { fitSize, resetFakes, terms } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -111,6 +112,21 @@ describe("TerminalTab — panes", () => {
     connected({ status: "connected", connId: "c1" });
     await flush();
     expect(btn("Search in terminal").disabled).toBe(false);
+  });
+
+  it("toolbar commands that Tab cannot reach from the shell are in the palette while the tab is in view", async () => {
+    const { tab } = await mountLocal();
+    setLayout(tab, { cols: 2, rows: 1 });
+    await flush();
+    setLayout(tab, { cols: 1, rows: 1 });
+    await flush();
+    const hidden = () => commandItems().filter((i) => i.id.includes("Hidden"));
+    expect(hidden()).toHaveLength(1);
+    const before = tab.panes[0].id;
+    hidden()[0].run(false);
+    expect(tab.panes[0].id).not.toBe(before);
+    app.activeId = "other";
+    expect(hidden()).toEqual([]);
   });
 
   it("a second click on a menu's button closes the menu: record, hidden panes and the empty cell's launcher", async () => {

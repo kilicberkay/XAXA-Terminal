@@ -17,5 +17,6 @@
   "tabMenu.notify": "أعلمني",
   "tabMenu.notifyActivity": "عند وصول مخرجات جديدة",
   "tabMenu.notifySilence": "عند توقف المخرجات (30 ث)",
-  "tabMenu.notifyCommand": "عند انتهاء الأمر"
+  "tabMenu.notifyCommand": "عند انتهاء الأمر",
+  "tabMenu.open": "قائمة علامة التبويب"
 }

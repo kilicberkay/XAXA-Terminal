@@ -59,5 +59,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Tabs",
   "palette.groupPanes": "Bereiche",
-  "palette.groupPanels": "Seitenleisten"
+  "palette.groupPanels": "Seitenleisten",
+  "palette.groupFiles": "Dateien",
+  "palette.toastAction": "Aktion der letzten Meldung (Rückgängig…)"
 }

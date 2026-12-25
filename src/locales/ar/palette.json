@@ -71,5 +71,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "التبويبات",
   "palette.groupPanes": "الأجزاء",
-  "palette.groupPanels": "اللوحات الجانبية"
+  "palette.groupPanels": "اللوحات الجانبية",
+  "palette.groupFiles": "الملفات",
+  "palette.toastAction": "إجراء آخر رسالة (تراجع…)"
 }

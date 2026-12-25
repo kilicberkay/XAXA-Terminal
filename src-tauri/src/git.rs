@@ -5046,6 +5046,20 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             .unwrap();
         let branches = git_branches(s(&repo), None).await.unwrap();
         assert!(branches.iter().any(|b| b.name == "feat/test" && b.current));
+        // Never an option; an existing name is refused with git's own words
+        for option in ["-f", "--orphan", "--detach", "-"] {
+            for create in [true, false] {
+                assert_eq!(
+                    git_checkout(s(&repo), None, option.into(), Some(create)).await,
+                    Err("err.git.branchName".into()),
+                    "{option}"
+                );
+            }
+        }
+        let taken = git_checkout(s(&repo), None, "main".into(), Some(true))
+            .await
+            .unwrap_err();
+        assert!(taken.contains("main") && taken.contains("exists"), "{taken}");
         crate::types::api_ts::assert_matches(
             "GitBranch",
             &serde_json::to_value(&branches[0]).unwrap(),

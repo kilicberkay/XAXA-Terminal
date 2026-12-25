@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
+  import { keyHint } from "../lib/settings.svelte";
   import DiscardNotice from "./DiscardNotice.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -309,7 +310,7 @@
         class="btn btn-ghost btn-sm"
         disabled={ops.length === 0}
         onclick={undo}
-        title="{t('desktop.annotateUndo')} (Ctrl+Z)"
+        title={keyHint(t("desktop.annotateUndo"), "Ctrl+Z")}
       >
         <Icon name="arrow-left" size={14} class="rtl:-scale-x-100" />
         <span>{t("desktop.annotateUndo")}</span>

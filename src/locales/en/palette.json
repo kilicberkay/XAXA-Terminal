@@ -59,5 +59,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Tabs",
   "palette.groupPanes": "Panes",
-  "palette.groupPanels": "Side panels"
+  "palette.groupPanels": "Side panels",
+  "palette.groupFiles": "Files",
+  "palette.toastAction": "Action of the last message (Undo…)"
 }

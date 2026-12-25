@@ -742,4 +742,140 @@ describe("GitChangesDialog", () => {
     await settle();
     expect(dialog.querySelectorAll("[data-file-row]")).toHaveLength(5);
   });
+
+  describe("by keyboard", () => {
+    const file = (path: string, o: Partial<GitChange> = {}): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true, ...o });
+    const open = async (props: Record<string, unknown> = {}, files = ["a.ts", "b.ts", "c.ts"].map((p) => file(p)), handlers: Record<string, (a: Record<string, unknown>) => unknown> = {}) => {
+      const ipc = mockApi({
+        git_changed_files: () => ({ root: "/r", files, truncated: false }),
+        git_file_diff: () => DIFFS["src/a.ts"],
+        git_branches: () => [{ name: "main", current: true }, { name: "dev", current: false }],
+        ...handlers,
+      });
+      render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {}, ...props });
+      await settle();
+      await settle();
+      return ipc;
+    };
+    const press = async (key: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key, code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true, ...init });
+      document.activeElement!.dispatchEvent(e);
+      for (let i = 0; i < 4; i++) await settle();
+      return e;
+    };
+    const at = () => (document.activeElement as HTMLElement).closest<HTMLElement>("[data-file]")?.dataset.file;
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    it("the file list is one Tab stop; arrows show the files, Space stages, Enter goes into the diff", async () => {
+      const ipc = await open();
+      expect(at()).toBe("a.ts");
+      const list = screen.getByRole("list", { name: "Changed files" });
+      const stops = () => [...list.querySelectorAll("button")].filter((b) => b.tabIndex === 0).map((b) => b.closest<HTMLElement>("li")!.dataset.file);
+      expect(stops()).toEqual(["a.ts"]);
+      await press("ArrowDown");
+      expect(at()).toBe("b.ts");
+      expect(stops()).toEqual(["b.ts"]);
+      expect(ipc.argsOf("git_file_diff").at(-1)).toMatchObject({ file: "b.ts" });
+      await press("End");
+      expect(at()).toBe("c.ts");
+      await press("ArrowDown");
+      expect(at()).toBe("c.ts");
+      await press(" ");
+      expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["c.ts"] }]);
+      expect(at()).toBe("c.ts");
+      await press("Enter");
+      await settle();
+      expect(document.activeElement!.closest("[data-diff]")).toBeTruthy();
+    });
+
+    it("a held arrow reads only the file it stops at", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const ipc = await open();
+        const read = ipc.argsOf("git_file_diff").length;
+        await press("ArrowDown", { repeat: true });
+        await press("ArrowDown", { repeat: true });
+        expect(at()).toBe("c.ts");
+        expect(ipc.argsOf("git_file_diff")).toHaveLength(read);
+        vi.advanceTimersByTime(200);
+        await settle();
+        expect(ipc.argsOf("git_file_diff").slice(read)).toMatchObject([{ file: "c.ts" }]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("D only asks, however often or long it is pressed; Enter on the question answers it, Esc takes it back", async () => {
+      const ipc = await open();
+      await press("ArrowDown");
+      await press("d");
+      await press("d", { repeat: true });
+      await press("d");
+      expect(ipc.called("git_discard")).toBe(false);
+      expect(document.activeElement).toBe(button("Discard changes?: b.ts"));
+      // The question goes, the dialog stays
+      expect((await press("Escape")).defaultPrevented).toBe(true);
+      expect(at()).toBe("b.ts");
+      button("Discard changes: b.ts").focus();
+      // A held Enter would press the button again and answer its own question: the browser's click is prevented
+      expect((await press("Enter")).defaultPrevented).toBe(false);
+      await fireEvent.click(document.activeElement!);
+      expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+      expect(ipc.called("git_discard")).toBe(false);
+      await fireEvent.click(button("Discard changes?: b.ts"));
+      await settle();
+      expect(ipc.argsOf("git_discard")).toMatchObject([{ file: "b.ts" }]);
+    });
+
+    it("the key menu's git letters work alone, except in a text field; Ctrl+Enter commits from the message", async () => {
+      const ipc = await open();
+      await press("p");
+      await press("P", { shiftKey: true });
+      await press("f");
+      await press("a");
+      expect(ipc.argsOf("git_sync").map((a) => a.op)).toEqual(["pull", "push", "fetch"]);
+      expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["a.ts", "b.ts", "c.ts"] }]);
+      await press("b");
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Switch branch" }));
+      await press("p");
+      button("Fetch").focus();
+      await press("c");
+      const message = screen.getByRole("textbox", { name: "Commit message…" });
+      expect(document.activeElement).toBe(message);
+      for (const key of ["p", "d", "a", " "]) expect((await press(key)).defaultPrevented).toBe(false);
+      expect(ipc.argsOf("git_sync")).toHaveLength(3);
+      await fireEvent.input(message, { target: { value: "fix: x" } });
+      await press("Enter", { ctrlKey: true });
+      await settle();
+      expect(ipc.argsOf("git_commit")).toMatchObject([{ message: "fix: x" }]);
+    });
+
+    it("N opens the new branch dialog on top, whose keys are its own", async () => {
+      const ipc = await open();
+      await press("n");
+      const field = screen.getByRole("textbox", { name: "New branch" });
+      expect(document.activeElement).toBe(field);
+      within(screen.getByRole("dialog", { name: "New branch" })).getByRole("button", { name: "Cancel" }).focus();
+      await press("p");
+      expect(ipc.called("git_sync")).toBe(false);
+    });
+
+    it.each([
+      ["commit", () => screen.getByRole("textbox", { name: "Commit message…" })],
+      ["stageAll", () => button("Stage all")],
+      ["switchBranch", () => screen.getByRole("combobox", { name: "Switch branch" })],
+    ] as const)("opened for %s it starts there", async (start, target) => {
+      const ipc = await open({ start });
+      expect(document.activeElement).toBe(target());
+      expect(ipc.called("git_stage")).toBe(false);
+    });
+
+    it("an agent's review has the arrows, but nothing that changes files", async () => {
+      const ipc = await open({ review: { base: null, paths: ["a.ts", "b.ts"] } });
+      await press("ArrowDown");
+      expect(at()).toBe("b.ts");
+      for (const key of [" ", "d", "a", "p"]) await press(key);
+      expect(["git_stage", "git_discard", "git_sync"].filter((c) => ipc.called(c))).toEqual([]);
+    });
+  });
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { version } from "../../package.json";
   import {
     activeTab,
@@ -31,7 +31,8 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import { bugReportUrl, releaseUrl, REPO_URL } from "../lib/updates.svelte";
   import { formatSize } from "./fm/util";
-  import Icon from "./Icon.svelte";
+  import { addViewItems, viewItem } from "./actions";
+  import Icon, { type IconName } from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
   import { windowView } from "../lib/windowView.svelte";
@@ -321,6 +322,20 @@
       { label: t("status.noticesClear"), icon: "trash", sep: true, run: () => agentNotices.clear() },
     ];
   }
+  /** Out of a terminal the bar cannot be reached with Tab: the palette lists its menus and the speed limit */
+  onMount(() =>
+    addViewItems(() => {
+      const press = (kind: string, icon: IconName, label: string) => {
+        const el = bar?.querySelector<HTMLElement>(`[data-status-menu="${kind}"]`);
+        return el ? [viewItem(t("palette.actions"), icon, label, () => el.click())] : [];
+      };
+      return [
+        ...press("agents", "activity", t("status.agentList")),
+        ...press("notices", "bell", t("status.notices")),
+        ...press("limit", "zap", t("status.speedLimit")),
+      ];
+    }),
+  );
   const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
   const xfer = $derived(transferSummary());
@@ -394,6 +409,7 @@
           aria-haspopup="menu"
           aria-expanded={menu?.kind === "agents"}
           title={t("status.agentList")}
+          data-status-menu="agents"
           onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
         >
           {@render counter("working", text)}
@@ -414,6 +430,7 @@
           aria-expanded={menu?.kind === "agents"}
           title={t("status.agentList")}
           data-agent-list-trigger
+          data-status-menu="agents"
           onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
         >
           <Icon name="chevron-up" size={14} />
@@ -428,6 +445,7 @@
           aria-haspopup="menu"
           aria-expanded={menu?.kind === "notices"}
           title={text}
+          data-status-menu="notices"
           onclick={(e) => openMenu("notices", e.currentTarget, noticeItems())}
         >
           <Icon name="bell" size={14} />
@@ -465,6 +483,7 @@
       aria-label={t("status.speedLimit")}
       aria-pressed={!speedLimit.paused}
       title={t(speedLimit.paused ? "status.speedLimitPaused" : "status.speedLimitOn")}
+      data-status-menu="limit"
       onclick={() => (speedLimit.paused = !speedLimit.paused)}
     >
       <Icon name="zap" size={14} />

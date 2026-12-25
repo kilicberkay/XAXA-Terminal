@@ -17,5 +17,6 @@
   "fmMenu.extractHere": "Hier entpacken",
   "fmMenu.preview": "Vorschau",
   "fmMenu.showLinkTarget": "Linkziel anzeigen",
-  "fmMenu.reveal": "Im Dateimanager anzeigen"
+  "fmMenu.reveal": "Im Dateimanager anzeigen",
+  "fmMenu.cut": "Ausschneiden"
 }

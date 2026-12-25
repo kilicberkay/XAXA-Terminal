@@ -56,5 +56,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "标签页",
   "palette.groupPanes": "窗格",
-  "palette.groupPanels": "侧边面板"
+  "palette.groupPanels": "侧边面板",
+  "palette.groupFiles": "文件",
+  "palette.toastAction": "上一条消息的操作（撤销…）"
 }

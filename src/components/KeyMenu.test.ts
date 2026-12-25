@@ -23,7 +23,7 @@ import { activeTab, app, openLocal } from "../lib/app.svelte";
 import { drawer } from "../lib/drawer.svelte";
 import { resetHeads } from "../lib/projects.svelte";
 import { settings } from "../lib/settings.svelte";
-import { toasts } from "../lib/toast.svelte";
+import { toast, toasts } from "../lib/toast.svelte";
 import { resetFakes } from "./terminal-fakes";
 
 const menu = () => document.querySelector<HTMLDialogElement>("dialog.key-menu")!;
@@ -208,6 +208,26 @@ describe("key menu", () => {
     await flush();
   });
 
+  it("Z runs the last message's action, S F and S Q open the sidebar at their fields", async () => {
+    await start();
+    const undo = vi.fn();
+    toast("Deleted web-1", "info", 6000, { label: "Undo", run: undo });
+    toast("Copied");
+    await leader();
+    await type("z");
+    expect(undo).toHaveBeenCalledOnce();
+    expect(toasts.map((x) => x.message)).toEqual(["Copied"]);
+    await leader();
+    expect(entries()).not.toContain("Z");
+    app.sidebarOpen = false;
+    app.sidebarView = "projects";
+    await type("s", "f");
+    expect(focused().id).toBe("sessions-search");
+    await leader();
+    await type("s", "q");
+    expect(focused().id).toBe("quick-connect");
+  });
+
   it("G N asks for the new branch", async () => {
     await start();
     await leader();
@@ -354,6 +374,18 @@ describe("moving between tabs with the arrow keys", () => {
     right();
     expect(at()).toBe(4);
     next?.(0);
+  });
+
+  it("a view-only remote screen takes no keys: the app's work on it, its hidden field included", async () => {
+    await start(2);
+    for (const tag of ["textarea", "canvas"]) {
+      const el = document.createElement(tag);
+      el.dataset.desktopViewOnly = "";
+      document.body.append(el);
+      expect(chord("ArrowRight", {}, el).prevented, tag).toBe(true);
+      el.remove();
+    }
+    expect(at()).toBe(0);
   });
 
   it("text fields keep selecting, a remote screen keeps the keys", async () => {

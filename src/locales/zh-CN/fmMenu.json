@@ -17,5 +17,6 @@
   "fmMenu.extractHere": "解压到此处",
   "fmMenu.preview": "预览",
   "fmMenu.showLinkTarget": "显示链接目标",
-  "fmMenu.reveal": "在文件管理器中显示"
+  "fmMenu.reveal": "在文件管理器中显示",
+  "fmMenu.cut": "剪切"
 }

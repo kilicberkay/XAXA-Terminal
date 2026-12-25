@@ -231,6 +231,21 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 
 ---
 
+## Keyboard
+
+Press **`Ctrl+Shift+K`** (`⌘⇧K` on macOS) anywhere, also in a terminal, and the key menu shows what the next key does. Menus, tooltips and the command palette name the keys too.
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+Shift+K`, then `G` `T` `W` `F` `S` `Q` `V` `D` | Git, tabs, panes, files, sessions, transfers, side panels, remote desktop |
+| `Ctrl+Shift+G` | Git changes of the current project: arrows, `Space` stages, `Enter` opens the diff, `Ctrl+Enter` commits |
+| `Ctrl+Shift+Left` / `Right` | Previous / next tab |
+| `Ctrl+Shift+P` · `Ctrl+Shift+H` | Command palette · list of all shortcuts |
+
+33 shortcuts can be changed in Settings. Full list: **[docs/guides/KEYBOARD_SHORTCUTS.md](docs/guides/KEYBOARD_SHORTCUTS.md)**.
+
+---
+
 ## Cross-Platform Support
 
 Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full OS matrix and verification status: [docs/guides/PLATFORMS.md](docs/guides/PLATFORMS.md).

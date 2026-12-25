@@ -56,5 +56,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Sekmeler",
   "palette.groupPanes": "Bölmeler",
-  "palette.groupPanels": "Yan paneller"
+  "palette.groupPanels": "Yan paneller",
+  "palette.groupFiles": "Dosyalar",
+  "palette.toastAction": "Son iletinin eylemi (Geri al…)"
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../lib/api";
   import {
@@ -42,9 +43,10 @@
   import { actionKeys } from "../lib/leaderKeys";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./LazyFileManager.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
   import { launchItems } from "./launchItems";
   import { capturePointer } from "./pointerDrag";
@@ -174,6 +176,23 @@
     if (dual && !tab.sidePanel) toggleSidePanel(tab);
     if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
   }
+
+  /** Toolbar commands without keys of their own: the palette lists them, as Tab belongs to the shell */
+  function toolbarItems(): ActionItem[] {
+    if (app.activeId !== tab.id) return [];
+    const item = (icon: IconName, label: string, run: () => void) => viewItem(t("palette.actions"), icon, label, run);
+    return [
+      ...(hasRemote
+        ? [
+            item("monitor", t("dnd.showLocal"), toggleDual),
+            item("locate", t("terminal.follow"), () => toggleFollow(tab)),
+            ...(fileStatus === "connected" ? [item("key", t("terminal.installPublicKey"), () => void installPublicKey())] : []),
+          ]
+        : []),
+      ...hidden.map((p) => item("eye-off", `${t("terminal.hiddenPanes", { count: hidden.length })}: ${paneLabel(tab, p)}`, () => showPane(tab, p))),
+    ];
+  }
+  onMount(() => addViewItems(toolbarItems));
 
   // ---- ssh-copy-id ----
   let copyingKey = $state(false);

@@ -270,5 +270,8 @@
   },
   "fm.pasteOtherConnection": "Ces éléments ne peuvent être collés que sur la connexion d’où ils ont été copiés.",
   "fm.stoppedEarly": "Le panneau de fichiers s’est fermé avant la fin. Éléments non traités : {count}.",
-  "fm.dropBehindDialog": "Les fichiers déposés ont été ignorés car une boîte de dialogue est ouverte. Fermez-la et déposez-les à nouveau."
+  "fm.dropBehindDialog": "Les fichiers déposés ont été ignorés car une boîte de dialogue est ouverte. Fermez-la et déposez-les à nouveau.",
+  "fm.focusList": "Aller à la liste des fichiers / à l’autre côté",
+  "fm.copyOther": "Copier vers l’autre côté",
+  "fm.moveOther": "Déplacer vers l’autre côté"
 }

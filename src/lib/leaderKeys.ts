@@ -6,22 +6,45 @@ const ACTION_LABELS = {
   gitPull: "git.pull",
   gitPush: "git.push",
   gitFetch: "git.fetch",
+  commit: "git.commit",
+  stageAll: "git.stageAll",
+  switchBranch: "git.switchBranch",
+  gitRefresh: "git.refresh",
   newBranch: "git.branchName",
   newWorktree: "git.newWorktree",
   duplicateTab: "tabMenu.duplicate",
   pinTab: "tabMenu.pin",
+  allTabs: "tabs.allTabs",
+  tabMenu: "tabMenu.open",
   find: "terminal.search",
   equalPanes: "terminal.equalPanes",
+  fileFocus: "fm.focusList",
+  fileCopy: "fm.copyOther",
+  fileMove: "fm.moveOther",
+  newFolder: "fm.newFolder",
+  fileRename: "fm.rename",
+  hiddenFiles: "fm.showHidden",
+  fileCompare: "fm.compare",
+  fileFilter: "fm.filterLabel",
   newSession: "sidebar.newSession",
+  sessionSearch: "sidebar.searchSessions",
+  quickConnect: "sidebar.quickLabel",
   reconnect: "tabMenu.reconnect",
   editSession: "app.editProfile",
   transfers: "status.transfers",
   pauseTransfers: "transferQueue.pauseAll",
+  cancelTransfers: "fmTransfers.cancelAll",
   clearTransfers: "palette.clearFinishedTransfers",
   history: "status.history",
   snippets: "status.snippets",
   forwards: "tabs.forwards",
   closeDrawer: "drawer.close",
+  fullScreen: "desktop.fullscreen",
+  screenshot: "desktop.screenshot",
+  viewOnly: "desktop.viewOnly",
+  ctrlAltDel: "desktop.sendCtrlAltDel",
+  disconnectDesktop: "desktop.disconnect",
+  toastAction: "palette.toastAction",
 } as const;
 export type ActionId = ShortcutId | keyof typeof ACTION_LABELS;
 
@@ -40,18 +63,25 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   shortcutList: "H",
   settings: ",",
   palette: "Space",
+  toastAction: "Z",
   gitChanges: "G G",
+  commit: "G C",
   gitPull: "G P",
   gitPush: "G Shift+P",
   gitFetch: "G F",
+  stageAll: "G A",
   newBranch: "G N",
+  switchBranch: "G B",
   newWorktree: "G W",
+  gitRefresh: "G R",
   newTab: "T N",
   closeTab: "T X",
   renameTab: "T R",
   reopenTab: "T U",
   duplicateTab: "T D",
   pinTab: "T P",
+  allTabs: "T A",
+  tabMenu: "T O",
   find: "T F",
   toggleBroadcast: "T M",
   toggleRecording: "T L",
@@ -60,11 +90,22 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   closePane: "W X",
   zoomPane: "W Z",
   equalPanes: "W E",
+  fileFocus: "F T",
+  fileCopy: "F C",
+  fileMove: "F M",
+  newFolder: "F N",
+  fileRename: "F R",
+  hiddenFiles: "F H",
+  fileCompare: "F S",
+  fileFilter: "F F",
   newSession: "S N",
+  sessionSearch: "S F",
+  quickConnect: "S Q",
   reconnect: "S C",
   editSession: "S E",
   transfers: "Q Q",
   pauseTransfers: "Q P",
+  cancelTransfers: "Q X",
   clearTransfers: "Q C",
   toggleSidebar: "V S",
   togglePanels: "V F",
@@ -73,6 +114,11 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   snippets: "V N",
   forwards: "V T",
   closeDrawer: "V X",
+  fullScreen: "D F",
+  screenshot: "D S",
+  viewOnly: "D V",
+  ctrlAltDel: "D C",
+  disconnectDesktop: "D X",
 };
 /** The key menu runs these itself: the menu stays open for the next arrow */
 export const ARROW_KEYS: Partial<Record<ActionId, string>> = {
@@ -86,9 +132,11 @@ export const LEADER_GROUPS: Record<string, string> = {
   G: "palette.groupGit",
   T: "palette.groupTabs",
   W: "palette.groupPanes",
+  F: "palette.groupFiles",
   S: "sidebar.sessions",
   Q: "status.transfers",
   V: "palette.groupPanels",
+  D: "profile.groupDesktop",
 };
 
 /** The leader and the keys after it, e.g. "Ctrl+Shift+K G P"; "" without keys or while the leader is off */
@@ -130,6 +178,18 @@ export function pressedKey(e: KeyboardEvent, keys: readonly string[]): string | 
   const held = e.ctrlKey || e.metaKey;
   if (held && e.shiftKey && keys.includes(key) && keys.includes(shifted)) return /[←→↑↓]/.test(key) ? key : undefined;
   return (e.shiftKey ? [shifted, key] : [key]).find((k) => keys.includes(k));
+}
+
+/** The letter that runs the action in its own view: the last one of its keys */
+export const viewKey = (id: ActionId): string => LEADER_KEYS[id]?.split(" ").at(-1) ?? "";
+
+/** The action of a single key in a view of that group; none while typing in a field, for a held key or with a modifier */
+export function viewAction(e: KeyboardEvent, group: string): ActionId | undefined {
+  if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey) return undefined;
+  if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return undefined;
+  const ids = (Object.keys(LEADER_KEYS) as ActionId[]).filter((id) => LEADER_KEYS[id]!.startsWith(`${group} `));
+  const key = pressedKey(e, ids.map(viewKey));
+  return key ? ids.find((id) => viewKey(id) === key) : undefined;
 }
 
 let frame = 0;

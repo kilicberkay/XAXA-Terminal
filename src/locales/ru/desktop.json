@@ -127,5 +127,6 @@
   "desktop.lockRequested": "Запрос блокировки отправлен",
   "desktop.clipboardTextOnly": "На удалённый компьютер можно вставить только текст. Скопированные здесь изображения и файлы не отправляются.",
   "desktop.resizeUnsupported": "Этот сервер не может менять размер рабочего стола во время сеанса.",
-  "desktop.clipboardUnsupported": "В этом сеансе нет общего буфера обмена."
+  "desktop.clipboardUnsupported": "В этом сеансе нет общего буфера обмена.",
+  "desktop.sendCtrlAltDel": "Отправить Ctrl+Alt+Del"
 }

@@ -83,7 +83,7 @@ const selectedNames = () => rows().filter((r) => r.getAttribute("aria-selected")
 const status = () => document.querySelector("[aria-live=polite]")?.textContent?.trim();
 const pathBox = (side = "Remote") => screen.getByRole("textbox", { name: `${side} path` }) as HTMLInputElement;
 const key = (k: string, mods: KeyboardEventInit = {}) => fireEvent.keyDown(grid(), { key: k, ...mods });
-const menuItems = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+const menuItems = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
 const listCalls = (ipc: { argsOf: (c: string) => Record<string, unknown>[] }, cmd = "sftp_list") => ipc.argsOf(cmd).map((a) => a.path);
 const toastMessages = () => toasts.map((t) => t.message);
 const modal = (name: string) => screen.getByRole("dialog", { name });
@@ -190,10 +190,10 @@ describe("FilePane: listing", () => {
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(more);
     expect(more.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual([
+    expect(menuItems()).toEqual([
       "Search on server",
       "New file",
-      "New folder",
+      "New folder F7",
       "Upload files",
       "Upload folder",
     ]);
@@ -1103,22 +1103,25 @@ describe("FilePane: context menu", () => {
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["a.txt"]);
     expect(menuItems()).toEqual([
+      "Preview Space",
       "Edit",
       "Open in external editor",
       "Edit with review",
       "Compare SHA-256",
-      "Download",
+      "Download F6",
       "Upload…",
-      "Rename",
+      "Rename F2",
       "Move to…",
       "Compress (.tar.gz)",
       "Permissions…",
-      "Delete",
+      "Delete Delete",
       "Add to queue",
+      "Copy Ctrl+C",
+      "Cut Ctrl+X",
       "Copy path",
       "New file",
-      "New folder",
-      "Refresh",
+      "New folder F7",
+      "Refresh F5",
     ]);
     expectAccessibleNames(document.body);
   });
@@ -1186,26 +1189,28 @@ describe("FilePane: context menu", () => {
     await fireEvent.contextMenu(row("docs"));
     expect(menuItems()).toEqual([
       "Go here in terminal",
-      "Download",
+      "Download F6",
       "Upload…",
-      "Rename",
+      "Rename F2",
       "Move to…",
       "Compress (.tar.gz)",
       "Permissions…",
-      "Delete",
+      "Delete Delete",
       "Add to queue",
+      "Copy Ctrl+C",
+      "Cut Ctrl+X",
       "Copy path",
       "Folder size",
       "New file",
-      "New folder",
-      "Refresh",
+      "New folder F7",
+      "Refresh F5",
     ]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.click(row("a.txt"), { ctrlKey: true });
     // right-clicking a selected row keeps the selection
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["docs", "a.txt"]);
-    expect(menuItems()).toEqual(["Download", "Upload…", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Add to queue", "Copy path", "Batch rename preview", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual(["Download F6", "Upload…", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete Delete", "Add to queue", "Copy Ctrl+C", "Cut Ctrl+X", "Copy path", "Batch rename preview", "New file", "New folder F7", "Refresh F5"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
@@ -1214,9 +1219,9 @@ describe("FilePane: context menu", () => {
       "Upload…",
       "Copy path",
       "New file",
-      "New folder",
-      "Refresh",
-      "Select by pattern…",
+      "New folder F7",
+      "Refresh F5",
+      "Select by pattern… Num+",
       "Show extension column",
     ]);
   });
@@ -1224,7 +1229,7 @@ describe("FilePane: context menu", () => {
   it("items whose callbacks are not given do not appear", async () => {
     await remote();
     await fireEvent.contextMenu(row("docs"));
-    expect(menuItems()).toEqual(["Rename", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Copy path", "Folder size", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual(["Rename F2", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete Delete", "Copy Ctrl+C", "Cut Ctrl+X", "Copy path", "Folder size", "New file", "New folder F7", "Refresh F5"]);
   });
 
   it("Compress uses a unique archive name; Extract here on an archive works after confirmation", async () => {
@@ -1347,17 +1352,20 @@ describe("FilePane: context menu", () => {
     await flush();
     await fireEvent.contextMenu(row("x"));
     expect(menuItems()).toEqual([
+      "Preview Space",
       "Edit",
-      "Upload",
-      "Rename",
+      "Upload F6",
+      "Rename F2",
       "Move to…",
       "Show in file manager",
-      "Delete",
+      "Delete Delete",
       "Add to queue",
+      "Copy Ctrl+C",
+      "Cut Ctrl+X",
       "Copy path",
       "New file",
-      "New folder",
-      "Refresh",
+      "New folder F7",
+      "Refresh F5",
     ]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     expect(ipc.argsOf("external_edit_local")).toEqual([{ path: "/h/x", editor: null }]);
@@ -1369,9 +1377,9 @@ describe("FilePane: context menu", () => {
       "Show in file manager",
       "Copy path",
       "New file",
-      "New folder",
-      "Refresh",
-      "Select by pattern…",
+      "New folder F7",
+      "Refresh F5",
+      "Select by pattern… Num+",
       "Show extension column",
     ]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Show in file manager" }));
@@ -1456,7 +1464,7 @@ describe("FilePane: context menu", () => {
     await key("ArrowDown");
     await key(k.key, k);
     expect(screen.getByRole("menu")).toBeTruthy();
-    expect(menuItems()[0]).toBe("Rename");
+    expect(menuItems()[0]).toBe("Rename F2");
   });
 });
 

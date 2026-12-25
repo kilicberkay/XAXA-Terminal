@@ -86,5 +86,6 @@
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Своя",
   "git.customCommand": "Команда",
-  "git.branchCreated": "{name}: теперь на новой ветке {branch}"
+  "git.branchCreated": "{name}: теперь на новой ветке {branch}",
+  "git.commit": "Коммит"
 }

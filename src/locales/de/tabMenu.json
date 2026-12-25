@@ -17,5 +17,6 @@
   "tabMenu.notify": "Benachrichtigen",
   "tabMenu.notifyActivity": "Bei neuer Ausgabe",
   "tabMenu.notifySilence": "Wenn die Ausgabe stoppt (30 s)",
-  "tabMenu.notifyCommand": "Wenn der Befehl fertig ist"
+  "tabMenu.notifyCommand": "Wenn der Befehl fertig ist",
+  "tabMenu.open": "Tab-Menü"
 }

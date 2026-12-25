@@ -65,5 +65,7 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Вкладки",
   "palette.groupPanes": "Панели",
-  "palette.groupPanels": "Боковые панели"
+  "palette.groupPanels": "Боковые панели",
+  "palette.groupFiles": "Файлы",
+  "palette.toastAction": "Действие последнего сообщения (Отменить…)"
 }

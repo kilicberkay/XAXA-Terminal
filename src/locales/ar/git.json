@@ -90,5 +90,6 @@
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "مخصص",
   "git.customCommand": "الأمر",
-  "git.branchCreated": "{name}: الآن على الفرع الجديد {branch}"
+  "git.branchCreated": "{name}: الآن على الفرع الجديد {branch}",
+  "git.commit": "حفظ"
 }

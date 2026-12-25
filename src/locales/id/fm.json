@@ -242,5 +242,8 @@
   },
   "fm.pasteOtherConnection": "Item ini hanya dapat ditempel di koneksi asal penyalinannya.",
   "fm.stoppedEarly": "Panel berkas ditutup sebelum semuanya selesai. Item yang belum diproses: {count}.",
-  "fm.dropBehindDialog": "Berkas yang dilepas diabaikan karena ada dialog yang terbuka. Tutup dialog itu lalu lepaskan lagi."
+  "fm.dropBehindDialog": "Berkas yang dilepas diabaikan karena ada dialog yang terbuka. Tutup dialog itu lalu lepaskan lagi.",
+  "fm.focusList": "Ke daftar berkas / sisi lain",
+  "fm.copyOther": "Salin ke sisi lain",
+  "fm.moveOther": "Pindahkan ke sisi lain"
 }

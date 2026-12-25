@@ -125,5 +125,6 @@
   "desktop.lockRequested": "Lock request sent",
   "desktop.clipboardTextOnly": "Only text can be pasted on the remote computer. Images and files copied here are not sent.",
   "desktop.resizeUnsupported": "This server cannot change the desktop size during a session.",
-  "desktop.clipboardUnsupported": "This session has no shared clipboard."
+  "desktop.clipboardUnsupported": "This session has no shared clipboard.",
+  "desktop.sendCtrlAltDel": "Send Ctrl+Alt+Del"
 }

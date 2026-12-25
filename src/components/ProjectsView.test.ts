@@ -536,7 +536,7 @@ describe("Projects", () => {
       "cli main ↓2 On branch main · 2 behind upstream · Show changes",
       "app main On branch main · Show changes",
     ]);
-    expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream · Show changes");
+    expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream · Show changes (Ctrl+Shift+G)");
     // The hover actions are laid over the name's container; the branch is outside it, so they cannot cover it
     const actions = headers[0].querySelector("[data-new-terminal]")!.parentElement!;
     expect(actions.className).toContain("absolute");
@@ -550,6 +550,48 @@ describe("Projects", () => {
     render(Sidebar);
     await settle();
     expect(tree().textContent).not.toContain("feature/login");
+  });
+
+  it("the key menu's git letters work alone on a focused project of a repository", async () => {
+    gitApi();
+    setTabs(tab("app", [pane({ localCwd: "/home/user/app" }), pane({ localCwd: "/home/user/app" })]), tab("notes", [pane({ localCwd: "/tmp/notes" })]));
+    render(Sidebar);
+    await settle();
+    const [app1, notes] = tree().querySelectorAll<HTMLElement>("[data-header]");
+    expect(app1.getAttribute("aria-keyshortcuts")).toContain("N");
+    expect(notes.hasAttribute("aria-keyshortcuts")).toBe(false);
+    notes.focus();
+    await fireEvent.keyDown(notes, { key: "n" });
+    await settle();
+    app1.focus();
+    await fireEvent.keyDown(app1, { key: "n", ctrlKey: true });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A terminal row stands for its project too
+    const row = tree().querySelector<HTMLElement>("[data-row]")!;
+    row.focus();
+    await fireEvent.keyDown(row, { key: "n" });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: /New branch/ });
+    // The dialog's state is module-wide: left open it would be there in the next test too
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("the status filters are walked with the arrows; Down goes into the list", async () => {
+    setTabs(tab("app", [agent("working")]), tab("lib", [agent("blocked")]));
+    render(Sidebar);
+    await settle();
+    const chips = [...document.querySelectorAll<HTMLElement>("[data-status-filter]")];
+    expect(chips.length).toBeGreaterThan(1);
+    const bar = [...chips[0].parentElement!.querySelectorAll<HTMLElement>("button")];
+    bar[0].focus();
+    await fireEvent.keyDown(bar[0], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(bar[1]);
+    await fireEvent.keyDown(bar[1], { key: "End" });
+    expect(document.activeElement).toBe(bar.at(-1));
+    await fireEvent.keyDown(bar.at(-1)!, { key: "ArrowDown" });
+    expect(tree().contains(document.activeElement)).toBe(true);
+    expect(bar).not.toContain(document.activeElement);
   });
 
   it("Other groups have no New tab item", async () => {
@@ -607,7 +649,7 @@ describe("Projects as workspaces", () => {
   };
   const header = (name: string) => [...tree().querySelectorAll<HTMLElement>("[data-header]")].find((h) => h.textContent?.includes(name))!;
   const plus = (name: string) => screen.getByRole("button", { name: `New terminal in ${name}` });
-  const menuItems = () => [...screen.getByRole("menu").querySelectorAll("[role^=menuitem]")].map((m) => m.textContent?.trim());
+  const menuItems = () => [...screen.getByRole("menu").querySelectorAll("[role^=menuitem]")].map((m) => m.textContent?.replace(/\s+/g, " ").trim());
   /** Plain folders (no repository): app at /w/app, lib at /w/lib */
   let stopRecent = (): void => {};
   afterEach(() => {
@@ -796,7 +838,7 @@ describe("Projects as workspaces", () => {
       "Copy path",
       "Show in file manager",
       "Save layout as recipe…",
-      "Close terminal",
+      "Close terminal Delete",
     ]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
     const opened = app.tabs[0].panes[1];
@@ -855,7 +897,7 @@ describe("Projects as workspaces", () => {
     await show(own, mixed);
     const row = (label: string) => within(tree()).getByRole("button", { name: label });
     await fireEvent.contextMenu(row("mixed #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications", "Close terminal"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications", "Close terminal Delete"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
     expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
     await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
@@ -866,10 +908,10 @@ describe("Projects as workspaces", () => {
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
     // Its own tab's only pane can still go to another project; a pane whose shell is not open: nothing to move
     await fireEvent.contextMenu(row("own #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications", "Close terminal"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications", "Close terminal Delete"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(row("mixed #3"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications", "Close terminal"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications", "Close terminal Delete"]);
   });
 
   describe("closing terminals", () => {
