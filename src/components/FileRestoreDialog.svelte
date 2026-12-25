@@ -50,7 +50,7 @@
     const g = ++gen;
     version = connId = seen = null;
     blocked = password = sudoError = "";
-    refreshed = false;
+    refreshed = busy = false;
     if (e.restore?.kind !== "fileVersion") return;
     loading = true;
     try {
@@ -87,22 +87,27 @@
   async function confirm(): Promise<void> {
     const v = version && onServer(version);
     if (busy || !v || !connId || !seen || !event) return;
+    // Closed meanwhile: the dialog may already show another restore
+    const g = gen;
     busy = true;
     sudoError = "";
     try {
       if (await restoreFile(event, v, connId, seen, password)) {
-        open = false;
+        if (g === gen) open = false;
         return;
       }
+      if (g !== gen) return;
       // Written by someone else while the user was reviewing: show the new state and ask again
-      seen = await readFileState(v, connId);
+      const now = await readFileState(v, connId);
+      if (g !== gen) return;
+      seen = now;
       refreshed = true;
     } catch (err) {
       const key = String(err).split("|", 1)[0];
-      if (key === "err.sftp.sudoAuth") sudoError = errorText(err);
+      if (key === "err.sftp.sudoAuth" && g === gen) sudoError = errorText(err);
       else toast(errorText(err), "error");
     } finally {
-      busy = false;
+      if (g === gen) busy = false;
     }
   }
 

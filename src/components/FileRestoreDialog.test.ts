@@ -326,6 +326,21 @@ describe("restore flow", () => {
     expect(restoreEvents()).toHaveLength(1);
   });
 
+  it("a restore that ends after its dialog was closed leaves the next restore's dialog open", async () => {
+    let written!: () => void;
+    const { ipc } = await setup({ handlers: { sftp_write_text: () => new Promise<void>((r) => (written = r)) } });
+    await openRestore();
+    await confirm();
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    await flush();
+    await openRestore();
+    written();
+    await flush();
+    expect(writes(ipc)).toHaveLength(1);
+    expect(dialog()).toBeTruthy();
+    expect(confirmBtn().disabled).toBe(false);
+  });
+
   it("Cancel and Escape write nothing", async () => {
     const { ipc } = await setup();
     await openRestore();
