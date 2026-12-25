@@ -246,7 +246,9 @@
     }
   }
 
-  async function discardFile(f: GitChange): Promise<void> {
+  async function discardFile(f: GitChange, e: MouseEvent): Promise<void> {
+    // The second half of a double click is not an answer to the question the first half asked
+    if (confirmDiscard === f.path && e.detail > 1) return;
     if (confirmDiscard !== f.path) {
       confirmDiscard = f.path;
       clearTimeout(discardTimer);
@@ -516,7 +518,7 @@
                       title={armed ? `${t("git.discard")}?` : t("git.discard")}
                       aria-label={armed ? `${t("git.discard")}?: ${f.path}` : `${t("git.discard")}: ${f.path}`}
                       disabled={!!busyOp}
-                      onclick={() => void discardFile(f)}
+                      onclick={(e) => void discardFile(f, e)}
                     >
                       <Icon name={armed ? "check" : "undo"} size={13} />
                     </button>
@@ -578,7 +580,7 @@
                   title={armed ? `${t("git.discard")}?` : t("git.discard")}
                   aria-label={armed ? `${t("git.discard")}?` : t("git.discard")}
                   disabled={!!busyOp}
-                  onclick={() => void discardFile(namedFile)}
+                  onclick={(e) => void discardFile(namedFile, e)}
                 >
                   <Icon name={armed ? "check" : "undo"} size={12} />
                   {armed ? `${t("git.discard")}?` : t("git.discard")}

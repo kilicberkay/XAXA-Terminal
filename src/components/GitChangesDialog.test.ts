@@ -348,6 +348,23 @@ describe("GitChangesDialog", () => {
     expect(select.value).toBe("main");
   });
 
+  it("a double click on Discard only asks; the file stays until a separate click", async () => {
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files: [{ path: "u.txt", orig: null, kind: "untracked", staged: false, unstaged: true }], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_discard: () => null,
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes: u.txt" }), { detail: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes?: u.txt" }), { detail: 2 });
+    await settle();
+    expect(ipc.argsOf("git_discard")).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes?: u.txt" }), { detail: 1 });
+    await settle();
+    expect(ipc.argsOf("git_discard")).toHaveLength(1);
+  });
+
   it("renames unstage and discard with their old path; Stage all leaves conflicts out", async () => {
     const files: GitChange[] = [
       { path: "b c.txt", orig: "a.txt", kind: "renamed", staged: true, unstaged: false },
