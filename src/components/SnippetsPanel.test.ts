@@ -296,6 +296,18 @@ describe("SnippetsPanel", () => {
     expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("tail -f log");
   });
 
+  it("a double click on Close does not discard the typed snippet", async () => {
+    setup();
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    await type("Command", "tail");
+    const close = screen.getByRole("button", { name: "Close" });
+    await fireEvent.click(close, { detail: 1 });
+    await fireEvent.click(close, { detail: 2 });
+    expect(openDialogs()).toEqual(["New snippet"]);
+    await fireEvent.click(close, { detail: 1 });
+    expect(openDialogs()).toEqual([]);
+  });
+
   it("typing after the unsaved changes warning asks again; a second Esc right away discards", async () => {
     setup();
     const esc = () => fireEvent.keyDown(document.body, { key: "Escape" });

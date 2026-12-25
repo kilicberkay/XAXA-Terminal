@@ -318,6 +318,8 @@
   // Like `secret`: never part of the form kept through a lock; empty = keep the saved one
   let hasProxySecret = $state(init?.hasProxySecret ?? false);
   let proxySecret = $state("");
+  /** Deleted on Save, like every other change in the form */
+  let clearProxySecret = $state(false);
   let confirmDiscard = $state(false);
   let confirmClearSecret = $state(false);
   // TOTP: the saved secret is never shown; an entered value sets or replaces it on save
@@ -395,6 +397,7 @@
       (canSaveSecret && saveSecret && secret.length > 0) ||
       (isSsh && totpSecret.length > 0) ||
       (hasProxyUser && proxySecret.length > 0) ||
+      clearProxySecret ||
       (isSsh && f.auth === "key" && (embeddedKeyPem.trim().length > 0 || embeddedKeyImportPath.length > 0))
     );
   });
@@ -447,7 +450,7 @@
 
   // An edit after the warning re-arms it
   $effect(() => {
-    void [snapshotForm(f), saveSecret, secret, proxySecret, totpSecret, embeddedKeyPem, embeddedKeyImportPath];
+    void [snapshotForm(f), saveSecret, secret, proxySecret, clearProxySecret, totpSecret, embeddedKeyPem, embeddedKeyImportPath];
     confirmDiscard = false;
   });
 
@@ -654,6 +657,11 @@
 
   function requestClose(): void {
     if (handleBeforeClose()) open = false;
+  }
+
+  /** The second half of a double click on X or Dismiss does not answer the question the first half asked */
+  function guardDoubleClick(e: MouseEvent): void {
+    if (confirmDiscard && e.detail > 1) e.stopImmediatePropagation();
   }
 
   function onKeydown(e: KeyboardEvent): void {
@@ -1030,6 +1038,11 @@
       if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
       if (proxySecret && hasProxyUser) await api.proxySecretSet(saved.id, proxySecret);
+      else if (clearProxySecret) {
+        await api.proxySecretClear(saved.id);
+        toast(t("profile.proxySecretCleared"), "success");
+      }
+      clearProxySecret = false;
       secret = "";
       proxySecret = "";
       if (isSsh && totpSecret.trim()) await api.totpSet(saved.id, totpSecret);
@@ -1045,6 +1058,8 @@
       const msg = errorText(e);
       saveError = msg;
       toast(msg, "error");
+      // The profile itself may be saved already (then only its secret or key failed): the lists must show it
+      if (f.id && app.vault !== "locked") await loadProfiles();
     } finally {
       busy = false;
     }
@@ -1071,19 +1086,10 @@
     try {
       const picked = await openFile({ multiple: false, directory: false, title: t("profile.importKeyToVault") });
       if (typeof picked !== "string" || !picked) return;
-      if (f.id) {
-        await api.secretImportSshKeyFile(f.id, picked);
-        hasEmbeddedKey = true;
-        embeddedKeyPem = "";
-        embeddedKeyImportPath = "";
-        pasteKeyOpen = false;
-        toast(t("profile.hasEmbeddedKey"), "success");
-        await loadProfiles();
-      } else {
-        embeddedKeyImportPath = picked;
-        embeddedKeyPem = "";
-        pasteKeyOpen = false;
-      }
+      // Stored on Save: Dismiss must leave a saved key as it was
+      embeddedKeyImportPath = picked;
+      embeddedKeyPem = "";
+      pasteKeyOpen = false;
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -1095,17 +1101,6 @@
       hasEmbeddedKey = false;
       confirmClearEmbeddedKey = false;
       toast(t("profile.embeddedKeyCleared"), "success");
-      await loadProfiles();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  }
-
-  async function clearProxySecret(): Promise<void> {
-    try {
-      await api.proxySecretClear(f.id);
-      hasProxySecret = false;
-      toast(t("profile.proxySecretCleared"), "success");
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
@@ -1131,7 +1126,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onclickcapture={guardDoubleClick} />
 
 <Modal
   bind:open
@@ -2228,7 +2223,7 @@
                     {#if hasProxySecret && f.id}
                       <div class="mt-2 flex items-center justify-between gap-2">
                         <span class="badge"><Icon name="lock" size={11} />{t("profile.hasProxySecret")}</span>
-                        <button type="button" class="btn btn-danger-ghost btn-sm" onclick={clearProxySecret}>
+                        <button type="button" class="btn btn-danger-ghost btn-sm" onclick={() => ((clearProxySecret = true), (hasProxySecret = false))}>
                           {t("profile.clearProxySecret")}
                         </button>
                       </div>
