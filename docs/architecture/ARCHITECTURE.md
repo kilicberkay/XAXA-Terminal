@@ -26,7 +26,7 @@ XAXA Terminal coordinates three window roles with minimal per-window Tauri capab
 
 ### 3. IPC & Frame Transport Boundary
 
-- **Tauri 2 IPC**: **297 `#[tauri::command]` handlers** registered in `src-tauri/src/lib.rs`, uniformly wrapped in `guard_locked` (rejecting all commands outside the 49-command safe allowlist while the vault is locked).
+- **Tauri 2 IPC**: **308 `#[tauri::command]` handlers** registered in `src-tauri/src/lib.rs`, uniformly wrapped in `guard_locked` (rejecting all commands outside the 49-command safe allowlist while the vault is locked).
 - **Terminal Data Flow**: Backend PTY/SSH/Telnet/Serial readers push chunks over Tauri channels with frontend backpressure (`term_ack`) so large terminal floods do not exhaust WebView memory.
 - **Remote Desktop Streaming (`desktop_ws.rs`)**: RDP video frames (raw RGBA or FreeRDP 3 YUV420P/YUV444P planes) and PCM audio stream over an ephemeral loopback WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) rendered directly onto a WebGL/2D `DesktopCanvasRenderer` and Web Audio `DesktopAudioPlayer`. VNC frames use the Tauri channel: frames that follow each other closely share one message, and the window acknowledges what it has drawn, which holds the server back.
 
@@ -56,7 +56,7 @@ flowchart TB
     Desk["DesktopTab & rdp-mon-*<br/>WebGL YUV Canvas · Web Audio"]
   end
 
-  IPC["Tauri 2 IPC (297 cmds · guard_locked)<br/>+ Loopback WS (127.0.0.1 token)"]
+  IPC["Tauri 2 IPC (308 cmds · guard_locked)<br/>+ Loopback WS (127.0.0.1 token)"]
 
   subgraph Core["Rust Tokio Core (49 modules)"]
     SSH["SSH / Tunnels / X11<br/>russh 0.66 + ring"]

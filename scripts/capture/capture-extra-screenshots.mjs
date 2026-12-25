@@ -4,7 +4,7 @@
  * SSH terminal with SFTP side panel (dark/light), dual-pane SFTP file manager with live transfers
  * (dark/light), external edit conflict review, clipboard history, file history, file restore,
  * port forwarding, file versions settings, Arabic (RTL) settings, Multi-exec, Projects & agents,
- * Command Palette, git changes and the locked vault screen.
+ * Command Palette, git changes, key menu, AI Bridge (settings and approval) and the locked vault screen.
  *
  * Drives the real compiled release binary via tauri-driver + WebKitWebDriver under Xvfb against
  * the local Docker protocol lab (src-tauri/tests/docker/lab.sh).
@@ -1067,7 +1067,50 @@ async function main() {
     await closeDialog("Changes in api-gateway");
 
     // -----------------------------------------------------------------------
-    // Phase 6: Locked vault screen (final state)
+    // Phase 6: Key menu, AI Bridge
+    // -----------------------------------------------------------------------
+    await h.ctrlShift(d, "k");
+    await sleep(500);
+    await saveShot("key-menu-dark.png", { require: ['[aria-describedby="key-menu-entries"]'] });
+    await d.actions().sendKeys(Key.ESCAPE).perform();
+
+    await openSettings();
+    await click(d, By.css("#st-tab-connections"));
+    const bridge = await visible(d, By.id("st-broker-enabled"));
+    await bridge.sendKeys(Key.SPACE);
+    await waitFor(() => bridge.isSelected(), { message: "AI Bridge on" });
+    await click(d, By.css('#st-broker-default-policy option[value="ask"]'));
+    // Scroll the settings page only: scrollIntoView would also move the dialog's own frame
+    await d.executeScript(
+      `const section = arguments[0].closest("section");
+       let page = section.parentElement;
+       while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+       if (page) page.scrollTop += section.getBoundingClientRect().top - page.getBoundingClientRect().top;
+       document.activeElement?.blur();`,
+      bridge,
+    );
+    await sleep(6000); // the "started" message goes away
+    await saveShot("ai-bridge-settings-dark.png", { require: ['dialog[aria-label="Settings"]', "#st-broker-enabled"] });
+    await closeDialog("Settings");
+
+    // A real MCP client asks through the bundled helper; the app shows its own approval dialog
+    const agent = spawn(path.join(path.dirname(APP), "xaxa-mcp"), [], { env: startEnv(), stdio: ["pipe", "ignore", "inherit"], detached: true });
+    procs.push(agent);
+    const send = (message) => agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    send({
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "Claude Code", version: "2.0" } },
+    });
+    send({ id: 2, method: "tools/call", params: { name: "exec", arguments: { target: "web-01", command: "systemctl reload nginx" } } });
+    await visible(d, By.css('dialog[role="alertdialog"][open]'), { timeout: 20_000 });
+    await sleep(900);
+    await saveShot("ai-bridge-approval-dark.png", { require: ['dialog[role="alertdialog"][open]'] });
+    await d.actions().sendKeys(Key.ESCAPE).perform();
+    await waitFor(async () => !(await visibleNow(By.css('dialog[role="alertdialog"]'))), { message: "approval closed" });
+
+    // -----------------------------------------------------------------------
+    // Phase 7: Locked vault screen (final state)
     // -----------------------------------------------------------------------
     await h.ctrlShift(d, "l");
     await visible(d, text("Vault locked"), { timeout: 20_000 });
