@@ -17,6 +17,7 @@
   "profile.saved": "会话已保存",
   "profile.secretCleared": "已删除保存的密码",
   "profile.editTitle": "编辑会话",
+  "profile.editorBusy": "未打开“{name}”：请先保存或关闭已打开的会话表单",
   "profile.newTitle": "新建 {protocol} 会话",
   "profile.name": "名称",
   "profile.group": "分组",

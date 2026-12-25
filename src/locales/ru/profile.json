@@ -17,6 +17,7 @@
   "profile.saved": "Сеанс сохранён",
   "profile.secretCleared": "Сохранённый пароль удалён",
   "profile.editTitle": "Изменение сеанса",
+  "profile.editorBusy": "«{name}» не открыт: сначала сохраните или закройте открытую форму сеанса",
   "profile.newTitle": "Новый сеанс {protocol}",
   "profile.name": "Название",
   "profile.group": "Группа",

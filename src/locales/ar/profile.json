@@ -17,6 +17,7 @@
   "profile.saved": "تم حفظ الجلسة",
   "profile.secretCleared": "تم حذف كلمة المرور المحفوظة",
   "profile.editTitle": "تحرير الجلسة",
+  "profile.editorBusy": "لم تُفتح \"{name}\": احفظ نموذج الجلسة المفتوح أو أغلقه أولًا",
   "profile.newTitle": "جلسة {protocol} جديدة",
   "profile.name": "الاسم",
   "profile.group": "المجموعة",

@@ -17,6 +17,7 @@
   "profile.saved": "Sesión guardada",
   "profile.secretCleared": "Contraseña guardada eliminada",
   "profile.editTitle": "Editar sesión",
+  "profile.editorBusy": "\"{name}\" no se abrió: guarda o cierra primero el formulario de sesión abierto",
   "profile.newTitle": "Nueva sesión {protocol}",
   "profile.name": "Nombre",
   "profile.group": "Grupo",

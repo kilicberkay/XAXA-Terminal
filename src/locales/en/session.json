@@ -13,6 +13,7 @@
   "session.unsafeFolder": "This folder name can't be sent to the terminal",
   "session.openTerminalFirst": "Open a terminal first",
   "session.connectionLost": "{label}: connection lost",
+  "session.lockedWhileConnecting": "The vault was locked before the connection was ready",
   "session.connectionLostReason": "{label}: connection lost ({reason})",
   "session.terminalNotOpen": "Terminal isn't open",
   "session.saveLogTitle": "Save session",

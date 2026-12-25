@@ -17,6 +17,7 @@
   "profile.saved": "Session enregistrée",
   "profile.secretCleared": "Mot de passe enregistré supprimé",
   "profile.editTitle": "Modifier la session",
+  "profile.editorBusy": "« {name} » n’a pas été ouverte : enregistrez ou fermez d’abord le formulaire de session ouvert",
   "profile.newTitle": "Nouvelle session {protocol}",
   "profile.name": "Nom",
   "profile.group": "Groupe",

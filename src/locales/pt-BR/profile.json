@@ -17,6 +17,7 @@
   "profile.saved": "Sessão salva",
   "profile.secretCleared": "Senha salva excluída",
   "profile.editTitle": "Editar sessão",
+  "profile.editorBusy": "\"{name}\" não foi aberta: salve ou feche primeiro o formulário de sessão aberto",
   "profile.newTitle": "Nova sessão {protocol}",
   "profile.name": "Nome",
   "profile.group": "Grupo",

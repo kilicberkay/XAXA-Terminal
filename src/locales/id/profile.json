@@ -17,6 +17,7 @@
   "profile.saved": "Sesi disimpan",
   "profile.secretCleared": "Kata sandi tersimpan dihapus",
   "profile.editTitle": "Edit sesi",
+  "profile.editorBusy": "\"{name}\" tidak dibuka: simpan atau tutup dulu formulir sesi yang terbuka",
   "profile.newTitle": "Sesi {protocol} baru",
   "profile.name": "Nama",
   "profile.group": "Grup",

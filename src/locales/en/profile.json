@@ -17,6 +17,7 @@
   "profile.saved": "Session saved",
   "profile.secretCleared": "Saved password deleted",
   "profile.editTitle": "Edit session",
+  "profile.editorBusy": "\"{name}\" was not opened: save or close the open session form first",
   "profile.newTitle": "New {protocol} session",
   "profile.name": "Name",
   "profile.group": "Group",

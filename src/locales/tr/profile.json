@@ -17,6 +17,7 @@
   "profile.saved": "Oturum kaydedildi",
   "profile.secretCleared": "Kayıtlı parola silindi",
   "profile.editTitle": "Oturumu düzenle",
+  "profile.editorBusy": "\"{name}\" açılmadı: önce açık oturum formunu kaydedin veya kapatın",
   "profile.newTitle": "Yeni {protocol} oturumu",
   "profile.name": "Ad",
   "profile.group": "Grup",

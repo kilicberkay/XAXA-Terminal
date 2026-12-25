@@ -574,6 +574,15 @@ export function lockVault(): void {
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
 let lockedEditor: typeof app.editor = null;
 
+/**
+ * Opens the profile editor for a request that can arrive while one is open (toast, link, quick connect). The open form
+ * stays: the dialog would ignore the new session but take over what its save does.
+ */
+function openEditor(editor: NonNullable<typeof app.editor>): void {
+  if (app.editor) toast(tr("profile.editorBusy", { name: editor.profile?.name ?? editor.draft?.name ?? "" }), "info");
+  else app.editor = editor;
+}
+
 /** ProfileDialog hands over its form when a lock closes it (the dialog would show vault data over the lock screen) */
 export function keepEditorForm(form: object): void {
   if (lockedEditor) lockedEditor.form = form;
@@ -1240,7 +1249,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
+      openEditor({ profile: null, draft: { name: host, protocol: "rdp", host, port } });
       return true;
     }
     const hostPort = portGiven && port !== 3389 ? `${bracketHost(host)}:${port}` : host;
@@ -1261,7 +1270,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
+      openEditor({ profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } });
       return true;
     }
     const s3Req: S3ConnectRequest = {
@@ -1288,7 +1297,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
+      openEditor({ profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } });
       return true;
     }
     const webdavReq: WebDavConnectRequest = {
@@ -1312,7 +1321,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol, host, port } };
+      openEditor({ profile: null, draft: { name: host, protocol, host, port } });
       return true;
     }
     openQuickFtp(protocol, host, port, username, remote);
@@ -1326,7 +1335,7 @@ export function quickConnect(text: string): boolean {
     return true;
   }
   if (!username) {
-    app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
+    openEditor({ profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } });
     return true;
   }
   openQuickSsh(host, port, username, keyPath, sftp, sftp ? remote : undefined);
@@ -1365,7 +1374,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
       return;
     }
     if (!req.username) {
-      app.editor = { profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } };
+      openEditor({ profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } });
       return;
     }
     openQuickFtp(req.protocol, req.host, req.port, req.username, fmPaths);
@@ -1382,10 +1391,10 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     return;
   }
   if (!req.username) {
-    app.editor = {
+    openEditor({
       profile: null,
       draft: { name: req.host, host: req.host, port: req.port, ...(req.keyPath ? { auth: "key", keyPath: req.keyPath } : {}) },
-    };
+    });
     return;
   }
   openQuickSsh(req.host, req.port, req.username, req.keyPath, req.sftp, fmPaths);
@@ -1610,21 +1619,35 @@ export const closeCost = () => ({
   work: pendingWork(null),
 });
 
+let askingQuit = false;
+
 /**
- * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
- * uses anymore (offline external edit drafts, kept editor text).
+ * The question before anything that ends the app (window close, tray Quit, update restart and install): asked like closing
+ * every tab. Everything is counted, also work of connections no tab uses anymore (offline external edit drafts, kept
+ * editor text) and the other windows. False also while it is already being asked.
  */
-export async function requestQuit(): Promise<void> {
-  // Close button and tray Quit can fire again while the dialog is open
-  if (quitting) return;
-  quitting = true;
+export async function confirmQuit(): Promise<boolean> {
+  if (askingQuit) return false;
+  askingQuit = true;
   try {
     // The window may be hidden in the tray: shown only when there is something to ask
     const others = [...otherWindows.values()];
     const live = hasLiveTabs(app.tabs) || others.some((w) => w.live);
     const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
     const agent = hasAgentTabs(app.tabs) || others.some((w) => w.agent || w.waiting || w.working);
-    if (!(await confirmLive(live, work, agent, api.appShow))) return;
+    return await confirmLive(live, work, agent, api.appShow);
+  } finally {
+    askingQuit = false;
+  }
+}
+
+/** Window close / tray Quit */
+export async function requestQuit(): Promise<void> {
+  // Close button and tray Quit can fire again while the dialog is open
+  if (quitting) return;
+  quitting = true;
+  try {
+    if (!(await confirmQuit())) return;
     await settleBeforeQuit();
     session.closing = true; // the tab windows go first: their tabs stay in the record
     await api.appQuit();
@@ -3718,6 +3741,11 @@ export function reconnectTab(tab: Tab): void {
  * session. Cancelling its prompt still closes it.
  */
 function keepsFailed(tab: Tab): boolean {
+  // The lock took the question away, the user did not cancel it. An interrupted session restore opens its tab again itself.
+  if (vaultClosed() && tab.restored !== "connecting") {
+    tab.lastError ??= tr("session.lockedWhileConnecting");
+    return true;
+  }
   if (tab.restored === "connecting" && tab.lastError) tab.restored = "kept";
   return tab.restored === "kept";
 }
@@ -3739,7 +3767,8 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId || !attachConn(tab, connId, req)) {
-    if (!tab.connId && !keepsFailed(tab)) closeTab(tab.id, false); // don't leave a tab that never connected
+    const kept = keepsFailed(tab);
+    if (!tab.connId && !kept) closeTab(tab.id, false); // don't leave a tab that never connected
   } else {
     record("conn.open", tab.title, { target: paneTarget(tab) });
   }
@@ -3790,8 +3819,8 @@ function noteTabError(tabId: string, message: string): void {
 }
 
 /** The target password dialog of an own-connection tab (FTP, S3, WebDAV, VNC, RDP); saving needs a profile */
-const askTargetSecret = (tab: Tab, profileId: string | null, error: string | null) =>
-  ask<SecretAnswer>({ type: "secret", kind: "password", hop: "target", target: tab.title, error, canSave: !!profileId }, tab.id);
+const askTargetSecret = (tab: Tab, profileId: string | null, error: string | null, save: boolean) =>
+  ask<SecretAnswer>({ type: "secret", kind: "password", hop: "target", target: tab.title, error, canSave: !!profileId, save }, tab.id);
 
 /**
  * After an own-connection connect attempt: a tab closed meanwhile drops the new connection and a tab that never
@@ -3805,8 +3834,9 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, req: N
   if (!connId) {
     // vncMeta: a desktop tab that was connected and then disconnected by the user or the idle timeout
     // A remote desktop that failed stays with its error (wake the host, edit the profile, retry); a cancelled one closes
+    const kept = keepsFailed(tab);
     const keepError = (kind === "vnc" || kind === "rdp") && tab.lastError;
-    if (!tab.connId && !tab.vncMeta && !keepError && !keepsFailed(tab)) closeTab(tab.id, false);
+    if (!tab.connId && !tab.vncMeta && !keepError && !kept) closeTab(tab.id, false);
     return;
   }
   const old = tab.connId;
@@ -3871,7 +3901,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
         if (raw.includes("err.ftp.auth")) {
           const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
           const showErr = askedSecret || !!profile?.hasSecret;
-          const a = await askTargetSecret(tab, base.profileId, showErr ? errorText(e) : null);
+          const a = await askTargetSecret(tab, base.profileId, showErr ? errorText(e) : null, saveSecret);
           if (!a) {
             connId = null;
             break;
@@ -3919,7 +3949,7 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -3971,7 +4001,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4202,7 +4232,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
           await api.vncTrustCert(res.host, res.port, res.fingerprint);
           continue;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4304,7 +4334,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
           await api.rdpTrustCert(res.host, res.port, res.fingerprint);
           continue;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4375,6 +4405,7 @@ export async function launchNativeRdp(
           target: label,
           error: refused ? tr("err.ssh.badPassword") : null,
           canSave: !!req.profileId,
+          save: cur.saveSecret,
         });
         if (!ans) return "cancelled";
         askSecret = false;
@@ -4571,7 +4602,7 @@ function showWarning(key: string, label: string | undefined, profileId: string |
     label ? `${FSI}${label}${PDI}: ${text}` : text,
     key.startsWith("err.x11.noCookie") ? "info" : "error",
     15000,
-    edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
+    edit && { label: tr("profile.editTitle"), run: () => openEditor({ profile: edit }) },
   );
 }
 
@@ -5711,7 +5742,8 @@ export type Prompt =
   | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
   /** Answer: true (pin this certificate) or false */
   | { type: "tlsCert"; info: TlsCertInfo }
-  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
+  /** save: "Save to vault" as answered before a rejected secret; the dialog starts with it */
+  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean; save?: boolean }
   | {
       type: "interactive";
       hop: Hop;
@@ -5846,6 +5878,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
               error: res.status === "authFailed" ? errorText(res.message) : null,
               // The backend saves it to the target profile only (a jump host's proxy password: its own dialog)
               canSave: hop === "target" && !!base.profileId,
+              save: saveProxySecret,
             }, owner);
             if (!a) return null;
             proxySecret = a.secret;
@@ -5872,7 +5905,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
               tr("session.labeledError", { label: label(hop), error: errorText(res.message) }),
               "error",
               undefined,
-              profile && { label: tr("profile.editTitle"), run: () => (app.editor = { profile }) },
+              profile && { label: tr("profile.editTitle"), run: () => openEditor({ profile }) },
             );
             return null;
           }
@@ -5885,6 +5918,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
             // The contract has no field to save the jump host password: it is saved from that profile's own dialog
             canSave: hop === "target" && !!base.profileId,
+            save: hop === "target" && saveSecret,
           }, owner);
           if (!a) return null;
           if (hop === "jump") jumpSecrets = { ...jumpSecrets, [jumpId]: a.secret };

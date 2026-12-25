@@ -150,6 +150,19 @@ describe("launch requests (CLI & URI)", () => {
     expect(a.app.tabs).toHaveLength(3);
   });
 
+  it("a request for the session editor does not replace the open one: it says what was not opened", async () => {
+    const link = (host: string) => ({ kind: "ssh", host, port: 22, portGiven: false, username: null, keyPath: null, sftp: false, remotePath: null });
+    a.io.handlers.launch_take = () => [link("one.example.com"), link("two.example.com")];
+    a.app.vault = "unlocked";
+    await a.drainLaunchRequests();
+    expect(a.app.editor).toMatchObject({ draft: { name: "one.example.com" } });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "info", message: expect.stringContaining('"two.example.com" was not opened') });
+
+    a.app.editor = null;
+    a.applyLaunchRequest(link("two.example.com") as never);
+    expect(a.app.editor).toMatchObject({ draft: { name: "two.example.com" } });
+  });
+
   it("drainLaunchRequests logs a failed launch_take and opens nothing", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     a.io.handlers.launch_take = () => Promise.reject("ipc down");

@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Bu klasör adı terminale gönderilemez",
   "session.openTerminalFirst": "Önce bir terminal aç",
   "session.connectionLost": "{label}: bağlantı koptu",
+  "session.lockedWhileConnecting": "Bağlantı hazır olmadan kasa kilitlendi",
   "session.connectionLostReason": "{label}: bağlantı koptu ({reason})",
   "session.terminalNotOpen": "Terminal açık değil",
   "session.saveLogTitle": "Oturumu kaydet",

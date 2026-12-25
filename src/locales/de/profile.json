@@ -17,6 +17,7 @@
   "profile.saved": "Sitzung gespeichert",
   "profile.secretCleared": "Gespeichertes Passwort gelöscht",
   "profile.editTitle": "Sitzung bearbeiten",
+  "profile.editorBusy": "„{name}“ wurde nicht geöffnet: Speichern oder schließen Sie zuerst das offene Sitzungsformular",
   "profile.newTitle": "Neue {protocol}-Sitzung",
   "profile.name": "Name",
   "profile.group": "Gruppe",

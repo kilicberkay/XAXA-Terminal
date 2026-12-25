@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Dieser Ordnername kann nicht an das Terminal gesendet werden",
   "session.openTerminalFirst": "Öffnen Sie zuerst ein Terminal",
   "session.connectionLost": "{label}: Verbindung unterbrochen",
+  "session.lockedWhileConnecting": "Der Tresor wurde gesperrt, bevor die Verbindung bereit war",
   "session.connectionLostReason": "{label}: Verbindung unterbrochen ({reason})",
   "session.terminalNotOpen": "Das Terminal ist nicht geöffnet",
   "session.saveLogTitle": "Sitzung speichern",

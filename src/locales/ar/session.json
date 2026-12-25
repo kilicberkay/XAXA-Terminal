@@ -13,6 +13,7 @@
   "session.unsafeFolder": "لا يمكن إرسال اسم هذا المجلد إلى الطرفية",
   "session.openTerminalFirst": "افتح طرفية أولًا",
   "session.connectionLost": "{label}: انقطع الاتصال",
+  "session.lockedWhileConnecting": "قُفلت الخزنة قبل أن يصبح الاتصال جاهزًا",
   "session.connectionLostReason": "{label}: انقطع الاتصال ({reason})",
   "session.terminalNotOpen": "الطرفية غير مفتوحة",
   "session.saveLogTitle": "حفظ الجلسة",
