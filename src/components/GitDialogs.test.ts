@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitChangeSummary } from "../lib/api";
@@ -65,8 +65,9 @@ describe("project git menu", () => {
     ipc = mockApi({
       git_head: () => ({ root: "/r", branch: "main", sha: null, ahead: null, behind: null }),
       git_change_summary: () => sum,
-      git_checkout: () => (refuse ? Promise.reject("err.git.branchName") : null),
+      git_checkout: () => (refuse ? Promise.reject("fatal: a branch named 'feature/x' already exists") : new Promise<void>((done) => (answer = done))),
     });
+    let answer = () => {};
     render(GitDialogs);
     gitMenu(project({ name: "api", cwd: "/r" }))[1].run!();
     await settle();
@@ -76,9 +77,16 @@ describe("project git menu", () => {
     await fireEvent.input(field, { target: { value: " feature/x " } });
     await fireEvent.submit(dialog.querySelector("form")!);
     await settle();
-    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("fatal: a branch named 'feature/x' already exists");
     refuse = false;
     await fireEvent.submit(dialog.querySelector("form")!);
+    await settle();
+    // Not while git works: its answer would have no place
+    await fireEvent.keyDown(field, { key: "Escape" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await settle();
+    expect(screen.queryByRole("dialog", { name: "New branch" })).toBeTruthy();
+    answer();
     await settle();
     expect(ipc.argsOf("git_checkout").at(-1)).toEqual({ path: "/r", distro: null, branch: "feature/x", create: true });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -158,7 +166,7 @@ describe("project git menu", () => {
       term_close: () => null,
     });
     render(GitDialogs);
-    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [, , , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     remove.run!();
     await settle();
     await fireEvent.click(screen.getByRole("button", { name: "Close terminals and remove" }));

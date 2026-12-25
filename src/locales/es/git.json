@@ -84,5 +84,6 @@
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Personalizado",
   "git.customCommand": "Comando",
-  "git.branchCreated": "{name}: ahora en la rama nueva {branch}"
+  "git.branchCreated": "{name}: ahora en la rama nueva {branch}",
+  "git.commit": "Commit"
 }

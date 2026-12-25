@@ -6,6 +6,10 @@ const ACTION_LABELS = {
   gitPull: "git.pull",
   gitPush: "git.push",
   gitFetch: "git.fetch",
+  commit: "git.commit",
+  stageAll: "git.stageAll",
+  switchBranch: "git.switchBranch",
+  gitRefresh: "git.refresh",
   newBranch: "git.branchName",
   newWorktree: "git.newWorktree",
   duplicateTab: "tabMenu.duplicate",
@@ -41,11 +45,15 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   settings: ",",
   palette: "Space",
   gitChanges: "G G",
+  commit: "G C",
   gitPull: "G P",
   gitPush: "G Shift+P",
   gitFetch: "G F",
+  stageAll: "G A",
   newBranch: "G N",
+  switchBranch: "G B",
   newWorktree: "G W",
+  gitRefresh: "G R",
   newTab: "T N",
   closeTab: "T X",
   renameTab: "T R",
@@ -130,6 +138,18 @@ export function pressedKey(e: KeyboardEvent, keys: readonly string[]): string | 
   const held = e.ctrlKey || e.metaKey;
   if (held && e.shiftKey && keys.includes(key) && keys.includes(shifted)) return /[←→↑↓]/.test(key) ? key : undefined;
   return (e.shiftKey ? [shifted, key] : [key]).find((k) => keys.includes(k));
+}
+
+/** The letter that runs the action in its own view: the last one of its keys */
+export const viewKey = (id: ActionId): string => LEADER_KEYS[id]?.split(" ").at(-1) ?? "";
+
+/** The action of a single key in a view of that group; none while typing in a field, for a held key or with a modifier */
+export function viewAction(e: KeyboardEvent, group: string): ActionId | undefined {
+  if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey) return undefined;
+  if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return undefined;
+  const ids = (Object.keys(LEADER_KEYS) as ActionId[]).filter((id) => LEADER_KEYS[id]!.startsWith(`${group} `));
+  const key = pressedKey(e, ids.map(viewKey));
+  return key ? ids.find((id) => viewKey(id) === key) : undefined;
 }
 
 let frame = 0;

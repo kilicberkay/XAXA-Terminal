@@ -297,7 +297,7 @@ export function commandItems(from: Element | null = null): ActionItem[] {
           run: () => openGitWorktree(repo),
         },
       );
-      // Only for the current project: the same four for every project would bury the rest of the list
+      // Only for the current project: the same for every project would bury the rest of the list
       if (current) {
         const item = (action: ActionId, icon: IconName, run: () => void): ActionItem => ({
           id: `project:${action}:${p.key}`,
@@ -311,6 +311,10 @@ export function commandItems(from: Element | null = null): ActionItem[] {
           run,
         });
         items.push(
+          item("commit", "check", () => openGitChanges(repo, "commit")),
+          item("stageAll", "plus", () => openGitChanges(repo, "stageAll")),
+          item("switchBranch", "git-branch", () => openGitChanges(repo, "switchBranch")),
+          item("gitRefresh", "refresh", () => openGitChanges(repo)),
           item("newBranch", "git-branch", () => openGitBranch(repo)),
           item("gitFetch", "refresh", () => void syncRepo(repo, "fetch")),
           item("gitPull", "arrow-down", () => void syncRepo(repo, "pull")),

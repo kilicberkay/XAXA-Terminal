@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { MenuItem } from "./ContextMenu.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { actionKeys } from "../lib/leaderKeys";
+  import { actionKeys, type ActionId } from "../lib/leaderKeys";
   import { folderHead, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
 
   export interface ChangesTarget {
@@ -23,6 +23,8 @@
     branch: string;
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
     review?: { base: string | null; paths: string[] } | null;
+    /** Where the changes dialog starts, when not in the file list */
+    start?: ActionId;
   }
   const shown = $state<{ kind: "changes" | "branch" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
   let nextHostId = 1;
@@ -30,8 +32,8 @@
   const mountedHosts: number[] = [];
 
   /** Opens the read-only git changes dialog for a repository */
-  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
-    Object.assign(shown, { kind: "changes", repo });
+  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }, start?: ActionId): void {
+    Object.assign(shown, { kind: "changes", repo: { ...repo, start } });
   }
 
   /** Opens the new branch dialog for a repository */
@@ -168,6 +170,8 @@
         root={repo.root}
         distro={repo.distro}
         name={repo.name}
+        shell={repo.shell}
+        start={repo.start}
         agentPane={repo.agentPane ?? null}
         review={repo.review ?? null}
         onclose={close}

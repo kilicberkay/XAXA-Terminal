@@ -28,6 +28,7 @@
     error = "";
     try {
       await api.gitCheckout(root, distro, target, true);
+      busy = false;
       open = false;
       toast(t("git.branchCreated", { name, branch: target }), "success");
       forceRefreshRepo(root, distro);
@@ -39,7 +40,7 @@
   }
 </script>
 
-<Modal bind:open title={t("git.branchName")} {onclose}>
+<Modal bind:open title={t("git.branchName")} onBeforeClose={() => !busy} {onclose}>
   <form id="{uid}-form" onsubmit={create} novalidate>
     <label class="label" for="{uid}-branch">{t("git.branchName")}</label>
     <input
@@ -57,7 +58,7 @@
     <p id="{uid}-base" class="help">{name} · {t("git.base")}: <span class="font-mono" dir="ltr">{base}</span></p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy || !branch.trim()}>{t("git.create")}</button>
   {/snippet}
 </Modal>

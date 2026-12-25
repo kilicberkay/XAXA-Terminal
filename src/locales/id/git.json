@@ -80,5 +80,6 @@
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Kustom",
   "git.customCommand": "Perintah",
-  "git.branchCreated": "{name}: sekarang di branch baru {branch}"
+  "git.branchCreated": "{name}: sekarang di branch baru {branch}",
+  "git.commit": "Commit"
 }
