@@ -209,6 +209,8 @@ export const label = (name) => By.css(`[aria-label=${q(name)}]`);
 export const button = (text) => By.xpath(`//button[normalize-space()=${q(text)}]`);
 /** Any element containing the visible text */
 export const text = (t) => By.xpath(`//*[contains(normalize-space(text()), ${q(t)})]`);
+/** Context menu item by its label (its text also has the item's keys) */
+export const menuItem = (name) => By.xpath(`//*[@role="menuitem"][.//span[@title=${q(name)}]]`);
 /** Form field by its own <label for> */
 export const field = (labelText) => By.xpath(`//*[@id=//label[normalize-space()=${q(labelText)}]/@for]`);
 

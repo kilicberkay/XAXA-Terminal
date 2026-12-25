@@ -27,7 +27,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Late answers**: a code, host key or restore that comes back late no longer touches the next dialog, and nothing opens over the lock screen.
 - **Tabs** survive a lock while they connect, a tiled tab stays when its first server fails, and dragging a tab or using its menu follows that tab when others close.
 - **Sessions**: group defaults, bulk delete and bulk edit survive a failed save and name what is left. A key or proxy password changed in the form takes effect on Save. A link or quick connect no longer changes an open form.
-- **Git**: worktree dialogs stay open while git works and say what happened. An unsent commit message is kept until the app closes.
+- **Git**: the first push of a new branch works: it creates the branch on the remote and tracks it (Git 2.37 or newer). Worktree dialogs stay open while git works and say what happened. An unsent commit message is kept until the app closes.
 - **Terminal and Multi-exec**: a paste question in a hidden pane no longer blocks the shortcuts, a second paste keeps the first text, and a pane that reconnects joins the broadcast at the next line. Snippets with variables go to the terminal they were started for.
 - **Tunnels**: one that fails is reported without the Tunnels tab open, and the form no longer changes to another server.
 - **Undo**: a deleted snippet, session, clipboard entry or recipe can be brought back, also after its panel closed. Messages work while a dialog is open.

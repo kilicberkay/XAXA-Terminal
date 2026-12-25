@@ -2,16 +2,21 @@
 // Covers 5 main flows: first launch/vault, local terminal, SSH + SFTP against a real OpenSSH server,
 // settings/lock/tabs, and language/RTL. Run: node --test e2e-ui/windows.runner.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { By, Key, button, click, field, label, text, type, visible, waitFor } from "./helpers.mjs";
 import * as h from "./helpers.mjs";
+import { gitKeys, tabKeys } from "./keys.mjs";
 
 const PASSWORD = "Win-E2e-Password-2026!";
 const tabs = By.css("header [data-tab]");
 let d = null;
 
-const step = (name, fn) => test(name, (context) => h.shotOnFail(() => d, name, () => fn(context)));
+const step = (name, ...rest) => {
+  const fn = rest.pop();
+  return test(name, rest[0] ?? {}, (context) => h.shotOnFail(() => d, name, () => fn(context)));
+};
 
 async function closeAllTabs() {
   while ((await d.findElements(tabs)).length) {
@@ -24,7 +29,7 @@ async function closeAllTabs() {
 async function profileMenu(name, item) {
   await click(d, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
   await click(d, label(`More actions: ${name}`));
-  await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+  await click(d, h.menuItem(item));
 }
 
 async function openSettings() {
@@ -115,12 +120,12 @@ describe("XAXA Terminal (Windows runner subset)", () => {
       d.executeScript('return document.querySelector(`header [data-tab="${CSS.escape(arguments[0])}"] button`)?.textContent ?? ""', id);
     await d.executeScript('document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.focus()');
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Pin tab"]'));
+    await click(d, h.menuItem("Pin tab"));
     const pinnedId = await activeId();
     await waitFor(async () => /\(Pinned\)/.test(await tabText(pinnedId)), { message: "pinned tab" });
     await d.executeScript('document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.focus()');
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Unpin tab"]'));
+    await click(d, h.menuItem("Unpin tab"));
     await waitFor(async () => !/\(Pinned\)/.test(await tabText(pinnedId)), { message: "unpinned tab" });
     const n = (await d.findElements(tabs)).length;
     const closingId = await activeId();
@@ -128,6 +133,39 @@ describe("XAXA Terminal (Windows runner subset)", () => {
     await waitFor(async () => (await d.findElements(tabs)).length === n - 1, { message: "tab closed" });
     await h.ctrlShift(d, "y");
     await waitFor(async () => (await d.findElements(tabs)).length === n, { message: "tab reopened" });
+    await closeAllTabs();
+  });
+
+  step("keyboard: the key menu and Ctrl+Shift+arrows walk the tabs", () => tabKeys(d));
+
+  // The driver's keys enter the page directly. These come from the system, through WebView2's own shortcuts.
+  step("keyboard: keys from the system reach the app", { skip: process.platform !== "win32" }, async () => {
+    const send = (keys) =>
+      execFileSync("powershell", [
+        "-NoProfile",
+        "-Command",
+        `$ErrorActionPreference = 'Stop'; $s = New-Object -ComObject WScript.Shell; if (-not $s.AppActivate('XAXA Terminal')) { throw 'No app window' }; Start-Sleep -Milliseconds 300; $s.SendKeys('${keys}')`,
+      ]);
+    const open = (title) => d.executeScript("return !!document.querySelector(`dialog[aria-label=\"${arguments[0]}\"]`)?.open", title);
+    const active = () => d.executeScript('return [...document.querySelectorAll("header [data-tab]")].findIndex((t) => t.querySelector(\'button[aria-current="page"]\'))');
+    await (await visible(d, By.css(".xterm-screen"))).click();
+    const before = await active();
+    send("^+k");
+    await waitFor(() => open("Key menu"), { message: "Ctrl+Shift+K opened the key menu" });
+    send("t{LEFT}");
+    await waitFor(async () => (await active()) === before - 1, { message: "T and Left moved one tab" });
+    send("{ENTER}");
+    await waitFor(async () => !(await open("Key menu")), { message: "key menu closed" });
+    send("^+{RIGHT}");
+    await waitFor(async () => (await active()) === before, { message: "Ctrl+Shift+Right moved back" });
+    send("^+p");
+    await waitFor(() => d.executeScript("return !!document.querySelector('dialog[open]')"), { message: "Ctrl+Shift+P opened the palette" });
+    send("{ESC}");
+    await waitFor(() => d.executeScript("return !document.querySelector('dialog[open]')"), { message: "palette closed" });
+  });
+
+  step("keyboard: new branch and its first push", async (context) => {
+    await gitKeys(d, context);
     await closeAllTabs();
   });
 });
