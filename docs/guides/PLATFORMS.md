@@ -12,7 +12,7 @@ To stay transparent about what is verified where:
 | **Windows (x64)** | `windows-latest` (`ci.yml`) + in-process Rust E2E | Hosted Windows Server 2022 (`windows-e2e.yml`, nightly) | Silent NSIS install + portable zip (`release.yml`) | Not measured |
 | **macOS (Apple Silicon & Intel)** | `macos-latest` (`ci.yml`) | Manual / CI build only | `.app` startup/SIGTERM smoke (incl. Rosetta x64) | Not measured |
 
-The performance benchmarks published in this repository were measured natively on **Linux x86_64** with the v0.9.34 release build. The screenshots and animated demos show the v0.9.39 interface in a browser with a simulated backend and sample data; they are not a platform test.
+The performance benchmarks published in this repository were measured natively on **Linux x86_64** with the v0.9.34 release build. The screenshots and animated demos show the v0.9.40 interface in a browser with a simulated backend and sample data; they are not a platform test.
 
 ## Platform-specific behavior matrix
 

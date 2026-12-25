@@ -27,16 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.39: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.40: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
 <summary><b>Watch the product walkthrough (20 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="XAXA Terminal v0.9.39 product walkthrough" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.40 product walkthrough" src="docs/demos/overview.gif" width="100%">
 </details>
 
-<sub>Screenshots and demos show the v0.9.39 interface with a simulated backend. Hosts, files, agent messages and the remote desktop in them are sample data, not live connections.</sub>
+<sub>Screenshots and demos show the v0.9.40 interface with a simulated backend. Hosts, files, agent messages and the remote desktop in them are sample data, not live connections.</sub>
 
 ---
 
@@ -88,7 +88,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (v0.9.39 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.40 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
@@ -302,7 +302,7 @@ XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.39 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.40 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---

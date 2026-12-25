@@ -4,6 +4,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.40]
+
 ### Added
 
 - **A key menu for everything.** `Ctrl+Shift+K` (`⌘⇧K` on macOS) opens a small menu from anywhere, also from a terminal; the next one or two keys run an action: `G P` pulls, `G N` creates a branch, `T R` renames the tab, `F C` copies files to the other side. It has groups for Git, tabs, panes, files, sessions, transfers, side panels and remote desktops, lists only what works right now, and the leader key can be changed in Settings. `Z` in it runs the action of the last message, such as Undo.

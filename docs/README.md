@@ -1,6 +1,6 @@
 # XAXA Terminal Documentation
 
-Complete technical documentation for **XAXA Terminal v0.9.39** — verified directly against the source code and release artifacts.
+Complete technical documentation for **XAXA Terminal v0.9.40** — verified directly against the source code and release artifacts.
 
 ## User Guides
 
