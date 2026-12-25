@@ -855,6 +855,38 @@ describe("TransferList", { shuffle: false }, () => {
     expect(done()).toBe("4");
   });
 
+  it("an upload whose target exists offers Overwrite instead of a Retry that fails again", async () => {
+    mockApi({ webdav_upload: () => new Promise(() => {}) });
+    add({ id: "e", name: "a.txt", status: "error", protocol: "webdav", etag: "", error: "err.fs.exists" });
+    render(TransferList, { connId: "c1" });
+    expect(screen.queryByRole("button", { name: "Retry transfer of a.txt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry all failed" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Details of a.txt" }));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    expect(transfers[0].etag).toBeUndefined();
+    expect(transfers[0].status).not.toBe("error");
+  });
+
+  it("a partial folder with only links and special files left offers no Retry", () => {
+    const only = (error: string) => `err.sftp.skipped|${JSON.stringify({ count: 1, names: "x", items: JSON.stringify([{ rel: "x", error }]) })}`;
+    add({ id: "l", name: "links", status: "error", error: only("err.fs.special") });
+    render(TransferList, { connId: "c1" });
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+    cleanup();
+    transfers[0].error = only("err.fs.denied");
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByRole("button", { name: "Retry all failed" })).toBeTruthy();
+  });
+
+  it("the details of a single file show how many items of its batch were skipped", async () => {
+    add({ id: "s", name: "a.txt", status: "done", skippedByPolicy: 2 });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Details of a.txt" }));
+    await fireEvent.click(screen.getByRole("button", { name: "All details…" }));
+    expect(screen.getByRole("dialog", { name: "a.txt" }).textContent).toContain("2 skipped");
+  });
+
   it("omits aggregate ~0s ETA when running transfers have unknown total size", () => {
     add({ id: "u", name: "stream.bin", status: "running", done: 4096, total: 0, rate: 1024, startedAt: NOW - 4000 });
     render(TransferList, { connId: "c1" });

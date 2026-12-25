@@ -43,6 +43,7 @@
     restartTransfers,
     resumeAll,
     canOverwrite,
+    canRetryFailed,
     overwriteTransfer,
     resumeTransfer,
     resumeTransfers,
@@ -369,7 +370,7 @@
     resumeTransfers(failed);
   }
 
-  const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
+  const canRetry = (x: Transfer) => x.status === "cancelled" || canRetryFailed(x);
   /** Failed, with an automatic retry scheduled: still pausable and cancellable */
   const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
   /** S3/WebDAV cannot resume, so they offer only cancel */
@@ -656,7 +657,7 @@
         </span>
       {/if}
       <div class="ms-auto flex shrink-0 items-center gap-1">
-        {#if failedN}
+        {#if failedN && list.some(canRetryFailed)}
           <button
             type="button"
             class="btn btn-ghost btn-xs"
@@ -1020,8 +1021,13 @@
                     {/each}
                   {/if}
                   <div class="flex flex-wrap items-center gap-1">
+                    {#if canOverwrite(x)}
+                      <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => overwriteTransfer(x.id)}>
+                        <Icon name="upload" size={12} />{t("fm.overwrite")}
+                      </button>
+                    {/if}
                     {#each info?.actions ?? [] as a (a)}
-                      {#if a === "retry"}
+                      {#if a === "retry" && canRetry(x)}
                         <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => retry([x])}>
                           <Icon name="refresh" size={12} />{t("transferQueue.retry")}
                         </button>
@@ -1208,7 +1214,7 @@
         <dt class="text-subtle">{t("fmTransfers.transferred")}</dt>
         <dd class="tabular-nums">{x.status === "done" ? size(x.total) : `${size(x.done)} / ${size(x.total)}`}</dd>
       {/if}
-      {#if x.files !== undefined}
+      {#if x.files !== undefined || x.skippedByPolicy}
         <dt class="text-subtle">{t("fmTransfers.fileList")}</dt>
         <dd class="flex flex-wrap items-center gap-x-3 tabular-nums">
           {#if okCount(x, failed) !== null}
@@ -1273,7 +1279,7 @@
           <Icon name="upload" size={14} />{t("fm.overwrite")}
         </button>
       {/if}
-      {#if x.status === "error"}
+      {#if canRetryFailed(x)}
         <button
           type="button"
           class="btn btn-primary btn-sm"

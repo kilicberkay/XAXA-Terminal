@@ -452,6 +452,8 @@ function listenProgress(): Promise<unknown> {
     const t = runningTransfer(e.transferId);
     if (!t) return;
     t.files = e.files;
+    // Only the first plan: after a pause the files that are already done would count as skipped too
+    if (e.skipped && !t.paths) t.skippedByPolicy = (t.skippedByPolicy ?? 0) + e.skipped;
     if (e.paths) t.paths = e.paths;
   }).catch((e) => {
     scanListener = null;
@@ -908,6 +910,13 @@ const below = (root: string, rel: string): string => joinPath(root, isWinPath(ro
 /** Whether a failed folder entry may be transferred again */
 const NON_RETRYABLE = new Set<ErrorKind>(["unsafeName", "specialEntry"]);
 const retryable = (i: FailedItem): boolean => !NON_RETRYABLE.has(classify(i.error).kind);
+/** Whether running a failed transfer again can change anything: not if only unretryable entries are left, or if the
+ * target exists and has to be overwritten */
+export function canRetryFailed(t: Transfer): boolean {
+  if (t.status !== "error" || canOverwrite(t)) return false;
+  const items = failedItems(t.error);
+  return !items.length || items.some(retryable);
+}
 
 /**
  * Queues the failed entries of a partial folder transfer (all, or only rels) as single-file transfers while keeping
@@ -959,7 +968,7 @@ export function resumeAll(connId: string): void {
 export function retryFailed(connId: string): void {
   const partial: Transfer[] = [];
   const whole: Transfer[] = [];
-  for (const t of transfers) if (usesConn(t, connId) && t.status === "error") (failedItems(t.error).length ? partial : whole).push(t);
+  for (const t of transfers) if (usesConn(t, connId) && canRetryFailed(t)) (failedItems(t.error).length ? partial : whole).push(t);
   for (const t of partial) retryFailedItems(t.id);
   resumeTransfers(whole);
 }
@@ -1177,6 +1186,14 @@ export function pauseConnTransfers(connId: string): void {
   }
 }
 
+/** Connections replaced by a reconnect in this app run: old id → new id */
+const rebound = new Map<string, string>();
+/** The id a connection has now, after any reconnects */
+export function currentConn(id: string): string {
+  for (let next = rebound.get(id); next !== undefined; next = rebound.get(id)) id = next;
+  return id;
+}
+
 /**
  * On reconnect, moves the old connection's waiting/paused transfers and history to the new connId and resumes the ones the
  * disconnect paused (ones the user paused stay paused). A server-to-server copy resumes only once both of its
@@ -1184,6 +1201,7 @@ export function pauseConnTransfers(connId: string): void {
  * A transfer whose pause is still pending here resumes from run() once the pause completes.
  */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
+  rebound.set(oldConnId, newConnId);
   const batch = batchDone.get(oldConnId);
   if (batch) batchDone.set(newConnId, batch);
   batchDone.delete(oldConnId);
