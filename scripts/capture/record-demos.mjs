@@ -159,7 +159,7 @@ async function closeAllTabs(driver) {
 async function profileMenu(driver, name, item) {
   await click(driver, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
   await click(driver, label(`More actions: ${name}`));
-  await click(driver, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+  await click(driver, h.menuItem(item));
 }
 
 async function createProfile(driver, name, protocol, { host, port, username, configure } = {}) {
