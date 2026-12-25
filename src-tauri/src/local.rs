@@ -986,6 +986,220 @@ fn read_term_cwds(_pairs: &[(String, u32)]) -> std::collections::HashMap<String,
     std::collections::HashMap::new()
 }
 
+/// Checks which requested CLI agent binaries are available in PATH (read-only stat, never executes them).
+#[tauri::command]
+pub async fn local_detect_agents(binaries: Vec<String>) -> CmdResult<Vec<String>> {
+    tokio::task::spawn_blocking(move || {
+        detect_agents_in_path(&binaries, std::env::var_os("PATH").as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn detect_agents_in_path(
+    binaries: &[String],
+    path_var: Option<&std::ffi::OsStr>,
+) -> Vec<String> {
+    let Some(path_var) = path_var else {
+        return Vec::new();
+    };
+    let mut seen_dirs = std::collections::HashSet::new();
+    let dirs: Vec<(PathBuf, bool)> = std::env::split_paths(path_var)
+        // Reject relative PATH entries ("", ".") so working-directory files are never detected as agents.
+        .filter(|d| d.is_absolute() && d.is_dir())
+        .filter(|d| seen_dirs.insert(d.clone()))
+        .map(|d| {
+            #[cfg(windows)]
+            let is_sys32 = d
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(r"\system32");
+            #[cfg(not(windows))]
+            let is_sys32 = false;
+            (d, is_sys32)
+        })
+        .collect();
+    let mut found = Vec::new();
+    for bin in binaries.iter().take(32) {
+        let clean = bin.trim();
+        if clean.is_empty()
+            || clean == "."
+            || clean == ".."
+            || clean.len() > 64
+            || !clean
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            continue;
+        }
+        // Ignore bare `cmd` on Windows so Windows' cmd.exe never triggers a Command Code false positive.
+        #[cfg(windows)]
+        if clean.eq_ignore_ascii_case("cmd") {
+            continue;
+        }
+        if binary_exists_in_dirs(clean, &dirs) {
+            found.push(clean.to_owned());
+        }
+    }
+    found
+}
+
+fn binary_exists_in_dirs(bin: &str, dirs: &[(PathBuf, bool)]) -> bool {
+    #[cfg(windows)]
+    let exts: &[&str] = &["exe", "cmd", "bat", "ps1"];
+    for (dir, _is_sys32) in dirs {
+        #[cfg(windows)]
+        {
+            if *_is_sys32 && bin.eq_ignore_ascii_case("cmd") {
+                continue;
+            }
+            for ext in exts {
+                if dir.join(format!("{bin}.{ext}")).is_file() {
+                    return true;
+                }
+            }
+            if dir.join(bin).is_file() {
+                return true;
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join(bin);
+            if let Ok(meta) = std::fs::metadata(&p)
+                && meta.is_file()
+                && (meta.permissions().mode() & 0o111 != 0)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Foreground process hint for local terminals (used as a low-confidence fallback for agents without OSC 7501).
+#[tauri::command]
+pub async fn local_term_fg_proc(
+    terms: tauri::State<'_, Terminals>,
+    term_ids: Vec<String>,
+) -> CmdResult<std::collections::HashMap<String, String>> {
+    let pairs: Vec<(String, u32)> = term_ids
+        .into_iter()
+        .take(64)
+        .filter_map(|id| terms.pid(&id).map(|pid| (id, pid)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    tokio::task::spawn_blocking(move || read_term_fg_procs(&pairs))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn read_term_fg_procs(pairs: &[(String, u32)]) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for (term_id, pid) in pairs {
+        if let Some(name) = linux_fg_proc_name(*pid) {
+            out.insert(term_id.clone(), name);
+        }
+    }
+    out
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn parse_linux_stat_tpgid(stat: &str, shell_pid: u32) -> Option<u32> {
+    let rparen = stat.rfind(')')?;
+    // Fields after `)`: 0=state, 1=ppid, 2=pgrp, 3=session, 4=tty_nr, 5=tpgid
+    let tpgid: i32 = stat[rparen + 1..].split_whitespace().nth(5)?.parse().ok()?;
+    if tpgid <= 0 || tpgid as u32 == shell_pid {
+        return None;
+    }
+    Some(tpgid as u32)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_fg_proc_name(shell_pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{shell_pid}/stat")).ok()?;
+    let fg = parse_linux_stat_tpgid(&stat, shell_pid)?;
+    if let Ok(file) = std::fs::File::open(format!("/proc/{fg}/cmdline")) {
+        let mut cmdline = Vec::new();
+        if file.take(4096).read_to_end(&mut cmdline).is_ok() {
+            let parts: Vec<&str> = cmdline
+                .split(|&b| b == 0)
+                .filter_map(|s| std::str::from_utf8(s).ok())
+                .filter(|s| !s.is_empty())
+                .take(5)
+                .collect();
+            if let Some(hint) = extract_proc_hint(&parts) {
+                return Some(hint);
+            }
+        }
+    }
+    let comm = std::fs::read_to_string(format!("/proc/{fg}/comm")).ok()?;
+    let trimmed = comm.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Extracts the meaningful executable/script name from argv (handles `node /.../opencode`, `bun .../omp`, etc.).
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn extract_proc_hint(argv: &[&str]) -> Option<String> {
+    let first = Path::new(*argv.first()?)
+        .file_name()
+        .and_then(|s| s.to_str())?
+        .to_ascii_lowercase();
+    let is_runtime = matches!(
+        first.as_str(),
+        "node" | "nodejs" | "bun" | "deno" | "python" | "python3" | "uv" | "npx" | "tsx"
+    );
+    if is_runtime {
+        for arg in argv.iter().skip(1).take(4) {
+            if arg.starts_with('-') {
+                continue;
+            }
+            if let Some(name) = Path::new(arg).file_name().and_then(|s| s.to_str()) {
+                let low = name.to_ascii_lowercase();
+                if !low.is_empty()
+                    && !matches!(
+                        low.as_str(),
+                        "cli.js"
+                            | "cli.mjs"
+                            | "cli.cjs"
+                            | "index.js"
+                            | "index.mjs"
+                            | "index.cjs"
+                            | "main.js"
+                            | "main.mjs"
+                            | "main.cjs"
+                    )
+                {
+                    return Some(
+                        low.trim_end_matches(".js")
+                            .trim_end_matches(".mjs")
+                            .trim_end_matches(".cjs")
+                            .to_owned(),
+                    );
+                }
+                // For `/.../opencode/dist/index.js`, look at parent package folder names.
+                for anc in Path::new(arg).ancestors().skip(1).take(3) {
+                    if let Some(seg) = anc.file_name().and_then(|s| s.to_str()) {
+                        let s = seg.to_ascii_lowercase();
+                        if !matches!(s.as_str(), "dist" | "bin" | "build" | "lib" | "src") {
+                            return Some(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(first)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_term_fg_procs(_pairs: &[(String, u32)]) -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::new()
+}
+
 #[tauri::command]
 pub async fn local_open<R: Runtime>(
     app: AppHandle<R>,
@@ -2404,6 +2618,91 @@ mod tests {
 
             term_close(app.state(), id.clone()).unwrap();
             wait_event(&app, &exits, "termId", &id);
+        }
+
+        #[test]
+        fn extract_proc_hint_identifies_node_and_bun_wrapped_agents() {
+            assert_eq!(extract_proc_hint(&[]), None);
+            assert_eq!(
+                extract_proc_hint(&[
+                    "node",
+                    "--no-warnings",
+                    "/usr/local/lib/node_modules/opencode/dist/index.js"
+                ]),
+                Some("opencode".to_string())
+            );
+            assert_eq!(
+                extract_proc_hint(&["node", "/opt/pi-coding-agent/bin/cli.mjs"]),
+                Some("pi-coding-agent".to_string())
+            );
+            assert_eq!(
+                extract_proc_hint(&["bun", "/home/u/.bun/bin/omp", "--continue"]),
+                Some("omp".to_string())
+            );
+            assert_eq!(
+                extract_proc_hint(&["node", "--version"]),
+                Some("node".to_string())
+            );
+            assert_eq!(
+                extract_proc_hint(&["/usr/local/bin/claude"]),
+                Some("claude".to_string())
+            );
+        }
+
+        #[test]
+        fn parse_linux_stat_tpgid_handles_parens_in_comm_and_idle_shell() {
+            // Process name containing spaces and closing parentheses must use rfind(')')
+            assert_eq!(
+                parse_linux_stat_tpgid("100 (Web Content (1)) S 1 100 100 34816 205 4194304", 100),
+                Some(205)
+            );
+            // Foreground process group equals shell itself -> None
+            assert_eq!(
+                parse_linux_stat_tpgid("100 (zsh) S 1 100 100 34816 100 4194304", 100),
+                None
+            );
+            // Detached / negative tpgid -> None
+            assert_eq!(
+                parse_linux_stat_tpgid("100 (zsh) S 1 100 100 0 -1 4194304", 100),
+                None
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn detect_agents_in_path_finds_only_executable_binaries() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let exe = dir.path().join("opencode");
+            std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let non_exe = dir.path().join("omp");
+            std::fs::write(&non_exe, "not executable").unwrap();
+            std::fs::set_permissions(&non_exe, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+            // Relative PATH entries ("", ".") must be ignored; duplicate PATH dirs deduped; invalid names rejected
+            let path_with_rel =
+                std::env::join_paths([Path::new("."), Path::new(""), dir.path(), dir.path()])
+                    .unwrap();
+            let found = detect_agents_in_path(
+                &[
+                    "opencode".into(),
+                    "omp".into(),
+                    "../escape".into(),
+                    ".".into(),
+                    "..".into(),
+                    "bad name".into(),
+                    "a".repeat(65),
+                ],
+                Some(path_with_rel.as_os_str()),
+            );
+            assert_eq!(found, vec!["opencode".to_string()]);
+            assert!(detect_agents_in_path(&["opencode".into()], None).is_empty());
+
+            // More than 32 requested binaries are capped at 32
+            let mut many: Vec<String> = (0..32).map(|i| format!("missing-{i}")).collect();
+            many.push("opencode".into());
+            assert!(detect_agents_in_path(&many, Some(dir.path().as_os_str())).is_empty());
         }
     }
 }

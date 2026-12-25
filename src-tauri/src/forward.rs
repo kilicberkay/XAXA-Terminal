@@ -12,6 +12,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::agent_broker::AgentBroker;
+use crate::agent_broker::pool::InUse;
 use crate::ssh::{self, SshHandle, SshState, WideWindow};
 use crate::types::CmdResult;
 
@@ -966,6 +968,118 @@ async fn cancel_remote(handle: &SshHandle, host: &str, port: u32) -> CmdResult<(
         addr = format!("{host}:{port}"),
         error = error
     ))
+}
+
+/// Lives in the task of a broker tunnel. A stop aborts that task, so only a drop runs however the tunnel ends.
+struct BrokerTunnelEnd {
+    app: AppHandle,
+    id: String,
+    _in_use: Option<InUse>,
+}
+
+impl Drop for BrokerTunnelEnd {
+    fn drop(&mut self) {
+        if let Some(broker) = self.app.try_state::<AgentBroker>() {
+            broker.unregister_tunnel(Some(&self.app), &self.id);
+        }
+    }
+}
+
+/// Opens a localhost-only (`127.0.0.1`) port forward for the agent broker; `local_port == 0` binds an ephemeral port.
+/// `in_use` keeps the pooled connection open as long as the tunnel.
+pub(crate) async fn start_local_for_broker(
+    app: &AppHandle,
+    conn_id: &str,
+    in_use: Option<InUse>,
+    local_port: u16,
+    dest_host: String,
+    dest_port: u16,
+) -> CmdResult<(String, u16)> {
+    if !ssh::valid_host(&dest_host) {
+        return Err("err.forward.target".into());
+    }
+    let dest_port = port(Some(u32::from(dest_port)))?;
+    let ssh_state = app.state::<SshState>();
+    let fwd_state = app.state::<ForwardState>();
+    let handle = ssh_state.handle(conn_id)?;
+    let bind_ip: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    let listener = TcpListener::bind((bind_ip, local_port))
+        .await
+        .map_err(|e| {
+            crate::err!(
+                "err.forward.listen",
+                addr = SocketAddr::from((bind_ip, local_port)),
+                error = e
+            )
+        })?;
+    let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let id = uuid::Uuid::new_v4().to_string();
+    let traffic = Traffic::new(&ssh_state, conn_id);
+    let handle_check = handle.clone();
+    let spec = ForwardSpec {
+        kind: ForwardKind::Local,
+        bind_host: "127.0.0.1".into(),
+        bind_port: u32::from(actual_port),
+        dest_host: Some(dest_host.clone()),
+        dest_port: Some(u32::from(dest_port)),
+    };
+    {
+        let mut map = fwd_state.inner.lock().unwrap();
+        let task = {
+            let traffic = traffic.clone();
+            let (app, id) = (app.clone(), id.clone());
+            let end = BrokerTunnelEnd {
+                app: app.clone(),
+                id: id.clone(),
+                _in_use: in_use,
+            };
+            tokio::spawn(async move {
+                let _end = end;
+                let error =
+                    run_listener(listener, handle, Some((dest_host, dest_port)), traffic).await;
+                if app
+                    .state::<ForwardState>()
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .remove(&id)
+                    .is_some()
+                {
+                    let _ = app.emit(
+                        "forward-closed",
+                        ForwardClosed {
+                            forward_id: &id,
+                            error: Some(error),
+                        },
+                    );
+                }
+            })
+        };
+        map.insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    traffic,
+                    id: id.clone(),
+                    conn_id: conn_id.to_owned(),
+                    spec,
+                },
+                kind: EntryKind::LocalTask(task),
+            },
+        );
+    }
+    if !ssh_state
+        .handle(conn_id)
+        .is_ok_and(|cur| Arc::ptr_eq(&cur, &handle_check))
+    {
+        let _ = forward_stop_inner(&fwd_state, id).await;
+        return Err("err.ssh.notFound".into());
+    }
+    Ok((id, actual_port))
+}
+
+pub(crate) async fn stop_for_broker(fwd_state: &ForwardState, forward_id: String) -> CmdResult<()> {
+    forward_stop_inner(fwd_state, forward_id).await
 }
 
 #[tauri::command]

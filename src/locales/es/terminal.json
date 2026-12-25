@@ -143,5 +143,18 @@
     "other": "Agentes con error: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Igualar los paneles"
+  "terminal.equalPanes": "Igualar los paneles",
+  "terminal.openUrl": "Abrir URL",
+  "terminal.openPath": "Abrir ruta",
+  "terminal.openInSftp": "Abrir en SFTP",
+  "terminal.revealInFolder": "Mostrar en carpeta",
+  "terminal.copyLink": "Copiar enlace / ruta",
+  "terminal.openUrlHint": "Abrir en navegador",
+  "terminal.openPathHint": "Abrir con aplicación predeterminada",
+  "terminal.openSftpHint": "Abrir en SFTP",
+  "terminal.executableRevealed": "Archivo ejecutable mostrado en su carpeta en lugar de ejecutarse.",
+  "terminal.linkPickerTitle": "Abrir enlace o ruta",
+  "terminal.linkPickerPlaceholder": "Filtrar URLs y rutas en pantalla…",
+  "terminal.linkPickerEmpty": "No se encontraron enlaces ni rutas.",
+  "terminal.linkPickerHint": "Enter: abrir · Shift+Enter: mostrar en carpeta · {key:Ctrl+C}: copiar"
 }

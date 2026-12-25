@@ -139,5 +139,18 @@
     "other": "Agen dengan galat: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Samakan ukuran panel"
+  "terminal.equalPanes": "Samakan ukuran panel",
+  "terminal.openUrl": "Buka URL",
+  "terminal.openPath": "Buka path",
+  "terminal.openInSftp": "Buka di SFTP",
+  "terminal.revealInFolder": "Tampilkan di folder",
+  "terminal.copyLink": "Salin tautan / path",
+  "terminal.openUrlHint": "Buka di browser",
+  "terminal.openPathHint": "Buka dengan aplikasi bawaan",
+  "terminal.openSftpHint": "Buka di SFTP",
+  "terminal.executableRevealed": "Berkas eksekusi ditampilkan di foldernya alih-alih dijalankan.",
+  "terminal.linkPickerTitle": "Buka tautan atau path",
+  "terminal.linkPickerPlaceholder": "Filter URL dan path berkas…",
+  "terminal.linkPickerEmpty": "Tidak ada tautan atau path ditemukan.",
+  "terminal.linkPickerHint": "Enter untuk buka · Shift+Enter tampilkan folder · {key:Ctrl+C} salin"
 }

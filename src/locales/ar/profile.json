@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "فارغ = إعداد التطبيق. اخفضه للخوادم التي تحدّ من عدد الاتصالات.",
   "profile.maxTransfersRange": "أدخل عددًا صحيحًا بين 1 و10.",
   "profile.jumpDirect": "اتصال مباشر (تجاهل خادم المجموعة)",
-  "profile.secretDrops": "ستُحذف كلمة المرور المحفوظة: فهي تخص طريقة تسجيل الدخول السابقة."
+  "profile.secretDrops": "ستُحذف كلمة المرور المحفوظة: فهي تخص طريقة تسجيل الدخول السابقة.",
+  "profile.aiAccess": "وصول وكلاء الذكاء الاصطناعي (MCP / CLI)",
+  "profile.aiAccessOff": "معطّل (مخفي عن الوكلاء)",
+  "profile.aiAccessReadOnly": "مراقب (قراءة فورية، الكتابة تتطلب موافقة)",
+  "profile.aiAccessAsk": "السؤال قبل كل إجراء",
+  "profile.aiAccessSession": "سماح للجلسة (الأوامر الخطرة تتطلب موافقة)",
+  "profile.aiAccessHelp": "يتحكم فيما إذا كان يمكن للوكلاء المحليين استخدام هذا الملف عبر جسر XAXA دون رؤية كلمة المرور أو المفتاح.",
+  "profile.aiNotes": "ملاحظات سياق الذكاء الاصطناعي",
+  "profile.aiNotesPlaceholder": "مثلاً: التطبيق في /srv/api، يستخدم Docker Compose v2، لا توقف حاوية postgres أبدًا",
+  "profile.aiNotesHelp": "تلميح اختياري قصير يُرسل إلى وكلاء الذكاء الاصطناعي في list_targets (لا تضع كلمات مرور هنا أبدًا).",
+  "profile.aiAccessDefault": "افتراضي التطبيق ({mode})",
+  "profile.aiAccessShortOff": "معطّل",
+  "profile.aiAccessShortReadOnly": "مراقب",
+  "profile.aiAccessShortAsk": "السؤال كل مرة",
+  "profile.aiAccessShortSession": "سماح للجلسة"
 }

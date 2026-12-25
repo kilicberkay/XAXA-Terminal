@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Kosong = pengaturan aplikasi. Turunkan untuk server yang membatasi koneksi.",
   "profile.maxTransfersRange": "Masukkan bilangan bulat antara 1 dan 10.",
   "profile.jumpDirect": "Sambungkan langsung (abaikan milik grup)",
-  "profile.secretDrops": "Kata sandi tersimpan akan dihapus: milik metode masuk sebelumnya."
+  "profile.secretDrops": "Kata sandi tersimpan akan dihapus: milik metode masuk sebelumnya.",
+  "profile.aiAccess": "Akses agen AI (MCP / CLI)",
+  "profile.aiAccessOff": "Mati (tersembunyi dari agen AI)",
+  "profile.aiAccessReadOnly": "Pengamat (baca cepat, tulis minta izin)",
+  "profile.aiAccessAsk": "Tanya sebelum setiap tindakan",
+  "profile.aiAccessSession": "Izinkan sesi (perintah berisiko tetap bertanya)",
+  "profile.aiAccessHelp": "Mengatur apakah agen AI lokal melalui XAXA AI Bridge dapat memakai profil ini tanpa melihat kata sandi atau kunci.",
+  "profile.aiNotes": "Catatan konteks AI",
+  "profile.aiNotesPlaceholder": "mis. Aplikasi ada di /srv/api, Docker Compose v2, jangan hentikan postgres",
+  "profile.aiNotesHelp": "Petunjuk singkat opsional yang dikirim ke agen AI di list_targets (jangan pernah tulis kata sandi di sini).",
+  "profile.aiAccessDefault": "Bawaan aplikasi ({mode})",
+  "profile.aiAccessShortOff": "Nonaktif",
+  "profile.aiAccessShortReadOnly": "Pengamat",
+  "profile.aiAccessShortAsk": "Tanya setiap kali",
+  "profile.aiAccessShortSession": "Izinkan sesi"
 }

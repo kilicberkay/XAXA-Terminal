@@ -816,6 +816,8 @@ fn merge(
             p.rdp_microphone = None;
             p.rdp_smartcards = None;
             p.rdp_printers = None;
+            p.ai_access = Some(profiles::AiAccessPolicy::Off);
+            p.ai_notes.clear();
             // A session in a group (or under one) with this vault's defaults would inherit its identity, login and
             // jump host: it is imported ungrouped, with what the file's own group gave it.
             if let Some(g) = p.group.as_deref().map(profiles::group_path)
@@ -2172,6 +2174,9 @@ fn locked() -> CmdResult<()> {
     crate::rdp::RdpManager::lock_desktops(app);
     if let Some(vnc) = app.try_state::<crate::vnc::VncManager>() {
         vnc.lock_desktops();
+    }
+    if let Some(broker) = app.try_state::<crate::agent_broker::AgentBroker>() {
+        broker.on_vault_locked(app);
     }
     app.emit("vault-locked", ()).map_err(|e| e.to_string())
 }

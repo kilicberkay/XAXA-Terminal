@@ -78,4 +78,19 @@ describe("xterm contract", () => {
     expect(searchPattern("a.b", false, true)).toContain("a\\.b");
     expect(searchPattern("a.b", false, false)).toBe("a.b");
   });
+
+  it("OSC 8 cells expose extended.urlId and _core._oscLinkService.getLinkData(urlId).uri", async () => {
+    const t = terminal();
+    await written(t, "\x1b]8;;https://example.com/docs\x1b\\docs\x1b]8;;\x1b\\ plain");
+    const line = t.buffer.active.getLine(0)!;
+    const linkedCell = line.getCell(0) as unknown as { extended?: { urlId?: number } };
+    const plainCell = line.getCell(5) as unknown as { extended?: { urlId?: number } };
+    const urlId = linkedCell.extended?.urlId;
+    expect(urlId).toBeGreaterThan(0);
+    expect(plainCell.extended?.urlId ?? 0).toBe(0);
+    const svc = (
+      t as unknown as { _core?: { _oscLinkService?: { getLinkData?: (id: number) => { uri?: string } | undefined } } }
+    )._core?._oscLinkService;
+    expect(svc?.getLinkData?.(urlId!)?.uri).toBe("https://example.com/docs");
+  });
 });

@@ -18,6 +18,7 @@
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount, tick, untrack } from "svelte";
+  import { BUILTIN_AGENTS, detectInstalledAgents } from "../lib/agentRegistry";
   import { agentReview, clearAgentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
@@ -353,6 +354,24 @@
     api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
   }
 
+  let installedBins = $state<Set<string>>(new Set());
+  const extraAgentItems = (launch: (cmd: string) => void): MenuItem[] => {
+    const extras = BUILTIN_AGENTS.filter(
+      (a) => a.featured && a.id !== "claude-code" && a.id !== "codex" && installedBins.has(a.bin.toLowerCase()),
+    );
+    if (!extras.length) return [];
+    return extras.map((a) => ({
+      label: t("sidebar.startAgent", { name: a.name }),
+      icon: "zap",
+      run: () => launch(a.launchCmd),
+    }));
+  };
+  onMount(() => {
+    void detectInstalledAgents().then((set) => {
+      installedBins = set;
+    });
+  });
+
   function inactiveProjectMenu(entry: PinnedProject, kind: "pinned" | "recent"): MenuItem[] {
     const distro = entry.distro ?? shellDistro(entry.shell ?? null);
     const idx = pinnedIndex(entry.path, distro);
@@ -365,6 +384,7 @@
       { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => startIn() },
       { label: t("sidebar.startClaude"), icon: "zap", run: () => startIn("claude") },
       { label: t("sidebar.startCodex"), icon: "zap", run: () => startIn("codex") },
+      ...extraAgentItems((cmd) => startIn(cmd)),
       ...(recipe
         ? [{ label: t("sidebar.restoreRecipe"), icon: "play", sep: true, run: () => requestRestoreRecipe(recipe) } satisfies MenuItem]
         : []),
@@ -551,6 +571,7 @@
             { label: t("sidebar.newTabHere"), icon: "terminal", run: () => openLocalIn(g.shell ?? null, g.cwd!, false) } satisfies MenuItem,
             { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
             { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
+            ...extraAgentItems((cmd) => newTerminal(g, { command: cmd })),
           ]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },

@@ -72,5 +72,7 @@
   "status.localProcesses": {
     "other": "{count} 个进程"
   },
-  "status.transfersPaused": "已暂停或等待中：{count}"
+  "status.transfersPaused": "已暂停或等待中：{count}",
+  "status.agentSource.process": "进程",
+  "status.agentSource.signal": "终端信号"
 }

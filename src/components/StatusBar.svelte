@@ -38,6 +38,7 @@
   import { windowView } from "../lib/windowView.svelte";
   import { agentName, countAgents } from "../lib/agentStatus";
   import { agentNotices } from "../lib/notify";
+  import { brokerState } from "../lib/broker.svelte";
   import { paneContextName } from "../lib/projects.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import StatusDot from "./StatusDot.svelte";
@@ -333,6 +334,9 @@
         ...press("agents", "activity", t("status.agentList")),
         ...press("notices", "bell", t("status.notices")),
         ...press("limit", "zap", t("status.speedLimit")),
+        ...(brokerState.status?.running
+          ? [viewItem(t("palette.actions"), "zap", t("broker.activityTitle"), () => (brokerState.activityOpen = true))]
+          : []),
       ];
     }),
   );
@@ -594,6 +598,25 @@
       <Icon name="clipboard" size={14} />
     </button>
     <span class="mx-1 h-4 w-px bg-line" aria-hidden="true"></span>
+    {#if brokerState.status?.running}
+      {@const activeItems = brokerState.status.leases.length + brokerState.status.tunnels.length}
+      {@const activeItemsText = fmtNumber(activeItems)}
+      <button
+        type="button"
+        class="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-link hover:bg-wash"
+        aria-label={activeItems > 0 ? `${t("broker.statusBadgeTitle")} (${activeItemsText})` : t("broker.statusBadgeTitle")}
+        aria-haspopup="dialog"
+        aria-expanded={brokerState.activityOpen}
+        title={t("broker.statusBadgeTitle")}
+        onclick={() => (brokerState.activityOpen = true)}
+      >
+        <Icon name="zap" size={12} />
+        <span aria-hidden="true">AI</span>
+        {#if activeItems > 0}
+          <span class="font-mono text-[10px]" aria-hidden="true">({activeItemsText})</span>
+        {/if}
+      </button>
+    {/if}
     <button
       type="button"
       class="btn-icon size-6"

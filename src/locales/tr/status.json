@@ -72,5 +72,7 @@
   "status.localProcesses": {
     "other": "{count} süreç"
   },
-  "status.transfersPaused": "Duraklatılmış veya bekleyen: {count}"
+  "status.transfersPaused": "Duraklatılmış veya bekleyen: {count}",
+  "status.agentSource.process": "işlem",
+  "status.agentSource.signal": "terminal sinyali"
 }

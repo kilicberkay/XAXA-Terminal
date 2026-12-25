@@ -1927,4 +1927,67 @@ describe("per-pane mute persistence and unread tracking", () => {
     a.focusPane(first, sibling);
     expect(sibling.unread).toBe(false);
   });
+
+  it("enforces agent source precedence across OSC 7501, signal, process, and command fallbacks", async () => {
+    await unlock();
+    a.openLocal(null);
+    const pane = tab().panes[0];
+
+    // applySignalAgent is a no-op when no process/signal agent is running
+    expect(a.applySignalAgent(pane, "blocked", "needs approval")).toBe(false);
+    expect(pane.agent ?? null).toBeNull();
+
+    // setProcessAgent sets a low-confidence idle state (a running process may wait for input) and blocks setCommandResult from clobbering it
+    a.setProcessAgent(pane, "opencode");
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "idle", source: "process" });
+    a.setCommandResult(pane, 1);
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "idle", source: "process" });
+
+    // applySignalAgent upgrades to signal and caps msg at 120 chars; repeated setProcessAgent(sameApp) does NOT downgrade it
+    const longMsg = "x".repeat(200);
+    expect(a.applySignalAgent(pane, "blocked", longMsg)).toBe(true);
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "blocked", source: "signal", msg: "x".repeat(120) });
+    a.setProcessAgent(pane, "opencode");
+    expect(pane.agent).toMatchObject({ app: "opencode", state: "blocked", source: "signal" });
+
+    // endAgentWork clears working/blocked signal, but marks done/error signal as ended:true
+    a.endAgentWork(pane);
+    expect(pane.agent).toBeNull();
+
+    a.setProcessAgent(pane, "pi");
+    a.applySignalAgent(pane, "done", "finished");
+    // Live signal done -> markAgentSeen transitions to idle
+    a.markAgentSeen(pane);
+    expect(pane.agent).toMatchObject({ app: "pi", state: "idle", source: "signal" });
+
+    // Signal done followed by endAgentWork -> ended:true, then markAgentSeen clears it completely
+    a.applySignalAgent(pane, "error", "failed");
+    a.endAgentWork(pane);
+    expect(pane.agent).toMatchObject({ app: "pi", state: "error", source: "signal", ended: true });
+    // The poll that finds no process anymore keeps the unseen result
+    a.setProcessAgent(pane, null);
+    expect(pane.agent).toMatchObject({ app: "pi", state: "error", ended: true });
+    // A new process poll for the same app replaces an ended signal cleanly
+    a.setProcessAgent(pane, "pi");
+    expect(pane.agent).toMatchObject({ app: "pi", state: "idle", source: "process" });
+
+    a.applySignalAgent(pane, "done");
+    a.endAgentWork(pane);
+    a.markAgentSeen(pane);
+    expect(pane.agent).toBeNull();
+
+    // setProcessAgent(pane, null) clears process/signal, but preserves command and osc7501
+    a.setCommandResult(pane, 0);
+    expect(pane.agent).toMatchObject({ source: "command", state: "done" });
+    a.setProcessAgent(pane, null);
+    expect(pane.agent).toMatchObject({ source: "command", state: "done" });
+
+    // Native OSC 7501 can never be overwritten or cleared by setProcessAgent or applySignalAgent
+    a.applyStatusReport(pane, { id: "", state: "working", app: "claude-code" });
+    a.setProcessAgent(pane, "opencode");
+    expect(pane.agent).toMatchObject({ app: "claude-code", source: "osc7501", state: "working" });
+    expect(a.applySignalAgent(pane, "error", "ignored")).toBe(false);
+    a.setProcessAgent(pane, null);
+    expect(pane.agent).toMatchObject({ app: "claude-code", source: "osc7501", state: "working" });
+  });
 });

@@ -133,6 +133,8 @@ export const FIXED_KEYS = {
   palette: ["Ctrl+K"],
   copyPaste: ["Ctrl+Shift+C", "Ctrl+Shift+V"],
   search: ["Ctrl+Shift+F"],
+  // Not Ctrl+Shift+U: GTK and IBus start Unicode input with it
+  openLink: ["Ctrl+Shift+S"],
   switchTab: "123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
   focusPane: ["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
   pinnedProject: "123456789".split("").map((d) => `Alt+${d}`),

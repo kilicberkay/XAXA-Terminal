@@ -82,5 +82,9 @@
   "git.launchCustom": "自定义",
   "git.customCommand": "命令",
   "git.branchCreated": "{name}：现已切换到新分支 {branch}",
-  "git.commit": "提交"
+  "git.commit": "提交",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

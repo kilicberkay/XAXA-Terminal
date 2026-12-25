@@ -92,5 +92,9 @@
   "git.launchCustom": "مخصص",
   "git.customCommand": "الأمر",
   "git.branchCreated": "{name}: الآن على الفرع الجديد {branch}",
-  "git.commit": "حفظ"
+  "git.commit": "حفظ",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

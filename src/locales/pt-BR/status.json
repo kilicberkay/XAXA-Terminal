@@ -88,5 +88,7 @@
     "many": "{count} de processos",
     "other": "{count} processos"
   },
-  "status.transfersPaused": "Em pausa ou aguardando: {count}"
+  "status.transfersPaused": "Em pausa ou aguardando: {count}",
+  "status.agentSource.process": "processo",
+  "status.agentSource.signal": "sinal do terminal"
 }

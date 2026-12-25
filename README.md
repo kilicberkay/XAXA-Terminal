@@ -27,16 +27,16 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.40: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.41: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
 <summary><b>Watch the product walkthrough (20 s — SSH, SFTP, split multi-exec, command palette, theme switch &amp; RDP)</b></summary>
 <br>
-<img alt="XAXA Terminal v0.9.40 product walkthrough" src="docs/demos/overview.gif" width="100%">
+<img alt="XAXA Terminal v0.9.41 product walkthrough" src="docs/demos/overview.gif" width="100%">
 </details>
 
-<sub>Screenshots and demos show the v0.9.40 interface with a simulated backend. Hosts, files, agent messages and the remote desktop in them are sample data, not live connections.</sub>
+<sub>Screenshots and demos show the real v0.9.41 app on Linux, connected to local test servers. Host names, files and agent messages in them are sample data.</sub>
 
 ---
 
@@ -63,6 +63,7 @@ Pre-built installers for every release are published on [GitHub Releases](https:
 
 - **Strictly local-first.** Zero accounts, zero cloud sync servers, zero analytics. All credentials, host keys, and snippets live in one local `vault.xaxa` encrypted with **Argon2id** + **XChaCha20-Poly1305**. Want multi-device sync? Point the vault at Syncthing, Nextcloud, iCloud, or OneDrive — XAXA merges per-entry changes automatically.
 - **Every remote protocol in one native window.** Local shells, SSH, SFTP/SCP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, and serial ports — paired with a dual-pane file manager, port-forwarding dashboard, git project workspaces, and live CLI agent monitoring.
+- **AI Bridge.** Local AI agents (Claude Code, Codex, OpenCode and other MCP clients) work on the SSH sessions you allow and never see a password or key. Off by default; each session is closed, read-only, ask or open, and one button ends everything.
 - **Everything by keyboard.** `Ctrl+Shift+K` opens a key menu from anywhere, also from a terminal: one or two more keys run an action for Git, tabs, panes, files, sessions, transfers, side panels or a remote desktop. No list to learn: it shows what works right now.
 - **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.87–10.23 MiB** native installers, **98.1 ms** warm window startup (**124.7 ms** cold), and **0.10%** idle CPU.
 - **Zero migration friction.** Import existing sessions directly from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP, and FileZilla.
@@ -89,7 +90,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (v0.9.40 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
+<summary><b>Watch feature demos (v0.9.41 — SSH+SFTP, Split Multi-Exec, Command Palette &amp; RDP desktop)</b></summary>
 <br>
 <table>
   <tr>
@@ -122,6 +123,16 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
     <td colspan="2" valign="top">
       <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects view with inline git headers, linked worktrees, and live Claude Code and Codex agent status tracking" src="docs/screenshots/projects-agents-dark.png" width="100%"></a>
       <p align="center"><b>Projects &amp; CLI Agent Cockpit</b> — git headers, linked worktrees &amp; live OSC 7501 tracking for Claude Code, Codex, Gemini CLI &amp; more (zero built-in LLM or cloud)</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/ai-bridge-approval-dark.png"><img alt="Approval question for a command that an AI agent wants to run on web-01" src="docs/screenshots/ai-bridge-approval-dark.png" width="100%"></a>
+      <p align="center"><b>AI Bridge asks first</b> — the whole command, the server and the agent; allow once, for 15 minutes, or deny</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/ai-bridge-settings-dark.png"><img alt="AI Bridge settings with the switch, the default access and the setup for each agent" src="docs/screenshots/ai-bridge-settings-dark.png" width="100%"></a>
+      <p align="center"><b>AI Bridge settings</b> — off by default; access per session and setup for each agent</p>
     </td>
   </tr>
   <tr>
@@ -307,7 +318,7 @@ XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.40 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.41 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---

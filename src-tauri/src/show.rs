@@ -456,7 +456,7 @@ fn page_color(dark: bool) -> tauri::utils::config::Color {
     if dark {
         tauri::utils::config::Color(0x0e, 0x0e, 0x12, 0xff)
     } else {
-        tauri::utils::config::Color(0xf4, 0xf4, 0xf6, 0xff)
+        tauri::utils::config::Color(0xe1, 0xe1, 0xe6, 0xff)
     }
 }
 
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn native_background_is_the_page_color_of_the_theme() {
         let css = include_str!("../../src/app.css");
-        for (dark, name) in [(true, "zinc-950"), (false, "zinc-50")] {
+        for (dark, name) in [(true, "zinc-950"), (false, "zinc-150")] {
             let tauri::utils::config::Color(r, g, b, _) = page_color(dark);
             assert!(css.contains(&format!("--color-{name}: #{r:02x}{g:02x}{b:02x};")));
             assert!(css.contains(&format!("--page: var(--color-{name});")));

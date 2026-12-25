@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Leer = App-Einstellung. Für Server mit Verbindungslimit verringern.",
   "profile.maxTransfersRange": "Geben Sie eine ganze Zahl zwischen 1 und 10 ein.",
   "profile.jumpDirect": "Direkt verbinden (ohne Gruppenvorgabe)",
-  "profile.secretDrops": "Das gespeicherte Passwort wird entfernt: Es gehört zur vorherigen Anmeldemethode."
+  "profile.secretDrops": "Das gespeicherte Passwort wird entfernt: Es gehört zur vorherigen Anmeldemethode.",
+  "profile.aiAccess": "KI-Agent-Zugriff (MCP / CLI)",
+  "profile.aiAccessOff": "Aus (für KI-Agenten verborgen)",
+  "profile.aiAccessReadOnly": "Beobachter (Lesen sofort, Schreiben mit Rückfrage)",
+  "profile.aiAccessAsk": "Vor jeder Aktion fragen",
+  "profile.aiAccessSession": "Sitzung erlaubt (riskante Befehle fragen)",
+  "profile.aiAccessHelp": "Legt fest, ob lokale KI-Agenten über die XAXA AI Bridge dieses Profil ohne Passwortzugriff nutzen dürfen.",
+  "profile.aiNotes": "KI-Kontextnotizen",
+  "profile.aiNotesPlaceholder": "z. B. App liegt unter /srv/api, Docker Compose v2, postgres nie stoppen",
+  "profile.aiNotesHelp": "Optionaler kurzer Hinweis für KI-Agenten in list_targets (niemals Passwörter hier eintragen).",
+  "profile.aiAccessDefault": "App-Standard ({mode})",
+  "profile.aiAccessShortOff": "Aus",
+  "profile.aiAccessShortReadOnly": "Beobachter",
+  "profile.aiAccessShortAsk": "Immer fragen",
+  "profile.aiAccessShortSession": "Sitzungsfreigabe"
 }

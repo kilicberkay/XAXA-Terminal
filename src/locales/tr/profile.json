@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Boş = uygulama ayarı. Bağlantı sayısını sınırlayan sunucular için düşür.",
   "profile.maxTransfersRange": "1 ile 10 arasında bir tam sayı gir.",
   "profile.jumpDirect": "Doğrudan bağlan (gruptakini kullanma)",
-  "profile.secretDrops": "Kayıtlı parola silinecek: önceki giriş yöntemine ait."
+  "profile.secretDrops": "Kayıtlı parola silinecek: önceki giriş yöntemine ait.",
+  "profile.aiAccess": "AI ajan erişimi (MCP / CLI)",
+  "profile.aiAccessOff": "Kapalı (AI ajanlarına görünmez)",
+  "profile.aiAccessReadOnly": "Gözlemci (okuma seri, yazma onaylı)",
+  "profile.aiAccessAsk": "Her işlemde onay sor",
+  "profile.aiAccessSession": "Oturumluk serbest (riskli komutlar yine sorar)",
+  "profile.aiAccessHelp": "XAXA AI Köprüsü üzerinden bağlanan yerel AI ajanlarının, parolayı veya anahtarı görmeden bu profile erişip erişemeyeceğini belirler.",
+  "profile.aiNotes": "AI bağlam notu",
+  "profile.aiNotesPlaceholder": "örn. Uygulama /srv/api altında, Docker Compose v2 kullanılıyor, postgres konteynerini durdurma",
+  "profile.aiNotesHelp": "list_targets ile AI ajanlarına iletilen kısa ipucu (buraya asla parola yazma).",
+  "profile.aiAccessDefault": "Uygulama varsayılanı ({mode})",
+  "profile.aiAccessShortOff": "Kapalı",
+  "profile.aiAccessShortReadOnly": "Gözlemci",
+  "profile.aiAccessShortAsk": "Her işlemde onay",
+  "profile.aiAccessShortSession": "Oturumluk serbest"
 }

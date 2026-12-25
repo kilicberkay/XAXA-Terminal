@@ -260,5 +260,6 @@
   "sidebar.usernameSkipped": {
     "one": "User name left as it was in {count} session (S3, a linked identity or no login)",
     "other": "User name left as it was in {count} sessions (S3, a linked identity or no login)"
-  }
+  },
+  "sidebar.startAgent": "Start {name}"
 }

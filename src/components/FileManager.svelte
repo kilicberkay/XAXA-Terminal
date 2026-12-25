@@ -173,6 +173,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     protocol = "sftp",
     layout,
     followPath = null,
+    goTo = null,
+    onwent,
     bookmarkScope = "",
     onCd = null,
     initialPaths = null,
@@ -184,6 +186,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     bookmarkScope?: string;
     /** Terminal's current directory: the remote panel follows it (manual navigation does not block the next change) */
     followPath?: string | null;
+    /** Folder the remote panel shows once, over followPath; onwent takes the request back */
+    goTo?: string | null;
+    onwent?: () => void;
     /** If given, the remote context menu shows "Go here in terminal" */
     onCd?: ((path: string) => void) | null;
     /** Folders the panels return to after reconnecting */
@@ -395,10 +400,24 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     if (!remotePane || !p?.startsWith("/")) return;
     if (p !== untrack(() => remotePath)) {
       const pane = remotePane;
-      void pane.navigateTo(p).then((ok) => {
+      // navigateTo reads the pane's path: tracked, a later navigation would be taken back
+      void untrack(() => pane.navigateTo(p)).then((ok) => {
         if (ok) void mirror("remote", p);
       });
     }
+  });
+
+  // After the follow effect: when the panel opens for the request, this navigation wins
+  $effect(() => {
+    const p = goTo;
+    if (!remotePane || !p) return;
+    const pane = remotePane;
+    untrack(() => {
+      onwent?.();
+      void pane.navigateTo(p).then((ok) => {
+        if (ok) void mirror("remote", p);
+      });
+    });
   });
 
   // --- Middle-click and drag-and-drop transfer confirmation ---

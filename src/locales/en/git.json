@@ -84,5 +84,9 @@
   "git.launchCustom": "Custom",
   "git.customCommand": "Command",
   "git.branchCreated": "{name}: now on the new branch {branch}",
-  "git.commit": "Commit"
+  "git.commit": "Commit",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

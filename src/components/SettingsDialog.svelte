@@ -59,6 +59,7 @@
   import { clearVersions, versionStats } from "../lib/versions.svelte";
   import { formatSize } from "./fm/util";
   import HighlightSettings from "./HighlightSettings.svelte";
+  import AiBridgeSettings from "./AiBridgeSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ClipboardClearDialog from "./ClipboardClearDialog.svelte";
@@ -137,12 +138,12 @@
   const CATEGORIES: { id: CategoryId; icon: IconName; title: string; keys: (keyof Settings)[]; extra?: string[]; words?: string }[] = [
     { id: "general", icon: "settings", title: "settings.catGeneral", keys: ["theme", "language", "animateStatus", "closeToTray", "startMinimized", "restoreTabs", "restoreScrollback", "confirmCloseTab"], extra: ["settings.appearance", ...(tabWindow ? [] : ["settings.autostart"]), "settings.sessions"], words: "theme language tray startup autostart minimized tabs session close confirm" },
     { id: "terminal", icon: "terminal", title: "settings.terminal", keys: ["fontSize", "scrollback", "fontFamily", "terminalScheme", "defaultShell", "cursorStyle", "cursorBlink", "copyOnSelect", "ctrlCopyPaste", "rightClickPaste", "confirmMultilinePaste", "programTabTitle", "osc52Clipboard", "lineHeight", "bellStyle", "unicodeGraphemes", "terminalImages", "screenReaderMode", "macOptionIsMeta", "macOptionSide", "terminalWebgl", "autoLogDir", "autoLogPlain", "autoLogTimestamps", "keywordHighlight", "highlightRules"], extra: ["settings.sessionLogs", "highlight.title", "highlight.preview", "highlight.regex", "highlight.caseSensitive", "highlight.wholeWord", "highlight.notify"], words: "font color scheme paste shell wsl powershell bash osc52 screen reader accessibility option meta macos logging keyword highlight regex" },
-    { id: "connections", icon: "network", title: "settings.catConnections", keys: ["autoReconnect", "x11Display"], words: "ssh reconnect x11 display" },
+    { id: "connections", icon: "network", title: "settings.catConnections", keys: ["autoReconnect", "x11Display"], extra: ["broker.settingsTitle", "broker.enableLabel", "broker.defaultPolicyLabel", "broker.jitLabel", "broker.agentBridgeTitle"], words: "ssh reconnect x11 display mcp ai agent broker opencode pi commandcode claude codex" },
     { id: "desktop", icon: "monitor", title: "settings.catDesktop", keys: ["desktopCaptureDir", "desktopIdleTimeoutMin", "desktopIdleAction", "desktopScrollSpeed", "desktopInvertScroll", "desktopGpuVideo"], extra: ["settings.desktopCaptures"], words: "rdp vnc screenshot recording capture idle timeout wheel touchpad gpu h264 video" },
     { id: "files", icon: "folder", title: "settings.catFiles", keys: ["externalEditor", "remoteOpenWith", "keepFileVersions", "transferParallel", "limitDownKBps", "limitUpKBps", "preserveLinks", "overwriteDownload", "overwriteUpload", "confirmTransfer"], extra: ["settings.files", "settings.fileVersions", "settings.clearVersions", "settingsTransfer.title"], words: "editor versions history undo transfer speed download upload overwrite" },
     { id: "security", icon: "shield", title: "settings.catSecurity", keys: ["autoLockMinutes", "contentProtection", "clipboardHistory"], extra: ["settings.security", "security.khTitle", "security.changeTitle", "security.exportTitle", "security.importTitle", "security.resetTitle", "security.remember", "security.vaultLocation", "security.dangerZone", "settings.clipboardHistory", "settings.clearClipboard"], words: "vault password lock known hosts remember keychain keyring device sync folder location" },
     { id: "notifications", icon: "bell", title: "settings.notifications", keys: [...NOTIFY_SWITCHES], words: "notifications alerts bell" },
-    { id: "shortcuts", icon: "zap", title: "settings.shortcuts", keys: ["shortcuts"], extra: ["settings.shortcutsTabs", "settings.shortcutsEditor", "settings.shortcutCopyPaste", "settings.shortcutSearch", "settings.shortcutZoom", "settings.shortcutOpenLink", "settings.shortcutSwitchTab", "settings.shortcutFocusPane", "settings.shortcutCommandPalette", "settings.shortcutFmSwitchPane", "settings.shortcutEditorSave", "settings.shortcutEditorFind", "settings.shortcutsEditable", ...SHORTCUT_IDS.map((id) => SHORTCUT_LABELS[id])], words: "keyboard keybindings hotkeys ctrl" },
+    { id: "shortcuts", icon: "zap", title: "settings.shortcuts", keys: ["shortcuts"], extra: ["settings.shortcutsTabs", "settings.shortcutsEditor", "settings.shortcutCopyPaste", "settings.shortcutSearch", "settings.shortcutZoom", "settings.shortcutOpenLink", "terminal.linkPickerTitle", "settings.shortcutSwitchTab", "settings.shortcutFocusPane", "settings.shortcutCommandPalette", "settings.shortcutFmSwitchPane", "settings.shortcutEditorSave", "settings.shortcutEditorFind", "settings.shortcutsEditable", ...SHORTCUT_IDS.map((id) => SHORTCUT_LABELS[id])], words: "keyboard keybindings hotkeys ctrl link url path" },
     { id: "backup", icon: "archive", title: "settings.catBackup", keys: [], extra: ["settings.backup", "settings.exportSettings", "settings.importSettings", "settings.resetSettings"], words: "export import backup reset defaults" },
     { id: "about", icon: "info", title: "settings.catAbout", keys: ["checkUpdates", "autoDownloadUpdates"], extra: ["settings.updates", ...(tabWindow ? [] : ["settings.checkNow"])], words: "version update download about" },
   ];
@@ -1167,6 +1168,7 @@
               {#if x11Result}<p class="help mt-1" aria-live="polite">{x11Result}</p>{/if}
             </div>
         </section>
+        <AiBridgeSettings />
       {:else if active === "desktop"}
           <section class="space-y-3" aria-labelledby="st-h-captures">
             <h3 id="st-h-captures" class="text-sm font-semibold text-fg-strong">{t("settings.desktopCaptures")}</h3>
@@ -1481,6 +1483,8 @@
               <dd data-setting data-search={t("settings.shortcutZoom")}>{t("settings.shortcutZoom")}</dd>
               <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+")}{t("settings.click")}</span></dt>
               <dd data-setting data-search={t("settings.shortcutOpenLink")}>{t("settings.shortcutOpenLink")}</dd>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Shift+S")}</span></dt>
+              <dd data-setting data-search={t("terminal.linkPickerTitle")}>{t("terminal.linkPickerTitle")}</dd>
             </dl>
           </div>
 

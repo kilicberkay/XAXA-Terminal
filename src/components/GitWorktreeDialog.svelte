@@ -3,7 +3,17 @@
   import { app } from "../lib/app.svelte";
   import { settings } from "../lib/settings.svelte";
 
-  export type WorktreeLaunch = "terminal" | "claude" | "codex" | "antigravity" | "gemini" | "custom";
+  export type WorktreeLaunch =
+    | "terminal"
+    | "claude"
+    | "codex"
+    | "antigravity"
+    | "opencode"
+    | "oh-my-pi"
+    | "pi"
+    | "command-code"
+    | "gemini"
+    | "custom";
 
   /** Suggests the next free `agent/task-N` branch name that does not collide with active worktrees or local branches */
   export function suggestBranchName(worktrees: readonly GitWorktree[], branches: readonly GitBranch[] = []): string {
@@ -40,9 +50,17 @@
           ? "codex"
           : launch === "antigravity"
             ? "agy"
-            : launch === "gemini"
-              ? "gemini"
-              : customCommand.trim();
+            : launch === "opencode"
+              ? "opencode"
+              : launch === "oh-my-pi"
+                ? "omp"
+                : launch === "pi"
+                  ? "pi"
+                  : launch === "command-code"
+                    ? "cmd"
+                    : launch === "gemini"
+                      ? "gemini"
+                      : customCommand.trim();
     if (!bin) return undefined;
     const trimmed = prompt.trim();
     return trimmed ? `${bin} ${shellQuoteArg(trimmed, shell)}` : bin;
@@ -95,6 +113,10 @@
     { id: "claude", label: "git.launchClaude" },
     { id: "codex", label: "git.launchCodex" },
     { id: "antigravity", label: "git.launchAntigravity" },
+    { id: "opencode", label: "git.launchOpencode" },
+    { id: "oh-my-pi", label: "git.launchOhMyPi" },
+    { id: "pi", label: "git.launchPi" },
+    { id: "command-code", label: "git.launchCommandCode" },
     { id: "gemini", label: "git.launchGemini" },
     { id: "custom", label: "git.launchCustom" },
   ];
@@ -237,11 +259,11 @@
     {/if}
     <fieldset>
       <legend class="label">{t("git.launchInWorktree")}</legend>
-      <div class="grid grid-cols-3 gap-1.5">
+      <div class="grid grid-cols-2 gap-1.5">
         {#each LAUNCH_OPTIONS as opt (opt.id)}
           <label
-            class="flex cursor-pointer items-center justify-center rounded-md border px-2 py-1.5 text-xs font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--focus-ring)] {launch === opt.id
-              ? 'border-primary-500 bg-primary-500/10 text-fg'
+            class="flex min-w-0 cursor-pointer items-center justify-center rounded-md border px-2 py-1.5 text-center text-xs font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--focus-ring)] {launch === opt.id
+              ? 'border-primary-strong bg-accent-soft text-fg-strong'
               : 'border-line bg-surface text-fg-2 hover:bg-wash'}"
           >
             <input
@@ -251,7 +273,7 @@
               bind:group={launch}
               class="sr-only"
             />
-            {t(opt.label)}
+            <span class="truncate">{t(opt.label)}</span>
           </label>
         {/each}
       </div>

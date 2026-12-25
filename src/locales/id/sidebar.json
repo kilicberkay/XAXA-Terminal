@@ -249,5 +249,6 @@
   "sidebar.clearAgentStatus": "Hapus status",
   "sidebar.usernameSkipped": {
     "other": "Nama pengguna tidak diubah pada {count} sesi (S3, identitas tertaut, atau tanpa login)"
-  }
+  },
+  "sidebar.startAgent": "Mulai {name}"
 }

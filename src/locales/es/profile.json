@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Vacío = ajuste de la aplicación. Redúcelo en servidores que limitan las conexiones.",
   "profile.maxTransfersRange": "Introduce un número entero entre 1 y 10.",
   "profile.jumpDirect": "Conectar directamente (ignorar el del grupo)",
-  "profile.secretDrops": "La contraseña guardada se eliminará: pertenece al método de inicio de sesión anterior."
+  "profile.secretDrops": "La contraseña guardada se eliminará: pertenece al método de inicio de sesión anterior.",
+  "profile.aiAccess": "Acceso de agentes IA (MCP / CLI)",
+  "profile.aiAccessOff": "Desactivado (oculto para agentes IA)",
+  "profile.aiAccessReadOnly": "Observador (lectura rápida, escritura con confirmación)",
+  "profile.aiAccessAsk": "Preguntar antes de cada acción",
+  "profile.aiAccessSession": "Permitir sesión (comandos riesgosos preguntan)",
+  "profile.aiAccessHelp": "Controla si los agentes IA locales conectados a XAXA AI Bridge pueden usar este perfil sin ver sus credenciales.",
+  "profile.aiNotes": "Notas de contexto para IA",
+  "profile.aiNotesPlaceholder": "p. ej. La app está en /srv/api, Docker Compose v2, nunca detener postgres",
+  "profile.aiNotesHelp": "Indicación breve opcional enviada a los agentes de IA en list_targets (nunca escribas contraseñas aquí).",
+  "profile.aiAccessDefault": "Predeterminado ({mode})",
+  "profile.aiAccessShortOff": "Desactivado",
+  "profile.aiAccessShortReadOnly": "Observador",
+  "profile.aiAccessShortAsk": "Preguntar siempre",
+  "profile.aiAccessShortSession": "Permitir sesión"
 }

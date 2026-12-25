@@ -102,5 +102,7 @@
     "many": "{count} عملية",
     "other": "{count} عملية"
   },
-  "status.transfersPaused": "متوقف مؤقتًا أو في الانتظار: {count}"
+  "status.transfersPaused": "متوقف مؤقتًا أو في الانتظار: {count}",
+  "status.agentSource.process": "عملية",
+  "status.agentSource.signal": "إشارة طرفية"
 }

@@ -261,5 +261,6 @@
   "sidebar.usernameSkipped": {
     "one": "Benutzername in {count} Sitzung unverändert (S3, verknüpfte Identität oder keine Anmeldung)",
     "other": "Benutzername in {count} Sitzungen unverändert (S3, verknüpfte Identität oder keine Anmeldung)"
-  }
+  },
+  "sidebar.startAgent": "{name} starten"
 }

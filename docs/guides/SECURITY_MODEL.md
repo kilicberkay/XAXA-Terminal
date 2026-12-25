@@ -38,7 +38,7 @@ Using the same vault key and AEAD container format, four additional files stay s
 
 ## 3. IPC Lock Gate & Auto-Lock (`lib.rs`)
 
-- Every one of the **297 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
+- Every one of the **308 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
 - When `!vault::is_unlocked()`, any command outside the 49-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, session cancel/disconnect teardown, and finishing a recording that the lock ended) is rejected with `err.vault.locked`.
 - **Auto-lock** defaults to 15 minutes of inactivity, syncs activity timestamps across detached windows, and locks immediately upon detecting an OS sleep/suspend gap (`> 3 min`).
 
@@ -61,7 +61,16 @@ Using the same vault key and AEAD container format, four additional files stay s
 - **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1` and `fetch.all=false` (so fetch never selects remotes the transport guard was not chosen for), validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push. Local fetch/pull neutralizes `uploadpack.packObjectsHook` so repo-configured commands cannot run, a pull never runs a merge driver set up by the repository, and UNC paths or host-bearing `file://` remotes are refused on every platform (not only Windows) to prevent SMB/NTLM credential leaks.
 - **WebView & OS Boundaries**: Strict CSP in `tauri.conf.json`, minimal per-window Tauri capabilities (`default.json`, `tab-window.json`, `rdp-monitor.json`), `open_external_url` restricted to `http://`/`https://`, loopback-only token-authenticated WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) for VNC/RDP frame streaming, and Windows UNC path blocking (`\\host\share`) across vault, secrets, git, and RDP to prevent NTLM credential leaks. S3 disables HTTP redirects and rejects `.`/`..` object segments; WebDAV refuses redirects on mutating requests and only follows same-origin redirects for safe `GET`/`HEAD`/`PROPFIND` requests.
 
-## 7. Signed Updates & Build Provenance
+## 7. AI Bridge (`agent_broker/`, `xaxa-mcp`)
+
+- **Off by default**, runs only while enabled and the vault is unlocked. It listens on a socket in a private folder of the user (`0600` in `0700`, peer UID checked) or an owner-only named pipe, and requires a new random token at every start. Any program running as the same user can read that token.
+- **Secrets stay in the app**: agents get command output and file contents, never the vault's credentials. Known secrets are also removed from output, as a best effort: an agent that can read a server can read what is stored there.
+- **Access per session**: Off, Read-only, Ask, or Session. Read-only runs a fixed list of diagnostic commands with known options and asks for everything else. The list assumes a POSIX shell and the server's own programs: do not use Read-only for a server whose login shell is `cmd.exe` or PowerShell, choose Ask there. `git status` and `git diff` follow the configuration of the repository they run in.
+- **Risky commands always ask**, also in an open session. This is a list of patterns, not a sandbox: a program or script on the server can do anything its user can. Use a limited server account where that matters.
+- **An approval of a read** covers only reads for its 15 minutes. The client name in the question is what the agent calls itself.
+- **Stop** ends running calls, tunnels and approvals and turns the bridge off. A command that already started on a server may still finish there.
+
+## 8. Signed Updates & Build Provenance
 
 - Opt-in update checks (`Settings → About & Updates`) fetch `latest.json` from GitHub Releases and verify signatures against the embedded **Minisign** public key before applying.
 - Every release publishes `SHA256SUMS.txt` and GitHub SLSA build provenance attestations (`actions/attest-build-provenance`).

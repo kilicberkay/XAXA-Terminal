@@ -1525,7 +1525,7 @@ fn sanitize_temp_name(name: &str) -> String {
 }
 
 /// "Opening" these types with the default app runs them (e.g. .bat on Windows); an editor must be chosen for them.
-fn runs_when_opened(name: &str) -> bool {
+pub(crate) fn runs_when_opened(name: &str) -> bool {
     runs_when_opened_for(name, std::env::consts::OS)
 }
 
@@ -1775,9 +1775,124 @@ fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
     Ok(())
 }
 
+fn editor_goto_args(
+    stem: &str,
+    file: &Path,
+    line: Option<u32>,
+    col: Option<u32>,
+) -> Vec<std::ffi::OsString> {
+    let goto_target = line.map(|l| match col {
+        Some(c) if c > 0 => format!("{}:{l}:{c}", file.display()),
+        _ => format!("{}:{l}", file.display()),
+    });
+    if let Some(target) = goto_target {
+        if matches!(
+            stem,
+            "code" | "code-insiders" | "cursor" | "windsurf" | "codium" | "vscodium" | "agy"
+        ) {
+            vec![
+                std::ffi::OsString::from("--goto"),
+                std::ffi::OsString::from(target),
+            ]
+        } else if matches!(stem, "zed" | "subl" | "sublime_text" | "helix" | "hx") {
+            vec![std::ffi::OsString::from(target)]
+        } else {
+            vec![file.as_os_str().to_os_string()]
+        }
+    } else {
+        vec![file.as_os_str().to_os_string()]
+    }
+}
+
+/// Opens an existing local file in the user's configured external editor, jumping to `line`/`col`
+/// for editors that support goto flags (`code`, `cursor`, `windsurf`, `codium`, `zed`, `subl`).
+pub(crate) fn open_local_in_editor(
+    editor: &str,
+    file: &Path,
+    line: Option<u32>,
+    col: Option<u32>,
+) -> CmdResult<()> {
+    let path_var = std::env::var_os("PATH");
+    let resolved = resolve_editor(editor.trim(), path_var.as_deref())?;
+    check_batch_launch(Some(&resolved), file, cfg!(windows))?;
+    let stem = resolved
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut cmd = Command::new(&resolved);
+    #[cfg(windows)]
+    if resolved
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
+    {
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    }
+    cmd.args(editor_goto_args(&stem, file, line, col));
+    let mut child = crate::local::host_env(&mut cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| crate::err!("err.editor.launch", error = e))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_goto_args_formats_flags_by_editor_family() {
+        let p = Path::new("/proj/src/main.rs");
+        for ed in [
+            "code",
+            "code-insiders",
+            "cursor",
+            "windsurf",
+            "codium",
+            "vscodium",
+            "agy",
+        ] {
+            assert_eq!(
+                editor_goto_args(ed, p, Some(42), Some(8)),
+                vec![
+                    std::ffi::OsString::from("--goto"),
+                    std::ffi::OsString::from("/proj/src/main.rs:42:8")
+                ],
+                "{ed}"
+            );
+            // col == Some(0) is omitted
+            assert_eq!(
+                editor_goto_args(ed, p, Some(42), Some(0)),
+                vec![
+                    std::ffi::OsString::from("--goto"),
+                    std::ffi::OsString::from("/proj/src/main.rs:42")
+                ],
+                "{ed}"
+            );
+        }
+        for ed in ["zed", "subl", "sublime_text", "helix", "hx"] {
+            assert_eq!(
+                editor_goto_args(ed, p, Some(10), Some(3)),
+                vec![std::ffi::OsString::from("/proj/src/main.rs:10:3")],
+                "{ed}"
+            );
+        }
+        // Unknown editors receive only the plain file path even when line/col are supplied
+        assert_eq!(
+            editor_goto_args("gedit", p, Some(10), Some(3)),
+            vec![std::ffi::OsString::from("/proj/src/main.rs")]
+        );
+        // Without a line number, all editors receive only the plain file path
+        assert_eq!(
+            editor_goto_args("code", p, None, Some(3)),
+            vec![std::ffi::OsString::from("/proj/src/main.rs")]
+        );
+    }
 
     /// A local file opens in the editor: relative path, folder, invalid/non-executable editor are rejected;
     /// an editor in PATH runs with the file (`touch` updates the modification time).

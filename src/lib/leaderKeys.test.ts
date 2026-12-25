@@ -7,7 +7,7 @@ vi.hoisted(() => {
 
 import { actionKeys, actionLabel, ARROW_KEYS, LEADER_GROUPS, LEADER_KEYS, leaderSequence, pressedKey, type ActionId } from "./leaderKeys";
 import { has } from "./i18n.svelte";
-import { settings, SHORTCUT_LABELS, SHORTCUTS } from "./settings.svelte";
+import { FIXED_KEYS, settings, SHORTCUT_LABELS, SHORTCUTS } from "./settings.svelte";
 
 const all = Object.entries({ ...LEADER_KEYS, ...ARROW_KEYS }) as [ActionId, string][];
 const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
@@ -46,6 +46,7 @@ describe("the key map", () => {
     ]);
     const taken = Object.values(SHORTCUTS).filter((c) => reserved.has(c) || /^(Ctrl\+)?Alt\+([A-Z0-9]|F\d+|Arrow\w+)$/.test(c));
     expect(taken).toEqual([]);
+    expect(reserved.has(FIXED_KEYS.openLink[0])).toBe(false);
   });
 
   it("an action shows its shortcut, else its keys in the key menu, and none while the leader is off", () => {

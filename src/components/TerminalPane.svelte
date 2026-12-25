@@ -16,7 +16,6 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
-  import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { api, onSessionLogError, outputDrained, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
@@ -26,9 +25,12 @@
   import { programState, searchPattern } from "../lib/terminalState";
   import StatusDot from "./StatusDot.svelte";
   import { agentName, parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
+  import { matchAgentProcess } from "../lib/agentRegistry";
+  import { registerFgProc } from "../lib/fgProcPoller.svelte";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
+    applySignalAgent,
     applyStatusReport,
     autoCwdReport,
     autoLogFor,
@@ -68,6 +70,7 @@
     setJoined,
     setLocalCwd,
     setPaneCwd,
+    setPanelGoTo,
     setPaneLogPath,
     notifyPaneReady,
     setOpening,
@@ -77,16 +80,24 @@
     setPaneProgress,
     setPaneTitle,
     setCommandResult,
+    setProcessAgent,
     setTabBell,
     splitPane,
     stopSessionLog,
     tabStatus,
     takeAdopted,
+    toggleSidePanel,
     toggleZoom,
     trackPastedImage,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
+  import {
+    extractViewportLinks,
+    findLinksForRow,
+    parseFileUri,
+    type TerminalLinkMatch,
+  } from "../lib/terminalLinks";
   import {
     isMac,
     FIXED_KEYS,
@@ -192,6 +203,8 @@
   });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const isLocal = $derived(isLocalPane(tab, pane));
+  /** Printed paths are this machine's: a local shell with no ssh running in it */
+  const localPaths = $derived(isLocal && !pane.remoteHost);
   const shellId = $derived(effectivePaneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
@@ -309,6 +322,293 @@
 
   /** The user pressed in the terminal since the last search: the selection is theirs, not a match */
   let pressedSinceFind = false;
+  /** True while a Ctrl/Cmd+Click intercepted a link in mouse-tracking mode (suppresses follow-up mouseup/click) */
+  let interceptedLinkClick = false;
+  let clearInterceptedListeners: (() => void) | null = null;
+  /** Cached `.xterm-screen` element & DOMRect for zero-layout pointer hit-testing */
+  let xtermScreenEl: HTMLElement | null = null;
+  let xtermScreenRect: DOMRect | null = null;
+  /** Coalesced rAF state & row/cell cache for hover link detection */
+  let hoverMoveRaf = 0;
+  let pendingHoverPos: { clientX: number; clientY: number; mod: boolean } | null = null;
+  let lastPointer: { clientX: number; clientY: number } | null = null;
+  let pointerInside = $state(false);
+  let hoverSeq = 0;
+  let lastHoverCell: { row1: number; col1: number } | null = null;
+  let lastHoverRow: { row1: number; viewportY: number; text: string; remote: boolean; links: TerminalLinkMatch[] } | null = null;
+
+  function invalidateScreenRect(): void {
+    xtermScreenRect = null;
+  }
+
+  function getScreenRect(): DOMRect | null {
+    if (!host) return null;
+    if (!xtermScreenEl || !xtermScreenEl.isConnected) {
+      xtermScreenEl = host.querySelector<HTMLElement>(".xterm-screen");
+      xtermScreenRect = null;
+    }
+    if (!xtermScreenRect) {
+      xtermScreenRect = (xtermScreenEl ?? host).getBoundingClientRect();
+    }
+    return xtermScreenRect;
+  }
+
+  function resetInterceptedClick(): void {
+    interceptedLinkClick = false;
+    const cleanup = clearInterceptedListeners;
+    clearInterceptedListeners = null;
+    cleanup?.();
+  }
+
+  function armInterceptedClick(): void {
+    resetInterceptedClick();
+    interceptedLinkClick = true;
+    const onWinMouseUp = (ev: MouseEvent) => {
+      if (host && ev.target instanceof Node && host.contains(ev.target)) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+      resetInterceptedClick();
+    };
+    const onWinBlur = () => resetInterceptedClick();
+    window.addEventListener("mouseup", onWinMouseUp, { once: true, capture: true });
+    window.addEventListener("blur", onWinBlur, { once: true });
+    clearInterceptedListeners = () => {
+      window.removeEventListener("mouseup", onWinMouseUp, { capture: true });
+      window.removeEventListener("blur", onWinBlur);
+    };
+  }
+
+  function clearHoverLink(): void {
+    if (hoverMoveRaf) {
+      cancelAnimationFrame(hoverMoveRaf);
+      hoverMoveRaf = 0;
+    }
+    pendingHoverPos = null;
+    hoverSeq++;
+    lastHoverCell = null;
+    if (hoverLink) hoverLink = null;
+  }
+
+  function oscUriToLinkMatch(oscUri: string): TerminalLinkMatch {
+    if (/^file:\/\//i.test(oscUri)) {
+      const parsed = parseFileUri(oscUri);
+      if (parsed) {
+        return {
+          kind: "file-uri",
+          raw: oscUri,
+          target: parsed.path,
+          fileHost: parsed.host,
+          ...(parsed.line !== undefined ? { line: parsed.line } : {}),
+          ...(parsed.col !== undefined ? { col: parsed.col } : {}),
+          spans: [],
+        };
+      }
+      return { kind: "file-uri", raw: oscUri, target: oscUri, spans: [] };
+    }
+    return { kind: "web", raw: oscUri, target: oscUri, spans: [] };
+  }
+
+  /** Reads an OSC 8 hyperlink URI at a 0-based buffer cell if xterm exposes its internal oscLinkService */
+  function osc8AtCell(row0: number, col0: number): string | null {
+    if (!term) return null;
+    try {
+      const line = term.buffer?.active?.getLine(row0);
+      const cell = line?.getCell(col0) as unknown as {
+        extended?: { urlId?: number };
+        _extended?: { urlId?: number };
+      } | undefined;
+      const urlId = cell?.extended?.urlId ?? cell?._extended?.urlId;
+      if (!urlId) return null;
+      const svc = (term as unknown as {
+        _core?: { _oscLinkService?: { getLinkData?: (id: number) => { uri?: string } | undefined } };
+      })._core?._oscLinkService;
+      const uri = svc?.getLinkData?.(urlId)?.uri ?? null;
+      return uri && !isSsh && !localPaths && /^file:/i.test(uri) ? null : uri;
+    } catch {
+      return null;
+    }
+  }
+
+  function onTerminalMouseDownCapture(ev: MouseEvent): void {
+    const mod = isMac() ? ev.metaKey : ev.ctrlKey;
+    if (ev.button !== 0 || !mod || !term) return;
+    const mouseTracking = (term.modes?.mouseTrackingMode ?? "none") !== "none";
+    const cell = pointerToCell(ev);
+    if (!cell) return;
+    const oscUri = osc8AtCell(cell.row1 - 1, cell.col1 - 1);
+    const match = oscUri ? null : linkAtCellCached(cell.row1, cell.col1);
+    if (!oscUri && !match) return;
+    if (match?.needsStat && getFreshPathStat(match.target) === false) return;
+    // Always intercept when TUI mouse tracking is active (otherwise xterm forwards the click to the TUI and drops the link).
+    // Also intercept wrapped/path matches directly so Ctrl+Click is instant and reliable across all TUI agents.
+    if (mouseTracking || match) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      armInterceptedClick();
+      clearHoverLink();
+      if (oscUri) activateUri(oscUri);
+      else if (match) {
+        if (match.needsStat) {
+          void verifyCandidatePath(match.target).then((ok) => {
+            if (ok) void activateTerminalLink(match);
+          });
+        } else {
+          void activateTerminalLink(match);
+        }
+      }
+    }
+  }
+
+  function onTerminalMouseUpCapture(ev: MouseEvent): void {
+    if (!interceptedLinkClick) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    resetInterceptedClick();
+  }
+
+  /** Paths from another machine that SFTP cannot reach (telnet, serial, ssh in a local shell) are no links */
+  const usableLinks = (links: TerminalLinkMatch[]): TerminalLinkMatch[] =>
+    isSsh || localPaths ? links : links.filter((l) => l.kind === "web");
+
+  function rowLinksCached(row1: number): TerminalLinkMatch[] {
+    const buf = term?.buffer?.active;
+    if (!buf) return [];
+    const viewportY = buf.viewportY ?? 0;
+    const lineText = buf.getLine(row1 - 1)?.translateToString(true) ?? "";
+    if (
+      lastHoverRow &&
+      lastHoverRow.row1 === row1 &&
+      lastHoverRow.viewportY === viewportY &&
+      lastHoverRow.remote === isSsh &&
+      lastHoverRow.text === lineText
+    ) {
+      return usableLinks(lastHoverRow.links);
+    }
+    const links = findLinksForRow(buf, row1, isSsh);
+    lastHoverRow = { row1, viewportY, text: lineText, remote: isSsh, links };
+    return usableLinks(links);
+  }
+
+  function linkAtCellCached(row1: number, col1: number): TerminalLinkMatch | null {
+    const links = rowLinksCached(row1);
+    return (
+      links.find((link) =>
+        link.spans.some((s) => s.y === row1 && col1 >= s.startX && col1 <= s.endX),
+      ) ?? null
+    );
+  }
+
+  function flushHoverMove(): void {
+    hoverMoveRaf = 0;
+    const pos = pendingHoverPos;
+    pendingHoverPos = null;
+    if (!pos || disposed || !term) return;
+    if (!pos.mod) {
+      clearHoverLink();
+      return;
+    }
+    const cell = pointerToCell(pos);
+    if (!cell) {
+      clearHoverLink();
+      return;
+    }
+    const sameCell = lastHoverCell?.row1 === cell.row1 && lastHoverCell?.col1 === cell.col1;
+    lastHoverCell = cell;
+    if (sameCell && hoverLink) {
+      hoverLink = { match: hoverLink.match, x: pos.clientX, y: pos.clientY };
+      return;
+    }
+    const oscUri = osc8AtCell(cell.row1 - 1, cell.col1 - 1);
+    if (oscUri) {
+      hoverSeq++;
+      hoverLink = { match: oscUriToLinkMatch(oscUri), x: pos.clientX, y: pos.clientY };
+      return;
+    }
+    const match = linkAtCellCached(cell.row1, cell.col1);
+    if (!match) {
+      hoverSeq++;
+      if (hoverLink) hoverLink = null;
+      return;
+    }
+    if (match.needsStat) {
+      const cached = getFreshPathStat(match.target);
+      if (cached === true) {
+        hoverSeq++;
+        hoverLink = { match, x: pos.clientX, y: pos.clientY };
+      } else if (cached === false) {
+        hoverSeq++;
+        if (hoverLink) hoverLink = null;
+      } else {
+        if (hoverLink) hoverLink = null;
+        const seq = ++hoverSeq;
+        const clientX = pos.clientX;
+        const clientY = pos.clientY;
+        void verifyCandidatePaths([match.target]).then((verified) => {
+          if (
+            disposed ||
+            seq !== hoverSeq ||
+            !verified.get(match.target) ||
+            lastHoverCell?.row1 !== cell.row1 ||
+            lastHoverCell?.col1 !== cell.col1
+          ) {
+            return;
+          }
+          hoverLink = { match, x: clientX, y: clientY };
+        });
+      }
+      return;
+    }
+    hoverSeq++;
+    hoverLink = { match, x: pos.clientX, y: pos.clientY };
+  }
+
+  function onTerminalMouseMove(ev: MouseEvent): void {
+    lastPointer = { clientX: ev.clientX, clientY: ev.clientY };
+    if (!pointerInside) {
+      pointerInside = true;
+      invalidateScreenRect();
+    }
+    const mod = isMac() ? ev.metaKey : ev.ctrlKey;
+    if (!mod || !term) {
+      clearHoverLink();
+      return;
+    }
+    pendingHoverPos = { clientX: ev.clientX, clientY: ev.clientY, mod: true };
+    if (!hoverMoveRaf) {
+      hoverMoveRaf = requestAnimationFrame(flushHoverMove);
+    }
+  }
+
+  $effect(() => {
+    if (!pointerInside && !hoverLink) return;
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      const isMod = isMac() ? e.key === "Meta" : e.key === "Control";
+      if (!isMod || !pointerInside || !lastPointer || !term || disposed) return;
+      pendingHoverPos = { clientX: lastPointer.clientX, clientY: lastPointer.clientY, mod: true };
+      if (!hoverMoveRaf) hoverMoveRaf = requestAnimationFrame(flushHoverMove);
+    };
+    const onWinKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") clearHoverLink();
+    };
+    const onWinBlur = () => {
+      pointerInside = false;
+      lastPointer = null;
+      clearHoverLink();
+    };
+    const onWinResize = () => invalidateScreenRect();
+    window.addEventListener("keydown", onWinKeyDown);
+    window.addEventListener("keyup", onWinKeyUp);
+    window.addEventListener("blur", onWinBlur);
+    window.addEventListener("resize", onWinResize);
+    return () => {
+      window.removeEventListener("keydown", onWinKeyDown);
+      window.removeEventListener("keyup", onWinKeyUp);
+      window.removeEventListener("blur", onWinBlur);
+      window.removeEventListener("resize", onWinResize);
+    };
+  });
+
   function pressInTerminal(): void {
     pressedSinceFind = true;
     // Otherwise the addon selects a match again after the next output
@@ -386,6 +686,7 @@
     } catch {
       return; // if it cannot be measured during re-creation, wait for the next resize
     }
+    invalidateScreenRect();
     if (pane.termId && (term.cols !== sent.cols || term.rows !== sent.rows)) {
       sent = { cols: term.cols, rows: term.rows };
       api.termResize(pane.termId, term.cols, term.rows).catch(() => {});
@@ -473,6 +774,246 @@
   type DropConflict = { name: string; all: boolean; resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void };
   let dropConflict = $state<DropConflict | null>(null);
   let dropConflictOpen = $state(false);
+  let linkPickerOpen = $state(false);
+  let linkPickerLinks = $state.raw<TerminalLinkMatch[]>([]);
+  let LinkPickerComp = $state<typeof import("./TerminalLinkPicker.svelte").default | null>(null);
+  let hoverLink = $state.raw<{ match: TerminalLinkMatch; x: number; y: number } | null>(null);
+  /** Short-lived LRU stat cache for bare relative path candidates (key: `cwd|distro|raw`) */
+  const pathStatCache = new Map<string, { exists: boolean; isDir: boolean; isExecutable: boolean; at: number }>();
+  const pathStatInFlight = new Map<string, Promise<boolean>>();
+  const PATH_STAT_TTL_MS = 4000;
+  const PATH_STAT_MAX = 256;
+  const PATH_STAT_BATCH = 32;
+
+  function pathStatKey(raw: string, cwd: string | null, distro: string | null): string {
+    return `${cwd ?? ""}|${distro ?? ""}|${raw}`;
+  }
+
+  function setPathStatCache(
+    key: string,
+    entry: { exists: boolean; isDir: boolean; isExecutable: boolean; at: number },
+  ): void {
+    if (pathStatCache.has(key)) pathStatCache.delete(key);
+    pathStatCache.set(key, entry);
+    while (pathStatCache.size > PATH_STAT_MAX) {
+      const oldest = pathStatCache.keys().next().value;
+      if (oldest === undefined) break;
+      pathStatCache.delete(oldest);
+    }
+  }
+
+  function getFreshPathStat(raw: string): boolean | undefined {
+    const cwd = pane.localCwd ?? null;
+    const distro = shellDistro(shellId);
+    const key = pathStatKey(raw, cwd, distro);
+    const cached = pathStatCache.get(key);
+    if (!cached) return undefined;
+    if (Date.now() - cached.at >= PATH_STAT_TTL_MS) {
+      pathStatCache.delete(key);
+      return undefined;
+    }
+    // Refresh LRU order
+    pathStatCache.delete(key);
+    pathStatCache.set(key, cached);
+    return cached.exists;
+  }
+
+  async function openLinkPicker(): Promise<void> {
+    if (!term) return;
+    const buf = term.buffer?.active;
+    if (!buf) return;
+    linkPickerLinks = usableLinks(extractViewportLinks(buf, buf.viewportY, term.rows, isSsh));
+    if (!LinkPickerComp) {
+      LinkPickerComp = (await import("./TerminalLinkPicker.svelte")).default;
+    }
+    linkPickerOpen = true;
+  }
+
+  function linkActionLabel(match: TerminalLinkMatch): string {
+    if (match.kind === "web") return tr("terminal.openUrlHint");
+    if (match.kind === "remote-path" || (match.kind === "file-uri" && isSsh)) return tr("terminal.openSftpHint");
+    return tr("terminal.openPathHint");
+  }
+
+  function pointerToCell(ev: { clientX: number; clientY: number }): { row1: number; col1: number } | null {
+    if (!term || !host) return null;
+    const rect = getScreenRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0 || term.cols <= 0 || term.rows <= 0) return null;
+    const relX = ev.clientX - rect.left;
+    const relY = ev.clientY - rect.top;
+    if (relX < 0 || relY < 0 || relX >= rect.width || relY >= rect.height) return null;
+    const col1 = Math.min(term.cols, Math.max(1, Math.floor((relX / rect.width) * term.cols) + 1));
+    const vpRow0 = Math.min(term.rows - 1, Math.max(0, Math.floor((relY / rect.height) * term.rows)));
+    const baseY = term.buffer?.active?.viewportY ?? 0;
+    return { row1: baseY + vpRow0 + 1, col1 };
+  }
+
+  function linkAtPointer(ev: MouseEvent): TerminalLinkMatch | null {
+    if (!term?.buffer?.active) return null;
+    const cell = pointerToCell(ev);
+    if (!cell) return null;
+    const oscUri = osc8AtCell(cell.row1 - 1, cell.col1 - 1);
+    if (oscUri) return oscUriToLinkMatch(oscUri);
+    return linkAtCellCached(cell.row1, cell.col1);
+  }
+
+  async function verifyCandidatePaths(raws: readonly string[]): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>();
+    if (!raws.length) return out;
+    const cwd = pane.localCwd ?? null;
+    const distro = shellDistro(shellId);
+    const unique = [...new Set(raws)];
+    const pendingWaits: Array<Promise<void>> = [];
+    const missing: Array<{ raw: string; key: string; resolve: (ok: boolean) => void }> = [];
+
+    for (const raw of unique) {
+      const cached = getFreshPathStat(raw);
+      if (cached !== undefined) {
+        out.set(raw, cached);
+        continue;
+      }
+      const key = pathStatKey(raw, cwd, distro);
+      const inFlight = pathStatInFlight.get(key);
+      if (inFlight) {
+        pendingWaits.push(
+          inFlight.then((ok) => {
+            out.set(raw, ok);
+          }),
+        );
+        continue;
+      }
+      let resolveFn!: (ok: boolean) => void;
+      const promise = new Promise<boolean>((resolve) => {
+        resolveFn = resolve;
+      });
+      pathStatInFlight.set(key, promise);
+      missing.push({ raw, key, resolve: resolveFn });
+    }
+
+    if (missing.length) {
+      for (let i = 0; i < missing.length; i += PATH_STAT_BATCH) {
+        const chunk = missing.slice(i, i + PATH_STAT_BATCH);
+        const now = Date.now();
+        try {
+          const res = await api.fsStatPaths(
+            chunk.map((c) => c.raw),
+            cwd,
+            distro,
+          );
+          for (let j = 0; j < chunk.length; j++) {
+            const item = chunk[j];
+            const st = res?.[j];
+            const entry = {
+              exists: !!st?.exists,
+              isDir: !!st?.isDir,
+              isExecutable: !!st?.isExecutable,
+              at: now,
+            };
+            setPathStatCache(item.key, entry);
+            pathStatInFlight.delete(item.key);
+            out.set(item.raw, entry.exists);
+            item.resolve(entry.exists);
+          }
+        } catch {
+          for (const item of chunk) {
+            pathStatInFlight.delete(item.key);
+            out.set(item.raw, false);
+            item.resolve(false);
+          }
+        }
+      }
+    }
+
+    if (pendingWaits.length) await Promise.all(pendingWaits);
+    return out;
+  }
+
+  async function verifyCandidatePath(raw: string): Promise<boolean> {
+    const res = await verifyCandidatePaths([raw]);
+    return res.get(raw) ?? false;
+  }
+
+  async function openRemoteTerminalPath(rawPath: string): Promise<void> {
+    const cId = paneConnId(tab, pane);
+    if (!cId) return;
+    const resolved = extractRemotePath(rawPath, pane.cwd ?? null) ?? (rawPath.startsWith("/") ? rawPath : null);
+    if (!resolved) return;
+    try {
+      const remotePath = await resolveRemotePath(cId, resolved);
+      const stats = await api.sftpStat(cId, [remotePath]).catch(() => []);
+      const entry = stats[0];
+      const targetDir = (entry && entry.kind === "dir" ? remotePath : parentPath(remotePath)) ?? "/";
+      setPanelGoTo(tab, { connId: cId, path: targetDir });
+      if (!tab.sidePanel) toggleSidePanel(tab);
+      if (entry && entry.kind === "file") {
+        await openSelectedInEditor(cId, remotePath);
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function activateTerminalLink(match: TerminalLinkMatch, revealOnly = false): Promise<void> {
+    if (match.kind === "web") {
+      api.openExternalUrl(match.target).catch((e) => toast(errorText(e), "error"));
+      return;
+    }
+    if (match.kind === "remote-path") {
+      await openRemoteTerminalPath(match.target);
+      return;
+    }
+    // file-uri on an SSH pane routes to remote SFTP unless explicitly targeting localhost on a local pane
+    if (match.kind === "file-uri" && isSsh) {
+      await openRemoteTerminalPath(match.target);
+      return;
+    }
+    if (!localPaths || (match.kind === "file-uri" && match.fileHost && !isLocalHost(match.fileHost, localHost()))) {
+      toast(tr("err.fs.invalidPath"), "error");
+      return;
+    }
+    try {
+      const outcome = await api.fsOpenPath({
+        path: match.target,
+        cwd: pane.localCwd ?? null,
+        distro: shellDistro(shellId),
+        revealOnly,
+        editor: settings.externalEditor || null,
+        ...(match.line !== undefined ? { line: match.line } : {}),
+        ...(match.col !== undefined ? { col: match.col } : {}),
+      });
+      if (!revealOnly && outcome.action === "revealed") {
+        toast(tr("terminal.executableRevealed"), "info");
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function activateUri(uri: string): void {
+    const trimmed = uri.trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+      api.openExternalUrl(trimmed).catch((e) => toast(errorText(e), "error"));
+      return;
+    }
+    if (/^file:\/\//i.test(trimmed)) {
+      const parsed = parseFileUri(trimmed);
+      if (!parsed) {
+        toast(tr("err.url.invalid"), "error");
+        return;
+      }
+      void activateTerminalLink({
+        kind: "file-uri",
+        raw: trimmed,
+        target: parsed.path,
+        fileHost: parsed.host,
+        ...(parsed.line !== undefined ? { line: parsed.line } : {}),
+        ...(parsed.col !== undefined ? { col: parsed.col } : {}),
+        spans: [],
+      });
+      return;
+    }
+    api.openExternalUrl(trimmed).catch((e) => toast(errorText(e), "error"));
+  }
 
   function askDropConflict(name: string) {
     return new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
@@ -914,12 +1455,40 @@
     enqueue({ connId: cId, direction: "download", from, to: joinPath(dir, d.name), name: d.name, resume: d.resume, policy });
   }
 
-  function openMenu(x: number, y: number): void {
+  function openMenu(x: number, y: number, contextEvent?: MouseEvent): void {
     const items: MenuItem[] = [];
+    const hovered = contextEvent ? linkAtPointer(contextEvent) : null;
+    if (hovered) {
+      items.push({
+        label:
+          hovered.kind === "web"
+            ? t("terminal.openUrl")
+            : hovered.kind === "remote-path" || (hovered.kind === "file-uri" && isSsh)
+              ? t("terminal.openInSftp")
+              : t("terminal.openPath"),
+        icon: hovered.kind === "web" ? "external-link" : "folder",
+        run: () => void activateTerminalLink(hovered),
+      });
+      if (hovered.kind === "local-path" || (hovered.kind === "file-uri" && !isSsh)) {
+        items.push({
+          label: t("terminal.revealInFolder"),
+          icon: "folder",
+          run: () => void activateTerminalLink(hovered, true),
+        });
+      }
+      items.push({
+        label: t("terminal.copyLink"),
+        icon: "copy",
+        run: () =>
+          void copyOut(hovered.kind === "web" ? hovered.target : hovered.raw)
+            .then(() => toast(t("common.copied"), "success"))
+            .catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error")),
+      });
+    }
     const hasSel = !!term?.hasSelection();
-    if (hasSel) items.push({ label: t("termMenu.copy"), icon: "copy", keys: FIXED_KEYS.copyPaste[0], run: copy });
+    if (hasSel) items.push({ label: t("termMenu.copy"), icon: "copy", sep: !!hovered, keys: FIXED_KEYS.copyPaste[0], run: copy });
     items.push(
-      { label: t("termMenu.paste"), icon: "import", keys: FIXED_KEYS.copyPaste[1], run: () => void paste() },
+      { label: t("termMenu.paste"), icon: "import", sep: !!hovered && !hasSel, keys: FIXED_KEYS.copyPaste[1], run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
     );
     const telnet = telnetPane;
@@ -965,6 +1534,7 @@
       );
     items.push(
       { label: t("termMenu.find"), icon: "search", sep: true, keys: FIXED_KEYS.search[0], run: () => openSearch(pane) },
+      { label: t("terminal.linkPickerTitle"), icon: "external-link", keys: FIXED_KEYS.openLink[0], run: () => void openLinkPicker() },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
       { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
     );
@@ -1005,6 +1575,7 @@
     const bellBody = t("tabs.activity");
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
+      invalidateScreenRect();
       clearTimeout(timer);
       timer = setTimeout(refit, 60);
     });
@@ -1021,11 +1592,11 @@
       if (disposed) return;
 
       // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs.
-      // OSC 8 hyperlinks come from remote output: without this handler xterm would open any scheme (javascript:, file:).
+      // OSC 8 hyperlinks come from remote output: without this handler xterm would open any scheme (javascript:, etc.).
       const openLink = (ev: MouseEvent, uri: string) => {
         if (!ev.ctrlKey && !ev.metaKey) return;
         ev.preventDefault();
-        api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
+        activateUri(uri);
       };
       const tTerm = new Terminal({
         linkHandler: { activate: openLink },
@@ -1053,11 +1624,51 @@
       t.loadAddon(fit);
       search = new SearchAddon();
       t.loadAddon(search);
-      t.loadAddon(new WebLinksAddon(openLink));
+      // Universal TUI-aware link & path provider (handles box-wrapped URLs, file://, local/Windows/WSL & SSH paths)
+      t.registerLinkProvider?.({
+        provideLinks(bufferLineNumber, callback) {
+          const buf = t.buffer?.active;
+          if (!buf) return callback(undefined);
+          const candidates = rowLinksCached(bufferLineNumber);
+          if (!candidates.length) return callback(undefined);
+          const toXtermLinks = (list: TerminalLinkMatch[]) =>
+            list
+              .map((match) => {
+                const span = match.spans.find((s) => s.y === bufferLineNumber);
+                if (!span) return null;
+                return {
+                  range: {
+                    start: { x: span.startX, y: bufferLineNumber },
+                    end: { x: span.endX, y: bufferLineNumber },
+                  },
+                  text: match.raw,
+                  activate: (ev: MouseEvent) => {
+                    if (!ev.ctrlKey && !ev.metaKey) return;
+                    ev.preventDefault();
+                    void activateTerminalLink(match);
+                  },
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null);
+          const needStat = candidates.filter((c) => c.needsStat);
+          if (!needStat.length) {
+            callback(toXtermLinks(candidates));
+            return;
+          }
+          void verifyCandidatePaths(needStat.map((c) => c.target)).then((verified) => {
+            if (disposed) return;
+            const list = candidates.filter((c) => !c.needsStat || verified.get(c.target));
+            callback(list.length ? toXtermLinks(list) : undefined);
+          });
+        },
+      });
+      // A link may go on in the next row, which the cached row's own text does not show
+      t.onWriteParsed?.(() => (lastHoverRow = null));
       search.onDidChangeResults(({ resultIndex, resultCount }) => {
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
+      xtermScreenEl = host.querySelector<HTMLElement>(".xterm-screen");
       if (images) {
         t.loadAddon(new images.ImageAddon({
           enableSizeReports: false, pixelLimit: 4096 * 4096, storageLimit: 64,
@@ -1102,6 +1713,12 @@
         }
         const macCmd = mac && e.metaKey && !e.ctrlKey && !e.altKey;
         const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+        const macCmdShift = mac && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey;
+        if (e.code === "KeyS" && (ctrlShift || macCmdShift)) {
+          e.preventDefault();
+          void openLinkPicker();
+          return false;
+        }
         if (!macCmd && !ctrlShift) return true;
         if (e.code === "KeyC") {
           if (macCmd && !t.hasSelection()) return false;
@@ -1195,18 +1812,45 @@
       t.parser.registerOscHandler(9, (data) => {
         const progress = parseOscProgress(data);
         const dir = parseOsc99(data);
-        if (progress !== undefined) setPaneProgress(pane, progress);
+        if (progress !== undefined) {
+          setPaneProgress(pane, progress);
+          if (progress) {
+            const mapped = progress.state === 2 ? "error" : progress.state === 4 ? "blocked" : "working";
+            applySignalAgent(pane, mapped);
+          } else {
+            applySignalAgent(pane, "done");
+          }
+        }
         // 9;9 has no host: taken only from native Windows shells (cmd, PowerShell, Git Bash), the ones that send it.
         // shortcut: one printed by ssh run inside such a shell still counts as local (localCwd keeps it to local drive
         // paths); ignore 9;9 once the shell reports OSC 7 if that turns up.
         else if (dir !== undefined) {
           if (tracksCwd && isWindows && shellDistro(shellId) === null) reportLocalCwd(dir);
-        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, paneContextName(tab, pane), "", data, pane.id);
+        } else if (data && !/^\d+;/.test(data)) {
+          notifyOsc(tab.id, paneContextName(tab, pane), "", data, pane.id);
+          const low = data.toLowerCase();
+          const st = /error|fail/.test(low)
+            ? "error"
+            : /approv|permiss|confirm|wait|input|question|ask/.test(low)
+              ? "blocked"
+              : "done";
+          if (applySignalAgent(pane, st, data)) notifyAgent(tab, pane, st);
+        }
         return true;
       });
       t.parser.registerOscHandler(777, (data) => {
         const [kind, title = "", ...body] = data.split(";");
-        if (kind === "notify") notifyOsc(tab.id, paneContextName(tab, pane), title, body.join(";"), pane.id);
+        if (kind === "notify") {
+          const text = body.join(";");
+          notifyOsc(tab.id, paneContextName(tab, pane), title, text, pane.id);
+          const low = `${title} ${text}`.toLowerCase();
+          const st = /error|fail/.test(low)
+            ? "error"
+            : /approv|permiss|confirm|wait|input|question|ask/.test(low)
+              ? "blocked"
+              : "done";
+          if (applySignalAgent(pane, st, text || title)) notifyAgent(tab, pane, st);
+        }
         return true;
       });
       // OSC 7501 (Program Status Protocol): agents such as Claude Code and Codex report idle/working/blocked/done/error.
@@ -1404,6 +2048,13 @@
 
     return () => {
       disposed = true;
+      pointerInside = false;
+      lastPointer = null;
+      clearHoverLink();
+      resetInterceptedClick();
+      xtermScreenEl = null;
+      xtermScreenRect = null;
+      lastHoverRow = null;
       clearTimeout(timer);
       clearTimeout(sizeTimer);
       clearTimeout(osCwdTimer);
@@ -2053,6 +2704,19 @@
     return () => clearTimeout(timer);
   });
 
+  // Low-confidence foreground process fallback for agents that do not emit OSC 7501 (e.g. Pi, Command Code, OpenCode without plugin).
+  // Uses a single shared batched poller (Linux only, pauses when hidden/locked) and avoids re-registering on non-OSC-7501 agent updates.
+  const isOsc7501Agent = $derived(pane.agent?.source === "osc7501");
+  $effect(() => {
+    const tid = pane.termId;
+    if (!tid || !isLocal || pane.exited || isOsc7501Agent) return;
+    return registerFgProc(tid, (proc) => {
+      if (disposed || pane.termId !== tid || untrack(() => pane.agent?.source === "osc7501")) return;
+      const matched = matchAgentProcess(proc);
+      setProcessAgent(pane, matched ? matched.id : null);
+    });
+  });
+
   function endedText(): string {
     if (pane.exitCode !== null) return t("terminal.exited", { code: pane.exitCode });
     return t("terminal.sessionEnded") + (pane.exitReason ? `: ${errorText(pane.exitReason)}` : "");
@@ -2201,11 +2865,23 @@
   <!-- Padding is on .xterm: FitAddon ignores the parent's padding, which would overflow -->
   <div
     bind:this={host}
-    class="min-h-0 flex-1 overflow-hidden [&>.xterm]:px-2 [&>.xterm]:pt-1"
+    class="min-h-0 flex-1 overflow-hidden [&>.xterm]:px-2 [&>.xterm]:pt-1 {hoverLink ? '[&_.xterm-screen]:cursor-pointer' : ''}"
     dir="ltr"
     role="presentation"
     onpastecapture={onNativePaste}
     onpointerdowncapture={pressInTerminal}
+    onmousedowncapture={onTerminalMouseDownCapture}
+    onmouseupcapture={onTerminalMouseUpCapture}
+    onmouseenter={() => {
+      pointerInside = true;
+      invalidateScreenRect();
+    }}
+    onmousemove={onTerminalMouseMove}
+    onmouseleave={() => {
+      pointerInside = false;
+      lastPointer = null;
+      clearHoverLink();
+    }}
     onmousedown={(e) => e.button === 1 && !isLinux && e.preventDefault()}
     onauxclick={(e) => {
       // Middle click pastes (mouse-tracking programs take the middle click themselves)
@@ -2217,7 +2893,7 @@
       if (!e.shiftKey && (term?.modes?.mouseTrackingMode ?? "none") !== "none") return;
       // PuTTY habit: with the setting on, right-click pastes directly (Shift+right-click still opens the menu)
       if (settings.rightClickPaste && !e.shiftKey) void paste();
-      else openMenu(e.clientX, e.clientY);
+      else openMenu(e.clientX, e.clientY, e);
     }}
   ></div>
 
@@ -2433,6 +3109,38 @@
     <button type="button" class="btn btn-danger" onclick={() => answerDrop("overwrite")}>{t("fm.overwrite")}</button>
   {/snippet}
 </Modal>
+
+  {#if hoverLink}
+    {@const tipMaxW = Math.min(448, Math.max(120, window.innerWidth - 16))}
+    {@const tx = Math.max(8, Math.min(hoverLink.x + 12, window.innerWidth - tipMaxW - 8))}
+    {@const ty = hoverLink.y < 44 ? Math.min(hoverLink.y + 18, Math.max(8, window.innerHeight - 36)) : hoverLink.y - 32}
+    <div
+      role="tooltip"
+      class="pointer-events-none fixed top-0 left-0 z-50 max-w-[min(28rem,calc(100vw-16px))] truncate rounded-md border border-line bg-overlay px-2 py-1 text-[11px] text-fg shadow-pop will-change-transform"
+      style="transform: translate3d({tx}px, {ty}px, 0);"
+    >
+      <span class="font-medium text-link">{linkActionLabel(hoverLink.match)}</span>
+      <span class="ms-1.5 font-mono text-muted" dir="ltr">{hoverLink.match.raw}</span>
+    </div>
+  {/if}
+
+  {#if LinkPickerComp && linkPickerOpen}
+    <LinkPickerComp
+      open={linkPickerOpen}
+      links={linkPickerLinks}
+      isRemote={isSsh}
+      onopen={(item) => void activateTerminalLink(item)}
+      onreveal={(item) => void activateTerminalLink(item, true)}
+      oncopy={(item) =>
+        void copyOut(item.kind === "web" ? item.target : item.raw)
+          .then(() => toast(t("common.copied"), "success"))
+          .catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"))}
+      onclose={() => {
+        linkPickerOpen = false;
+        term?.focus();
+      }}
+    />
+  {/if}
 
 {#if menu}
   <!-- The launcher opens in the same place with new items: recompute position and initial focus -->

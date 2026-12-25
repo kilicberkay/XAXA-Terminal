@@ -57,7 +57,7 @@
   let loadError = $state<string | null>(null);
   const caps = $derived(fileCapabilities(protocol));
   const rfs = $derived(remoteFs(protocol, connId));
-  let wordWrap = $state(false);
+  let wordWrap = $state(true);
   /** File version session: one per open → close (recordFileEdit keeps the server text before its first write) */
   let sessionId = "";
   /** The sudo prompt came from an Overwrite: the sudo save does not check for outside changes either */
@@ -103,12 +103,14 @@
     }
     return highlightLines(text, lang, hlCache) + "\n ";
   });
-  // shortcut: with word wrap on, line numbers cannot align with wrapped lines, so they are hidden.
   const lineNumbers = $derived(wordWrap ? "" : Array.from({ length: lines }, (_, i) => i + 1).join("\n") + "\n ");
+  // A wrapped line takes several rows: its number hangs on an invisible copy of the line.
+  // shortcut: one element per line, so none beyond 5000 lines or HL_LIMIT; draw only the lines in view when that is not enough
+  const wrappedLines = $derived(wordWrap && lines <= 5000 && text.length <= HL_LIMIT ? text.split("\n") : null);
+  const gutterWidth = $derived(`calc(${String(lines).length}ch + 1.25rem)`);
   let hlEl: HTMLPreElement | undefined = $state();
-  let gutterEl: HTMLPreElement | undefined = $state();
+  let gutterEl: HTMLElement | undefined = $state();
   let markLayer: HTMLPreElement | undefined = $state();
-  let markEl: HTMLElement | undefined = $state();
   // Layers are kept narrower by the scrollbar width so wrapped lines break at the same column
   let scrollbarW = $state(0);
   const textDir = $derived(hlOn || lineNumbers ? "ltr" : "auto");
@@ -158,22 +160,27 @@
   });
 
   $effect(() => {
-    void findQuery;
-    matchIndex = 0;
-  });
-
-  $effect(() => {
     if (matchIndex >= matches.length) matchIndex = 0;
   });
 
-  // While focus is in the search box the textarea selection is invisible: the active match is marked in a separate layer.
-  // Text is drawn only up to the end of the match's line (enough for wrapping and position), and skipped for very large files.
+  /** Beyond this the marks layer costs more than it helps: only the line of a match is scrolled to */
+  const MARK_LIMIT = 1_000_000;
+  const MAX_MARKS = 2000;
+  // While focus is in the search box the textarea selection is invisible: the matches are marked in a separate layer.
+  // Many matches or a large file: only the active one, drawn up to the end of its line (enough for wrapping and position).
+  const allMarks = $derived(findOpen && matches.length <= MAX_MARKS && text.length <= HL_LIMIT);
   const markParts = $derived.by(() => {
-    if (text.length > HL_LIMIT) return null;
-    const pos = findOpen ? matches[matchIndex] : undefined;
-    if (!pos) return null;
-    const eol = text.indexOf("\n", pos.end);
-    return { before: text.slice(0, pos.start), match: text.slice(pos.start, pos.end), after: text.slice(pos.end, eol === -1 ? text.length : eol) };
+    if (!findOpen || !matches.length || text.length > MARK_LIMIT) return null;
+    const active = allMarks ? undefined : matches[matchIndex];
+    if (!allMarks && !active) return null;
+    let at = 0;
+    const parts = (active ? [active] : matches).map((m) => {
+      const before = text.slice(at, m.start);
+      at = m.end;
+      return { before, match: text.slice(m.start, m.end) };
+    });
+    const eol = active ? text.indexOf("\n", at) : -1;
+    return { parts, after: text.slice(at, eol === -1 ? text.length : eol) };
   });
 
   $effect(() => {
@@ -261,6 +268,7 @@
     if (restore?.path === path) {
       // Kept text from before the reconnect: "original" stays the old baseline, so SFTP saves still detect outside changes
       ({ text, original } = restore);
+      wordWrap = text.length <= MARK_LIMIT;
       restore = null;
       loading = false;
       await tick();
@@ -272,6 +280,8 @@
       if (destroyed || seq !== loadSeq) return;
       original = content;
       text = toLf(content);
+      // Wrapping megabytes stalls the window
+      wordWrap = text.length <= MARK_LIMIT;
       await tick();
       if (!destroyed && seq === loadSeq && textarea) {
         textarea.setSelectionRange(0, 0);
@@ -439,38 +449,59 @@
     else confirmSwitch = false;
   }
 
+  /** Where the cursor was when the search began: typing looks from here on, not from the last hit */
+  let findFrom = 0;
+
   function openFind() {
     if (loading || loadError) return;
+    if (!findOpen) findFrom = textarea?.selectionStart ?? 0;
     if (textarea && textarea.selectionStart !== textarea.selectionEnd) {
       const sel = text.slice(textarea.selectionStart, textarea.selectionEnd);
       if (sel && !sel.includes("\n")) findQuery = sel;
     }
     findOpen = true;
+    findFirst();
     void tick().then(() => {
       findInput?.focus();
       findInput?.select();
     });
   }
 
+  /** The cursor stays on the match that was found last */
   function closeFind() {
+    // Whoever clicked into the text keeps their own cursor
+    const pos = document.activeElement === textarea ? undefined : matches[matchIndex];
     findOpen = false;
     textarea?.focus();
+    if (pos) textarea?.setSelectionRange(pos.start, pos.end);
+    updateCursor();
+  }
+
+  /** Shows the first match from the cursor on, or the first one in the file */
+  function findFirst() {
+    if (!matches.length) return void (matchIndex = 0);
+    const next = matches.findIndex((m) => m.start >= findFrom);
+    jumpToMatch(Math.max(0, next));
   }
 
   function jumpToMatch(nextIdx: number) {
     if (!matches.length || !textarea) return;
     matchIndex = ((nextIdx % matches.length) + matches.length) % matches.length;
     const pos = matches[matchIndex];
+    const focused = document.activeElement;
     textarea.setSelectionRange(pos.start, pos.end);
+    // Some WebKit versions move the focus along with the selection
+    if (focused instanceof HTMLElement && focused !== document.activeElement) focused.focus();
     updateCursor();
     // An unfocused textarea does not scroll to the selection: center on the mark position
     void tick().then(() => {
       if (!textarea) return;
+      const markEl = markLayer?.querySelector<HTMLElement>("[data-active]");
       if (markEl) {
         textarea.scrollTop = Math.max(0, markEl.offsetTop - textarea.clientHeight / 2);
         textarea.scrollLeft = Math.max(0, markEl.offsetLeft - textarea.clientWidth / 2);
       } else {
-        // Large file without the mark layer: center on the match's line (exact unless word wrap is on)
+        // Large file without the mark layer: center on the match's line (exact unless word wrap is on, which such files start without)
         const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 0;
         textarea.scrollTop = Math.max(0, countNewlines(text, pos.start) * lineHeight - textarea.clientHeight / 2);
       }
@@ -486,6 +517,10 @@
     } else if ((e.ctrlKey || e.metaKey) && (e.code === "KeyF" || (!e.code && e.key.toLowerCase() === "f"))) {
       e.preventDefault();
       openFind();
+    } else if (e.key === "F3") {
+      e.preventDefault();
+      if (findOpen) jumpToMatch(matchIndex + (e.shiftKey ? -1 : 1));
+      else openFind();
     } else if (e.key === "Escape") {
       // Taken here, not in oncancel: Chromium lets a page refuse only one Esc, the next one closes the dialog
       e.preventDefault();
@@ -532,7 +567,7 @@
 <dialog
   bind:this={dialog}
   aria-label={t("fmEditor.dialogLabel", { path })}
-  class="modal m-auto flex h-[85vh] w-[min(1100px,95vw)] max-w-none flex-col rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] not-open:hidden dark:backdrop:bg-black/60"
+  class="modal m-auto flex h-[90vh] w-[calc(100%-2rem)] max-w-[min(96vw,96rem)] flex-col rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] not-open:hidden dark:backdrop:bg-black/60"
   onpointerdown={(e) => (backdropDown = e.target === dialog)}
   onclick={(e) => {
     if (backdropDown && e.target === dialog) {
@@ -649,14 +684,19 @@
   {/if}
 
   {#if findOpen && !loadError}
-    <div class="flex flex-wrap items-center gap-1.5 border-b border-line bg-page/60 px-3 py-1.5 text-xs">
-      <Icon name="search" size={13} class="text-muted" />
+    <div class="flex flex-wrap items-center gap-2 border-b border-line bg-page/60 px-3 py-2 text-sm">
+      <Icon name="search" size={16} class="text-muted" />
       <input
         bind:this={findInput}
         bind:value={findQuery}
-        class="field field-sm w-56 max-w-full"
+        class="field field-sm w-80 max-w-full"
         aria-label={t("fmEditor.findLabel")}
         placeholder={t("fmEditor.findPlaceholder")}
+        oninput={(e) => {
+          // Moving the selection would break a composition off
+          if (!("isComposing" in e && e.isComposing)) findFirst();
+        }}
+        oncompositionend={findFirst}
         onkeydown={(e) => {
           if (e.isComposing) {
             // Keep composition Escape from closing the surrounding editor dialog
@@ -673,32 +713,32 @@
           }
         }}
       />
-      <span class="min-w-12 text-center text-muted tabular-nums">
+      <span class="min-w-16 text-center tabular-nums {findQuery && !matches.length ? 'text-danger' : 'text-fg-2'}" role="status">
         {#if findQuery}{matches.length ? `${matchIndex + 1} / ${matches.length >= MAX_MATCHES ? `${MAX_MATCHES}+` : matches.length}` : "0 / 0"}{/if}
       </span>
       <button
         type="button"
-        class="btn-icon size-6"
+        class="btn-icon size-7"
         aria-label={t("fmEditor.findPrev")}
-        title={t("fmEditor.findPrev")}
+        title={`${t("fmEditor.findPrev")} (Shift+Enter)`}
         disabled={!matches.length}
         onclick={() => jumpToMatch(matchIndex - 1)}
       >
-        <Icon name="arrow-up" size={13} />
+        <Icon name="arrow-up" size={16} />
       </button>
       <button
         type="button"
-        class="btn-icon size-6"
+        class="btn-icon size-7"
         aria-label={t("fmEditor.findNext")}
-        title={t("fmEditor.findNext")}
+        title={`${t("fmEditor.findNext")} (Enter)`}
         disabled={!matches.length}
         onclick={() => jumpToMatch(matchIndex + 1)}
       >
-        <Icon name="arrow-down" size={13} />
+        <Icon name="arrow-down" size={16} />
       </button>
       <button
         type="button"
-        class="btn-icon size-6 ms-auto"
+        class="btn-icon size-7 ms-auto"
         aria-label={t("fmEditor.findClose")}
         title={t("fmEditor.findClose")}
         onclick={closeFind}
@@ -734,8 +774,24 @@
       {#if loading}
         <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {/if}
-      <div class="flex size-full">
-        {#if lineNumbers}
+      <div class="relative flex size-full" dir="ltr">
+        {#if wrappedLines}
+          <div class="shrink-0 border-e border-hairline bg-page/40 font-mono text-[13px]" style:width={gutterWidth}></div>
+          <div
+            bind:this={gutterEl}
+            aria-hidden="true"
+            data-numbers
+            class="pointer-events-none absolute inset-y-0 left-0 overflow-hidden py-4 pe-4 font-mono text-[13px] leading-5 break-words whitespace-pre-wrap text-transparent select-none"
+            style:right="{scrollbarW}px"
+            style:padding-left="calc({gutterWidth} + 1rem)"
+          >
+            {#each wrappedLines as line, i (i)}<div class="relative">{line || " "}<span
+                  class="absolute top-0 text-end whitespace-pre text-muted"
+                  style:left="calc(-1 * ({gutterWidth} + 1rem))"
+                  style:width="calc({gutterWidth} - 0.5rem)">{i + 1}</span
+                ></div>{/each}
+          </div>
+        {:else if lineNumbers}
           <pre
             bind:this={gutterEl}
             aria-hidden="true"
@@ -751,7 +807,11 @@
                 ? 'break-words whitespace-pre-wrap'
                 : 'whitespace-pre'}"
               style:inset-inline-end="{scrollbarW}px"
-              dir={textDir}>{markParts.before}<mark bind:this={markEl} class="rounded-sm bg-warning/40 text-transparent">{markParts.match}</mark>{markParts.after}</pre>
+              dir={textDir}>{#each markParts.parts as part, i (i)}{part.before}<mark
+                  data-active={!allMarks || i === matchIndex ? "" : undefined}
+                  class="rounded-sm text-transparent {!allMarks || i === matchIndex
+                    ? 'bg-warning-border/70 outline-2 outline-warning-border'
+                    : 'bg-warning-border/25'}">{part.match}</mark>{/each}{markParts.after + "\n "}</pre>
           {/if}
           {#if hlOn}
             <pre

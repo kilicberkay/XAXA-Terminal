@@ -348,5 +348,18 @@
   "err.serial.denied": "Seri portu kullanma izni yok. Kullanıcını dialout veya uucp grubuna ekle, sonra oturumu kapatıp aç.",
   "err.serial.busy": "Seri port başka bir sekme veya program tarafından kullanılıyor.",
   "err.serial.gone": "Aygıtın bağlantısı kesildi.",
-  "err.fs.moveKept": "Diğer diske kopyalandı, ancak {count} öğe bu sırada değişti veya silinemedi ve eski yerinde duruyor: {names}"
+  "err.fs.moveKept": "Diğer diske kopyalandı, ancak {count} öğe bu sırada değişti veya silinemedi ve eski yerinde duruyor: {names}",
+  "err.broker.accessDenied": "Bu profil için AI ajan erişimi kapalı.",
+  "err.broker.denied": "İşlem XAXA Terminal'de kullanıcı tarafından reddedildi.",
+  "err.broker.targetRequired": "Hedef profil kimliği veya adı gerekli.",
+  "err.broker.commandRequired": "Komut gerekli.",
+  "err.broker.commandTooLong": "Komut izin verilen azami uzunluğu aşıyor.",
+  "err.broker.sshOnly": "Bu araç yalnızca SSH profillerinde desteklenir.",
+  "err.broker.unsupportedProtocol": "Bu protokol henüz bu araçla desteklenmiyor.",
+  "err.broker.timeout": "Uzak komut zaman aşımına uğradı.",
+  "err.ssh.hostKeyUntrusted": "Sunucu anahtarına henüz güvenilmiyor. Önce XAXA'da normal bağlanıp anahtarı onayla.",
+  "err.ssh.interactiveAuthRequired": "Etkileşimli doğrulama (örn. 2FA) gerekiyor. Önce XAXA'da profilin sekmesini aç; köprü o bağlantıyı kullanır.",
+  "err.broker.tunnelNotFound": "Köprü tüneli bulunamadı.",
+  "err.broker.approvalTimeout": "XAXA Terminal'de 3 dakika içinde yanıt verilmedi. Kullanıcıdan uygulamanın başında olmasını iste, sonra yeniden dene.",
+  "err.broker.targetAmbiguous": "{name} adında birden fazla profil var. list_targets çıktısındaki profil kimliğini kullan."
 }

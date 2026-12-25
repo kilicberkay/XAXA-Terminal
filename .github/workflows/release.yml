@@ -312,8 +312,8 @@ jobs:
           $built = Get-Item -LiteralPath "$targetDir/xaxa-terminal.exe"
           if ($installed.Length -ne $built.Length) { throw "Installed app size does not match ($($installed.Length) != $($built.Length))." }
           if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Installed app version does not match.' }
-          # Mouse input in local terminals needs ConPTY next to the exe (tauri.windows.conf.json)
-          foreach ($f in 'conpty.dll', 'OpenConsole.exe') {
+          # Mouse input in local terminals needs ConPTY next to the exe (tauri.windows.conf.json); AI agents start xaxa-mcp
+          foreach ($f in 'conpty.dll', 'OpenConsole.exe', 'xaxa-mcp.exe') {
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f is missing from the install." }
           }
 
@@ -328,7 +328,7 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-install-test'
           $stage = Join-Path $env:RUNNER_TEMP 'xaxa-portable'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          foreach ($f in 'xaxa-terminal.exe', 'conpty.dll', 'OpenConsole.exe') {
+          foreach ($f in 'xaxa-terminal.exe', 'xaxa-mcp.exe', 'conpty.dll', 'OpenConsole.exe') {
             Copy-Item -LiteralPath (Join-Path $installDir $f) -Destination $stage
           }
           New-Item -ItemType File -Force -Path (Join-Path $stage 'portable') | Out-Null

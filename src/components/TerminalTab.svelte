@@ -32,6 +32,7 @@
     stopSessionLog,
     tabStatus,
     toggleFollow,
+    setPanelGoTo,
     toggleSidePanel,
     trackSizes,
     writeStore,
@@ -448,6 +449,8 @@
               {bookmarkScope}
               layout={dual ? "dual" : "single"}
               {followPath}
+              goTo={tab.panelGoTo?.connId === fileConn ? tab.panelGoTo.path : null}
+              onwent={() => setPanelGoTo(tab, null)}
               onCd={(path) => {
                 if (focusedConn === fileConn) cdFocusedPane(tab, path);
               }}

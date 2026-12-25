@@ -79,5 +79,7 @@
     "one": "{count} process",
     "other": "{count} processes"
   },
-  "status.transfersPaused": "Paused or waiting: {count}"
+  "status.transfersPaused": "Paused or waiting: {count}",
+  "status.agentSource.process": "process",
+  "status.agentSource.signal": "terminal signal"
 }

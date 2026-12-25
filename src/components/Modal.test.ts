@@ -167,4 +167,14 @@ describe("Modal", () => {
     expect(dialog().open).toBe(false);
     expect(onclose).toHaveBeenCalledTimes(1);
   });
+
+  it("gives the focus back to the dialog it was opened from", async () => {
+    render(Modal, { open: true, title: "Below", children });
+    const field = screen.getByRole("textbox", { name: "Field" });
+    field.focus();
+    const above = render(Modal, { open: true, title: "Above", children: footer });
+    (document.activeElement as HTMLElement).blur();
+    above.unmount();
+    expect(document.activeElement).toBe(field);
+  });
 });

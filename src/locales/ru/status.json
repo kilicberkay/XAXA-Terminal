@@ -102,5 +102,7 @@
     "many": "{count} процессов",
     "other": "{count} процесса"
   },
-  "status.transfersPaused": "На паузе или в ожидании: {count}"
+  "status.transfersPaused": "На паузе или в ожидании: {count}",
+  "status.agentSource.process": "процесс",
+  "status.agentSource.signal": "сигнал терминала"
 }

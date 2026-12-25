@@ -11,6 +11,7 @@ import {
 import type { GitSnapshot } from "./api";
 import {
   app,
+  applySignalAgent,
   cancelPaneCommand,
   closePane,
   COMMAND_OUTPUT_SETTLE_MS,
@@ -19,6 +20,7 @@ import {
   openLocalIn,
   queuePaneCommand,
   setPaneTerm,
+  setProcessAgent,
 } from "./app.svelte";
 import { clearMocks, mockApi } from "../components/test-utils";
 
@@ -135,6 +137,25 @@ describe("agentReview lifecycle", () => {
 
     clearAgentReview(pane.id);
     expect(agentReview(pane.id)).toBeNull();
+  });
+
+  it("reviews the first task of an agent known only by its process, which never reports working", async () => {
+    let call = 0;
+    mockApi({
+      git_snapshot: () => ({
+        root: "/repo",
+        head: "a".repeat(40),
+        files: ++call === 1 ? [] : [{ path: "src/x.ts", insertions: 4, deletions: 1 }],
+        untracked: [],
+      }),
+    });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    setProcessAgent(pane, "pi");
+    await settle();
+    applySignalAgent(pane, "done");
+    await settle();
+    expect(agentReview(pane.id)).toMatchObject({ insertions: 4, deletions: 1, paths: ["src/x.ts"] });
   });
 
   it("reviews a committing agent against its baseline commit, leaving out files it did not touch", async () => {

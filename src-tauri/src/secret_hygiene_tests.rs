@@ -1525,3 +1525,27 @@ fn live_vault_lifecycle_zero_knowledge_lock_tamper_and_permissions() {
         assert!(!vault_path.exists());
     });
 }
+
+#[test]
+fn broker_commands_require_unlocked_vault_and_never_allowlisted_while_locked() {
+    let registered: HashSet<String> = registered_tauri_commands().into_iter().collect();
+    for cmd in [
+        "broker_status",
+        "broker_set_enabled",
+        "broker_set_policy",
+        "broker_approve",
+        "broker_kill_all",
+        "broker_revoke_lease",
+        "broker_mcp_config",
+        "fs_open_path",
+        "fs_stat_paths",
+        "local_detect_agents",
+        "local_term_fg_proc",
+    ] {
+        assert!(registered.contains(cmd), "missing command {cmd}");
+        assert!(
+            !super::ALLOWED_WHILE_LOCKED.contains(&cmd),
+            "{cmd} must NOT be allowlisted while vault is locked"
+        );
+    }
+}

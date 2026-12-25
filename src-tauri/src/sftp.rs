@@ -1,5 +1,5 @@
 //! SFTP: one session per connection (opened on first use), file operations and transfers.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,6 +24,7 @@ use crate::keygen::shell_quote;
 use crate::ops::Op;
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
+use crate::vault::versions::Eol;
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 /// Four of OpenSSH's largest writes (`limits@openssh.com`): 1 MiB would end in a 4 KiB one that takes a place in the
@@ -927,6 +928,24 @@ pub async fn sftp_available(
         .and_then(|fs| fs.blocks_avail.checked_mul(fs.fragment_size)))
 }
 
+pub(crate) async fn list_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<Vec<FileEntry>> {
+    let s = session(ssh, st, conn_id).await?;
+    let mut list: Vec<FileEntry> = s
+        .read_dir(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?
+        .map(|e| file_entry(e.file_name(), join(path, &e.file_name()), &e.metadata()))
+        .collect();
+    fill_link_targets(&s, &mut list, meta_width(ssh, conn_id)).await;
+    crate::types::sort_entries(&mut list);
+    Ok(list)
+}
+
 #[tauri::command]
 pub async fn sftp_list(
     ssh: State<'_, SshState>,
@@ -934,16 +953,7 @@ pub async fn sftp_list(
     conn_id: String,
     path: String,
 ) -> CmdResult<Vec<FileEntry>> {
-    let s = session(&ssh, &st, &conn_id).await?;
-    let mut list: Vec<FileEntry> = s
-        .read_dir(&path)
-        .await
-        .map_err(|e| session_err(&st, &conn_id, &s, e))?
-        .map(|e| file_entry(e.file_name(), join(&path, &e.file_name()), &e.metadata()))
-        .collect();
-    fill_link_targets(&s, &mut list, meta_width(&ssh, &conn_id)).await;
-    crate::types::sort_entries(&mut list);
-    Ok(list)
+    list_on(&ssh, &st, &conn_id, &path).await
 }
 
 const STAT_MAX_PATHS: usize = 200;
@@ -1513,6 +1523,336 @@ pub async fn sftp_readlink(
         .map_err(|e| session_err(&st, &conn_id, &s, e))
 }
 
+pub(crate) struct ReadTextWindow {
+    pub(crate) content: String,
+    pub(crate) total_lines: Option<usize>,
+    pub(crate) start_line: Option<usize>,
+    pub(crate) returned_lines: usize,
+    pub(crate) truncated: bool,
+    pub(crate) file_bytes: u64,
+    /// Of the part that was read; `content` always uses LF.
+    pub(crate) eol: Eol,
+}
+
+const WINDOW_FAST_MAX: u64 = 256 * 1024;
+const MAX_TAIL_WINDOW: u64 = 2 * 1024 * 1024;
+const HEAD_READ_CHUNK: usize = 64 * 1024;
+
+/// CRLF only when every line ends with it, like `eolKind` in the frontend.
+pub(crate) fn detect_eol(text: &str) -> Eol {
+    let crlf = text.matches("\r\n").count();
+    let (cr, lf) = (text.matches('\r').count(), text.matches('\n').count());
+    if cr == 0 {
+        Eol::Lf
+    } else if crlf == cr && crlf == lf {
+        Eol::Crlf
+    } else {
+        Eol::Mixed
+    }
+}
+
+/// The whole lines of a window that starts somewhere in the file: the cut first line is left out, unless it is all
+/// there is. Skipping up to 3 continuation bytes then starts it at a character.
+fn align_tail(buf: &[u8]) -> &[u8] {
+    match buf.iter().position(|&b| b == b'\n') {
+        Some(pos) if pos + 1 < buf.len() => &buf[pos + 1..],
+        _ => {
+            let skip = buf
+                .iter()
+                .take(3)
+                .take_while(|&&b| (b & 0xC0) == 0x80)
+                .count();
+            &buf[skip..]
+        }
+    }
+}
+
+fn slice_text_window(
+    text: &str,
+    tail_lines: Option<usize>,
+    offset_lines: Option<usize>,
+    max_lines: usize,
+    file_bytes: u64,
+) -> ReadTextWindow {
+    if let Some(tail) = tail_lines {
+        let mut ring: VecDeque<&str> = VecDeque::with_capacity(tail.min(256));
+        let mut total = 0usize;
+        for line in text.lines() {
+            total += 1;
+            if ring.len() == tail {
+                ring.pop_front();
+            }
+            ring.push_back(line);
+        }
+        let start = total.saturating_sub(ring.len());
+        let count = ring.len();
+        let mut out = String::new();
+        for (i, l) in ring.into_iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(l);
+        }
+        return ReadTextWindow {
+            content: out,
+            total_lines: Some(total),
+            start_line: Some(start + 1),
+            returned_lines: count,
+            truncated: start > 0,
+            file_bytes,
+            eol: detect_eol(text),
+        };
+    }
+
+    let start = offset_lines.unwrap_or(1).saturating_sub(1);
+    let mut total = 0usize;
+    let mut count = 0usize;
+    let mut out = String::new();
+    for line in text.lines() {
+        if total >= start && count < max_lines {
+            if count > 0 {
+                out.push('\n');
+            }
+            out.push_str(line);
+            count += 1;
+        }
+        total += 1;
+    }
+    let clamped_start = start.min(total);
+    ReadTextWindow {
+        content: out,
+        total_lines: Some(total),
+        start_line: Some(clamped_start + 1),
+        returned_lines: count,
+        truncated: clamped_start + count < total,
+        file_bytes,
+        eol: detect_eol(text),
+    }
+}
+
+/// Ranged SFTP text reader for the agent broker:
+/// - Files `<= 256 KiB` (or size-0 virtual files) take the single-read exact path.
+/// - `tail_lines` on larger files (including logs `> TEXT_LIMIT`) seeks from EOF with a progressive window up to 2 MiB.
+/// - `offset_lines` / `max_lines` on larger files streams 64 KiB chunks and stops as soon as the requested window is complete.
+pub(crate) async fn read_text_window_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+    tail_lines: Option<usize>,
+    offset_lines: Option<usize>,
+    max_lines: usize,
+) -> CmdResult<ReadTextWindow> {
+    let s = session(ssh, st, conn_id).await?;
+    let meta = s
+        .metadata(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+    refuse_special(&meta)?;
+    let file_bytes = meta.len();
+
+    // Fast path for small files and virtual size-0 files (e.g. /proc/*).
+    if file_bytes <= WINDOW_FAST_MAX {
+        let mut buf = Vec::with_capacity(file_bytes.min(TEXT_LIMIT) as usize);
+        let file = s
+            .open(path)
+            .await
+            .map_err(|e| session_err(st, conn_id, &s, e))?;
+        file.take(TEXT_LIMIT + 1)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| {
+                evict_session(st, conn_id, &s);
+                io_err(e)
+            })?;
+        if buf.len() as u64 > TEXT_LIMIT {
+            return Err("err.sftp.tooBig".into());
+        }
+        if buf.contains(&0) {
+            return Err("err.sftp.notText".into());
+        }
+        let actual_bytes = file_bytes.max(buf.len() as u64);
+        let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+        return Ok(slice_text_window(
+            &text,
+            tail_lines,
+            offset_lines,
+            max_lines,
+            actual_bytes,
+        ));
+    }
+
+    let mut file = s
+        .open(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+
+    if let Some(tail) = tail_lines {
+        let mut window = (tail as u64)
+            .saturating_mul(256)
+            .clamp(64 * 1024, 256 * 1024)
+            .min(file_bytes);
+        let (read_start, buf) = loop {
+            let start = file_bytes.saturating_sub(window);
+            file.seek(SeekFrom::Start(start)).await.map_err(|e| {
+                evict_session(st, conn_id, &s);
+                io_err(e)
+            })?;
+            let mut buf = Vec::with_capacity(window as usize);
+            (&mut file)
+                .take(window)
+                .read_to_end(&mut buf)
+                .await
+                .map_err(|e| {
+                    evict_session(st, conn_id, &s);
+                    io_err(e)
+                })?;
+            if buf.contains(&0) {
+                return Err("err.sftp.notText".into());
+            }
+            let newlines = buf.iter().filter(|&&b| b == b'\n').count();
+            if start == 0 || newlines > tail || window >= MAX_TAIL_WINDOW || window >= file_bytes {
+                break (start, buf);
+            }
+            window = (window * 2).min(MAX_TAIL_WINDOW).min(file_bytes);
+        };
+
+        if read_start == 0 {
+            let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+            return Ok(slice_text_window(
+                &text,
+                Some(tail),
+                None,
+                max_lines,
+                file_bytes,
+            ));
+        }
+
+        let text =
+            std::str::from_utf8(align_tail(&buf)).map_err(|_| "err.sftp.notText".to_string())?;
+        let mut ring: VecDeque<&str> = VecDeque::with_capacity(tail.min(256));
+        for line in text.lines() {
+            if ring.len() == tail {
+                ring.pop_front();
+            }
+            ring.push_back(line);
+        }
+        let count = ring.len();
+        let mut out = String::new();
+        for (i, l) in ring.into_iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(l);
+        }
+        return Ok(ReadTextWindow {
+            content: out,
+            total_lines: None,
+            start_line: None,
+            returned_lines: count,
+            truncated: true,
+            file_bytes,
+            eol: detect_eol(text),
+        });
+    }
+
+    // Head / offset slice on a large file: stream 64 KiB chunks and stop once `target_lines` are collected.
+    let start_idx = offset_lines.unwrap_or(1).saturating_sub(1);
+    let target_lines = start_idx.saturating_add(max_lines);
+    let mut buf = Vec::with_capacity(HEAD_READ_CHUNK);
+    let mut chunk = vec![0u8; HEAD_READ_CHUNK];
+    let mut newlines = 0usize;
+    let mut hit_eof = false;
+
+    loop {
+        let n = file.read(&mut chunk).await.map_err(|e| {
+            evict_session(st, conn_id, &s);
+            io_err(e)
+        })?;
+        if n == 0 {
+            hit_eof = true;
+            break;
+        }
+        let data = &chunk[..n];
+        if data.contains(&0) {
+            return Err("err.sftp.notText".into());
+        }
+        if buf.len() as u64 + n as u64 > TEXT_LIMIT {
+            if newlines < target_lines {
+                return Err("err.sftp.tooBig".into());
+            }
+            break;
+        }
+        newlines += data.iter().filter(|&&b| b == b'\n').count();
+        buf.extend_from_slice(data);
+        if newlines > target_lines {
+            break;
+        }
+        if newlines == target_lines && buf.len() as u64 >= file_bytes {
+            hit_eof = true;
+            break;
+        }
+    }
+
+    if hit_eof {
+        let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+        return Ok(slice_text_window(
+            &text,
+            None,
+            offset_lines,
+            max_lines,
+            file_bytes,
+        ));
+    }
+
+    // Truncate cleanly on the `target_lines`-th newline so we never split a multi-byte UTF-8 sequence.
+    let mut seen = 0usize;
+    let mut cut = buf.len();
+    for (idx, &b) in buf.iter().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen == target_lines {
+                cut = idx + 1;
+                break;
+            }
+        }
+    }
+    buf.truncate(cut);
+    let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+    let mut out = String::new();
+    let mut count = 0usize;
+    for line in text.lines().skip(start_idx).take(max_lines) {
+        if count > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+        count += 1;
+    }
+    Ok(ReadTextWindow {
+        content: out,
+        total_lines: None,
+        start_line: Some(start_idx + 1),
+        returned_lines: count,
+        truncated: true,
+        file_bytes,
+        eol: detect_eol(&text),
+    })
+}
+
+pub(crate) async fn read_text_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<String> {
+    let s = session(ssh, st, conn_id).await?;
+    let buf = read_bytes_capped_session(st, conn_id, &s, path).await?;
+    if buf.contains(&0) {
+        return Err("err.sftp.notText".into());
+    }
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+}
+
 #[tauri::command]
 pub async fn sftp_read_text(
     ssh: State<'_, SshState>,
@@ -1520,12 +1860,7 @@ pub async fn sftp_read_text(
     conn_id: String,
     path: String,
 ) -> CmdResult<String> {
-    let s = session(&ssh, &st, &conn_id).await?;
-    let buf = read_bytes_capped_session(&st, &conn_id, &s, &path).await?;
-    if buf.contains(&0) {
-        return Err("err.sftp.notText".into());
-    }
-    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+    read_text_on(&ssh, &st, &conn_id, &path).await
 }
 
 /// Opening a pipe or a device can block the server's SFTP process, and every other file action with it.
@@ -1551,7 +1886,7 @@ async fn read_bytes_capped_session(
     if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(meta.len().min(TEXT_LIMIT) as usize);
     let file = s
         .open(path)
         .await
@@ -1576,7 +1911,7 @@ async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
     if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(meta.len().min(TEXT_LIMIT) as usize);
     let file = s.open(path).await.map_err(sftp_err)?;
     file.take(TEXT_LIMIT + 1)
         .read_to_end(&mut buf)
@@ -2214,25 +2549,58 @@ fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
     }
 }
 
-#[tauri::command]
-pub async fn sftp_write_text(
-    ssh: State<'_, SshState>,
-    st: State<'_, SftpState>,
-    conn_id: String,
-    path: String,
-    content: String,
-    expected_baseline: Option<String>,
+/// The path without symlinks. For a file that does not exist yet its folder is resolved.
+pub(crate) async fn real_path_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<String> {
+    let s = session(ssh, st, conn_id).await?;
+    match s.canonicalize(path).await {
+        Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => {}
+        other => return other.map_err(|e| session_err(st, conn_id, &s, e)),
+    }
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let dir = s
+        .canonicalize(if dir.is_empty() { "/" } else { dir })
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+    Ok(join(&dir, name))
+}
+
+/// What a text write may replace.
+#[derive(Clone, Copy)]
+pub(crate) enum Replaces<'a> {
+    Anything,
+    /// Nothing: a file that exists by then is a conflict.
+    Nothing,
+    /// Only a file that still holds this text.
+    Text(&'a str),
+}
+
+pub(crate) async fn write_text_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+    content: &str,
+    replaces: Replaces<'_>,
 ) -> CmdResult<()> {
     if content.len() as u64 > TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
-    let s = session(&ssh, &st, &conn_id).await?;
+    let s = session(ssh, st, conn_id).await?;
     let res = async {
-        if let Some(ref baseline) = expected_baseline {
-            let (target, _) = write_target(&s, &path, false).await?;
-            write_reviewed_text(&s, &path, &target, baseline, &content).await
-        } else {
-            write_file(&s, path, content.as_bytes()).await
+        match replaces {
+            Replaces::Text(baseline) => {
+                let (target, _) = write_target(&s, path, false).await?;
+                write_reviewed_text(&s, path, &target, baseline, content).await
+            }
+            Replaces::Anything => write_file(&s, path.to_owned(), content.as_bytes()).await,
+            Replaces::Nothing => {
+                write_via_temp(&s, path, &mut content.as_bytes(), None, None, true).await
+            }
         }
     }
     .await;
@@ -2245,9 +2613,31 @@ pub async fn sftp_write_text(
                 | "err.editor.conflict"
                 | "err.editor.dirNotWritable"
         ) {
-            evict_session(&st, &conn_id, &s);
+            evict_session(st, conn_id, &s);
         }
     })
+}
+
+#[tauri::command]
+pub async fn sftp_write_text(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+    content: String,
+    expected_baseline: Option<String>,
+) -> CmdResult<()> {
+    write_text_on(
+        &ssh,
+        &st,
+        &conn_id,
+        &path,
+        &content,
+        expected_baseline
+            .as_deref()
+            .map_or(Replaces::Anything, Replaces::Text),
+    )
+    .await
 }
 
 fn validate_sudo_write_input(path: &str, content: &str) -> CmdResult<()> {
@@ -2442,7 +2832,7 @@ pub async fn sftp_write_text_sudo(
 }
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
-    write_via_temp(s, &path, &mut &data[..], None, None).await
+    write_via_temp(s, &path, &mut &data[..], None, None, false).await
 }
 
 /// Streams at most `limit` bytes to `path`. With a baseline (a canonical path), the target must still hold it right
@@ -2454,7 +2844,15 @@ pub(crate) async fn write_stream<R: AsyncRead + Unpin>(
     limit: u64,
     baseline: Option<Baseline<'_>>,
 ) -> CmdResult<()> {
-    write_via_temp(s, path, src, baseline.map(|b| (path, b)), Some(limit)).await
+    write_via_temp(
+        s,
+        path,
+        src,
+        baseline.map(|b| (path, b)),
+        Some(limit),
+        false,
+    )
+    .await
 }
 
 pub(crate) async fn write_reviewed_text(
@@ -2470,6 +2868,7 @@ pub(crate) async fn write_reviewed_text(
         &mut draft.as_bytes(),
         Some((target, Baseline::Text(baseline))),
         None,
+        false,
     )
     .await
 }
@@ -2635,8 +3034,12 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     src: &mut R,
     expected: Option<(&str, Baseline<'_>)>,
     limit: Option<u64>,
+    create_only: bool,
 ) -> CmdResult<()> {
     let (target, meta) = write_target(s, path, false).await?;
+    if create_only && meta.existed {
+        return Err("err.editor.conflict".into());
+    }
     if expected.is_some_and(|(original_target, _)| original_target != target) {
         return Err("err.editor.conflict".into());
     }
@@ -2704,7 +3107,11 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
         {
             return Err("err.editor.conflict".into());
         }
-        replace(s, &tmp, &target).await
+        if create_only {
+            create(s, &tmp, &target).await
+        } else {
+            replace(s, &tmp, &target).await
+        }
     }
     .await;
     if result.is_err() {
@@ -2732,6 +3139,19 @@ async fn keep_owner(s: &SftpSession, tmp: &str, meta: &TargetMeta) {
         && own.uid.is_some()
     {
         let _ = s.set_metadata(tmp, owner(own.uid, meta.gid)).await;
+    }
+}
+
+/// Moves the temp file to a name that must still be free. SFTPv3 rename refuses an existing target; the check before it
+/// covers servers whose rename overwrites.
+async fn create(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
+    let taken = async || s.symlink_metadata(target).await.is_ok();
+    if taken().await {
+        return Err("err.editor.conflict".into());
+    }
+    match s.rename(tmp, target).await {
+        Err(_) if taken().await => Err("err.editor.conflict".into()),
+        moved => moved.map_err(sftp_err),
     }
 }
 
@@ -5440,6 +5860,25 @@ mod tests {
         }
         for ok in ["/tmp/file", "/home/u/dir", "/dir/.", "file.txt"] {
             assert!(!is_protected_remove_path(ok), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn a_tail_window_keeps_a_last_line_longer_than_itself() {
+        assert_eq!(align_tail(b"cut\nwhole\n"), b"whole\n");
+        assert_eq!(align_tail(b"one very long line\n"), b"one very long line\n");
+        assert_eq!(align_tail(&"\u{20ac}x\n".as_bytes()[1..]), b"x\n");
+    }
+
+    #[test]
+    fn line_endings_are_told_apart_like_in_the_frontend() {
+        for (text, eol) in [
+            ("a\nb", Eol::Lf),
+            ("a\r\nb\r\n", Eol::Crlf),
+            ("a\r\nb\n", Eol::Mixed),
+            ("a\rb", Eol::Mixed),
+        ] {
+            assert_eq!(detect_eol(text), eol, "{text:?}");
         }
     }
 

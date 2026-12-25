@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Vide = réglage de l’application. Réduisez-le pour les serveurs qui limitent les connexions.",
   "profile.maxTransfersRange": "Saisissez un nombre entier entre 1 et 10.",
   "profile.jumpDirect": "Connexion directe (ignorer celui du groupe)",
-  "profile.secretDrops": "Le mot de passe enregistré sera supprimé : il appartient à la méthode de connexion précédente."
+  "profile.secretDrops": "Le mot de passe enregistré sera supprimé : il appartient à la méthode de connexion précédente.",
+  "profile.aiAccess": "Accès agents IA (MCP / CLI)",
+  "profile.aiAccessOff": "Désactivé (masqué aux agents IA)",
+  "profile.aiAccessReadOnly": "Observateur (lecture directe, écriture confirmée)",
+  "profile.aiAccessAsk": "Demander avant chaque action",
+  "profile.aiAccessSession": "Autoriser la session (commandes risquées confirmées)",
+  "profile.aiAccessHelp": "Définit si les agents IA locaux via XAXA AI Bridge peuvent utiliser ce profil sans voir les mots de passe ou clés.",
+  "profile.aiNotes": "Notes de contexte IA",
+  "profile.aiNotesPlaceholder": "ex. L'app est dans /srv/api, Docker Compose v2, ne jamais arrêter postgres",
+  "profile.aiNotesHelp": "Courte indication facultative transmise aux agents IA via list_targets (ne jamais y mettre de mots de passe).",
+  "profile.aiAccessDefault": "Par défaut ({mode})",
+  "profile.aiAccessShortOff": "Désactivé",
+  "profile.aiAccessShortReadOnly": "Observateur",
+  "profile.aiAccessShortAsk": "Demander à chaque fois",
+  "profile.aiAccessShortSession": "Autoriser la session"
 }

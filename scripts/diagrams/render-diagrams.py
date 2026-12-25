@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Swiss Modernist system and security architecture SVG diagrams (dark & light)
-for XAXA Terminal v0.9.40 using verified brand tokens."""
+for XAXA Terminal v0.9.41 using verified brand tokens."""
 import os
 from html import escape
 
@@ -95,7 +95,7 @@ def render_system(mode):
     # Top title bar
     out.append(f'  <rect x="28" y="24" width="6" height="22" rx="2" fill="{t["pink"]}" />')
     out.append(f'  <text x="44" y="40" class="sans" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="{t["text"]}">XAXA Terminal — System Architecture</text>')
-    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.40 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
+    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.41 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
     out.append(f'  <line x1="28" y1="60" x2="{W-28}" y2="60" stroke="{t["border"]}" stroke-width="1" />')
 
     # LAYER 1: Frontend / WebView
@@ -140,7 +140,7 @@ def render_system(mode):
 
     out.append(f'  <rect x="28" y="{y_ipc}" width="{W-56}" height="52" rx="8" fill="{t["pink_bg"]}" stroke="{t["pink_border"]}" stroke-width="1" />')
     out.append(f'  <text x="44" y="{y_ipc+21}" class="mono" font-size="11" font-weight="600" fill="{t["pink"]}">IPC BOUNDARY · TAURI 2 + LOOPBACK WS</text>')
-    out.append(f'  <text x="44" y="{y_ipc+39}" class="sans" font-size="11.5" fill="{t["text_sec"]}">297 #[tauri::command] handlers wrapped in guard_locked (49-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>')
+    out.append(f'  <text x="44" y="{y_ipc+39}" class="sans" font-size="11.5" fill="{t["text_sec"]}">308 #[tauri::command] handlers wrapped in guard_locked (49-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>')
 
     y2_box = 344
     out.append(f'  <line x1="280" y1="{y_ipc+52}" x2="280" y2="{y2_box}" stroke="{t["pink"]}" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)" />')
@@ -260,7 +260,7 @@ def render_security(mode):
     out.append(f'  <rect x="28" y="{y2}" width="516" height="{h2}" rx="8" fill="{t["surface"]}" stroke="{t["border"]}" stroke-width="1" />')
     out.append(f'  <text x="44" y="{y2+22}" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="{t["pink"]}">02 · IPC ENFORCEMENT &amp; AUTO-LOCK (lib.rs)</text>')
     items_ipc = [
-        ("guard_locked:", "Wraps all 297 Tauri cmds; returns err.vault.locked when locked"),
+        ("guard_locked:", "Wraps all 308 Tauri cmds; returns err.vault.locked when locked"),
         ("49-cmd allowlist:", "Only unlock/create/status/reset, tray, and teardown allowed"),
         ("Auto-lock & sleep:", "15 min default idle + instant lock on >3 min OS sleep gap"),
         ("WebView boundary:", "Strict CSP, per-window caps, loopback 127.0.0.1 WS token"),

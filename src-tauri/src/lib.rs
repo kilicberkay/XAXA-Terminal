@@ -1,4 +1,5 @@
 // Module ownership: term.rs and types.rs are the shared contract; commands are registered only in this file.
+pub mod agent_broker;
 pub mod desktop_ws;
 mod drag_out;
 mod external_edit;
@@ -582,6 +583,9 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
 /// Ends every live session: terminals (local, SSH, serial, telnet), SSH connections with their SFTP, forwards, X11
 /// and remote edits, FTP, session logs and the remaining external edits. Used on quit and on vault reset.
 pub(crate) fn close_all_sessions(app: &tauri::AppHandle) {
+    if let Some(broker) = app.try_state::<agent_broker::AgentBroker>() {
+        broker.stop(Some(app));
+    }
     app.state::<term::Terminals>().close_all();
     // VNC & RDP sessions may tunnel over SSH: stop them before SSH connections are closed.
     vnc::VncManager::drop_all(app);
@@ -755,6 +759,7 @@ pub fn run() {
         .manage(QuitConfirm::default())
         .manage(launch::LaunchQueue::default())
         .manage(git::GitWatcher::default())
+        .manage(agent_broker::AgentBroker::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show::show(app, "main"),
             "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
@@ -889,6 +894,8 @@ pub fn run() {
             local::local_hostname,
             local::local_folder_target,
             local::local_term_cwd,
+            local::local_detect_agents,
+            local::local_term_fg_proc,
             ports::local_ports_supported,
             ports::local_listening_ports,
             git::git_head,
@@ -980,6 +987,8 @@ pub fn run() {
             fs_local::cmd::fs_write_temp_image,
             fs_local::cmd::fs_reveal,
             fs_local::cmd::folder_reveal,
+            fs_local::cmd::fs_open_path,
+            fs_local::cmd::fs_stat_paths,
             ssh::ssh_connect,
             ssh::ssh_cancel_auto_reconnects,
             ssh::ssh_trust_host_key,
@@ -1157,11 +1166,19 @@ pub fn run() {
             external_edit::external_edit_preview,
             external_edit::external_edit_save_review,
             external_edit::external_edit_overwrite,
+            agent_broker::broker_status,
+            agent_broker::broker_set_enabled,
+            agent_broker::broker_set_policy,
+            agent_broker::broker_approve,
+            agent_broker::broker_kill_all,
+            agent_broker::broker_revoke_lease,
+            agent_broker::broker_mcp_config,
         ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
+                app.state::<agent_broker::AgentBroker>().stop(Some(app));
                 ftp::FtpState::quit(app);
                 close_all_sessions(app);
                 external_edit::cleanup(app);

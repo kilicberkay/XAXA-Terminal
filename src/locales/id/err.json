@@ -348,5 +348,18 @@
   "err.serial.denied": "Tidak ada izin untuk memakai port serial. Tambahkan pengguna Anda ke grup dialout atau uucp, lalu keluar dan masuk lagi.",
   "err.serial.busy": "Port serial sedang dipakai tab atau program lain.",
   "err.serial.gone": "Perangkat terputus.",
-  "err.fs.moveKept": "Disalin ke disk lain, tetapi {count} item berubah sementara itu atau tidak dapat dihapus dan masih di tempat lama: {names}"
+  "err.fs.moveKept": "Disalin ke disk lain, tetapi {count} item berubah sementara itu atau tidak dapat dihapus dan masih di tempat lama: {names}",
+  "err.broker.accessDenied": "Akses agen AI dinonaktifkan untuk profil ini.",
+  "err.broker.denied": "Tindakan ditolak oleh pengguna di XAXA Terminal.",
+  "err.broker.targetRequired": "ID atau nama profil target wajib diisi.",
+  "err.broker.commandRequired": "Perintah wajib diisi.",
+  "err.broker.commandTooLong": "Perintah melebihi panjang maksimum yang diizinkan.",
+  "err.broker.sshOnly": "Alat ini hanya didukung pada profil SSH.",
+  "err.broker.unsupportedProtocol": "Protokol belum didukung oleh alat ini.",
+  "err.broker.timeout": "Waktu eksekusi perintah jarak jauh habis.",
+  "err.ssh.hostKeyUntrusted": "Kunci host server belum dipercaya. Hubungkan secara interaktif di XAXA terlebih dahulu.",
+  "err.ssh.interactiveAuthRequired": "Autentikasi interaktif (mis. 2FA) diperlukan. Buka tab profil di XAXA terlebih dahulu agar broker dapat menggunakannya kembali.",
+  "err.broker.tunnelNotFound": "Terowongan broker tidak ditemukan.",
+  "err.broker.approvalTimeout": "Tidak ada jawaban di XAXA Terminal dalam 3 menit. Minta pengguna membuka aplikasi, lalu coba lagi.",
+  "err.broker.targetAmbiguous": "Ada beberapa profil bernama {name}. Gunakan id profil dari list_targets."
 }

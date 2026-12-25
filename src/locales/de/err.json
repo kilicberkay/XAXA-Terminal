@@ -348,5 +348,18 @@
   "err.serial.denied": "Keine Berechtigung für den seriellen Anschluss. Füge deinen Benutzer der Gruppe dialout oder uucp hinzu und melde dich neu an.",
   "err.serial.busy": "Der serielle Anschluss wird von einem anderen Tab oder Programm verwendet.",
   "err.serial.gone": "Das Gerät wurde getrennt.",
-  "err.fs.moveKept": "Auf den anderen Datenträger kopiert, aber {count} Element(e) wurden währenddessen geändert oder ließen sich nicht löschen und liegen noch am alten Ort: {names}"
+  "err.fs.moveKept": "Auf den anderen Datenträger kopiert, aber {count} Element(e) wurden währenddessen geändert oder ließen sich nicht löschen und liegen noch am alten Ort: {names}",
+  "err.broker.accessDenied": "Der KI-Agent-Zugriff ist für dieses Profil deaktiviert.",
+  "err.broker.denied": "Aktion vom Benutzer in XAXA Terminal abgelehnt.",
+  "err.broker.targetRequired": "Zielprofil-ID oder -Name ist erforderlich.",
+  "err.broker.commandRequired": "Ein Befehl ist erforderlich.",
+  "err.broker.commandTooLong": "Der Befehl überschreitet die maximal zulässige Länge.",
+  "err.broker.sshOnly": "Dieses Werkzeug wird nur für SSH-Profile unterstützt.",
+  "err.broker.unsupportedProtocol": "Dieses Protokoll wird von diesem Werkzeug noch nicht unterstützt.",
+  "err.broker.timeout": "Zeitüberschreitung beim Ausführen des Remote-Befehls.",
+  "err.ssh.hostKeyUntrusted": "Der Host-Schlüssel des Servers ist noch nicht vertrauenswürdig. Verbinden Sie sich zuerst interaktiv in XAXA.",
+  "err.ssh.interactiveAuthRequired": "Interaktive Authentifizierung (z. B. 2FA) erforderlich. Öffnen Sie das Profil zuerst in XAXA, damit der Broker die Sitzung mitnutzen kann.",
+  "err.broker.tunnelNotFound": "Broker-Tunnel nicht gefunden.",
+  "err.broker.approvalTimeout": "Keine Antwort in XAXA Terminal innerhalb von 3 Minuten. Bitten Sie den Benutzer, die App im Blick zu haben, und versuchen Sie es erneut.",
+  "err.broker.targetAmbiguous": "Mehrere Profile heißen {name}. Verwenden Sie die Profil-ID aus list_targets."
 }
