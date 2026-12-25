@@ -1,3 +1,5 @@
+// @ts-expect-error vitest runs in Node; the project has no Node types
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, flush, mockApi } from "./test-utils";
@@ -18,7 +20,6 @@ vi.mock("../lib/app.svelte", async (orig) => ({
   loadShells: vi.fn(async () => {}),
 }));
 
-import css from "../app.css?raw";
 import App from "../App.svelte";
 import { activeTab, app, ask, openLocal } from "../lib/app.svelte";
 import { drawer } from "../lib/drawer.svelte";
@@ -318,6 +319,7 @@ describe("key menu", () => {
 
 describe("moving between tabs with the arrow keys", () => {
   it("reduced motion turns transitions off: a tiny duration made a shown tab visible too late for the focus", () => {
+    const css = readFileSync("src/app.css", "utf8");
     const block = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce) {\n  *,"));
     expect(block.slice(0, block.indexOf("\n}"))).toMatch(/transition: none !important/);
   });
