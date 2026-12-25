@@ -8,7 +8,7 @@
 
 | Then | Group |
 | --- | --- |
-| `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `C` commit, `A` stage all, `B` switch branch, `N` new branch, `W` new worktree, `R` refresh |
+| `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `C` commit, `A` stage all, `B` switch branch (opens the list as a menu), `N` new branch, `W` new worktree, `R` refresh |
 | `T` | Tabs: `N` new, `X` close, `R` rename, `U` reopen, `D` duplicate, `P` pin, `A` all tabs, `O` menu of the active tab, `F` search, `M` multi-exec, `L` record |
 | `W` | Panes: `R` split right, `B` split below, `X` close, `Z` zoom, `E` equal sizes |
 | `F` | Files, in a tab with the file manager: `T` file list / other side, `C` copy and `M` move to the other side, `N` new folder, `R` rename, `H` hidden files, `S` compare folders, `F` filter |

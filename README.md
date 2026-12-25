@@ -137,7 +137,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/git-changes-dark.png"><img alt="Git changes dialog with a focused file, its diff, and the key of every action on its button" src="docs/screenshots/git-changes-dark.png" width="100%"></a>
+      <a href="docs/screenshots/git-changes-dark.png"><img alt="Git changes dialog with a focused file, its diff, and the keys on its buttons" src="docs/screenshots/git-changes-dark.png" width="100%"></a>
       <p align="center"><b>Git changes by keyboard</b> (<code>Ctrl+Shift+G</code>) — arrows, <code>Space</code> stages, <code>D</code> discards after a question; send review notes to agents</p>
     </td>
     <td width="50%" valign="top">
