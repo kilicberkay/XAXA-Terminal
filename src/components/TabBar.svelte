@@ -95,6 +95,7 @@
   let editInput = $state<HTMLInputElement>();
 
   async function startRename(tab: Tab): Promise<void> {
+    fromApp = false;
     editingId = tab.id;
     editTitle = tab.renamed ? tab.title : tabDisplayTitle(tab);
     await tick();
@@ -108,6 +109,13 @@
     });
   }
 
+  /** The rename came from a key or the palette: the focus goes back into the tab, not to its button */
+  let fromApp = false;
+  function afterRename(id: string): void {
+    if (fromApp && id === app.activeId) onenter?.();
+    else focusTabButton(id);
+  }
+
   /** byKey false: ended by a click elsewhere, which keeps its focus */
   function commitRename(byKey: boolean): void {
     if (!editingId) return;
@@ -115,14 +123,14 @@
     const next = editTitle;
     editingId = null;
     renameTab(id, next);
-    if (byKey) focusTabButton(id);
+    if (byKey) afterRename(id);
   }
 
   function cancelRename(): void {
     if (!editingId) return;
     const id = editingId;
     editingId = null;
-    focusTabButton(id);
+    afterRename(id);
   }
 
   function tabIndexAt(e: PointerEvent): number {
@@ -364,6 +372,7 @@
     if (tab) {
       if (inProjects(tab)) tab.projectSpace = false;
       void startRename(tab);
+      fromApp = true;
     }
   });
 

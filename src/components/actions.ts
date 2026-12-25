@@ -136,7 +136,7 @@ export function resizeFocusedPane(tab: Tab, key: "←" | "→" | "↑" | "↓"):
 export function runAction(id: ActionId): void {
   const item = commandItems(document.activeElement).find((i) => i.action === id);
   if (item) item.run(false);
-  else if (LEADER_KEYS[id]?.startsWith("G ")) toast(t("err.git.noRepo"));
+  else toast(LEADER_KEYS[id]?.startsWith("G ") ? t("err.git.noRepo") : t("palette.notHere", { name: actionLabel(id) }));
 }
 
 /** from: the element that had the focus (it may sit on a project) */

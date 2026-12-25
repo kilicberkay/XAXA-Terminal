@@ -3,6 +3,7 @@
   "palette.placeholder": "Saisissez une commande, session, onglet ou extrait…",
   "palette.results": "Commandes",
   "palette.noResults": "Aucune commande correspondante",
+  "palette.notHere": "{name} : indisponible ici",
   "palette.tabs": "Onglets ouverts",
   "palette.activeTab": "Actif",
   "palette.profiles": "Sessions",

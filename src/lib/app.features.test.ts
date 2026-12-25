@@ -217,6 +217,21 @@ describe("broadcast input", () => {
     expect(got("t2b")).toEqual(["ls\r"]);
   });
 
+  it("the pane typed into gets a new line when its own shell was replaced in the middle of one (Ctrl+D)", async () => {
+    const [p1, p2, p3] = threePanes();
+    a.setMultiExec(true);
+    for (const p of [p1, p2, p3]) a.setJoined(p, true);
+    a.app.tabs[0].layout = { cols: 2, rows: 1 };
+    a.sendInput(p1, "\x04", true, true);
+    await settle();
+    a.setPaneTerm(p1, "t1b");
+    a.setPaneTerm(p2, "t2b");
+    a.sendInput(p1, "ls\r", true, true);
+    await settle();
+    const got = (id: string) => writes().filter(([t]) => t === id).map(([, d]) => d);
+    expect([got("t1b"), got("t2b"), got("t3")]).toEqual([["ls\r"], ["ls\r"], ["\x04", "ls\r"]]);
+  });
+
   it("runSnippet: warns without a terminal", () => {
     a.runSnippet("ls", true);
     expect(lastToast()?.message).toBe("Open a terminal first");

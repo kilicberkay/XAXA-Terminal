@@ -51,6 +51,18 @@ describe("Drawer", () => {
     expectAccessibleNames(aside);
   });
 
+  it("starts at a list's row, never at the resize bar", () => {
+    const rows = createRawSnippet(() => ({
+      render: () => '<div><div role="separator" tabindex="0"></div><button>Pause</button><div role="listitem" tabindex="0">a.txt</div></div>',
+    }));
+    const { unmount } = render(Drawer, { title: "Transfers", onclose: () => {}, children: rows });
+    expect(document.activeElement?.textContent).toBe("a.txt");
+    unmount();
+    const empty = createRawSnippet(() => ({ render: () => '<div><div role="separator" tabindex="0"></div><button>Pause</button></div>' }));
+    render(Drawer, { title: "Transfers", onclose: () => {}, children: empty });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause" }));
+  });
+
   it("a small window narrows the drawer only while it is small", async () => {
     localStorage.setItem("xaxa.drawerWidth", "600");
     renderDrawer();

@@ -83,7 +83,7 @@
     void after;
     expanded = [];
   });
-  // shortcut: an expanded region renders every line (no virtualization); fine for review-sized files, virtualize if huge expands lag.
+  // shortcut: every line ends up in the page (no virtualization); fine for review-sized files, virtualize if scrolling a huge one lags.
   const items = $derived.by(() => {
     const out: Item[] = [];
     let i = 0;
@@ -152,6 +152,15 @@
       out.push(...removed, ...added);
     }
     return out;
+  });
+
+  /** Rows drawn so far: the first screens at once, the rest in steps, so a long file does not block the next click */
+  const FIRST_ROWS = 200;
+  let drawn = $state(FIRST_ROWS);
+  $effect(() => {
+    if (drawn >= Math.max(items.length, unifiedItems.length)) return;
+    const timer = setTimeout(() => (drawn += 400), 16);
+    return () => clearTimeout(timer);
   });
 
   let leftPane: HTMLElement | undefined = $state();
@@ -280,7 +289,7 @@
         {@attach bindPane(side)}
         onscroll={(e) => syncScroll(side, e.currentTarget)}
       >
-        {#each items as item (itemKey(item))}
+        {#each items.slice(0, drawn) as item (itemKey(item))}
           {#if item.gap}
             {#if added}
               <div aria-hidden="true" dir="auto" class="h-6 bg-surface px-2 font-sans leading-6 text-muted">
@@ -373,7 +382,7 @@
         aria-label={`${beforeLabel} / ${afterLabel}`}
         tabindex="0"
       >
-        {#each items as item (itemKey(item))}
+        {#each items.slice(0, drawn) as item (itemKey(item))}
           {#if item.gap}
             <button
               type="button"
@@ -407,7 +416,7 @@
         role="group"
         aria-label={`${beforeLabel} → ${afterLabel}`}
       >
-        {#each unifiedItems as row (itemKey(row))}
+        {#each unifiedItems.slice(0, drawn) as row (itemKey(row))}
           {#if row.gap}
             <button
               type="button"

@@ -42,7 +42,7 @@
 
 <Modal bind:open title={t("git.branchName")} onBeforeClose={() => !busy} {onclose}>
   <form id="{uid}-form" onsubmit={create} novalidate>
-    <label class="label" for="{uid}-branch">{t("git.branchName")}</label>
+    <label class="label" for="{uid}-branch">{t("git.branchField")}</label>
     <input
       id="{uid}-branch"
       class="field font-mono"

@@ -22,6 +22,7 @@
   "git.newWorktree": "Neuer Worktree…",
   "git.newWorktreeTitle": "Neuer Worktree",
   "git.branchName": "Neuer Branch",
+  "git.branchField": "Branch-Name",
   "git.base": "Ausgehend von",
   "git.worktreeWhere": "Wird im Ordner {folder} neben dem Repository angelegt und in einem neuen Tab geöffnet.",
   "git.worktrees": "Vorhandene Worktrees",

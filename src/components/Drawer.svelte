@@ -59,9 +59,11 @@
   // No focus trap: the drawer is docked next to a live terminal, Tab and clicks must reach it
   onMount(() => {
     if (body?.contains(document.activeElement)) return;
+    // A list's row has the list's keys; the resize bar is no place to start
     const first =
+      body?.querySelector<HTMLElement>('[role="listitem"][tabindex="0"]') ??
       body?.querySelector<HTMLElement>("input, select, textarea") ??
-      body?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])');
+      body?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"], [role="separator"])');
     first?.focus();
   });
 

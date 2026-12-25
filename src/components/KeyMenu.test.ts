@@ -19,7 +19,7 @@ vi.mock("../lib/app.svelte", async (orig) => ({
 }));
 
 import App from "../App.svelte";
-import { activeTab, app, openLocal } from "../lib/app.svelte";
+import { activeTab, app, ask, openLocal } from "../lib/app.svelte";
 import { drawer } from "../lib/drawer.svelte";
 import { resetHeads } from "../lib/projects.svelte";
 import { settings } from "../lib/settings.svelte";
@@ -133,6 +133,24 @@ describe("key menu", () => {
     expect(focused()).toBe(shell);
     // Closed again: keys are the terminal's
     expect(press("p", {}, shell)).toEqual({ reached: true, prevented: false });
+  });
+
+  it("a password question that opens above it gets the keys: the menu closes and none of them runs an action", async () => {
+    await start(2);
+    await leader();
+    await type("T");
+    const answer = ask({ type: "secret", kind: "password", hop: "target", target: "web", error: null, canSave: false });
+    await flush();
+    const field = document.querySelector<HTMLInputElement>("dialog[open]:not(.key-menu) input")!;
+    field.focus();
+    expect(press("x", {}, field)).toEqual({ reached: true, prevented: false });
+    await flush();
+    expect(menu().open).toBe(false);
+    expect(app.tabs).toHaveLength(2);
+    expect(press("l", {}, field)).toEqual({ reached: true, prevented: false });
+    expect(app.vault).toBe("unlocked");
+    await fireEvent.click(within(field.closest("dialog")!).getByRole("button", { name: "Cancel" }));
+    await answer;
   });
 
   it("an unknown key is swallowed and the menu stays; Backspace goes back, Esc and the leader close it", async () => {

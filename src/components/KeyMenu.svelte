@@ -58,7 +58,7 @@
         path: keys.slice(0, -key.length).trim(),
         keys: [key],
         caps: key,
-        label: !item || item.project ? actionLabel(id) : item.label,
+        label: id === "palette" ? t("palette.title") : !item || item.project ? actionLabel(id) : item.label,
         chord: id in SHORTCUT_LABELS ? shortcut(id as ShortcutId) : item?.shortcut,
         run: () => (own ? onshortcut(own) : item?.run(false)),
       }];
@@ -217,19 +217,19 @@
   >
     {#snippet entry(row: Row)}
       <span class="kbd min-w-5 shrink-0 justify-center" dir="ltr">{keyLabel(row.caps)}</span>
-      <span class="min-w-0 flex-1 truncate">{row.label}{row.group && !row.disabled ? "…" : ""}</span>
+      <span class="min-w-0 flex-1 whitespace-normal">{row.label}{row.group && !row.disabled ? "…" : ""}</span>
       {#if row.detail}<span class="min-w-0 truncate text-xs text-muted">{row.detail}</span>{/if}
       {#if row.chord}<span class="shrink-0 font-mono text-[11px] text-muted max-lg:hidden" dir="ltr">{keyLabel(row.chord)}</span>{/if}
     {/snippet}
     {#each rows as row (row.caps)}
       {#if row.arrows}
-        <div class="menu-item pointer-events-none" role="presentation">{@render entry(row)}</div>
+        <div class="menu-item h-auto min-h-8 pointer-events-none" role="presentation">{@render entry(row)}</div>
       {:else}
         <button
           type="button"
           role="menuitem"
           tabindex="-1"
-          class="menu-item"
+          class="menu-item h-auto min-h-8"
           disabled={row.disabled}
           aria-haspopup={row.group ? "menu" : undefined}
           title={row.detail ?? row.label}
