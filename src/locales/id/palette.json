@@ -49,5 +49,6 @@
   "palette.groupGit": "Git",
   "palette.groupTabs": "Tab",
   "palette.groupPanes": "Panel",
-  "palette.groupPanels": "Panel samping"
+  "palette.groupPanels": "Panel samping",
+  "palette.groupFiles": "Berkas"
 }

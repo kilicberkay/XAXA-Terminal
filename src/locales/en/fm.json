@@ -255,5 +255,8 @@
   },
   "fm.pasteOtherConnection": "These items can only be pasted on the connection they were copied from.",
   "fm.stoppedEarly": "The file panel closed before everything was done. Items not processed: {count}.",
-  "fm.dropBehindDialog": "The dropped files were ignored because a dialog is open. Close it and drop them again."
+  "fm.dropBehindDialog": "The dropped files were ignored because a dialog is open. Close it and drop them again.",
+  "fm.focusList": "Go to the file list / other side",
+  "fm.copyOther": "Copy to the other side",
+  "fm.moveOther": "Move to the other side"
 }

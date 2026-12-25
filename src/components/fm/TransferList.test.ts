@@ -34,7 +34,7 @@ const rows = () => screen.getAllByRole("listitem");
 const isSelected = (row: HTMLElement) => within(row).queryByText("Selected") !== null;
 const moreBtn = () => screen.getByRole("button", { name: "More transfer actions" });
 const openMore = () => fireEvent.click(moreBtn());
-const menuItems = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
+const menuItems = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.replace(/\s+/g, " ").trim());
 
 const cancelBtn = (name: string) => screen.queryByRole("button", { name: `Cancel transfer of ${name}` });
 
@@ -526,7 +526,7 @@ describe("TransferList", { shuffle: false }, () => {
     expect(transfers.map((x) => x.id)).toEqual(["q2", "q1", "e", "d"]);
 
     await fireEvent.contextMenu(row("e"));
-    expect(items()).toEqual(["Retry", "Copy error", "Copy source path", "Copy target path", "Show in folder", "Remove"]);
+    expect(items()).toEqual(["Retry R", "Copy error", "Copy source path", "Copy target path", "Show in folder", "Remove Delete"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Copy target path" }));
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("/remote/c"));
     await fireEvent.contextMenu(row("e"));
@@ -538,7 +538,7 @@ describe("TransferList", { shuffle: false }, () => {
     await fireEvent.click(row("d"), { ctrlKey: true });
     expect(isSelected(row("d"))).toBe(true);
     await fireEvent.contextMenu(row("d"));
-    expect(items()).toEqual(["Retry (1)", "Remove (2)"]);
+    expect(items()).toEqual(["Retry (1) R", "Remove (2) Delete"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Remove (2)" }));
     expect(transfers.map((x) => x.id)).toEqual(["q2", "q1"]);
 
@@ -706,6 +706,23 @@ describe("TransferList", { shuffle: false }, () => {
     expect((dlg as HTMLDialogElement).open).toBe(false);
   });
 
+  it("the key menu's transfer letters work alone on a row; X only asks", async () => {
+    mockApi({ transfer_cancel: () => undefined });
+    add({ id: "q", name: "q.bin", status: "queued" });
+    add({ id: "d", name: "d.bin", status: "done" });
+    render(TransferList, { connId: "c1" });
+    rows()[0].focus();
+    await fireEvent.keyDown(rows()[0], { key: "p", ctrlKey: true });
+    expect(transfers[0].status).toBe("queued");
+    await fireEvent.keyDown(rows()[0], { key: "p" });
+    expect(transfers[0].status).toBe("paused");
+    await fireEvent.keyDown(rows()[0], { key: "c" });
+    expect(transfers.map((x) => x.id)).toEqual(["q"]);
+    await fireEvent.keyDown(rows()[0], { key: "x" });
+    expect(screen.getByRole("dialog", { name: "Cancel all" })).toBeTruthy();
+    expect(transfers[0].status).toBe("paused");
+  });
+
   it("Ctrl+A on a row selects every listed transfer", async () => {
     add({ id: "a", name: "a.bin", status: "done" });
     add({ id: "b", name: "b.bin", status: "error", error: "boom" });
@@ -714,7 +731,7 @@ describe("TransferList", { shuffle: false }, () => {
     await fireEvent.keyDown(rows()[1], { key: "a", ctrlKey: true });
     expect(rows().map(isSelected)).toEqual([true, true, true]);
     await fireEvent.contextMenu(rows()[0]);
-    expect(menuItems()).toContain("Remove (3)");
+    expect(menuItems()).toContain("Remove (3) Delete");
   });
 
   it("renders at most 300 rows with a 'more' row; arrows stop at the last one and Ctrl+A still selects all", async () => {
@@ -728,7 +745,7 @@ describe("TransferList", { shuffle: false }, () => {
     expect(document.activeElement).toBe(items[299]);
     await fireEvent.keyDown(items[0], { key: "a", ctrlKey: true });
     await fireEvent.contextMenu(items[0]);
-    expect(menuItems()).toContain("Remove (305)");
+    expect(menuItems()).toContain("Remove (305) Delete");
   });
 
   it("the header counts done jobs out of all while busy", () => {

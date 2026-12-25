@@ -242,5 +242,8 @@
   },
   "fm.pasteOtherConnection": "Bu öğeler yalnızca kopyalandıkları bağlantıda yapıştırılabilir.",
   "fm.stoppedEarly": "Dosya paneli işlem bitmeden kapandı. İşlenmeyen öğe sayısı: {count}.",
-  "fm.dropBehindDialog": "Bir pencere açık olduğu için bırakılan dosyalar yok sayıldı. Pencereyi kapatıp yeniden bırak."
+  "fm.dropBehindDialog": "Bir pencere açık olduğu için bırakılan dosyalar yok sayıldı. Pencereyi kapatıp yeniden bırak.",
+  "fm.focusList": "Dosya listesine / karşı tarafa geç",
+  "fm.copyOther": "Karşı tarafa kopyala",
+  "fm.moveOther": "Karşı tarafa taşı"
 }

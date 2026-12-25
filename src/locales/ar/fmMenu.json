@@ -17,5 +17,6 @@
   "fmMenu.extractHere": "استخراج هنا",
   "fmMenu.preview": "معاينة",
   "fmMenu.showLinkTarget": "إظهار هدف الرابط",
-  "fmMenu.reveal": "إظهار في مدير الملفات"
+  "fmMenu.reveal": "إظهار في مدير الملفات",
+  "fmMenu.cut": "قص"
 }

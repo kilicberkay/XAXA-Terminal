@@ -17,5 +17,6 @@
   "fmMenu.extractHere": "Extraer aquí",
   "fmMenu.preview": "Vista previa",
   "fmMenu.showLinkTarget": "Mostrar destino del enlace",
-  "fmMenu.reveal": "Mostrar en el gestor de archivos"
+  "fmMenu.reveal": "Mostrar en el gestor de archivos",
+  "fmMenu.cut": "Cortar"
 }

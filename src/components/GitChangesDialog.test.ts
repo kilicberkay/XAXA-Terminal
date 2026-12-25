@@ -760,7 +760,7 @@ describe("GitChangesDialog", () => {
     const press = async (key: string, init: KeyboardEventInit = {}) => {
       const e = new KeyboardEvent("keydown", { key, code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true, ...init });
       document.activeElement!.dispatchEvent(e);
-      await settle();
+      for (let i = 0; i < 4; i++) await settle();
       return e;
     };
     const at = () => (document.activeElement as HTMLElement).closest<HTMLElement>("[data-file]")?.dataset.file;

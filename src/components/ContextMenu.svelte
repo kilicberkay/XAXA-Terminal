@@ -37,7 +37,7 @@
 <script lang="ts">
   import { fold } from "../lib/fold";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { keyLabel } from "../lib/settings.svelte";
+  import { isMac, keyLabel } from "../lib/settings.svelte";
   import Icon from "./Icon.svelte";
   import Self from "./ContextMenu.svelte";
 
@@ -212,6 +212,7 @@
         disabled={item.disabled}
         aria-haspopup={item.children ? "menu" : undefined}
         aria-expanded={item.children ? sub?.index === index : undefined}
+        aria-keyshortcuts={item.keys && !/ |^Num/.test(item.keys) ? item.keys.replace("Ctrl+", isMac() ? "Meta+" : "Control+") : undefined}
         onclick={(e) => activate(item, index, e.currentTarget)}
         onpointerenter={(e) => {
           if (item.children && !item.disabled) openSub(index, e.currentTarget);
@@ -225,7 +226,7 @@
         {/if}
         <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
         {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
-        {#if item.keys}<span class="ms-auto shrink-0 ps-3 font-mono text-[11px] text-muted" dir="ltr">{keyLabel(item.keys)}</span>{/if}
+        {#if item.keys}<span class="ms-auto shrink-0 ps-3 font-mono text-[11px] text-muted" dir="ltr" aria-hidden="true">{keyLabel(item.keys)}</span>{/if}
         {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
         {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
       </button>

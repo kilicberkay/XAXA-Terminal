@@ -2,7 +2,9 @@
   import type { MenuItem } from "./ContextMenu.svelte";
   import { t } from "../lib/i18n.svelte";
   import { actionKeys, type ActionId } from "../lib/leaderKeys";
-  import { folderHead, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
+  import { api } from "../lib/api";
+  import { folderHead, forceRefreshRepo, projectKey, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
+  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
 
   export interface ChangesTarget {
     root: string;
@@ -67,6 +69,27 @@
     });
   }
 
+  const syncing = new Set<string>();
+
+  /** Fetch, pull or push without the Git changes dialog; one at a time per repository */
+  export async function syncRepo(repo: { root: string; distro: string | null; name: string }, op: "fetch" | "pull" | "push"): Promise<void> {
+    const key = projectKey(repo.root, repo.distro);
+    if (syncing.has(key)) return;
+    syncing.add(key);
+    toast(`${repo.name}: ${t(`git.${op}`)}…`, "info", 0);
+    const running = toasts.at(-1)?.id;
+    try {
+      await api.gitSync(repo.root, repo.distro, op);
+      toast(`${repo.name}: ${t(`git.syncDone.${op}`)}`, "success");
+    } catch (e) {
+      toast(`${repo.name}: ${errorText(e)}`, "error");
+    } finally {
+      syncing.delete(key);
+      if (running !== undefined) dismiss(running);
+      forceRefreshRepo(repo.root, repo.distro);
+    }
+  }
+
   /** The git items of a project's menu; none outside a repository */
   export function gitMenu(g: Project): MenuItem[] {
     if (!g.branch || !g.cwd) return [];
@@ -78,6 +101,8 @@
     const dirty = !!c && c.files + c.untracked > 0;
     return [
       { label: t("git.showChanges"), icon: "code", sep: true, keys: actionKeys("gitChanges"), run: show("changes") },
+      { label: t("git.pull"), icon: "arrow-down", keys: actionKeys("gitPull"), run: () => void syncRepo(repo, "pull") },
+      { label: t("git.push"), icon: "arrow-up", keys: actionKeys("gitPush"), run: () => void syncRepo(repo, "push") },
       { label: t("git.branchName"), icon: "git-branch", keys: actionKeys("newBranch"), run: show("branch") },
       { label: t("git.newWorktree"), icon: "git-branch", keys: actionKeys("newWorktree"), run: show("worktree") },
       // Show even while git_change_summary is pending/failed by falling back to head.worktreeOf
@@ -99,11 +124,9 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api } from "../lib/api";
   import { app, closePane, otherWindows, paneLabel } from "../lib/app.svelte";
   import { removeRecentProject } from "../lib/projectPins.svelte";
-  import { forgetRepoCache, projectKey, worktreePanes, type ProjectRow } from "../lib/projects.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { forgetRepoCache, worktreePanes, type ProjectRow } from "../lib/projects.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import GitBranchDialog from "./GitBranchDialog.svelte";
   import GitChangesDialog from "./GitChangesDialog.svelte";
