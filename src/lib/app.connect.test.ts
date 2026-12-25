@@ -996,7 +996,7 @@ describe("errors and dialog answers", () => {
     expect(a.prompt.current).toBeNull();
   });
 
-  it("a rejected password is asked again with its save choice; a jump host's never offers one", async () => {
+  it("a rejected password is asked again with its save choice", async () => {
     script([
       { status: "needSecret", kind: "password", hop: "target" },
       { status: "authFailed", message: "wrong", hop: "target" },
