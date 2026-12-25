@@ -138,7 +138,9 @@ describe("SnippetsPanel", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Compose" }));
       const modal = within(dialog("Compose"));
       await fireEvent.input(modal.getByLabelText("Command"), { target: { value: "uptime" } });
-      await fireEvent.click(modal.getByRole("button", { name: "Cancel" }));
+      await fireEvent.click(modal.getByRole("button", { name: "Cancel" }), { detail: 1 });
+      // The second half of a double click is no answer
+      await fireEvent.click(modal.getByRole("button", { name: "Cancel" }), { detail: 2 });
       expect(openDialogs()).toHaveLength(1);
       await fireEvent.click(modal.getByRole("button", { name: "Keep editing" }));
       expect((modal.getByLabelText("Command") as HTMLInputElement).value).toBe("uptime");

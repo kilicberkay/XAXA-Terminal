@@ -273,7 +273,8 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<!-- The second half of a double click on X is not an answer to the question the first half asked -->
+<svelte:window onkeydown={handleKeydown} onclickcapture={(e) => confirmDiscard && e.detail > 1 && e.stopImmediatePropagation()} />
 
 <Modal bind:open title={t("desktop.annotateScreenshot")} width="max-w-4xl" flush onBeforeClose={beforeClose} onclose={onclose}>
   {#if confirmDiscard}

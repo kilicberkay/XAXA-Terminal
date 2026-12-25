@@ -140,18 +140,36 @@ describe("XAXA Terminal (Windows runner subset)", () => {
 
   // The driver's keys enter the page directly. These come from the system, through WebView2's own shortcuts.
   step("keyboard: keys from the system reach the app", { skip: process.platform !== "win32" }, async () => {
-    const send = (keys) =>
-      execFileSync("powershell", [
-        "-NoProfile",
-        "-Command",
-        `$ErrorActionPreference = 'Stop'; $s = New-Object -ComObject WScript.Shell; if (-not $s.AppActivate('XAXA Terminal')) { throw 'No app window' }; Start-Sleep -Milliseconds 300; $s.SendKeys('${keys}')`,
-      ]);
+    const powershell = (script) => execFileSync("powershell", ["-NoProfile", "-Command", `$ErrorActionPreference = 'Stop'; ${script}`], { encoding: "utf8" }).trim();
+    const win = `Add-Type -Namespace Native -Name Win -MemberDefinition '
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, IntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);';
+[void][Native.Win]::SetProcessDPIAware();
+$app = (Get-Process | Where-Object { $_.MainWindowTitle -like 'XAXA Terminal*' } | Select-Object -First 1).MainWindowHandle;
+if (-not $app) { throw 'No app window' };`;
+    // A real click: Windows gives a background process no other way to bring a window to the front. 3 = keep place and size.
+    powershell(`${win} $r = New-Object int[] 4; [void][Native.Win]::GetWindowRect($app, $r);
+[void][Native.Win]::SetWindowPos($app, [IntPtr](-1), 0, 0, 0, 0, 3);
+[void][Native.Win]::SetCursorPos(($r[0] + $r[2]) / 2, ($r[1] + $r[3]) / 2);
+[Native.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Native.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300;
+[void][Native.Win]::SetWindowPos($app, [IntPtr](-2), 0, 0, 0, 0, 3);
+if ([Native.Win]::GetForegroundWindow() -ne $app) { throw 'The app window is not in front' }`);
+    // What arrived, for the message of a failure
+    await d.executeScript("window.__keys = []; addEventListener('keydown', (e) => window.__keys.push(e.code), true)");
+    const send = (keys) => powershell(`(New-Object -ComObject WScript.Shell).SendKeys('${keys}')`);
     const open = (title) => d.executeScript("return !!document.querySelector(`dialog[aria-label=\"${arguments[0]}\"]`)?.open", title);
     const active = () => d.executeScript('return [...document.querySelectorAll("header [data-tab]")].findIndex((t) => t.querySelector(\'button[aria-current="page"]\'))');
     await (await visible(d, By.css(".xterm-screen"))).click();
     const before = await active();
     send("^+k");
-    await waitFor(() => open("Key menu"), { message: "Ctrl+Shift+K opened the key menu" });
+    await waitFor(() => open("Key menu"), { message: "Ctrl+Shift+K opened the key menu" }).catch(async (e) => {
+      const seen = await d.executeScript("return JSON.stringify({ keys: window.__keys, focus: document.hasFocus(), at: document.activeElement?.className })");
+      throw new Error(`${e.message}; the page saw ${seen}`);
+    });
     send("t{LEFT}");
     await waitFor(async () => (await active()) === before - 1, { message: "T and Left moved one tab" });
     send("{ENTER}");

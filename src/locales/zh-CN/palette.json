@@ -3,6 +3,7 @@
   "palette.placeholder": "输入命令、会话、标签页或代码片段…",
   "palette.results": "命令",
   "palette.noResults": "没有匹配的命令",
+  "palette.notHere": "{name}：此处不可用",
   "palette.tabs": "打开的标签页",
   "palette.activeTab": "当前",
   "palette.profiles": "会话",

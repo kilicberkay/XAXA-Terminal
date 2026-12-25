@@ -3,6 +3,7 @@
   "palette.placeholder": "Eylem, oturum, sekme veya komut yaz…",
   "palette.results": "Komutlar",
   "palette.noResults": "Eşleşen komut yok",
+  "palette.notHere": "{name}: burada kullanılamaz",
   "palette.tabs": "Açık Sekmeler",
   "palette.activeTab": "Etkin",
   "palette.profiles": "Oturumlar",

@@ -3,6 +3,7 @@
   "palette.placeholder": "اكتب أمراً أو جلسة أو تبويباً أو مقتطفاً…",
   "palette.results": "الأوامر",
   "palette.noResults": "لا توجد أوامر مطابقة",
+  "palette.notHere": "{name}: غير متاح هنا",
   "palette.tabs": "التبويبات المفتوحة",
   "palette.activeTab": "نشط",
   "palette.profiles": "الجلسات",

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { By, Key, click, ctrlShift, label, searchTerminal, text, type, typeInTerminal, visible, waitFor } from "./helpers.mjs";
+import { By, Key, click, ctrlShift, label, searchTerminal, typeInTerminal, visible, waitFor } from "./helpers.mjs";
 
 const menu = By.css('dialog[aria-label="Key menu"]');
 const tabs = By.css("header [data-tab]");
@@ -82,7 +82,14 @@ export async function gitKeys(d, context) {
   git(work, "commit", "-q", "--allow-empty", "-m", "init");
   git(work, "remote", "add", "origin", remote);
 
-  await typeInTerminal(d, `cd "${work}"\n`);
+  // PowerShell does not report its folder; cmd does
+  if (process.platform === "win32") {
+    const before = await count(d);
+    await click(d, By.xpath('//button[.//span[normalize-space()="cmd"]]'));
+    await waitFor(async () => (await count(d)) === before + 1, { message: "cmd opened" });
+  }
+  // The key itself: "\n" reaches the shell as Ctrl+J
+  await typeInTerminal(d, `cd "${work}"${Key.ENTER}`);
   // The project is known once the shell's folder is
   await waitFor(
     async () => {
@@ -117,7 +124,7 @@ export async function gitKeys(d, context) {
   await press(d, Key.ESCAPE);
   await waitFor(async () => !(await d.executeScript("return !!document.querySelector('dialog[open]')")), { message: "all dialogs closed" });
   // Windows cannot delete a folder a shell is in
-  await typeInTerminal(d, "cd ..\ncd ..\n");
+  await typeInTerminal(d, `cd ..${Key.ENTER}cd ..${Key.ENTER}`);
 }
 
 /** Uploads the three files of `local` that already exist on the server: one question for each, and all of them arrive. */

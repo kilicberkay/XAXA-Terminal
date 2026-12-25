@@ -10,6 +10,7 @@ const ask = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask, save: vi.fn(), open: vi.fn() }));
 
 import { transfers, type Transfer } from "../lib/transfers.svelte";
+import { toasts } from "../lib/toast.svelte";
 import { commandItems, runAction, viewItems, type ActionItem } from "./actions";
 
 beforeEach(() => {
@@ -40,6 +41,14 @@ it("a mounted view's commands are in the list and run by their id; they go with 
   expect(labels()).toEqual([]);
   runAction("newFolder");
   expect(run).toHaveBeenCalledOnce();
+});
+
+it("an action that is not available here says so instead of doing nothing", () => {
+  toasts.length = 0;
+  runAction("newFolder");
+  runAction("gitFetch");
+  expect(toasts.map((x) => x.message)).toEqual([expect.stringMatching(/^.+: not available here$/), expect.stringMatching(/repository/i)]);
+  toasts.length = 0;
 });
 
 it("cancelling all transfers asks first; a refusal keeps them", async () => {

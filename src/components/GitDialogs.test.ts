@@ -73,7 +73,7 @@ describe("project git menu", () => {
     gitItem("New branch", "api").run!();
     await settle();
     const dialog = screen.getByRole("dialog", { name: "New branch" });
-    const field = screen.getByRole("textbox", { name: "New branch" });
+    const field = screen.getByRole("textbox", { name: "Branch name" });
     expect(document.activeElement).toBe(field);
     await fireEvent.input(field, { target: { value: " feature/x " } });
     await fireEvent.submit(dialog.querySelector("form")!);

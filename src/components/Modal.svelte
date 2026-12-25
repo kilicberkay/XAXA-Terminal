@@ -63,7 +63,8 @@
     // An Esc in a dialog rendered inside this one is that dialog's
     if ((e.target as Element).closest("dialog") !== dialog) return;
     e.preventDefault();
-    requestClose();
+    // Held down, its repeats would answer the question the first one asked
+    if (!e.repeat) requestClose();
   }
 </script>
 

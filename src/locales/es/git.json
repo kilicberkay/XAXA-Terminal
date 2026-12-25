@@ -23,6 +23,7 @@
   "git.newWorktree": "Nuevo árbol de trabajo…",
   "git.newWorktreeTitle": "Nuevo árbol de trabajo",
   "git.branchName": "Rama nueva",
+  "git.branchField": "Nombre de la rama",
   "git.base": "Partir de",
   "git.worktreeWhere": "Se crea en la carpeta {folder} junto al repositorio y se abre en una pestaña nueva.",
   "git.worktrees": "Árboles de trabajo existentes",

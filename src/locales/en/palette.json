@@ -3,6 +3,7 @@
   "palette.placeholder": "Type a command, session, tab, or snippet…",
   "palette.results": "Commands",
   "palette.noResults": "No matching commands",
+  "palette.notHere": "{name}: not available here",
   "palette.tabs": "Open Tabs",
   "palette.activeTab": "Active",
   "palette.profiles": "Sessions",

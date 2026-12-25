@@ -21,6 +21,7 @@
   "git.newWorktree": "Worktree baru…",
   "git.newWorktreeTitle": "Worktree baru",
   "git.branchName": "Branch baru",
+  "git.branchField": "Nama branch",
   "git.base": "Mulai dari",
   "git.worktreeWhere": "Dibuat di folder {folder} di samping repositori lalu dibuka di tab baru.",
   "git.worktrees": "Worktree yang ada",

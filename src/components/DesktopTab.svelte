@@ -2887,6 +2887,7 @@
       {
         label: t("desktop.screenshot"),
         icon: "image",
+        keys: leaderSequence("screenshot"),
         run: takeScreenshot,
       },
       {
@@ -3087,7 +3088,7 @@
         aria-label={t("desktop.specialKeys")}
         aria-haspopup="menu"
         aria-expanded={activeMenu?.kind === "keys"}
-        title={tip(t("desktop.specialKeys"), "ctrlAltDel")}
+        title={t("desktop.specialKeys")}
         disabled={!connected}
         onclick={(e) => openKeysMenu(e.currentTarget)}
       >
@@ -3114,7 +3115,7 @@
         aria-label={t("desktop.capture")}
         aria-haspopup="menu"
         aria-expanded={activeMenu?.kind === "capture"}
-        title={tip(t("desktop.capture"), "screenshot")}
+        title={t("desktop.capture")}
         disabled={!connected}
         onclick={(e) => openCaptureMenu(e.currentTarget)}
       >
@@ -3297,7 +3298,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.specialKeys")}
-          title={tip(t("desktop.specialKeys"), "ctrlAltDel")}
+          title={t("desktop.specialKeys")}
           disabled={!connected}
           onclick={(e) => openKeysMenu(e.currentTarget)}
         >

@@ -254,6 +254,8 @@ describe("ScreenshotAnnotator", () => {
     const close = () => fireEvent.click(screen.getByText("Close").closest("button")!);
     await draw(1);
     await close();
+    // The second half of a double click is no answer
+    await fireEvent.click(screen.getByText("Close").closest("button")!, { detail: 2 });
     expect(onclose).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();

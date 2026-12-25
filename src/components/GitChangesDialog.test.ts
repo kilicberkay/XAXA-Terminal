@@ -61,11 +61,8 @@ describe("GitChangesDialog", () => {
     await fireEvent.click(rows[2]);
     await settle();
     await within(dialog).findByText("File too large to compare (over 1 MB)");
-    expect(ipc.argsOf("git_file_diff")).toEqual([
-      { path: "/r", distro: "Ubuntu", file: "src/a.ts", orig: null, base: null },
-      { path: "/r", distro: "Ubuntu", file: "logo.png", orig: null, base: null },
-      { path: "/r", distro: "Ubuntu", file: "new.txt", orig: "old.txt", base: null },
-    ]);
+    for (const [file, orig] of [["src/a.ts", null], ["logo.png", null], ["new.txt", "old.txt"]])
+      expect(ipc.argsOf("git_file_diff")).toContainEqual({ path: "/r", distro: "Ubuntu", file, orig, base: null });
     expect(rows[2].getAttribute("aria-current")).toBe("true");
     expectAccessibleNames(document.body);
   });
@@ -110,7 +107,11 @@ describe("GitChangesDialog", () => {
     await within(dialog).findByText("Lines added: 1, removed: 1");
     within(dialog).getByRole("region", { name: "aaaaaaa → Working tree" });
     expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: null, base }]);
-    expect(ipc.argsOf("git_file_diff")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", orig: null, base }]);
+    // The second one is read ahead
+    expect(ipc.argsOf("git_file_diff")).toEqual([
+      { path: "/r", distro: null, file: "src/a.ts", orig: null, base },
+      { path: "/r", distro: null, file: "new.txt", orig: "old.txt", base },
+    ]);
   });
 
   it("no changes, and an error, are said; closing calls onclose", async () => {
@@ -238,8 +239,8 @@ describe("GitChangesDialog", () => {
       });
       await settle();
       const dialog = screen.getByRole("dialog", { name: "Changes in app" });
-      const select = within(dialog).getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-      await fireEvent.change(select, { target: { value: "feat/x" } });
+      await fireEvent.click(within(dialog).getByRole("button", { name: /^Switch branch: / }));
+      await fireEvent.click(within(dialog).getByRole("menuitemradio", { name: "feat/x" }));
       await settle();
       expect(ipc.argsOf("git_checkout")).toEqual([{ path: "/r", distro: null, branch: "feat/x", create: false }]);
 
@@ -342,10 +343,10 @@ describe("GitChangesDialog", () => {
     });
     render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
     await settle();
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-    await fireEvent.change(select, { target: { value: "feat/x" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Switch branch: main" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "feat/x" }));
     await settle();
-    expect(select.value).toBe("main");
+    screen.getByRole("button", { name: "Switch branch: main" });
   });
 
   it("a commit message survives closing the dialog, per repository, until it is committed", async () => {
@@ -448,7 +449,7 @@ describe("GitChangesDialog", () => {
     await settle();
     await settle();
     expect(ipc.argsOf("git_branches")).toHaveLength(2);
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" }).value).toBe("next");
+    screen.getByRole("button", { name: "Switch branch: next" });
   });
 
   it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {
@@ -606,6 +607,41 @@ describe("GitChangesDialog", () => {
     expect(dialog.querySelector("[data-changes]")).toBe(content);
   });
 
+  it("the files next to the shown one, and one under the pointer, are read ahead: going there shows them at once, then reads again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const files = ["a.ts", "b.ts", "c.ts", "d.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
+      let answer: (file: string) => GitFileDiff | Promise<GitFileDiff> = (file) => ({ before: "", after: `old ${file}\n`, binary: false, tooLarge: false });
+      const ipc = mockApi({
+        git_changed_files: () => ({ root: "/r", files, truncated: false }),
+        git_file_diff: (a) => answer(a.file as string),
+      });
+      render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+      for (let i = 0; i < 4; i++) await settle();
+      const read = () => ipc.argsOf("git_file_diff").map((a) => a.file);
+      expect(read()).toEqual(["a.ts", "b.ts"]);
+      const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
+
+      await fireEvent.pointerEnter(rows[3].closest("li")!);
+      vi.advanceTimersByTime(100);
+      for (let i = 0; i < 4; i++) await settle();
+      expect(read()).toEqual(["a.ts", "b.ts", "d.ts"]);
+
+      let done: (d: GitFileDiff) => void = () => {};
+      answer = () => new Promise((r) => (done = r));
+      await fireEvent.click(rows[3]);
+      await settle();
+      within(dialog).getByText("old d.ts");
+      done({ before: "", after: "new d.ts\n", binary: false, tooLarge: false });
+      for (let i = 0; i < 4; i++) await settle();
+      within(dialog).getByText("new d.ts");
+      expect(within(dialog).queryByText("old d.ts")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the last diff under its own name until the next one is there; no line of it can be picked", async () => {
     const files = ["a.ts", "b.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
     const answers: Record<string, (d: GitFileDiff) => void> = {};
@@ -631,6 +667,7 @@ describe("GitChangesDialog", () => {
       const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
       answers["a.ts"]({ before: "", after: "in a\n", binary: false, tooLarge: false });
       await settle();
+      await settle();
       const pane = line().parentElement;
 
       await fireEvent.click(rows[1]);
@@ -647,6 +684,7 @@ describe("GitChangesDialog", () => {
       expect(ipc.argsOf("git_discard").map((a) => a.file)).toEqual(["a.ts"]);
 
       answers["b.ts"]({ before: "", after: "in b\n", binary: false, tooLarge: false });
+      await settle();
       await settle();
       expect([named(), line().textContent]).toEqual(["b.ts", expect.stringContaining("in b")]);
       // Another file starts at the top (a new pane), the same one read again keeps its place, the picked line and the note
@@ -775,7 +813,7 @@ describe("GitChangesDialog", () => {
       await press("ArrowDown");
       expect(at()).toBe("b.ts");
       expect(stops()).toEqual(["b.ts"]);
-      expect(ipc.argsOf("git_file_diff").at(-1)).toMatchObject({ file: "b.ts" });
+      expect(screen.getByRole("dialog").querySelector("[data-selected-file-path]")?.textContent?.trim()).toBe("b.ts");
       await press("End");
       expect(at()).toBe("c.ts");
       await press("ArrowDown");
@@ -835,9 +873,15 @@ describe("GitChangesDialog", () => {
       await press("a");
       expect(ipc.argsOf("git_sync").map((a) => a.op)).toEqual(["pull", "push", "fetch"]);
       expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["a.ts", "b.ts", "c.ts"] }]);
+      // In the branch menu the arrows only move and the letters are the menu's; Enter (a click) would switch
       await press("b");
-      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Switch branch" }));
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "main" }));
+      await press("ArrowDown");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "dev" }));
       await press("p");
+      expect(ipc.called("git_checkout")).toBe(false);
+      await press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
       button("Fetch").focus();
       await press("c");
       const message = screen.getByRole("textbox", { name: "Commit message…" });
@@ -853,7 +897,7 @@ describe("GitChangesDialog", () => {
     it("N opens the new branch dialog on top, whose keys are its own", async () => {
       const ipc = await open();
       await press("n");
-      const field = screen.getByRole("textbox", { name: "New branch" });
+      const field = screen.getByRole("textbox", { name: "Branch name" });
       expect(document.activeElement).toBe(field);
       within(screen.getByRole("dialog", { name: "New branch" })).getByRole("button", { name: "Cancel" }).focus();
       await press("p");
@@ -863,7 +907,7 @@ describe("GitChangesDialog", () => {
     it.each([
       ["commit", () => screen.getByRole("textbox", { name: "Commit message…" })],
       ["stageAll", () => button("Stage all")],
-      ["switchBranch", () => screen.getByRole("combobox", { name: "Switch branch" })],
+      ["switchBranch", () => screen.getByRole("menuitemradio", { name: "main" })],
     ] as const)("opened for %s it starts there", async (start, target) => {
       const ipc = await open({ start });
       expect(document.activeElement).toBe(target());

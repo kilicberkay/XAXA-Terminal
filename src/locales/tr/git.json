@@ -22,6 +22,7 @@
   "git.newWorktree": "Yeni çalışma ağacı…",
   "git.newWorktreeTitle": "Yeni çalışma ağacı",
   "git.branchName": "Yeni dal",
+  "git.branchField": "Dal adı",
   "git.base": "Başlangıç noktası",
   "git.worktreeWhere": "Deponun yanındaki {folder} klasöründe oluşturulur ve yeni bir sekmede açılır.",
   "git.worktrees": "Mevcut çalışma ağaçları",

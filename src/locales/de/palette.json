@@ -3,6 +3,7 @@
   "palette.placeholder": "Befehl, Sitzung, Tab oder Snippet eingeben…",
   "palette.results": "Befehle",
   "palette.noResults": "Keine passenden Befehle",
+  "palette.notHere": "{name}: hier nicht verfügbar",
   "palette.tabs": "Offene Tabs",
   "palette.activeTab": "Aktiv",
   "palette.profiles": "Sitzungen",
