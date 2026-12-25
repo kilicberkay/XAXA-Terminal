@@ -2624,10 +2624,15 @@ fn unc_device_checks_wsl_expansion_batch_cap_and_symlink_safety() {
     );
     #[cfg(windows)]
     {
-        let wsl_res =
-            resolve_local_target("~/notes.md", Some("/home/alice/repo"), Some("Ubuntu"), None)
-                .unwrap();
-        assert!(wsl_res.to_string_lossy().ends_with(r"\home\alice\notes.md"));
+        // Only a distro found on this machine is mapped; CI runners have none
+        let expected = match crate::local::wsl_exe("Ubuntu") {
+            Some(_) => Ok(PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\notes.md")),
+            None => Err("err.fs.notFound".to_string()),
+        };
+        assert_eq!(
+            resolve_local_target("~/notes.md", Some("/home/alice/repo"), Some("Ubuntu"), None),
+            expected
+        );
         let win_in_wsl =
             resolve_local_target(r"C:\Temp\a.txt", Some("/home/alice"), Some("Ubuntu"), None)
                 .unwrap();
