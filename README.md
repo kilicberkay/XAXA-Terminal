@@ -13,7 +13,7 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 [![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square&color=4A4A52)](LICENSE)
 
-**[Download v0.9.39](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.39)** &nbsp;·&nbsp;
+**[Download v0.9.40](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.40)** &nbsp;·&nbsp;
 [Protocols](#supported-protocols) &nbsp;·&nbsp;
 [Showcase](#feature-showcase) &nbsp;·&nbsp;
 [Benchmarks](#verified-performance-v0934) &nbsp;·&nbsp;
@@ -44,14 +44,14 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 Pre-built installers for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest) alongside `SHA256SUMS.txt` and GitHub SLSA build provenance attestations.
 
-| Platform | Package (v0.9.39) | Size | Install |
+| Platform | Package (v0.9.40) | Size | Install |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.39_x64-setup.exe` | 6.86 MiB | Per-user NSIS installer (bundles ConPTY) |
-| **Windows Portable** | `XAXA.Terminal_0.9.39_x64-portable.zip` | 8.99 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
-| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.39_aarch64.dmg` / `XAXA.Terminal_0.9.39_x64.dmg` | 8.98 / 9.66 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu** | `XAXA.Terminal_0.9.39_amd64.deb` | 10.25 MiB | `sudo apt install ./XAXA.Terminal_0.9.39_amd64.deb` |
-| **Fedora / openSUSE** | `XAXA.Terminal-0.9.39-1.x86_64.rpm` | 10.26 MiB | `sudo dnf install ./XAXA.Terminal-0.9.39-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.39_amd64.AppImage` | 84.26 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Windows (x64)** | `XAXA.Terminal_0.9.40_x64-setup.exe` | 6.87 MiB | Per-user NSIS installer (bundles ConPTY) |
+| **Windows Portable** | `XAXA.Terminal_0.9.40_x64-portable.zip` | 8.99 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
+| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.40_aarch64.dmg` / `XAXA.Terminal_0.9.40_x64.dmg` | 8.97 / 9.63 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu** | `XAXA.Terminal_0.9.40_amd64.deb` | 10.22 MiB | `sudo apt install ./XAXA.Terminal_0.9.40_amd64.deb` |
+| **Fedora / openSUSE** | `XAXA.Terminal-0.9.40-1.x86_64.rpm` | 10.23 MiB | `sudo dnf install ./XAXA.Terminal-0.9.40-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.40_amd64.AppImage` | 84.24 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
 > [!IMPORTANT]
@@ -64,7 +64,7 @@ Pre-built installers for every release are published on [GitHub Releases](https:
 - **Strictly local-first.** Zero accounts, zero cloud sync servers, zero analytics. All credentials, host keys, and snippets live in one local `vault.xaxa` encrypted with **Argon2id** + **XChaCha20-Poly1305**. Want multi-device sync? Point the vault at Syncthing, Nextcloud, iCloud, or OneDrive — XAXA merges per-entry changes automatically.
 - **Every remote protocol in one native window.** Local shells, SSH, SFTP/SCP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, and serial ports — paired with a dual-pane file manager, port-forwarding dashboard, git project workspaces, and live CLI agent monitoring.
 - **Everything by keyboard.** `Ctrl+Shift+K` opens a key menu from anywhere, also from a terminal: one or two more keys run an action for Git, tabs, panes, files, sessions, transfers, side panels or a remote desktop. No list to learn: it shows what works right now.
-- **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.86–10.26 MiB** native installers, **98.1 ms** warm window startup (**124.7 ms** cold), and **0.10%** idle CPU.
+- **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.87–10.23 MiB** native installers, **98.1 ms** warm window startup (**124.7 ms** cold), and **0.10%** idle CPU.
 - **Zero migration friction.** Import existing sessions directly from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP, and FileZilla.
 
 ---
@@ -285,7 +285,7 @@ All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Li
 | **FTP 100 MiB (20 ms RTT)** | **201.2 MiB/s** down / **254.2 MiB/s** up | 0 ms loopback: `2,934.5` down / `2,724.3` MiB/s up |
 | **FTPES 100 MiB (20 ms RTT, TLS)** | **173.1 MiB/s** down / **238.1 MiB/s** up | 0 ms loopback: `1,444.5` down / `1,762.5` MiB/s up |
 | **FTPS 100 MiB (20 ms RTT, TLS)** | **172.7 MiB/s** down / **240.1 MiB/s** up | 0 ms loopback: `1,675.8` down / `1,506.9` MiB/s up |
-| **Native installer size (v0.9.39)** | **6.86 – 10.26 MiB** | `.exe` 6.86 · `.dmg` 8.98/9.66 · `.deb` 10.25 · `.rpm` 10.26 MiB |
+| **Native installer size (v0.9.40)** | **6.87 – 10.23 MiB** | `.exe` 6.87 · `.dmg` 8.97/9.63 · `.deb` 10.22 · `.rpm` 10.23 MiB |
 
 *The v0.9.34 local soak's overall `pass` is `false` solely on total-USS retention due to delayed WebKitGTK GC; Rust app retention was +1.2 MiB, and global 25-round retention stayed at +96.7 MiB (limit 384 MiB, PASS). See [BENCHMARKS.md](docs/benchmarks/BENCHMARKS.md) for full soak details.*
 
