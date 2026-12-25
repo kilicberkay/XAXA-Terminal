@@ -18,5 +18,6 @@
     "many": "Appliquer aux {count} de conflits restants de ce transfert",
     "other": "Appliquer aux {count} conflits restants de ce transfert"
   },
-  "overwrite.closeSkipsAll": "Fermer cette fenêtre ignore cet élément et tous les conflits restants."
+  "overwrite.closeSkipsAll": "Fermer cette fenêtre ignore cet élément et tous les conflits restants.",
+  "overwrite.queued": "Déjà dans la file de transfert"
 }

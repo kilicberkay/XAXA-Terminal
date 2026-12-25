@@ -261,5 +261,12 @@
   "fm.mirrorBadName": "este nome não pode ser sincronizado",
   "fm.mirrorOverwriteNewer": "Substituir também os arquivos mais recentes no destino ({count})",
   "fm.mirrorDatesNotKept": "Este servidor guarda a hora do envio, não a data do arquivo: os arquivos enviados contam lá como mais recentes e são ignorados até você alterá-los aqui.",
-  "fm.mirrorBadNames": "Alguns nomes não podem ser usados do outro lado. Renomeie esses itens ou adicione-os a “{exclude}”."
+  "fm.mirrorBadNames": "Alguns nomes não podem ser usados do outro lado. Renomeie esses itens ou adicione-os a “{exclude}”.",
+  "fm.moveSourceReconnected": "“{name}” foi transferido, mas não removido do servidor: a conexão foi substituída durante a transferência.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} origens foram transferidas, mas não removidas do servidor: a conexão foi substituída durante a transferência."
+  },
+  "fm.pasteOtherConnection": "Estes itens só podem ser colados na conexão de onde foram copiados.",
+  "fm.stoppedEarly": "O painel de arquivos foi fechado antes de terminar. Itens não processados: {count}.",
+  "fm.dropBehindDialog": "Os arquivos soltos foram ignorados porque há uma janela de diálogo aberta. Feche-a e solte-os novamente."
 }

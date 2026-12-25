@@ -364,6 +364,22 @@ describe("TextEditor", () => {
     expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes.");
   });
 
+  it("the conflict bar offers to copy the user's text before a reload discards it", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      await setup({ sftp_write_text: () => Promise.reject("err.editor.conflict") });
+      await edit("mine");
+      await fireEvent.click(saveBtn());
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Copy my text" }));
+      expect(writeText).toHaveBeenCalledWith("mine");
+      expect(area().value).toBe("mine");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("'Save and close' stays open for what was typed while saving", async () => {
     let written!: () => void;
     await setup({ sftp_write_text: () => new Promise<void>((r) => (written = r)) });
@@ -760,7 +776,7 @@ describe("TextEditor: switching to the external editor", () => {
     expect(onOpenExternal).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
     expect(prompt()).toBeNull();
-    expect(screen.getByText("This file changed on the server since you opened it. Reload or overwrite?")).toBeTruthy();
+    expect(screen.getByText(/^This file changed on the server since you opened it\. Reload discards your changes/)).toBeTruthy();
     expect(area().value).toBe("a=2\n");
   });
 

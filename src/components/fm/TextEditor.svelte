@@ -5,7 +5,7 @@
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { endFileEdit, recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import { recordClip } from "../../lib/clipboard.svelte";
   import Icon from "../Icon.svelte";
   import { checksBaseline, fileCapabilities, isUnreadable, readCurrent, remoteFs, type FileProtocol } from "./capabilities";
@@ -586,6 +586,7 @@
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="min-w-48 flex-1">{t("fmEditor.conflict")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-sm" onclick={() => void copyText(text, t("fmEditor.reviewCopied"), "editor", path)}>{t("fmEditor.copyMine")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
     </div>
