@@ -60,7 +60,8 @@
     RDP_WIN_R,
     type RdpScancode,
   } from "../lib/rdpScancodes";
-  import { desktopWheelSpeed, isMac, onWindows, settings } from "../lib/settings.svelte";
+  import { actionKeys, leaderSequence, type ActionId } from "../lib/leaderKeys";
+  import { desktopWheelSpeed, isMac, keyHint, onWindows, settings } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { recordClip } from "../lib/clipboard.svelte";
@@ -81,10 +82,11 @@
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
   import { windowView } from "../lib/windowView.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
   import ScreenshotAnnotator from "./ScreenshotAnnotator.svelte";
 
   type ScaleMode = "auto" | "fit" | "stretch" | "1:1" | "zoom";
@@ -440,6 +442,36 @@
     }
     viewOnly = !viewOnly;
     setDesktopViewOnly(tab, viewOnly);
+  }
+
+  /** A toolbar tooltip with the command's keys; a focused screen keeps every key, so it also says how to release them */
+  const tip = (label: string, id: ActionId): string =>
+    keyHint(label, actionKeys(id)) + (captured && keyboardGrab && !viewOnly ? ` · ${t("desktop.releaseHint")}` : "");
+
+  /** The commands of the palette and the key menu, for the desktop in view */
+  function desktopItems(): ActionItem[] {
+    if (app.activeId !== tab.id) return [];
+    const item = (icon: IconName, label: string, run: () => void, action?: ActionId) => viewItem(t("profile.groupDesktop"), icon, label, run, action);
+    return [
+      item(fullscreen ? "minimize" : "maximize", t(fullscreen ? "desktop.exitFullscreen" : "desktop.fullscreen"), () => void toggleFullscreen(), "fullScreen"),
+      item(viewOnly ? "eye" : "eye-off", t("desktop.viewOnly"), () => void toggleViewOnly(), "viewOnly"),
+      ...(connected
+        ? [
+            item("image", t("desktop.screenshot"), () => void takeScreenshot(), "screenshot"),
+            item("video", t(recording ? "desktop.recordStop" : "desktop.recordStart"), () => void (recording ? stopRecording() : startRecording())),
+            ...(viewOnly ? [] : [item("zap", t("desktop.sendCtrlAltDel"), sendCtrlAltDel, "ctrlAltDel")]),
+            isRdp
+              ? item(audioMuted ? "volume-x" : "volume-2", t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute"), toggleAudioMute)
+              : item("refresh", t("desktop.refresh"), requestRefresh),
+            item("unplug", t("desktop.disconnect"), () => void disconnect(), "disconnectDesktop"),
+          ]
+        : []),
+    ];
+  }
+  onMount(() => addViewItems(desktopItems));
+
+  function sendCtrlAltDel(): void {
+    void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE]));
   }
 
   function toggleAudioMute(): void {
@@ -2695,7 +2727,8 @@
         label: "Ctrl+Alt+Del",
         icon: "zap",
         disabled: viewOnly,
-        run: () => void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE])),
+        keys: leaderSequence("ctrlAltDel"),
+        run: sendCtrlAltDel,
       },
       {
         label: t("desktop.keyTaskMgr"),
@@ -3042,7 +3075,7 @@
         class="btn-icon"
         aria-label={t("desktop.viewOnly")}
         aria-pressed={viewOnly}
-        title={t("desktop.viewOnly")}
+        title={tip(t("desktop.viewOnly"), "viewOnly")}
         onclick={toggleViewOnly}
       >
         <Icon name={viewOnly ? "eye" : "eye-off"} />
@@ -3054,7 +3087,7 @@
         aria-label={t("desktop.specialKeys")}
         aria-haspopup="menu"
         aria-expanded={activeMenu?.kind === "keys"}
-        title={t("desktop.specialKeys")}
+        title={tip(t("desktop.specialKeys"), "ctrlAltDel")}
         disabled={!connected}
         onclick={(e) => openKeysMenu(e.currentTarget)}
       >
@@ -3081,7 +3114,7 @@
         aria-label={t("desktop.capture")}
         aria-haspopup="menu"
         aria-expanded={activeMenu?.kind === "capture"}
-        title={t("desktop.capture")}
+        title={tip(t("desktop.capture"), "screenshot")}
         disabled={!connected}
         onclick={(e) => openCaptureMenu(e.currentTarget)}
       >
@@ -3167,7 +3200,7 @@
         class="btn-icon"
         aria-label={t("desktop.fullscreen")}
         aria-pressed={fullscreen}
-        title={t("desktop.fullscreen")}
+        title={tip(t("desktop.fullscreen"), "fullScreen")}
         onclick={() => void toggleFullscreen()}
       >
         <Icon name="maximize" />
@@ -3180,7 +3213,7 @@
           type="button"
           class="btn-icon text-danger"
           aria-label={t("desktop.disconnect")}
-          title={t("desktop.disconnectTitle")}
+          title={tip(t("desktop.disconnectTitle"), "disconnectDesktop")}
           onclick={disconnect}
         >
           <Icon name="unplug" />
@@ -3264,7 +3297,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.specialKeys")}
-          title={t("desktop.specialKeys")}
+          title={tip(t("desktop.specialKeys"), "ctrlAltDel")}
           disabled={!connected}
           onclick={(e) => openKeysMenu(e.currentTarget)}
         >
@@ -3284,7 +3317,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.screenshot")}
-          title={t("desktop.screenshot")}
+          title={tip(t("desktop.screenshot"), "screenshot")}
           disabled={!connected}
           onclick={takeScreenshot}
         >
@@ -3317,7 +3350,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.exitFullscreen")}
-          title={t("desktop.exitFullscreen")}
+          title={tip(t("desktop.exitFullscreen"), "fullScreen")}
           onclick={() => void toggleFullscreen()}
         >
           <Icon name="minimize" size={14} />
@@ -3327,7 +3360,7 @@
             type="button"
             class="btn-icon text-danger"
             aria-label={t("desktop.disconnect")}
-            title={t("desktop.disconnectTitle")}
+            title={tip(t("desktop.disconnectTitle"), "disconnectDesktop")}
             onclick={disconnect}
           >
             <Icon name="unplug" size={14} />
@@ -3718,6 +3751,7 @@
           <textarea
             bind:this={imeEl}
             data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+            data-desktop-view-only={viewOnly ? "" : undefined}
             aria-label={t("desktop.canvasLabel", { target })}
             class="pointer-events-none absolute top-0 left-0 h-px w-px resize-none opacity-0"
             autocomplete="off"
@@ -3739,6 +3773,7 @@
           bind:this={canvasEl}
           tabindex={composesText ? -1 : 0}
           data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+          data-desktop-view-only={viewOnly ? "" : undefined}
           aria-label={t("desktop.canvasLabel", { target })}
           class="block outline-none {focusRing ? 'ring-1 ring-primary-500' : ''} {viewportScrollable
             ? 'm-auto shrink-0'

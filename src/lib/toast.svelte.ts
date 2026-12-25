@@ -32,6 +32,8 @@ export const toastHooks: {
   onCopy: ((text: string, source: ClipSource, target?: string) => void) | null;
 } = { onError: null, onCopy: null };
 export const toasts = $state<Toast[]>([]);
+/** The newest toast with a button: the key menu's Z runs it */
+export const actionToast = (): Toast | undefined => toasts.filter((x) => x.action).at(-1);
 const timers = new Map<number, TimerEntry>();
 /** How long an Undo toast waits before its change sticks */
 export const UNDO_MS = 6000;

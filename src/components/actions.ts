@@ -24,6 +24,7 @@ import {
   jumpBack,
   jumpToPane,
   showProjects,
+  showSessions,
   lockVault,
   moveActiveTab,
   openForwards,
@@ -69,7 +70,7 @@ import { getProtocolMeta, tabKindIcon } from "../lib/protocols";
 import { FIXED_KEYS, settings, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
 import { rankSnippetsForProfile } from "../lib/snippets";
 import { moveTabToWindow } from "../lib/tabWindows.svelte";
-import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
+import { actionToast, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
 import { cancelTransfers, canPauseTransfer, clearFinished, pauseAll, resumeAll, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
 import { bugReportUrl } from "../lib/updates.svelte";
 import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
@@ -97,6 +98,21 @@ export interface ActionItem {
 
 /** Actions that only a mounted view can run (file manager, remote desktop…); each view adds one function, [] while hidden */
 export const viewItems = new Set<() => ActionItem[]>();
+/** For onMount: the view's commands are listed until it goes */
+export function addViewItems(items: () => ActionItem[]): () => void {
+  viewItems.add(items);
+  return () => void viewItems.delete(items);
+}
+/** A command of a view; without an action id it is in the palette only */
+export const viewItem = (categoryLabel: string, icon: IconName, label: string, run: () => void, action?: ActionId): ActionItem => ({
+  id: `action:${action ?? label}`,
+  category: "action",
+  categoryLabel,
+  label,
+  icon,
+  action,
+  run,
+});
 
 /** The project a git command is about: the one focused in the Projects view, else the focused pane's */
 function currentProjectKey(from: Element | null): string | undefined {
@@ -609,6 +625,8 @@ export function commandItems(from: Element | null = null): ActionItem[] {
         action: "showProjects",
         run: showProjects,
       },
+      viewItem(t("sidebar.sessions"), "search", actionLabel("sessionSearch"), () => showSessions("sessions-search"), "sessionSearch"),
+      viewItem(t("sidebar.sessions"), "zap", actionLabel("quickConnect"), () => showSessions("quick-connect"), "quickConnect"),
     );
   if (drawer.open)
     items.push({
@@ -1013,6 +1031,21 @@ export function commandItems(from: Element | null = null): ActionItem[] {
         icon: "x",
         run: () => void requestCloseUnpinned(others),
       });
+  }
+
+  // Undo and the like go with their toast, which a key must reach in time
+  const last = actionToast();
+  if (last?.action) {
+    const { id, action, message } = last;
+    items.push({
+      ...viewItem(actionCat, "undo", action.label, () => {
+        // It may be gone by now, and its action with it
+        if (!toasts.some((x) => x.id === id)) return;
+        action.run();
+        dismiss(id);
+      }, "toastAction"),
+      detail: message,
+    });
   }
 
   for (const view of viewItems) items.push(...view());

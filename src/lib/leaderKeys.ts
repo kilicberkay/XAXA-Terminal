@@ -14,6 +14,8 @@ const ACTION_LABELS = {
   newWorktree: "git.newWorktree",
   duplicateTab: "tabMenu.duplicate",
   pinTab: "tabMenu.pin",
+  allTabs: "tabs.allTabs",
+  tabMenu: "tabMenu.open",
   find: "terminal.search",
   equalPanes: "terminal.equalPanes",
   fileFocus: "fm.focusList",
@@ -25,6 +27,8 @@ const ACTION_LABELS = {
   fileCompare: "fm.compare",
   fileFilter: "fm.filterLabel",
   newSession: "sidebar.newSession",
+  sessionSearch: "sidebar.searchSessions",
+  quickConnect: "sidebar.quickLabel",
   reconnect: "tabMenu.reconnect",
   editSession: "app.editProfile",
   transfers: "status.transfers",
@@ -35,6 +39,12 @@ const ACTION_LABELS = {
   snippets: "status.snippets",
   forwards: "tabs.forwards",
   closeDrawer: "drawer.close",
+  fullScreen: "desktop.fullscreen",
+  screenshot: "desktop.screenshot",
+  viewOnly: "desktop.viewOnly",
+  ctrlAltDel: "desktop.sendCtrlAltDel",
+  disconnectDesktop: "desktop.disconnect",
+  toastAction: "palette.toastAction",
 } as const;
 export type ActionId = ShortcutId | keyof typeof ACTION_LABELS;
 
@@ -53,6 +63,7 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   shortcutList: "H",
   settings: ",",
   palette: "Space",
+  toastAction: "Z",
   gitChanges: "G G",
   commit: "G C",
   gitPull: "G P",
@@ -69,6 +80,8 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   reopenTab: "T U",
   duplicateTab: "T D",
   pinTab: "T P",
+  allTabs: "T A",
+  tabMenu: "T O",
   find: "T F",
   toggleBroadcast: "T M",
   toggleRecording: "T L",
@@ -86,6 +99,8 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   fileCompare: "F S",
   fileFilter: "F F",
   newSession: "S N",
+  sessionSearch: "S F",
+  quickConnect: "S Q",
   reconnect: "S C",
   editSession: "S E",
   transfers: "Q Q",
@@ -99,6 +114,11 @@ export const LEADER_KEYS: Partial<Record<ActionId, string>> = {
   snippets: "V N",
   forwards: "V T",
   closeDrawer: "V X",
+  fullScreen: "D F",
+  screenshot: "D S",
+  viewOnly: "D V",
+  ctrlAltDel: "D C",
+  disconnectDesktop: "D X",
 };
 /** The key menu runs these itself: the menu stays open for the next arrow */
 export const ARROW_KEYS: Partial<Record<ActionId, string>> = {
@@ -116,6 +136,7 @@ export const LEADER_GROUPS: Record<string, string> = {
   S: "sidebar.sessions",
   Q: "status.transfers",
   V: "palette.groupPanels",
+  D: "profile.groupDesktop",
 };
 
 /** The leader and the keys after it, e.g. "Ctrl+Shift+K G P"; "" without keys or while the leader is off */

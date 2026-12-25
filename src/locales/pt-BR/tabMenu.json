@@ -17,5 +17,6 @@
   "tabMenu.notify": "Notificar-me",
   "tabMenu.notifyActivity": "Com nova saída",
   "tabMenu.notifySilence": "Quando a saída parar (30 s)",
-  "tabMenu.notifyCommand": "Quando o comando terminar"
+  "tabMenu.notifyCommand": "Quando o comando terminar",
+  "tabMenu.open": "Menu da aba"
 }

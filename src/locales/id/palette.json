@@ -57,5 +57,6 @@
   "palette.groupTabs": "Tab",
   "palette.groupPanes": "Panel",
   "palette.groupPanels": "Panel samping",
-  "palette.groupFiles": "Berkas"
+  "palette.groupFiles": "Berkas",
+  "palette.toastAction": "Tindakan pesan terakhir (Urungkan…)"
 }

@@ -126,5 +126,6 @@
   "desktop.lockRequested": "Solicitud de bloqueo enviada",
   "desktop.clipboardTextOnly": "En el equipo remoto solo se puede pegar texto. Las imágenes y los archivos copiados aquí no se envían.",
   "desktop.resizeUnsupported": "Este servidor no puede cambiar el tamaño del escritorio durante una sesión.",
-  "desktop.clipboardUnsupported": "Esta sesión no tiene portapapeles compartido."
+  "desktop.clipboardUnsupported": "Esta sesión no tiene portapapeles compartido.",
+  "desktop.sendCtrlAltDel": "Enviar Ctrl+Alt+Supr"
 }

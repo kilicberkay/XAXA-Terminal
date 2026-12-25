@@ -124,5 +124,6 @@
   "desktop.lockRequested": "Permintaan penguncian dikirim",
   "desktop.clipboardTextOnly": "Hanya teks yang dapat ditempel di komputer jarak jauh. Gambar dan file yang disalin di sini tidak dikirim.",
   "desktop.resizeUnsupported": "Server ini tidak dapat mengubah ukuran desktop selama sesi berlangsung.",
-  "desktop.clipboardUnsupported": "Sesi ini tidak memiliki papan klip bersama."
+  "desktop.clipboardUnsupported": "Sesi ini tidak memiliki papan klip bersama.",
+  "desktop.sendCtrlAltDel": "Kirim Ctrl+Alt+Del"
 }

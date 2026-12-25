@@ -126,5 +126,6 @@
   "desktop.lockRequested": "Solicitação de bloqueio enviada",
   "desktop.clipboardTextOnly": "Só é possível colar texto no computador remoto. Imagens e arquivos copiados aqui não são enviados.",
   "desktop.resizeUnsupported": "Este servidor não consegue alterar o tamanho da área de trabalho durante uma sessão.",
-  "desktop.clipboardUnsupported": "Esta sessão não tem área de transferência compartilhada."
+  "desktop.clipboardUnsupported": "Esta sessão não tem área de transferência compartilhada.",
+  "desktop.sendCtrlAltDel": "Enviar Ctrl+Alt+Del"
 }

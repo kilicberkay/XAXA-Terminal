@@ -160,7 +160,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   import TransferList from "./fm/TransferList.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, formatSize, parentPath, relativeParts } from "./fm/util";
-  import { viewItems, type ActionItem } from "./actions";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
@@ -242,15 +242,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     const local = dual && activeSide === "local";
     const pane = local ? localPane : remotePane;
     const selection = pane?.getSelected() ?? [];
-    const item = (action: ActionId, icon: IconName, run: () => void): ActionItem => ({
-      id: `action:${action}`,
-      category: "action",
-      categoryLabel: t("palette.groupFiles"),
-      label: actionLabel(action),
-      action,
-      icon,
-      run,
-    });
+    const item = (action: ActionId, icon: IconName, run: () => void): ActionItem =>
+      viewItem(t("palette.groupFiles"), icon, actionLabel(action), run, action);
     const send = (move: boolean) => () => requestTransfer(local ? "upload" : "download", selection, move);
     return [
       item("fileFocus", "folder", () => {
@@ -265,10 +258,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       item("fileFilter", "search", () => pane?.focusFilter()),
     ];
   }
-  onMount(() => {
-    viewItems.add(fileItems);
-    return () => viewItems.delete(fileItems);
-  });
+  onMount(() => addViewItems(fileItems));
 
   /** OS drag over a pane: the side and the folder a drop would go to */
   let osDrop = $state<{ side: "local" | "remote"; dir: string; row: boolean } | null>(null);

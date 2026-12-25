@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { t } from "../lib/i18n.svelte";
-  import { copyText, dismiss, pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
+  import { keyHint } from "../lib/settings.svelte";
+  import { actionToast, copyText, dismiss, pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
   let container: HTMLDivElement | undefined = $state();
@@ -128,7 +130,7 @@
         {#if item.action}
           {@const action = item.action}
           <div>
-            <button type="button" class="btn btn-ghost btn-xs -ms-2 h-6 px-2 text-link" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
+            <button type="button" class="btn btn-ghost btn-xs -ms-2 h-6 px-2 text-link" title={item.id === actionToast()?.id ? keyHint(action.label, actionKeys("toastAction")) : undefined} onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
           </div>
         {/if}
       </div>

@@ -125,5 +125,6 @@
   "desktop.lockRequested": "Sperranfrage gesendet",
   "desktop.clipboardTextOnly": "Auf dem Remote-Computer lässt sich nur Text einfügen. Hier kopierte Bilder und Dateien werden nicht gesendet.",
   "desktop.resizeUnsupported": "Dieser Server kann die Desktopgröße während einer Sitzung nicht ändern.",
-  "desktop.clipboardUnsupported": "Diese Sitzung hat keine gemeinsame Zwischenablage."
+  "desktop.clipboardUnsupported": "Diese Sitzung hat keine gemeinsame Zwischenablage.",
+  "desktop.sendCtrlAltDel": "Strg+Alt+Entf senden"
 }

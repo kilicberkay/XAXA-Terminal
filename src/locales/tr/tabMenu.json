@@ -17,5 +17,6 @@
   "tabMenu.notify": "Bana bildir",
   "tabMenu.notifyActivity": "Yeni çıktı gelince",
   "tabMenu.notifySilence": "Çıktı durunca (30 sn)",
-  "tabMenu.notifyCommand": "Komut bitince"
+  "tabMenu.notifyCommand": "Komut bitince",
+  "tabMenu.open": "Sekme menüsü"
 }

@@ -63,5 +63,6 @@
   "palette.groupTabs": "Onglets",
   "palette.groupPanes": "Volets",
   "palette.groupPanels": "Panneaux latéraux",
-  "palette.groupFiles": "Fichiers"
+  "palette.groupFiles": "Fichiers",
+  "palette.toastAction": "Action du dernier message (Annuler…)"
 }

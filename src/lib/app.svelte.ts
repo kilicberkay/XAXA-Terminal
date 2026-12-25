@@ -2741,6 +2741,13 @@ export function showProjects(): void {
   void tick().then(() => document.getElementById("projects-filter")?.focus());
 }
 
+/** The sessions view with the focus in its search or in Quick connect */
+export function showSessions(field: "sessions-search" | "quick-connect"): void {
+  app.sidebarOpen = true;
+  app.sidebarView = "connections";
+  void tick().then(() => document.getElementById(field)?.focus());
+}
+
 /** Where the last agent jump started; jumping back swaps it with the current place, so a second jump back returns */
 let jumpedFrom: { tabId: string; paneId: string } | null = null;
 

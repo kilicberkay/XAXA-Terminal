@@ -17,5 +17,6 @@
   "tabMenu.notify": "Notify me",
   "tabMenu.notifyActivity": "On new output",
   "tabMenu.notifySilence": "When output stops (30 s)",
-  "tabMenu.notifyCommand": "When the command finishes"
+  "tabMenu.notifyCommand": "When the command finishes",
+  "tabMenu.open": "Tab menu"
 }

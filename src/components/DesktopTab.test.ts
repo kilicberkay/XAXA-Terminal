@@ -9,6 +9,8 @@ import { api } from "../lib/api";
 import { answer, app, attachDesktopFrameSink, handleDesktopClosed, openRdp, openVnc, prompt, setRdpCapabilities, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import { parseRdpFile } from "../lib/rdpFile";
+import { LEADER_KEYS } from "../lib/leaderKeys";
+import { commandItems, runAction } from "./actions";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi } from "./test-utils";
 
@@ -420,6 +422,28 @@ describe("DesktopTab", () => {
     expect(grab.getAttribute("aria-pressed")).toBe("false");
     await fireEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
     await waitFor(() => expect(m.argsOf("plugin:window|set_fullscreen").at(-1)).toEqual({ label: "main", value: false }));
+  });
+
+  it("its commands have keys; the tooltips say how to release a screen that keeps them", async () => {
+    const m = mockApi({ vnc_key: () => undefined, vnc_set_view_only: () => undefined, desktop_set_keyboard_grab: () => undefined });
+    const tab = makeVncTab();
+    const { container } = render(DesktopTab, { tab });
+    const ids = () => commandItems().map((i) => i.action).filter((a) => a && LEADER_KEYS[a]?.startsWith("D "));
+    const full = () => screen.getByRole("button", { name: "Toggle fullscreen" }).title;
+    expect(ids()).toEqual(["fullScreen", "viewOnly", "screenshot", "ctrlAltDel", "disconnectDesktop"]);
+    expect(full()).toMatch(/\(Ctrl\+Shift\+K D F\)$/);
+    container.querySelector<HTMLElement>("textarea[data-desktop-capture]")!.focus();
+    await flush();
+    expect(full()).toContain("Ctrl+Alt+Home");
+    runAction("ctrlAltDel");
+    await waitFor(() => expect(m.argsOf("vnc_key").length).toBeGreaterThan(0));
+    runAction("viewOnly");
+    await flush();
+    expect(ids()).not.toContain("ctrlAltDel");
+    expect(container.querySelector("[data-desktop-capture]")).toBeNull();
+    expect(container.querySelector("canvas[data-desktop-view-only]")).toBeTruthy();
+    app.activeId = "other";
+    expect(ids()).toEqual([]);
   });
 
   it("sends Ctrl+Alt+Del from the special keys menu", async () => {

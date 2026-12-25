@@ -124,5 +124,6 @@
   "desktop.lockRequested": "已发送锁定请求",
   "desktop.clipboardTextOnly": "远程计算机上只能粘贴文本。在此处复制的图片和文件不会发送。",
   "desktop.resizeUnsupported": "此服务器无法在会话期间更改桌面大小。",
-  "desktop.clipboardUnsupported": "此会话没有共享剪贴板。"
+  "desktop.clipboardUnsupported": "此会话没有共享剪贴板。",
+  "desktop.sendCtrlAltDel": "发送 Ctrl+Alt+Del"
 }
