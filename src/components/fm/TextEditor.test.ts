@@ -366,7 +366,7 @@ describe("TextEditor", () => {
 
   it("the conflict bar offers to copy the user's text before a reload discards it", async () => {
     const writeText = vi.fn(async () => {});
-    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     try {
       await setup({ sftp_write_text: () => Promise.reject("err.editor.conflict") });
       await edit("mine");
@@ -376,7 +376,7 @@ describe("TextEditor", () => {
       expect(writeText).toHaveBeenCalledWith("mine");
       expect(area().value).toBe("mine");
     } finally {
-      vi.unstubAllGlobals();
+      Reflect.deleteProperty(navigator, "clipboard");
     }
   });
 

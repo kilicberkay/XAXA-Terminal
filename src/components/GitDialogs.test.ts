@@ -158,7 +158,7 @@ describe("project git menu", () => {
       term_close: () => null,
     });
     render(GitDialogs);
-    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [, , , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     remove.run!();
     await settle();
     await fireEvent.click(screen.getByRole("button", { name: "Close terminals and remove" }));
