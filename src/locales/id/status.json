@@ -72,5 +72,7 @@
   "status.localProcesses": {
     "other": "{count} proses"
   },
-  "status.transfersPaused": "Dijeda atau menunggu: {count}"
+  "status.transfersPaused": "Dijeda atau menunggu: {count}",
+  "status.agentSource.process": "proses",
+  "status.agentSource.signal": "sinyal terminal"
 }

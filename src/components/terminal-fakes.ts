@@ -29,7 +29,20 @@ export class Terminal {
   selection = "";
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
   /** Normal screen buffer lines; the cursor sits at the end of the last one */
-  lines: { text: string; wrapped?: boolean }[] = [];
+  lines: {
+    text: string;
+    wrapped?: boolean;
+    cells?: Record<number, { width?: number; chars?: string; urlId?: number }>;
+  }[] = [];
+  /** OSC 8 link data keyed by urlId for osc8AtCell testing */
+  oscLinks = new Map<number, { uri: string }>();
+  /** Registered custom link providers */
+  linkProviders: Array<{
+    provideLinks: (
+      bufferLineNumber: number,
+      callback: (links: Array<{ range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: (e: MouseEvent, text: string) => void }> | undefined) => void,
+    ) => void;
+  }> = [];
   /** Top line of the viewport (scrollToLine) */
   viewportY = 0;
   /** Buffer shown: "alternate" for a full-screen program */
@@ -51,6 +64,18 @@ export class Terminal {
           translateToString: (trim = false, start = 0, end?: number) => {
             const text = lines[i].text.slice(start, end);
             return trim ? text.trimEnd() : text;
+          },
+          getCell: (col0: number) => {
+            const custom = lines[i].cells?.[col0];
+            if (custom) {
+              return {
+                getWidth: () => custom.width ?? 1,
+                getChars: () => custom.chars ?? "",
+                ...(custom.urlId ? { extended: { urlId: custom.urlId } } : {}),
+              };
+            }
+            const ch = lines[i].text[col0] ?? "";
+            return { getWidth: () => 1, getChars: () => ch };
           },
         },
     };
@@ -94,7 +119,14 @@ export class Terminal {
         return disposable;
       },
     },
+    _oscLinkService: {
+      getLinkData: (id: number) => this.oscLinks.get(id),
+    },
   };
+  registerLinkProvider(provider: Terminal["linkProviders"][number]) {
+    this.linkProviders.push(provider);
+    return disposable;
+  }
   private selectionHandlers: (() => void)[] = [];
   private oscHandlers = new Map<number, (data: string) => boolean>();
   private csiHandlers = new Map<string, (params: number[]) => boolean>();
@@ -125,10 +157,12 @@ export class Terminal {
     if (!parent) return;
     const el = document.createElement("div");
     el.className = "terminal xterm";
+    const screenEl = document.createElement("div");
+    screenEl.className = "xterm-screen";
     const ta = document.createElement("textarea");
     ta.className = "xterm-helper-textarea";
     ta.setAttribute("aria-label", "Terminal input");
-    el.append(ta);
+    el.append(screenEl, ta);
     parent.append(el);
     this.textarea = ta;
   }
@@ -304,16 +338,6 @@ export class WebglAddon {
   onContextLoss(_handler: () => void) {
     return disposable;
   }
-  dispose(): void {}
-}
-
-/** Tests trigger link clicks by calling the handler directly */
-export class WebLinksAddon {
-  static last: WebLinksAddon | null = null;
-  constructor(public handler: (e: MouseEvent, uri: string) => void) {
-    WebLinksAddon.last = this;
-  }
-  activate(): void {}
   dispose(): void {}
 }
 

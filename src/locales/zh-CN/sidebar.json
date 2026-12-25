@@ -249,5 +249,6 @@
   "sidebar.clearAgentStatus": "清除状态",
   "sidebar.usernameSkipped": {
     "other": "{count} 个会话的用户名未更改（S3、关联身份或无需登录）"
-  }
+  },
+  "sidebar.startAgent": "启动 {name}"
 }

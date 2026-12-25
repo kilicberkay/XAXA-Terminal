@@ -11,6 +11,9 @@ const LAZY_HEAVY_MODULES = [
   "DesktopTab.svelte",
   "ProfileDialog.svelte",
   "SettingsDialog.svelte",
+  "BrokerApprovalDialog.svelte",
+  "BrokerActivityModal.svelte",
+  "TerminalLinkPicker.svelte",
 ] as const;
 
 const ENTRY_BUNDLE_BUDGET_BYTES = 650 * 1024; // 650 KiB raw ceiling (baseline ~446 KiB)
@@ -36,11 +39,14 @@ const eagerSources = import.meta.glob<string>(
     "!./**/*.spec.ts",
     "!../**/*.test.ts",
     "!../**/*.spec.ts",
-    // The four heavy views are lazy themselves; their internal imports are not part of the eager graph.
+    // The heavy views/modals are lazy themselves; their internal imports are not part of the eager graph.
     "!../components/FileManager.svelte",
     "!../components/DesktopTab.svelte",
     "!../components/ProfileDialog.svelte",
     "!../components/SettingsDialog.svelte",
+    "!../components/BrokerApprovalDialog.svelte",
+    "!../components/BrokerActivityModal.svelte",
+    "!../components/TerminalLinkPicker.svelte",
   ],
   { eager: true, query: "?raw", import: "default" },
 );
@@ -155,6 +161,10 @@ describe("Static lazy-loading boundary guard", () => {
     expect(appSrc).toMatch(/import\(\s*["']\.\/components\/DesktopTab\.svelte["']\s*\)/);
     expect(appSrc).toMatch(/import\(\s*["']\.\/components\/ProfileDialog\.svelte["']\s*\)/);
     expect(appSrc).toMatch(/import\(\s*["']\.\/components\/SettingsDialog\.svelte["']\s*\)/);
+    expect(appSrc).toMatch(/import\(\s*["']\.\/components\/BrokerApprovalDialog\.svelte["']\s*\)/);
+    expect(appSrc).toMatch(/import\(\s*["']\.\/components\/BrokerActivityModal\.svelte["']\s*\)/);
+    const termPaneSrc = eagerSources["../components/TerminalPane.svelte"];
+    expect(termPaneSrc).toMatch(/import\(\s*["']\.\/TerminalLinkPicker\.svelte["']\s*\)/);
   });
 });
 

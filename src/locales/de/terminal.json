@@ -141,5 +141,18 @@
     "other": "Agenten mit Fehler: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Bereiche gleich groß machen"
+  "terminal.equalPanes": "Bereiche gleich groß machen",
+  "terminal.openUrl": "URL öffnen",
+  "terminal.openPath": "Pfad öffnen",
+  "terminal.openInSftp": "In SFTP öffnen",
+  "terminal.revealInFolder": "Im Ordner anzeigen",
+  "terminal.copyLink": "Link / Pfad kopieren",
+  "terminal.openUrlHint": "Im Browser öffnen",
+  "terminal.openPathHint": "Mit Standard-App öffnen",
+  "terminal.openSftpHint": "In SFTP öffnen",
+  "terminal.executableRevealed": "Ausführbare Datei wurde im Ordner angezeigt statt gestartet.",
+  "terminal.linkPickerTitle": "Link oder Pfad öffnen",
+  "terminal.linkPickerPlaceholder": "URLs und Dateipfade filtern…",
+  "terminal.linkPickerEmpty": "Keine Links oder Pfade gefunden.",
+  "terminal.linkPickerHint": "Enter: öffnen · Shift+Enter: im Ordner zeigen · {key:Ctrl+C}: kopieren"
 }

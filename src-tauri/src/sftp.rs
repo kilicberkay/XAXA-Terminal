@@ -1,5 +1,5 @@
 //! SFTP: one session per connection (opened on first use), file operations and transfers.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -927,6 +927,24 @@ pub async fn sftp_available(
         .and_then(|fs| fs.blocks_avail.checked_mul(fs.fragment_size)))
 }
 
+pub(crate) async fn list_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<Vec<FileEntry>> {
+    let s = session(ssh, st, conn_id).await?;
+    let mut list: Vec<FileEntry> = s
+        .read_dir(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?
+        .map(|e| file_entry(e.file_name(), join(path, &e.file_name()), &e.metadata()))
+        .collect();
+    fill_link_targets(&s, &mut list, meta_width(ssh, conn_id)).await;
+    crate::types::sort_entries(&mut list);
+    Ok(list)
+}
+
 #[tauri::command]
 pub async fn sftp_list(
     ssh: State<'_, SshState>,
@@ -934,16 +952,7 @@ pub async fn sftp_list(
     conn_id: String,
     path: String,
 ) -> CmdResult<Vec<FileEntry>> {
-    let s = session(&ssh, &st, &conn_id).await?;
-    let mut list: Vec<FileEntry> = s
-        .read_dir(&path)
-        .await
-        .map_err(|e| session_err(&st, &conn_id, &s, e))?
-        .map(|e| file_entry(e.file_name(), join(&path, &e.file_name()), &e.metadata()))
-        .collect();
-    fill_link_targets(&s, &mut list, meta_width(&ssh, &conn_id)).await;
-    crate::types::sort_entries(&mut list);
-    Ok(list)
+    list_on(&ssh, &st, &conn_id, &path).await
 }
 
 const STAT_MAX_PATHS: usize = 200;
@@ -1513,6 +1522,312 @@ pub async fn sftp_readlink(
         .map_err(|e| session_err(&st, &conn_id, &s, e))
 }
 
+pub(crate) struct ReadTextWindow {
+    pub(crate) content: String,
+    pub(crate) total_lines: Option<usize>,
+    pub(crate) start_line: Option<usize>,
+    pub(crate) returned_lines: usize,
+    pub(crate) truncated: bool,
+    pub(crate) file_bytes: u64,
+}
+
+const WINDOW_FAST_MAX: u64 = 256 * 1024;
+const MAX_TAIL_WINDOW: u64 = 2 * 1024 * 1024;
+const HEAD_READ_CHUNK: usize = 64 * 1024;
+
+fn slice_text_window(
+    text: &str,
+    tail_lines: Option<usize>,
+    offset_lines: Option<usize>,
+    max_lines: usize,
+    file_bytes: u64,
+) -> ReadTextWindow {
+    if let Some(tail) = tail_lines {
+        let mut ring: VecDeque<&str> = VecDeque::with_capacity(tail.min(256));
+        let mut total = 0usize;
+        for line in text.lines() {
+            total += 1;
+            if ring.len() == tail {
+                ring.pop_front();
+            }
+            ring.push_back(line);
+        }
+        let start = total.saturating_sub(ring.len());
+        let count = ring.len();
+        let mut out = String::new();
+        for (i, l) in ring.into_iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(l);
+        }
+        return ReadTextWindow {
+            content: out,
+            total_lines: Some(total),
+            start_line: Some(start + 1),
+            returned_lines: count,
+            truncated: start > 0,
+            file_bytes,
+        };
+    }
+
+    let start = offset_lines.unwrap_or(1).saturating_sub(1);
+    let mut total = 0usize;
+    let mut count = 0usize;
+    let mut out = String::new();
+    for line in text.lines() {
+        if total >= start && count < max_lines {
+            if count > 0 {
+                out.push('\n');
+            }
+            out.push_str(line);
+            count += 1;
+        }
+        total += 1;
+    }
+    let clamped_start = start.min(total);
+    ReadTextWindow {
+        content: out,
+        total_lines: Some(total),
+        start_line: Some(clamped_start + 1),
+        returned_lines: count,
+        truncated: clamped_start + count < total,
+        file_bytes,
+    }
+}
+
+/// Ranged SFTP text reader for the agent broker:
+/// - Files `<= 256 KiB` (or size-0 virtual files) take the single-read exact path.
+/// - `tail_lines` on larger files (including logs `> TEXT_LIMIT`) seeks from EOF with a progressive window up to 2 MiB.
+/// - `offset_lines` / `max_lines` on larger files streams 64 KiB chunks and stops as soon as the requested window is complete.
+pub(crate) async fn read_text_window_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+    tail_lines: Option<usize>,
+    offset_lines: Option<usize>,
+    max_lines: usize,
+) -> CmdResult<ReadTextWindow> {
+    let s = session(ssh, st, conn_id).await?;
+    let meta = s
+        .metadata(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+    refuse_special(&meta)?;
+    let file_bytes = meta.len();
+
+    // Fast path for small files and virtual size-0 files (e.g. /proc/*).
+    if file_bytes <= WINDOW_FAST_MAX {
+        let mut buf = Vec::with_capacity(file_bytes.min(TEXT_LIMIT) as usize);
+        let file = s
+            .open(path)
+            .await
+            .map_err(|e| session_err(st, conn_id, &s, e))?;
+        file.take(TEXT_LIMIT + 1)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| {
+                evict_session(st, conn_id, &s);
+                io_err(e)
+            })?;
+        if buf.len() as u64 > TEXT_LIMIT {
+            return Err("err.sftp.tooBig".into());
+        }
+        if buf.contains(&0) {
+            return Err("err.sftp.notText".into());
+        }
+        let actual_bytes = file_bytes.max(buf.len() as u64);
+        let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+        return Ok(slice_text_window(
+            &text,
+            tail_lines,
+            offset_lines,
+            max_lines,
+            actual_bytes,
+        ));
+    }
+
+    let mut file = s
+        .open(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, &s, e))?;
+
+    if let Some(tail) = tail_lines {
+        let mut window = (tail as u64)
+            .saturating_mul(256)
+            .clamp(64 * 1024, 256 * 1024)
+            .min(file_bytes);
+        let (read_start, buf) = loop {
+            let start = file_bytes.saturating_sub(window);
+            file.seek(SeekFrom::Start(start)).await.map_err(|e| {
+                evict_session(st, conn_id, &s);
+                io_err(e)
+            })?;
+            let mut buf = Vec::with_capacity(window as usize);
+            (&mut file)
+                .take(window)
+                .read_to_end(&mut buf)
+                .await
+                .map_err(|e| {
+                    evict_session(st, conn_id, &s);
+                    io_err(e)
+                })?;
+            if buf.contains(&0) {
+                return Err("err.sftp.notText".into());
+            }
+            let newlines = buf.iter().filter(|&&b| b == b'\n').count();
+            if start == 0 || newlines > tail || window >= MAX_TAIL_WINDOW || window >= file_bytes {
+                break (start, buf);
+            }
+            window = (window * 2).min(MAX_TAIL_WINDOW).min(file_bytes);
+        };
+
+        if read_start == 0 {
+            let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+            return Ok(slice_text_window(
+                &text,
+                Some(tail),
+                None,
+                max_lines,
+                file_bytes,
+            ));
+        }
+
+        // Align past the partial leading line (guaranteed UTF-8 boundary when `\n` exists).
+        let slice = if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            &buf[pos + 1..]
+        } else {
+            // Single line wider than window: skip up to 3 leading UTF-8 continuation bytes.
+            let skip = buf
+                .iter()
+                .take(3)
+                .take_while(|&&b| (b & 0xC0) == 0x80)
+                .count();
+            &buf[skip..]
+        };
+        let text = std::str::from_utf8(slice).map_err(|_| "err.sftp.notText".to_string())?;
+        let mut ring: VecDeque<&str> = VecDeque::with_capacity(tail.min(256));
+        for line in text.lines() {
+            if ring.len() == tail {
+                ring.pop_front();
+            }
+            ring.push_back(line);
+        }
+        let count = ring.len();
+        let mut out = String::new();
+        for (i, l) in ring.into_iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(l);
+        }
+        return Ok(ReadTextWindow {
+            content: out,
+            total_lines: None,
+            start_line: None,
+            returned_lines: count,
+            truncated: true,
+            file_bytes,
+        });
+    }
+
+    // Head / offset slice on a large file: stream 64 KiB chunks and stop once `target_lines` are collected.
+    let start_idx = offset_lines.unwrap_or(1).saturating_sub(1);
+    let target_lines = start_idx.saturating_add(max_lines);
+    let mut buf = Vec::with_capacity(HEAD_READ_CHUNK);
+    let mut chunk = vec![0u8; HEAD_READ_CHUNK];
+    let mut newlines = 0usize;
+    let mut hit_eof = false;
+
+    loop {
+        let n = file.read(&mut chunk).await.map_err(|e| {
+            evict_session(st, conn_id, &s);
+            io_err(e)
+        })?;
+        if n == 0 {
+            hit_eof = true;
+            break;
+        }
+        let data = &chunk[..n];
+        if data.contains(&0) {
+            return Err("err.sftp.notText".into());
+        }
+        if buf.len() as u64 + n as u64 > TEXT_LIMIT {
+            if newlines < target_lines {
+                return Err("err.sftp.tooBig".into());
+            }
+            break;
+        }
+        newlines += data.iter().filter(|&&b| b == b'\n').count();
+        buf.extend_from_slice(data);
+        if newlines > target_lines {
+            break;
+        }
+        if newlines == target_lines && buf.len() as u64 >= file_bytes {
+            hit_eof = true;
+            break;
+        }
+    }
+
+    if hit_eof {
+        let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+        return Ok(slice_text_window(
+            &text,
+            None,
+            offset_lines,
+            max_lines,
+            file_bytes,
+        ));
+    }
+
+    // Truncate cleanly on the `target_lines`-th newline so we never split a multi-byte UTF-8 sequence.
+    let mut seen = 0usize;
+    let mut cut = buf.len();
+    for (idx, &b) in buf.iter().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen == target_lines {
+                cut = idx + 1;
+                break;
+            }
+        }
+    }
+    buf.truncate(cut);
+    let text = String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())?;
+    let mut out = String::new();
+    let mut count = 0usize;
+    for line in text.lines().skip(start_idx).take(max_lines) {
+        if count > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+        count += 1;
+    }
+    Ok(ReadTextWindow {
+        content: out,
+        total_lines: None,
+        start_line: Some(start_idx + 1),
+        returned_lines: count,
+        truncated: true,
+        file_bytes,
+    })
+}
+
+pub(crate) async fn read_text_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<String> {
+    let s = session(ssh, st, conn_id).await?;
+    let buf = read_bytes_capped_session(st, conn_id, &s, path).await?;
+    if buf.contains(&0) {
+        return Err("err.sftp.notText".into());
+    }
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+}
+
 #[tauri::command]
 pub async fn sftp_read_text(
     ssh: State<'_, SshState>,
@@ -1520,12 +1835,7 @@ pub async fn sftp_read_text(
     conn_id: String,
     path: String,
 ) -> CmdResult<String> {
-    let s = session(&ssh, &st, &conn_id).await?;
-    let buf = read_bytes_capped_session(&st, &conn_id, &s, &path).await?;
-    if buf.contains(&0) {
-        return Err("err.sftp.notText".into());
-    }
-    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+    read_text_on(&ssh, &st, &conn_id, &path).await
 }
 
 /// Opening a pipe or a device can block the server's SFTP process, and every other file action with it.
@@ -1551,7 +1861,7 @@ async fn read_bytes_capped_session(
     if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(meta.len().min(TEXT_LIMIT) as usize);
     let file = s
         .open(path)
         .await
@@ -1576,7 +1886,7 @@ async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
     if meta.len() > TEXT_LIMIT {
         return Err(too_big());
     }
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(meta.len().min(TEXT_LIMIT) as usize);
     let file = s.open(path).await.map_err(sftp_err)?;
     file.take(TEXT_LIMIT + 1)
         .read_to_end(&mut buf)
@@ -2214,25 +2524,24 @@ fn check_archive_listing(names: &str, long: &str, zip: bool) -> CmdResult<()> {
     }
 }
 
-#[tauri::command]
-pub async fn sftp_write_text(
-    ssh: State<'_, SshState>,
-    st: State<'_, SftpState>,
-    conn_id: String,
-    path: String,
-    content: String,
-    expected_baseline: Option<String>,
+pub(crate) async fn write_text_on(
+    ssh: &SshState,
+    st: &SftpState,
+    conn_id: &str,
+    path: &str,
+    content: &str,
+    expected_baseline: Option<&str>,
 ) -> CmdResult<()> {
     if content.len() as u64 > TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
-    let s = session(&ssh, &st, &conn_id).await?;
+    let s = session(ssh, st, conn_id).await?;
     let res = async {
-        if let Some(ref baseline) = expected_baseline {
-            let (target, _) = write_target(&s, &path, false).await?;
-            write_reviewed_text(&s, &path, &target, baseline, &content).await
+        if let Some(baseline) = expected_baseline {
+            let (target, _) = write_target(&s, path, false).await?;
+            write_reviewed_text(&s, path, &target, baseline, content).await
         } else {
-            write_file(&s, path, content.as_bytes()).await
+            write_file(&s, path.to_owned(), content.as_bytes()).await
         }
     }
     .await;
@@ -2245,9 +2554,29 @@ pub async fn sftp_write_text(
                 | "err.editor.conflict"
                 | "err.editor.dirNotWritable"
         ) {
-            evict_session(&st, &conn_id, &s);
+            evict_session(st, conn_id, &s);
         }
     })
+}
+
+#[tauri::command]
+pub async fn sftp_write_text(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+    content: String,
+    expected_baseline: Option<String>,
+) -> CmdResult<()> {
+    write_text_on(
+        &ssh,
+        &st,
+        &conn_id,
+        &path,
+        &content,
+        expected_baseline.as_deref(),
+    )
+    .await
 }
 
 fn validate_sudo_write_input(path: &str, content: &str) -> CmdResult<()> {

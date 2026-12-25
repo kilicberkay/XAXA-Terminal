@@ -82,5 +82,9 @@
   "git.launchCustom": "Kustom",
   "git.customCommand": "Perintah",
   "git.branchCreated": "{name}: sekarang di branch baru {branch}",
-  "git.commit": "Commit"
+  "git.commit": "Commit",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

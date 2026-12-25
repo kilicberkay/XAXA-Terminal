@@ -84,5 +84,9 @@
   "git.launchCustom": "Özel",
   "git.customCommand": "Komut",
   "git.branchCreated": "{name}: artık yeni {branch} dalında",
-  "git.commit": "Commit"
+  "git.commit": "Commit",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

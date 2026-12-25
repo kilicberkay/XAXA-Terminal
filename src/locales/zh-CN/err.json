@@ -348,5 +348,16 @@
   "err.serial.denied": "没有使用串口的权限。请将你的用户加入 dialout 或 uucp 组，然后注销并重新登录。",
   "err.serial.busy": "串口正被另一个标签页或程序使用。",
   "err.serial.gone": "设备已断开连接。",
-  "err.fs.moveKept": "已复制到另一个磁盘，但有 {count} 个项目在此期间发生更改或无法删除，仍保留在原位置：{names}"
+  "err.fs.moveKept": "已复制到另一个磁盘，但有 {count} 个项目在此期间发生更改或无法删除，仍保留在原位置：{names}",
+  "err.broker.accessDenied": "此配置已禁用 AI 代理访问。",
+  "err.broker.denied": "用户已在 XAXA Terminal 中拒绝该操作。",
+  "err.broker.targetRequired": "必须提供目标配置的 ID 或名称。",
+  "err.broker.commandRequired": "必须提供命令。",
+  "err.broker.commandTooLong": "命令超过允许的最大长度。",
+  "err.broker.sshOnly": "此工具仅支持 SSH 配置。",
+  "err.broker.unsupportedProtocol": "此工具暂不支持该协议。",
+  "err.broker.timeout": "远程命令执行超时。",
+  "err.ssh.hostKeyUntrusted": "服务器主机密钥尚未受信任。请先在 XAXA 中交互式连接一次。",
+  "err.ssh.interactiveAuthRequired": "需要交互式认证（例如 2FA）。请先在 XAXA 中打开该配置标签页，以便 Broker 复用会话。",
+  "err.broker.tunnelNotFound": "未找到 Broker 隧道。"
 }

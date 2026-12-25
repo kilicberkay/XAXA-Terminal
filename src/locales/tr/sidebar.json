@@ -249,5 +249,6 @@
   "sidebar.clearAgentStatus": "Durumu temizle",
   "sidebar.usernameSkipped": {
     "other": "{count} oturumda kullanıcı adı değişmedi (S3, bağlı kimlik veya girişsiz protokol)"
-  }
+  },
+  "sidebar.startAgent": "{name} başlat"
 }

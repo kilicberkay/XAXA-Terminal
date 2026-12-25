@@ -88,5 +88,9 @@
   "git.launchCustom": "Своя",
   "git.customCommand": "Команда",
   "git.branchCreated": "{name}: теперь на новой ветке {branch}",
-  "git.commit": "Коммит"
+  "git.commit": "Коммит",
+  "git.launchOpencode": "OpenCode",
+  "git.launchOhMyPi": "Oh My Pi",
+  "git.launchPi": "Pi",
+  "git.launchCommandCode": "Command Code"
 }

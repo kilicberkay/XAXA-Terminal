@@ -832,4 +832,49 @@ describe("StatusBar", () => {
       settings.shortcuts = {};
     }
   });
+
+  it("shows the AI Agent Broker badge with lease+tunnel count only while running and opens the activity modal on click", async () => {
+    const { brokerState, clearBrokerUiOnLock } = await import("../lib/broker.svelte");
+    try {
+      brokerState.status = null;
+      brokerState.activityOpen = false;
+      render(StatusBar);
+      expect(screen.queryByRole("button", { name: /AI Agent Broker/ })).toBeNull();
+
+      brokerState.status = {
+        enabled: true,
+        running: true,
+        defaultPolicy: "read-only",
+        jitAsk: false,
+        endpoint: "/tmp/xaxa/broker.sock",
+        activeConns: 1,
+        leases: [{ profileId: "p1", profileName: "api", expiresAt: Date.now() + 60_000 }],
+        tunnels: [
+          {
+            id: "tun-1",
+            profileId: "p1",
+            profileName: "api",
+            localHost: "127.0.0.1",
+            localPort: 15432,
+            remoteHost: "127.0.0.1",
+            remotePort: 5432,
+          },
+        ],
+        recent: [],
+        pendingApprovals: 0,
+      };
+      await tick();
+
+      const badge = screen.getByRole("button", { name: "AI Agent Broker active — view activity or kill connections (2)" });
+      expect(badge.getAttribute("aria-haspopup")).toBe("dialog");
+      expect(badge.getAttribute("aria-expanded")).toBe("false");
+      await fireEvent.click(badge);
+      expect(brokerState.activityOpen).toBe(true);
+      await tick();
+      expect(badge.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      clearBrokerUiOnLock();
+      brokerState.status = null;
+    }
+  });
 });

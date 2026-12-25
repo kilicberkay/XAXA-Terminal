@@ -145,5 +145,18 @@
     "other": "Агентов с ошибкой: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Выровнять размеры панелей"
+  "terminal.equalPanes": "Выровнять размеры панелей",
+  "terminal.openUrl": "Открыть URL",
+  "terminal.openPath": "Открыть путь",
+  "terminal.openInSftp": "Открыть в SFTP",
+  "terminal.revealInFolder": "Показать в папке",
+  "terminal.copyLink": "Копировать ссылку / путь",
+  "terminal.openUrlHint": "Открыть в браузере",
+  "terminal.openPathHint": "Открыть приложением по умолчанию",
+  "terminal.openSftpHint": "Открыть в SFTP",
+  "terminal.executableRevealed": "Исполняемый файл показан в папке вместо запуска.",
+  "terminal.linkPickerTitle": "Открыть ссылку или путь",
+  "terminal.linkPickerPlaceholder": "Фильтр URL и путей…",
+  "terminal.linkPickerEmpty": "Ссылки и пути не найдены.",
+  "terminal.linkPickerHint": "Enter: открыть · Shift+Enter: показать в папке · {key:Ctrl+C}: копировать"
 }

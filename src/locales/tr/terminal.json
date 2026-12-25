@@ -139,5 +139,18 @@
     "other": "Hatalı ajan sayısı: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Bölmeleri eşitle"
+  "terminal.equalPanes": "Bölmeleri eşitle",
+  "terminal.openUrl": "URL'yi aç",
+  "terminal.openPath": "Yolu aç",
+  "terminal.openInSftp": "SFTP'de aç",
+  "terminal.revealInFolder": "Klasörde göster",
+  "terminal.copyLink": "Linki / yolu kopyala",
+  "terminal.openUrlHint": "Tarayıcıda aç",
+  "terminal.openPathHint": "Varsayılan uygulamayla aç",
+  "terminal.openSftpHint": "SFTP'de aç",
+  "terminal.executableRevealed": "Çalıştırılabilir dosya çalıştırılmak yerine klasöründe gösterildi.",
+  "terminal.linkPickerTitle": "Link veya yol aç",
+  "terminal.linkPickerPlaceholder": "Ekrandaki URL ve dosya yollarını filtrele…",
+  "terminal.linkPickerEmpty": "Ekranda link veya dosya yolu bulunamadı.",
+  "terminal.linkPickerHint": "Açmak için Enter · Klasörde göstermek için Shift+Enter · Kopyalamak için {key:Ctrl+C}"
 }

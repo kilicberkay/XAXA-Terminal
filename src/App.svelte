@@ -57,6 +57,7 @@
     type LiveSession,
   } from "./lib/app.svelte";
   import { agentName } from "./lib/agentStatus";
+  import { attachBrokerListeners, brokerState, clearBrokerUiOnLock, respondBrokerApproval, syncBrokerOnUnlock } from "./lib/broker.svelte";
   import { paneContextName } from "./lib/projects.svelte";
   import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
@@ -110,9 +111,15 @@
   let paletteMode = $state<"commands" | "shortcuts">("commands");
   let keyMenuOpen = $state(false);
   let keyMenu = $state<KeyMenu>();
+  let brokerListenersReady = $state(false);
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
-    if (locked) keyMenuOpen = app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
+    if (locked) {
+      keyMenuOpen = app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
+      clearBrokerUiOnLock();
+    } else if (!tabWindow && brokerListenersReady) {
+      void syncBrokerOnUnlock();
+    }
   });
 
   // Screen readers hear only agents that start waiting; transitions less than 3 s apart are read as one message
@@ -249,6 +256,13 @@
       onForwardClosed((e) => handleForwardClosed(e, app.connections)),
       onSshWarning(handleSshWarning),
       onSshSign(handleSshSign),
+      attachBrokerListeners(touch, { handleApprovals: !tabWindow }).then((unsub) => {
+        if (!disposed) brokerListenersReady = true;
+        return () => {
+          brokerListenersReady = false;
+          unsub();
+        };
+      }),
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
@@ -825,6 +839,21 @@
 <ConnectDialogs />
 <GitDialogs />
 <ProjectRecipeDialogs />
+{#if !locked && !tabWindow && brokerState.pendingPrompt}
+  {@const prompt = brokerState.pendingPrompt}
+  {#await import("./components/BrokerApprovalDialog.svelte") then { default: BrokerApprovalDialog }}
+    <BrokerApprovalDialog
+      {prompt}
+      ondecide={(decision) =>
+        void respondBrokerApproval(prompt.requestId, decision).catch((e) => toast(errorText(e), "error"))}
+    />
+  {/await}
+{/if}
+{#if !locked && brokerState.activityOpen}
+  {#await import("./components/BrokerActivityModal.svelte") then { default: BrokerActivityModal }}
+    <BrokerActivityModal open={brokerState.activityOpen} onclose={() => (brokerState.activityOpen = false)} />
+  {/await}
+{/if}
 <Toasts />
 <div class="sr-only" role="status">{agentNews}</div>
 {#if locked}<LockScreen />{/if}

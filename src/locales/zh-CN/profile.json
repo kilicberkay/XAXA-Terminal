@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "留空 = 使用应用设置。对限制连接数的服务器可调低。",
   "profile.maxTransfersRange": "请输入 1 到 10 之间的整数。",
   "profile.jumpDirect": "直接连接（忽略分组设置）",
-  "profile.secretDrops": "已保存的密码将被删除：它属于之前的登录方式。"
+  "profile.secretDrops": "已保存的密码将被删除：它属于之前的登录方式。",
+  "profile.aiAccess": "AI 代理访问 (MCP / CLI)",
+  "profile.aiAccessOff": "关闭（对 AI 代理隐藏）",
+  "profile.aiAccessReadOnly": "观察者（只读直通，写入需确认）",
+  "profile.aiAccessAsk": "每次操作前询问",
+  "profile.aiAccessSession": "会话允许（高风险命令仍需确认）",
+  "profile.aiAccessHelp": "控制通过 XAXA AI Bridge 连接的本地 AI 代理是否可在不接触密码或密钥的情况下使用此配置。",
+  "profile.aiNotes": "AI 上下文备注",
+  "profile.aiNotesPlaceholder": "例如：应用位于 /srv/api，使用 Docker Compose v2，切勿停止 postgres",
+  "profile.aiNotesHelp": "可选的简短提示，会在 list_targets 中返回给 AI 代理（切勿在此填写密码）。",
+  "profile.aiAccessDefault": "应用默认（{mode}）",
+  "profile.aiAccessShortOff": "关闭",
+  "profile.aiAccessShortReadOnly": "观察者",
+  "profile.aiAccessShortAsk": "每次询问",
+  "profile.aiAccessShortSession": "会话允许"
 }

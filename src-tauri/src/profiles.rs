@@ -103,6 +103,22 @@ pub struct ProxyConfig {
     pub username: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiAccessPolicy {
+    #[default]
+    Off,
+    ReadOnly,
+    Ask,
+    Session,
+}
+
+impl AiAccessPolicy {
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
@@ -277,6 +293,13 @@ pub struct ProfileInput {
     /// At most this many transfers run at once on this server's connections (1..=10); None = the app setting
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_transfers: Option<u8>,
+    /// Opt-in policy for local AI agents connecting via the zero-secret XAXA Agent Broker.
+    /// `None` inherits the app's global broker default; `Some(Off)` explicitly blocks this profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_access: Option<AiAccessPolicy>,
+    /// Optional short context hint shared with AI agents in `list_targets` (at most 500 chars; stripped on untrusted import).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_notes: String,
 }
 
 #[derive(Serialize)]
@@ -643,6 +666,14 @@ pub(crate) fn validate_with_embedded_key(
     p.notes = p.notes.trim_end().to_string();
     if len(&p.notes) > 2000
         || p.notes
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("err.profile.notes".into());
+    }
+    p.ai_notes = p.ai_notes.trim_end().to_string();
+    if len(&p.ai_notes) > 500
+        || p.ai_notes
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
     {
@@ -1549,6 +1580,8 @@ mod tests {
             wol_mac: None,
             identity_id: None,
             max_transfers: None,
+            ai_access: None,
+            ai_notes: String::new(),
         }
     }
 
@@ -3240,5 +3273,14 @@ mod tests {
         assert_eq!(validate(&mut p).unwrap_err(), "err.profile.maxTransfers");
         p.max_transfers = Some(10);
         validate(&mut p).unwrap();
+
+        // ai_notes: trimmed, <= 500 chars, no disallowed control chars
+        p.ai_notes = "a".repeat(501);
+        assert_eq!(validate(&mut p).unwrap_err(), "err.profile.notes");
+        p.ai_notes = "prod\x07bell".into();
+        assert_eq!(validate(&mut p).unwrap_err(), "err.profile.notes");
+        p.ai_notes = "Docker stack: nginx\nPostgres 16   ".into();
+        validate(&mut p).unwrap();
+        assert_eq!(p.ai_notes, "Docker stack: nginx\nPostgres 16");
     }
 }

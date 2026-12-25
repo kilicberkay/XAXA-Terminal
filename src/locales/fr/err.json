@@ -348,5 +348,16 @@
   "err.serial.denied": "Pas d'autorisation pour utiliser le port série. Ajoutez votre utilisateur au groupe dialout ou uucp, puis reconnectez-vous.",
   "err.serial.busy": "Le port série est utilisé par un autre onglet ou programme.",
   "err.serial.gone": "L'appareil a été déconnecté.",
-  "err.fs.moveKept": "Copié sur l'autre disque, mais {count} élément(s) ont changé entre-temps ou n'ont pas pu être supprimés et restent à l'ancien emplacement : {names}"
+  "err.fs.moveKept": "Copié sur l'autre disque, mais {count} élément(s) ont changé entre-temps ou n'ont pas pu être supprimés et restent à l'ancien emplacement : {names}",
+  "err.broker.accessDenied": "L'accès des agents IA est désactivé pour ce profil.",
+  "err.broker.denied": "Action refusée par l'utilisateur dans XAXA Terminal.",
+  "err.broker.targetRequired": "L'identifiant ou le nom du profil cible est requis.",
+  "err.broker.commandRequired": "Une commande est requise.",
+  "err.broker.commandTooLong": "La commande dépasse la longueur maximale autorisée.",
+  "err.broker.sshOnly": "Cet outil n'est pris en charge que pour les profils SSH.",
+  "err.broker.unsupportedProtocol": "Ce protocole n'est pas encore pris en charge par cet outil.",
+  "err.broker.timeout": "Délai d'attente dépassé pour la commande distante.",
+  "err.ssh.hostKeyUntrusted": "La clé d'hôte du serveur n'est pas encore approuvée. Connectez-vous d'abord de façon interactive dans XAXA.",
+  "err.ssh.interactiveAuthRequired": "Authentification interactive requise (ex. 2FA). Ouvrez d'abord le profil dans XAXA pour que le broker puisse le réutiliser.",
+  "err.broker.tunnelNotFound": "Tunnel du broker introuvable."
 }

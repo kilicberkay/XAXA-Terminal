@@ -70,6 +70,75 @@ export interface ExpectRule {
   once: boolean;
 }
 
+export type AiAccessPolicy = "off" | "read-only" | "ask" | "session";
+export type ApprovalDecision = "allow-once" | "allow-lease15m" | "allow-lease30m" | "allow-read-only" | "deny";
+
+export interface BrokerTunnel {
+  id: string;
+  profileId: string;
+  profileName: string;
+  localHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+}
+
+export interface BrokerActivityEntry {
+  id: string;
+  at: number;
+  client: string;
+  target: string;
+  tool: string;
+  summary: string;
+  ok: boolean;
+  durationMs: number;
+}
+
+export interface BrokerApprovalPrompt {
+  requestId: string;
+  client: string;
+  profileId: string;
+  profileName: string;
+  profileColor?: string | null;
+  profileTags?: string[];
+  tool: string;
+  detail: string;
+  detailTruncated?: boolean;
+  detailTotalChars?: number;
+  readOnly: boolean;
+  risky: boolean;
+  jit?: boolean;
+  diffBefore?: string | null;
+  diffAfter?: string | null;
+  diffTruncated?: boolean;
+}
+
+export interface BrokerLeaseInfo {
+  profileId: string;
+  profileName: string;
+  expiresAt: number;
+}
+
+export interface BrokerStatus {
+  enabled: boolean;
+  running: boolean;
+  defaultPolicy: AiAccessPolicy;
+  jitAsk: boolean;
+  endpoint: string;
+  activeConns: number;
+  leases: BrokerLeaseInfo[];
+  tunnels: BrokerTunnel[];
+  recent: BrokerActivityEntry[];
+  pendingApprovals: number;
+}
+
+export interface BrokerMcpConfig {
+  binaryPath: string;
+  endpoint: string;
+  claudeCliCmd: string;
+  genericJson: string;
+}
+
 export interface Profile {
   id: string;
   name: string;
@@ -168,6 +237,10 @@ export interface Profile {
   maxTransfers?: number | null;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
+  /** Opt-in access level for local AI agents via the zero-secret XAXA Agent Broker (omitted = inherit app default) */
+  aiAccess?: AiAccessPolicy | null;
+  /** Optional short context hint shared with AI agents in list_targets */
+  aiNotes?: string;
   /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
   /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
@@ -1055,6 +1128,14 @@ export const onVaultReset = (cb: () => void): Promise<UnlistenFn> => listen("vau
 /** Another window unlocked the vault (the backend only announces locking) */
 export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
 export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
+export const onBrokerApproval = (cb: (p: BrokerApprovalPrompt) => void): Promise<UnlistenFn> =>
+  listen<BrokerApprovalPrompt>("broker-approval-request", (e) => cb(e.payload));
+export const onBrokerApprovalResolved = (cb: (payload: { requestId: string }) => void): Promise<UnlistenFn> =>
+  listen<{ requestId: string }>("broker-approval-resolved", (e) => cb(e.payload));
+export const onBrokerActivity = (cb: (a: BrokerActivityEntry) => void): Promise<UnlistenFn> =>
+  listen<BrokerActivityEntry>("broker-activity", (e) => cb(e.payload));
+export const onBrokerStatusChanged = (cb: () => void): Promise<UnlistenFn> =>
+  listen("broker-status-changed", () => cb());
 
 /** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
 export type LaunchRequest =
@@ -1422,6 +1503,10 @@ export const api = {
   localFolderTarget: (path: string) => invoke<FolderTarget>("local_folder_target", { path }),
   /** OS-level CWD fallback for local terminals whose shell has not reported OSC 7 yet */
   localTermCwd: (termIds: string[]) => invoke<Record<string, string>>("local_term_cwd", { termIds }),
+  /** Detects which requested CLI agent binaries exist in PATH */
+  localDetectAgents: (binaries: string[]) => invoke<string[]>("local_detect_agents", { binaries }),
+  /** Foreground process hint for local terminals (fallback for agents without OSC 7501) */
+  localTermFgProc: (termIds: string[]) => invoke<Record<string, string>>("local_term_fg_proc", { termIds }),
   /** Whether local listening-port scanning is supported on this OS */
   localPortsSupported: () => invoke<boolean>("local_ports_supported"),
   /** Listening localhost TCP ports owned by each local terminal's shell or descendants */
@@ -1563,6 +1648,22 @@ export const api = {
   fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
   /** Opens the system file manager on a project folder reported by its shell (a WSL one through \\wsl.localhost) */
   folderReveal: (path: string, distro: string | null) => invoke<void>("folder_reveal", { path, distro }),
+  /** Opens a terminal-clicked local path/folder with OS default handler (or configured editor for :line:col); reveals executables */
+  fsOpenPath: (opts: {
+    path: string;
+    cwd?: string | null;
+    distro?: string | null;
+    revealOnly?: boolean;
+    editor?: string | null;
+    line?: number;
+    col?: number;
+  }) => invoke<{ action: "opened" | "revealed" | "editor"; resolved: string }>("fs_open_path", opts),
+  /** Batch-validates candidate terminal paths without launching anything */
+  fsStatPaths: (paths: string[], cwd?: string | null, distro?: string | null) =>
+    invoke<Array<{ raw: string; exists: boolean; isDir: boolean; isExecutable: boolean; resolved: string | null }>>(
+      "fs_stat_paths",
+      { paths, cwd: cwd ?? null, distro: distro ?? null },
+    ),
 
   // SFTP (one SFTP session per connection, opened on demand)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
@@ -1752,6 +1853,17 @@ export const api = {
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  // Zero-Secret Agent Connection Broker (MCP + CLI)
+  brokerStatus: () => invoke<BrokerStatus>("broker_status"),
+  brokerSetEnabled: (enabled: boolean) => invoke<BrokerStatus>("broker_set_enabled", { enabled }),
+  brokerSetPolicy: (defaultPolicy: AiAccessPolicy, jitAsk: boolean) =>
+    invoke<BrokerStatus>("broker_set_policy", { defaultPolicy, jitAsk }),
+  brokerApprove: (requestId: string, decision: ApprovalDecision) =>
+    invoke<boolean>("broker_approve", { requestId, decision }),
+  brokerKillAll: () => invoke<BrokerStatus>("broker_kill_all"),
+  brokerRevokeLease: (profileId: string) => invoke<BrokerStatus>("broker_revoke_lease", { profileId }),
+  brokerMcpConfig: () => invoke<BrokerMcpConfig>("broker_mcp_config"),
 
   // Pending CLI / protocol-handler launch requests (drained once unlocked)
   launchTake: () => invoke<LaunchRequest[]>("launch_take"),

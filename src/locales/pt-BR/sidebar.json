@@ -271,5 +271,6 @@
     "one": "Nome de usuário inalterado em {count} sessão (S3, identidade vinculada ou sem login)",
     "many": "Nome de usuário inalterado em {count} sessões (S3, identidade vinculada ou sem login)",
     "other": "Nome de usuário inalterado em {count} sessões (S3, identidade vinculada ou sem login)"
-  }
+  },
+  "sidebar.startAgent": "Iniciar {name}"
 }

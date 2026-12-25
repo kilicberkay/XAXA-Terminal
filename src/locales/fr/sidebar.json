@@ -271,5 +271,6 @@
     "one": "Nom d'utilisateur inchangé dans {count} session (S3, identité liée ou sans connexion)",
     "many": "Nom d'utilisateur inchangé dans {count} sessions (S3, identité liée ou sans connexion)",
     "other": "Nom d'utilisateur inchangé dans {count} sessions (S3, identité liée ou sans connexion)"
-  }
+  },
+  "sidebar.startAgent": "Démarrer {name}"
 }

@@ -154,5 +154,18 @@
     "other": "الوكلاء الذين لديهم خطأ: {count}"
   },
   "terminal.agentAnnounce": "{app}، {tab}: {state}",
-  "terminal.equalPanes": "مساواة أحجام الأجزاء"
+  "terminal.equalPanes": "مساواة أحجام الأجزاء",
+  "terminal.openUrl": "فتح الرابط",
+  "terminal.openPath": "فتح المسار",
+  "terminal.openInSftp": "فتح في SFTP",
+  "terminal.revealInFolder": "إظهار في المجلد",
+  "terminal.copyLink": "نسخ الرابط / المسار",
+  "terminal.openUrlHint": "فتح في المتصفح",
+  "terminal.openPathHint": "فتح بالتطبيق الافتراضي",
+  "terminal.openSftpHint": "فتح في SFTP",
+  "terminal.executableRevealed": "تم إظهار الملف التنفيذي في مجلده بدلاً من تشغيله.",
+  "terminal.linkPickerTitle": "فتح رابط أو مسار",
+  "terminal.linkPickerPlaceholder": "تصفية الروابط والمسارات…",
+  "terminal.linkPickerEmpty": "لم يتم العثور على روابط أو مسارات.",
+  "terminal.linkPickerHint": "Enter للفتح · Shift+Enter للإظهار في المجلد · {key:Ctrl+C} للنسخ"
 }

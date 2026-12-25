@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist-mono";
 @import "@xterm/xterm/css/xterm.css";
 
-/* XAXA brand tokens v3.0 (xaxa-brand/tokens/xaxa.css): Ink/Paper neutrals, Signal Pink scale, functional colors. */
+/* XAXA brand tokens v3.1 (xaxa-brand/tokens/xaxa.css): Anodized Mist light + Ink dark, Signal Pink scale, functional colors. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -23,16 +23,22 @@
   --color-primary-900: #811f42;
   --color-primary-950: #531028;
 
-  /* Brand neutral scale replaces Tailwind zinc: every zinc-* utility now renders the XAXA neutrals */
+  /* Brand neutral scale (OKLCH H = 285.6°): v3.1 Anodized Mist light ladder + Ink dark ladder */
+  --color-zinc-25: #f9f9fb;
   --color-zinc-50: #f4f4f6;
-  --color-zinc-100: #e9e9ec;
-  --color-zinc-200: #dcdce0;
+  --color-zinc-100: #ebebee;
+  --color-zinc-150: #e1e1e6;
+  --color-zinc-200: #d8d8de;
   --color-zinc-300: #c2c2c8;
   --color-zinc-400: #a3a3ab;
+  --color-zinc-450: #82828a;
   --color-zinc-500: #8a8a93;
-  --color-zinc-600: #6b6b74;
+  --color-zinc-550: #72727a;
+  --color-zinc-600: #5a5a63;
   --color-zinc-700: #4a4a52;
+  --color-zinc-750: #3e3e45;
   --color-zinc-800: #2a2a31;
+  --color-zinc-850: #202027;
   --color-zinc-900: #17171d;
   --color-zinc-950: #0e0e12;
 
@@ -77,7 +83,9 @@
   --color-warn-line: var(--warn-line);
   --color-warn-soft: var(--warn-soft);
   --color-term-bg: var(--term-bg);
+  --color-sunken: var(--sunken);
   --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
 }
 
 @utility shadow-pop {
@@ -93,67 +101,68 @@
     --fg: var(--color-zinc-900);
     --fg-strong: var(--color-zinc-950);
     --fg-2: var(--color-zinc-800);
-    --fg-3: var(--color-zinc-700);
-    /* Graphite for secondary text on light: Steel is only 3.4:1 */
-    --subtle: var(--color-zinc-700);
+    --fg-3: var(--color-zinc-750);
+    /* Anodized Mist v3.1 text hierarchy: WCAG 2.2 AA (>= 4.8:1) & APCA verified across every toned surface */
+    --subtle: var(--color-zinc-750);
     --muted: var(--color-zinc-600);
     --faint: var(--color-zinc-600);
-    --link: var(--color-primary-700);
-    /* Status text tones (brand --{status}-text): Lc >= 75 on every light surface */
-    --danger: #b91c1c;
-    --warning: #684a01;
-    --success: #015a3f;
-    --info: #1d4ed8;
-    /* Status indicator tones (brand --{status}-border, >= 3:1): dots, bars, rings, invalid borders */
-    --danger-border: #dc2626;
-    --warning-border: #a87a03;
-    --success-border: #05976b;
-    --info-border: #2563eb;
-    --surface: var(--color-white);
-    /* Menus, toasts, popups: one step lighter than surface in the dark theme */
-    --raised: var(--color-white);
+    --link: var(--color-primary-800);
+    /* Status text tones (brand --{status}-text): WCAG >= 6.7:1, Lc >= 74 on Anodized Mist */
+    --danger: #7a2600;
+    --warning: #5a4001;
+    --success: #024f37;
+    --info: #0f3d99;
+    /* Status indicator tones (brand --{status}-border, >= 3.1:1 & CVD ΔE >= 8.8): dots, bars, rings, invalid borders */
+    --danger-border: #802901;
+    --warning-border: #9d7202;
+    --success-border: #039066;
+    --info-border: #134bb8;
+    /* Anodized Mist v3.1 surface ladder (zero #FFFFFF large surfaces): sunken -> page -> surface -> raised (Paper) -> overlay */
+    --sunken: var(--color-zinc-200);
+    --page: var(--color-zinc-150);
+    --surface: var(--color-zinc-100);
+    --raised: var(--color-zinc-50);
+    --overlay: var(--color-zinc-25);
     /* Lines and washes are Ink alpha: the same contrast on every nested surface */
-    --line: color-mix(in oklab, #0e0e12 14%, transparent);
-    --line-2: var(--color-zinc-100);
+    --line: color-mix(in oklab, #0e0e12 13%, transparent);
+    --line-2: var(--color-zinc-200);
     --hairline: color-mix(in oklab, #0e0e12 8%, transparent);
-    --wash: color-mix(in oklab, #0e0e12 5%, transparent);
+    --wash: color-mix(in oklab, #0e0e12 5.5%, transparent);
     --wash-2: color-mix(in oklab, #0e0e12 10%, transparent);
-    --danger-soft: #fef2f2;
-    --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
-    --line-strong: color-mix(in oklab, #0e0e12 26%, transparent);
-    --page: var(--color-zinc-50);
+    --danger-soft: #f4ded7;
+    --accent-soft: color-mix(in oklab, var(--color-primary-700) 11%, transparent);
+    --line-strong: color-mix(in oklab, #0e0e12 24%, transparent);
     --term-bg: var(--color-zinc-900);
     --warn-fg: var(--warning);
     --warn-strong: var(--warning);
-    --warn-line: color-mix(in oklab, var(--warning-border) 45%, transparent);
-    --warn-soft: #fcf1dd;
+    --warn-line: color-mix(in oklab, var(--warning-border) 42%, transparent);
+    --warn-soft: #efe2c9;
 
-    --row-stripe: color-mix(in oklab, #0e0e12 2.5%, transparent);
-    --field-bg: #ffffff;
+    --row-stripe: color-mix(in oklab, #0e0e12 3%, transparent);
+    --field-bg: var(--color-zinc-50);
     --field-fg: #0e0e12;
-    --field-border: var(--color-zinc-300);
-    --field-border-hover: var(--color-zinc-400);
+    --field-border: color-mix(in oklab, #0e0e12 22%, transparent);
+    --field-border-hover: var(--color-zinc-550);
     --field-shadow: 0 1px 2px rgb(14 14 18 / 0.05);
-    /* neutral-600: 5.3:1 on white (Steel is only 3.4:1) */
     --placeholder: var(--color-zinc-600);
-    --control-border: var(--color-zinc-300);
-    --control-border-hover: var(--color-zinc-400);
+    --control-border: var(--color-zinc-550);
+    --control-border-hover: var(--color-zinc-700);
     --control-off: var(--color-zinc-300);
     --control-off-hover: var(--color-zinc-400);
-    --control-on: var(--color-primary-500);
-    --control-on-hover: var(--color-primary-600);
-    --btn-bg: var(--color-white);
-    --btn-bg-hover: var(--color-zinc-50);
-    --btn-border: var(--color-zinc-200);
-    --btn-border-hover: var(--color-zinc-300);
+    --control-on: var(--color-primary-700);
+    --control-on-hover: var(--color-primary-800);
+    --btn-bg: var(--color-zinc-50);
+    --btn-bg-hover: var(--color-zinc-25);
+    --btn-border: color-mix(in oklab, #0e0e12 18%, transparent);
+    --btn-border-hover: color-mix(in oklab, #0e0e12 28%, transparent);
     --btn-primary-hover: var(--color-primary-800);
-    --btn-danger: #dc2626;
-    --btn-danger-hover: #b91c1c;
+    --btn-danger: #8d2f01;
+    --btn-danger-hover: #742400;
     --focus-ring: var(--color-primary-700);
-    --shadow-pop: 0 10px 30px -10px rgb(14 14 18 / 0.18), 0 2px 6px -2px rgb(14 14 18 / 0.08);
-    --scrollbar: rgb(138 138 147 / 0.35);
-    --scrollbar-hover: rgb(138 138 147 / 0.6);
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b74' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --shadow-pop: 0 1px 2px rgb(14 14 18 / 0.07), 0 12px 28px -10px rgb(14 14 18 / 0.18);
+    --scrollbar: rgb(90 90 99 / 0.32);
+    --scrollbar-hover: rgb(90 90 99 / 0.56);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a5a63' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.25 4.85 8.5 9.5 3.5'/%3E%3C/svg%3E");
     --icon-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
     --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
@@ -182,9 +191,11 @@
     --warning-border: #feba08;
     --success-border: #05dfa0;
     --info-border: #60a5fa;
+    --sunken: var(--color-zinc-950);
     --surface: var(--color-zinc-900);
-    /* neutral-850: fixed lightness step page -> surface -> raised */
-    --raised: #202027;
+    /* neutral-850: fixed lightness step page -> surface -> raised -> overlay */
+    --raised: var(--color-zinc-850);
+    --overlay: var(--color-zinc-800);
     --line: color-mix(in oklab, var(--color-white) 12%, transparent);
     --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
@@ -209,10 +220,10 @@
     --placeholder: var(--color-zinc-500);
     /* Terminal is Ink: the XAXA Dark terminal theme background */
     --term-bg: #0e0e12;
-    --control-border: var(--color-zinc-600);
+    --control-border: #6b6b74;
     --control-border-hover: var(--color-zinc-500);
     --control-off: var(--color-zinc-700);
-    --control-off-hover: var(--color-zinc-600);
+    --control-off-hover: #6b6b74;
     --control-on: var(--color-primary-500);
     --control-on-hover: var(--color-primary-400);
     --btn-bg: rgb(255 255 255 / 0.04);
@@ -230,7 +241,7 @@
     --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3a3ab' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
   }
 
-  /* In the light theme the terminal pane stays dark but one shade lighter: the two themes are distinguishable */
+  /* In the light theme the terminal pane stays dark (Obsidian), flush edge-to-edge on the 1px instrument grid */
   :root:not(.dark) .dark {
     --term-bg: var(--color-zinc-900);
   }
@@ -243,6 +254,7 @@
   body {
     height: 100%;
     overflow: hidden;
+    background-color: var(--page);
     user-select: none;
     -webkit-user-select: none;
     text-rendering: optimizeLegibility;
@@ -699,7 +711,7 @@
   .segment[aria-checked="true"],
   .segment[aria-pressed="true"],
   .segment:has(> input:checked) {
-    @apply bg-surface text-fg-strong shadow-xs ring-1 ring-line;
+    @apply bg-raised text-fg-strong shadow-xs ring-1 ring-line;
   }
   .segment:where(.dark, .dark *):is([aria-checked="true"], [aria-pressed="true"], :has(> input:checked)) {
     @apply bg-zinc-800 ring-white/10;
@@ -768,7 +780,7 @@
   /* Context menu / popup surface: <div class="menu" role="menu"><button class="menu-item" role="menuitem"> */
   .menu {
     @apply min-w-44 rounded-lg border border-line p-1 text-sm;
-    background-color: var(--raised);
+    background-color: var(--overlay);
     box-shadow: var(--shadow-pop);
     animation: pop-in 120ms var(--ease-smooth);
   }
@@ -814,9 +826,15 @@
 
   .toast {
     @apply flex items-start gap-2.5 rounded-lg border border-line px-3 py-2.5 text-sm;
-    background-color: var(--raised);
+    background-color: var(--overlay);
     box-shadow: var(--shadow-pop);
     animation: toast-in 180ms var(--ease-smooth);
+  }
+  /* Dark overlay surfaces (#2a2a31): step link & faint up one stop to preserve WCAG 2.1 AA (>= 4.5:1) */
+  .dark .toast,
+  .dark .bg-overlay {
+    --link: var(--color-primary-400);
+    --faint: var(--color-zinc-400);
   }
 
   /* Modal (<dialog class="modal">): short, calm entrance */

@@ -12,7 +12,7 @@ import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import * as keywords from "../lib/keywordHighlight";
 import TerminalPane from "./TerminalPane.svelte";
-import { fitSize, resetFakes, resizeCallbacks, Terminal, terms, WebglAddon, WebLinksAddon } from "./terminal-fakes";
+import { fitSize, resetFakes, resizeCallbacks, Terminal, terms, WebglAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 // settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
@@ -37,7 +37,6 @@ vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-webgl", () => import("./terminal-fakes"));
-vi.mock("@xterm/addon-web-links", () => import("./terminal-fakes"));
 
 type Output = { onmessage: (b: ArrayBuffer) => void };
 
@@ -693,21 +692,34 @@ describe("TerminalPane — input and output", () => {
   });
 
   it("a link opens in the browser only with Ctrl/Cmd+click", async () => {
-    const { ipc } = await mountLocal({ open_external_url: () => undefined });
-    const links = WebLinksAddon.last!;
-    links.handler(new MouseEvent("click"), "https://example.com");
-    links.handler(new MouseEvent("click", { ctrlKey: true }), "https://example.com");
+    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+    term.lines = [{ text: "Visit https://example.com now" }];
+    const provided: Array<{ text: string; activate: (e: MouseEvent, text: string) => void }> = [];
+    term.linkProviders[0].provideLinks(1, (links) => {
+      if (links) provided.push(...links);
+    });
+    expect(provided).toHaveLength(1);
+    expect(provided[0].text).toBe("https://example.com");
+    provided[0].activate(new MouseEvent("click"), "https://example.com");
+    provided[0].activate(new MouseEvent("click", { ctrlKey: true }), "https://example.com");
     await flush();
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
   });
 
-  it("an OSC 8 hyperlink opens only with Ctrl/Cmd+click and through the backend URL check", async () => {
-    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+  it("an OSC 8 hyperlink opens only with Ctrl/Cmd+click and routes file:// through fs_open_path while other schemes go to open_external_url", async () => {
+    const { ipc, term } = await mountLocal({
+      open_external_url: () => undefined,
+      fs_open_path: () => ({ action: "opened", resolved: "/etc/passwd" }),
+    });
     const activate = (term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
     activate(new MouseEvent("click"), "javascript:alert(1)");
+    activate(new MouseEvent("click", { ctrlKey: true }), "javascript:alert(1)");
     activate(new MouseEvent("click", { ctrlKey: true }), "file:///etc/passwd");
     await flush();
-    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "file:///etc/passwd" }]);
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "javascript:alert(1)" }]);
+    expect(ipc.argsOf("fs_open_path")).toEqual([
+      expect.objectContaining({ path: "/etc/passwd", revealOnly: false }),
+    ]);
   });
 
   it("if the shell cannot open, the error is written to the terminal and the pane shows as ended", async () => {
@@ -1898,7 +1910,7 @@ describe("TerminalPane — clipboard", () => {
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
     const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
-    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
+    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Open link or path Ctrl+Shift+U", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
@@ -3456,5 +3468,197 @@ describe("TerminalPane: Telnet target, echo and answers", () => {
     send(outputs[1], "switch> enable\r\nPassword: ");
     send(outputs[1], "\r\n--More--");
     expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["fake-pw\r", " "]);
+  });
+});
+
+describe("TerminalPane — universal links, link picker, fgProcPoller & signal agents", () => {
+  function stubScreenRect(container: HTMLElement): HTMLElement {
+    const screenEl = container.querySelector<HTMLElement>(".xterm-screen")!;
+    vi.spyOn(screenEl, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 480,
+      right: 800,
+      bottom: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    return screenEl;
+  }
+
+  it("provideLinks verifies bare relative paths via fs_stat_paths, skips missing ones, and routes remote SSH paths", async () => {
+    const { ipc, term, pane } = await mountLocal({
+      fs_stat_paths: (a) =>
+        (a.paths as string[]).map((raw) => ({
+          raw,
+          exists: raw === "src/App.svelte",
+          isDir: false,
+          isExecutable: false,
+          resolved: raw === "src/App.svelte" ? "/proj/src/App.svelte" : null,
+        })),
+      fs_open_path: () => ({ action: "revealed", resolved: "/proj/run.sh" }),
+    });
+    pane.localCwd = "/proj";
+    term.lines = [
+      { text: "See src/App.svelte:12 and nope/missing.ts:4" },
+      { text: "Script ./run.sh" },
+    ];
+
+    const row1 = await new Promise<Array<{ text: string; activate: (e: MouseEvent, t: string) => void }> | undefined>(
+      (resolve) => term.linkProviders[0].provideLinks(1, resolve),
+    );
+    expect(row1?.map((l) => l.text)).toEqual(["src/App.svelte:12"]);
+    expect(ipc.argsOf("fs_stat_paths")).toEqual([{ paths: ["src/App.svelte", "nope/missing.ts"], cwd: "/proj", distro: null }]);
+
+    // Explicit ./run.sh needs no stat; revealing an executable shows info toast
+    const row2: Array<{ text: string; activate: (e: MouseEvent, t: string) => void }> = [];
+    term.linkProviders[0].provideLinks(2, (links) => {
+      if (links) row2.push(...links);
+    });
+    expect(row2.map((l) => l.text)).toEqual(["./run.sh"]);
+    row2[0].activate(new MouseEvent("click", { ctrlKey: true }), "./run.sh");
+    await flush();
+    expect(ipc.argsOf("fs_open_path")).toEqual([
+      expect.objectContaining({ path: "./run.sh", cwd: "/proj", revealOnly: false }),
+    ]);
+    expect(toasts.at(-1)).toMatchObject({ kind: "info" });
+  });
+
+  it("Ctrl+Click in TUI mouse tracking intercepts wrapped URLs & OSC 8 links, and does not swallow clicks on non-existent bare paths", async () => {
+    const { ipc, term, container, pane } = await mountLocal({
+      open_external_url: () => undefined,
+      fs_stat_paths: (a) =>
+        (a.paths as string[]).map((raw) => ({ raw, exists: false, isDir: false, isExecutable: false, resolved: null })),
+    });
+    pane.localCwd = "/proj";
+    const host = container.querySelector('[role="presentation"]')!;
+    stubScreenRect(container);
+    term.modes.mouseTrackingMode = "sgr";
+    term.lines = [
+      { text: "│ https://example.com/a │" },
+      { text: "│ b/c                   │" },
+      {
+        text: "Click doc here",
+        cells: { 6: { width: 1, chars: "d", urlId: 7 }, 7: { width: 1, chars: "o", urlId: 7 }, 8: { width: 1, chars: "c", urlId: 7 } },
+      },
+      { text: "fake/missing.ts:9" },
+    ];
+    term.oscLinks.set(7, { uri: "https://osc8.example.com/doc" });
+
+    // Row 1 col 5 (x=45, y=5): Ctrl+mousedown intercepts wrapped URL even in mouse tracking mode
+    const ev1 = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: 45, clientY: 5 });
+    host.dispatchEvent(ev1);
+    expect(ev1.defaultPrevented).toBe(true);
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com/ab/c" }]);
+
+    // Row 3 col 7 (x=65, y=45): OSC 8 cell intercepted via osc8AtCell
+    const ev2 = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: 65, clientY: 45 });
+    host.dispatchEvent(ev2);
+    expect(ev2.defaultPrevented).toBe(true);
+    await flush();
+    expect(ipc.argsOf("open_external_url").at(-1)).toEqual({ url: "https://osc8.example.com/doc" });
+
+    // Prime pathStatCache with exists=false for fake/missing.ts, then Ctrl+mousedown must NOT swallow click
+    await new Promise((resolve) => term.linkProviders[0].provideLinks(4, resolve));
+    const ev3 = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: 25, clientY: 65 });
+    host.dispatchEvent(ev3);
+    expect(ev3.defaultPrevented).toBe(false);
+  });
+
+  it("rejects non-local file:// hosts on local panes, routes SSH ~/ paths through sftp_home + sftp_stat, and shows SFTP label on SSH file:// right-click", async () => {
+    // Local pane rejects remote file://otherhost/...
+    const local = await mountLocal({ fs_open_path: () => ({ action: "opened", resolved: "/etc/hosts" }) });
+    const activateLocal = (local.term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
+    activateLocal(new MouseEvent("click", { ctrlKey: true }), "file://otherhost/etc/hosts");
+    await flush();
+    expect(local.ipc.called("fs_open_path")).toBe(false);
+    expect(toasts.at(-1)?.kind).toBe("error");
+    local.unmount();
+    clearMocks();
+    resetFakes();
+
+    // SSH pane routes ~/app.log via sftp_home + sftp_stat and opens sidePanel
+    const ssh = await mountSsh(() => ({ status: "connected", connId: "c1" }));
+    const sshIpc = mockApi({
+      sftp_home: () => "/home/deploy",
+      sftp_stat: () => [{ name: "logs", path: "/home/deploy/logs", kind: "dir", size: 0, mtime: null, perms: null, linkTarget: null }],
+    });
+    ssh.term.lines = [
+      { text: "Logs in ~/logs" },
+      { text: "Link file:///etc/nginx/nginx.conf" },
+    ];
+    const sshLinks: Array<{ text: string; activate: (e: MouseEvent, t: string) => void }> = [];
+    ssh.term.linkProviders[0].provideLinks(1, (list) => {
+      if (list) sshLinks.push(...list);
+    });
+    expect(sshLinks.map((l) => l.text)).toEqual(["~/logs"]);
+    sshLinks[0].activate(new MouseEvent("click", { ctrlKey: true }), "~/logs");
+    await flush();
+    expect(sshIpc.called("sftp_home")).toBe(true);
+    expect(sshIpc.argsOf("sftp_stat")).toEqual([{ connId: "c1", paths: ["/home/deploy/logs"] }]);
+    expect(ssh.tab.sidePanel).toBe(true);
+
+    // Right-click over file:// URI on SSH pane shows "Open in SFTP" (no "Reveal in folder") and Copy link works
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const host = document.body.querySelector('[role="presentation"]')!;
+    stubScreenRect(document.body);
+    await fireEvent.contextMenu(host, { clientX: 85, clientY: 25 });
+    expect(screen.getByRole("menuitem", { name: "Open in SFTP" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Reveal in folder" })).toBeNull();
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy link / path" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("file:///etc/nginx/nginx.conf");
+    expect(toasts.at(-1)?.kind).toBe("success");
+  });
+
+  it("Ctrl+Shift+U opens lazy TerminalLinkPicker, opens selected link, and restores terminal focus on close", async () => {
+    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+    term.lines = [{ text: "Docs: https://docs.example.com" }];
+    expect(term.pressCtrlShift("KeyU")).toBe(false);
+    const combobox = await screen.findByRole("combobox");
+    expect(combobox).toBeTruthy();
+    const focusBefore = term.focusCount;
+    await fireEvent.keyDown(combobox, { key: "Enter" });
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://docs.example.com" }]);
+    expect(term.focusCount).toBe(focusBefore + 1);
+  });
+
+  it("polls foreground processes on Linux, infers OSC 9/777 signal agent states, and yields to OSC 7501", async () => {
+    const uaSpy = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    try {
+      app.vault = "unlocked";
+      const { pane, term } = await mountLocal({
+        local_term_fg_proc: () => ({ t1: "opencode" }),
+      });
+
+      // Simulate fgProcPoller detecting opencode (OSC 9/777 signal inference requires an active process/signal agent)
+      const { setProcessAgent } = await import("../lib/app.svelte");
+      setProcessAgent(pane, "opencode");
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "working", source: "process" });
+
+      // OSC 9;4;2;50 (error progress) transitions to error signal
+      term.osc(9, "4;2;50");
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "error", source: "signal" });
+
+      // OSC 9;4;0 (clear progress) transitions to done signal
+      term.osc(9, "4;0");
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "done", source: "signal" });
+
+      // OSC 777 approval notification transitions to blocked signal
+      term.osc(777, "notify;OpenCode;Permission required to run bash");
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "blocked", source: "signal" });
+
+      // Native OSC 7501 takes precedence and supersedes process/signal fallback
+      term.osc(7501, "app=opencode:state=working");
+      expect(pane.agent).toMatchObject({ app: "opencode", state: "working", source: "osc7501" });
+    } finally {
+      uaSpy.mockRestore();
+      app.vault = "loading";
+    }
   });
 });

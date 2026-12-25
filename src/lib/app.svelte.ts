@@ -3040,7 +3040,17 @@ export function applyStatusReport(pane: Pane, report: StatusReport): boolean {
  */
 export function endAgentWork(pane: Pane): void {
   const records = agentRecords.get(pane.id);
-  if (!records) return;
+  if (!records) {
+    const a = pane.agent;
+    if (a && (a.source === "process" || a.source === "signal")) {
+      if (a.state === "done" || a.state === "error") {
+        if (!a.ended) setAgent(pane, { ...a, ended: true });
+      } else {
+        setAgent(pane, null);
+      }
+    }
+    return;
+  }
   if ([...records.values()].some((r) => r.state === "done" || r.state === "error")) {
     idleRecords(records, ["working", "blocked"]);
     for (const [id, r] of records) if (r.state === "done" || r.state === "error") records.set(id, { ...r, ended: true });
@@ -3057,6 +3067,14 @@ export function markAgentSeen(pane: Pane): void {
   if (pane.agent?.state !== "done" && pane.agent?.state !== "error") return;
   if (pane.agent.source === "command") {
     setAgent(pane, null);
+    return;
+  }
+  if (pane.agent.source === "signal") {
+    if (pane.agent.ended || pane.exited) {
+      setAgent(pane, null);
+    } else {
+      setAgent(pane, { app: pane.agent.app, state: "idle", since: Date.now(), source: "signal" });
+    }
     return;
   }
   const records = agentRecords.get(pane.id);
@@ -3081,7 +3099,36 @@ export function clearAgentStatus(pane: Pane): void {
 /** A long shell command (OSC 133) finished; panes whose program reports its own status keep that */
 export function setCommandResult(pane: Pane, exitCode: number | null): void {
   if (agentRecords.has(pane.id)) return;
+  if (pane.agent && (pane.agent.source === "process" || pane.agent.source === "signal")) return;
   setAgent(pane, { app: null, state: exitCode ? "error" : "done", since: Date.now(), source: "command" });
+}
+
+/** Foreground process fallback: tracks known coding agents that do not emit OSC 7501 yet */
+export function setProcessAgent(pane: Pane, appId: string | null): void {
+  if (agentRecords.has(pane.id)) return;
+  if (!appId) {
+    if (pane.agent && (pane.agent.source === "process" || pane.agent.source === "signal")) {
+      setAgent(pane, null);
+    }
+    return;
+  }
+  if (pane.agent?.source === "signal" && pane.agent.app === appId && !pane.agent.ended) return;
+  if (pane.agent?.source === "process" && pane.agent.app === appId) return;
+  setAgent(pane, { app: appId, state: "working", since: Date.now(), source: "process" });
+}
+
+/** Low-confidence signal fallback (OSC 9/777 notification or OSC 9;4 progress) while a known agent process runs */
+export function applySignalAgent(pane: Pane, state: "working" | "blocked" | "done" | "error", msg?: string): boolean {
+  if (agentRecords.has(pane.id)) return false;
+  const appId = pane.agent?.app;
+  if (!appId || (pane.agent?.source !== "process" && pane.agent?.source !== "signal")) return false;
+  return setAgent(pane, {
+    app: appId,
+    state,
+    ...(msg ? { msg: msg.slice(0, 120) } : {}),
+    since: pane.agent?.state === state ? pane.agent.since : Date.now(),
+    source: "signal",
+  });
 }
 
 /** The pane's terminal is gone */

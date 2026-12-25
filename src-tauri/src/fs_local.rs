@@ -833,6 +833,534 @@ pub fn fs_reveal(path: String) -> CmdResult<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPathOutcome {
+    /// "opened" | "revealed" | "editor"
+    pub action: String,
+    pub resolved: String,
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathStat {
+    pub raw: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_executable: bool,
+    pub resolved: Option<String>,
+}
+
+const MAX_STAT_BATCH: usize = 32;
+
+/// Rejects UNC paths (`\\host\share`, `//host/share`), device paths (`\\?\`, `\\.\`), and control chars.
+fn is_unsafe_raw_path(raw: &str) -> bool {
+    let s = raw.trim();
+    s.is_empty()
+        || s.len() > 4096
+        || s.chars().any(|c| c.is_control())
+        || s.starts_with(r"\\")
+        || s.starts_with("//")
+}
+
+fn is_windows_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+/// Derives a WSL user's POSIX home (`/home/<user>` or `/root`) from their current POSIX `cwd`.
+fn wsl_home_from_cwd(cwd: &str) -> Option<String> {
+    if cwd == "/root" || cwd.starts_with("/root/") {
+        return Some("/root".into());
+    }
+    let rest = cwd.strip_prefix("/home/")?;
+    let user = rest
+        .split('/')
+        .next()
+        .filter(|u| !u.is_empty() && *u != "." && *u != "..")?;
+    Some(format!("/home/{user}"))
+}
+
+/// Resolves a terminal-displayed path (absolute, `~/...`, or relative to `cwd`; or WSL path when `distro` is set)
+/// into a safe host `PathBuf` without allowing UNC/device paths.
+pub(crate) fn resolve_local_target(
+    raw: &str,
+    cwd: Option<&str>,
+    distro: Option<&str>,
+    home: Option<&Path>,
+) -> CmdResult<PathBuf> {
+    let trimmed = raw.trim();
+    if is_unsafe_raw_path(trimmed) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if let Some(d) = distro
+        && !is_windows_drive_path(trimmed)
+    {
+        // WSL path: expand `~`/`~/...` from POSIX cwd home, join relative paths against POSIX cwd,
+        // then map through verified `\\wsl.localhost\<distro>\...`.
+        let posix = if trimmed.starts_with('/') {
+            trimmed.to_owned()
+        } else if trimmed == "~" {
+            cwd.and_then(wsl_home_from_cwd).ok_or("err.fs.absolute")?
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            let wsl_home = cwd.and_then(wsl_home_from_cwd).ok_or("err.fs.absolute")?;
+            format!("{wsl_home}/{rest}")
+        } else if let Some(base) = cwd.filter(|c| c.starts_with('/')) {
+            format!("{}/{}", base.trim_end_matches('/'), trimmed)
+        } else {
+            return Err("err.fs.absolute".into());
+        };
+        let normalized = normalize_posix_path(&posix)?;
+        let host = reported_folder(&normalized, Some(d))?;
+        return Ok(PathBuf::from(host));
+    }
+
+    let expanded: PathBuf = if trimmed == "~" {
+        home.ok_or("err.fs.home")?.to_path_buf()
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        home.ok_or("err.fs.home")?.join(rest)
+    } else {
+        let p = Path::new(trimmed);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else if let Some(base) = cwd.map(str::trim).filter(|c| !is_unsafe_raw_path(c)) {
+            let b = Path::new(base);
+            if !b.is_absolute() {
+                return Err("err.fs.absolute".into());
+            }
+            b.join(p)
+        } else {
+            return Err("err.fs.absolute".into());
+        }
+    };
+
+    // Normalize `.` / `..` lexically without requiring the target to exist yet, and reject UNC results.
+    let mut clean = PathBuf::new();
+    for comp in expanded.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other),
+        }
+    }
+    let clean_str = clean.to_string_lossy();
+    if clean_str.starts_with(r"\\") || clean_str.starts_with("//") || !clean.is_absolute() {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(clean)
+}
+
+fn normalize_posix_path(path: &str) -> CmdResult<String> {
+    if !path.starts_with('/') || path.contains('\0') {
+        return Err("err.fs.invalidPath".into());
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+#[inline]
+fn is_path_sep_byte(b: u8) -> bool {
+    b == b'\\' || b == b'/'
+}
+
+/// True when `p` is a UNC (`\\host\share`, `//host/share`, `\\?\UNC\...`) or device (`\\.\...`) path.
+/// Allows Windows extended-length local drive paths (`\\?\C:\...`) and verified `\\wsl.localhost\<distro>\...`
+/// when `allowed_wsl_distro` is `Some(distro)`.
+fn is_unc_or_device_path(p: &Path, allowed_wsl_distro: Option<&str>) -> bool {
+    let s = p.to_string_lossy();
+    let b = s.as_bytes();
+    if b.len() < 2 || !is_path_sep_byte(b[0]) || !is_path_sep_byte(b[1]) {
+        return false;
+    }
+    // Check `\\?\` or `//?/`
+    if b.len() >= 4 && b[2] == b'?' && is_path_sep_byte(b[3]) {
+        let rest = &s[4..];
+        let rb = rest.as_bytes();
+        // Allow local drive extended-length paths like `\\?\C:\...`
+        if rb.len() >= 3 && rb[0].is_ascii_alphabetic() && rb[1] == b':' && is_path_sep_byte(rb[2])
+        {
+            return false;
+        }
+        if rb.len() >= 4 && rb[..3].eq_ignore_ascii_case(b"UNC") && is_path_sep_byte(rb[3]) {
+            return !is_allowed_wsl_unc_body(&rest[4..], allowed_wsl_distro);
+        }
+        return true;
+    }
+    !is_allowed_wsl_unc_body(&s[2..], allowed_wsl_distro)
+}
+
+fn is_allowed_wsl_unc_body(rest: &str, allowed_wsl_distro: Option<&str>) -> bool {
+    let Some(distro) = allowed_wsl_distro else {
+        return false;
+    };
+    let Some(sep_idx) = rest.find(['\\', '/']) else {
+        return false;
+    };
+    let server = &rest[..sep_idx];
+    let after = &rest[sep_idx + 1..];
+    if !server.eq_ignore_ascii_case("wsl.localhost") && !server.eq_ignore_ascii_case("wsl$") {
+        return false;
+    }
+    let target_distro = after.split(['\\', '/']).next().unwrap_or("");
+    target_distro.eq_ignore_ascii_case(distro)
+}
+
+/// Walks every path prefix component incrementally so the OS never chases an intermediate
+/// directory symlink/junction into a remote UNC/device share. Returns `Ok(Some((resolved_path, meta)))`
+/// when the final target exists as a non-symlink, avoiding a duplicate `std::fs::metadata` call.
+fn check_symlink_chain_safe(
+    p: &Path,
+    allowed_wsl_distro: Option<&str>,
+) -> CmdResult<Option<(PathBuf, std::fs::Metadata)>> {
+    let mut cur = p.to_path_buf();
+    for _ in 0..16 {
+        if is_unc_or_device_path(&cur, allowed_wsl_distro) {
+            return Err("err.fs.invalidPath".into());
+        }
+        let comps: Vec<std::path::Component<'_>> = cur.components().collect();
+        let mut prefix = PathBuf::new();
+        let mut redirected: Option<PathBuf> = None;
+        let mut leaf_meta: Option<std::fs::Metadata> = None;
+
+        for (idx, comp) in comps.iter().enumerate() {
+            prefix.push(comp);
+            if matches!(
+                comp,
+                std::path::Component::Prefix(_) | std::path::Component::RootDir
+            ) {
+                continue;
+            }
+            let is_last = idx + 1 == comps.len();
+            let Ok(meta) = std::fs::symlink_metadata(&prefix) else {
+                return Ok(None);
+            };
+            let link_target: Option<PathBuf> = if meta.file_type().is_symlink() {
+                Some(std::fs::read_link(&prefix).map_err(|_| "err.fs.invalidPath".to_string())?)
+            } else {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    // Also catch Windows NTFS directory junctions (`FILE_ATTRIBUTE_REPARSE_POINT`).
+                    if (meta.file_attributes() & 0x0400) != 0 {
+                        std::fs::read_link(&prefix).ok()
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            };
+            if let Some(link) = link_target {
+                if is_unc_or_device_path(&link, allowed_wsl_distro) {
+                    return Err("err.fs.invalidPath".into());
+                }
+                let mut next = if link.is_absolute() {
+                    link
+                } else {
+                    prefix
+                        .parent()
+                        .ok_or_else(|| "err.fs.invalidPath".to_string())?
+                        .join(link)
+                };
+                for rem in &comps[idx + 1..] {
+                    next.push(rem);
+                }
+                redirected = Some(next);
+                break;
+            }
+            if is_last {
+                leaf_meta = Some(meta);
+            }
+        }
+
+        if let Some(next) = redirected {
+            cur = next;
+            continue;
+        }
+        return Ok(leaf_meta.map(|m| (cur, m)));
+    }
+    Err("err.fs.invalidPath".into())
+}
+
+/// True when `p` is an executable script, binary, launcher, or macOS app bundle that must be revealed
+/// in its folder instead of launched on Ctrl+Click.
+pub(crate) fn is_executable_file(p: &Path, meta: &std::fs::Metadata) -> bool {
+    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+        let low = ext.to_ascii_lowercase();
+        if meta.is_dir() {
+            // On macOS, `.app` / `.workflow` / `.action` / `.pkg` / `.bundle` directories execute when passed to `open`.
+            return cfg!(target_os = "macos")
+                && matches!(
+                    low.as_str(),
+                    "app" | "workflow" | "action" | "pkg" | "bundle"
+                );
+        }
+        if !meta.is_file() {
+            return false;
+        }
+        if matches!(
+            low.as_str(),
+            "exe"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "msi"
+                | "vbs"
+                | "vbe"
+                | "js"
+                | "jse"
+                | "wsf"
+                | "wsh"
+                | "scr"
+                | "com"
+                | "pif"
+                | "lnk"
+                | "reg"
+                | "hta"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "fish"
+                | "command"
+                | "run"
+                | "appimage"
+                | "bin"
+                | "desktop"
+                | "url"
+                | "msc"
+                | "cpl"
+                | "chm"
+                | "inf"
+                | "scf"
+                | "jar"
+                | "py"
+                | "pyw"
+                | "appref-ms"
+                | "settingcontent-ms"
+                | "library-ms"
+                | "dmg"
+                | "pkg"
+                | "scpt"
+                | "tool"
+        ) {
+            // Note: `.js` is often source code on Unix; only treat `.js` as executable on Windows (WSH).
+            if low != "js" || cfg!(windows) {
+                return true;
+            }
+        }
+    } else if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn open_with_os_default(p: &Path) -> CmdResult<()> {
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(p);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(p);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let s = p.to_string_lossy();
+        if s.contains('"') {
+            return Err("err.fs.invalidPath".into());
+        }
+        let mut c = std::process::Command::new("explorer");
+        c.arg(p);
+        c
+    };
+    let mut child = crate::local::host_env(&mut cmd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| crate::err!("err.fs.error", error = e))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fs_open_path(
+    path: String,
+    cwd: Option<String>,
+    distro: Option<String>,
+    home: Option<PathBuf>,
+    reveal_only: bool,
+    editor: Option<String>,
+    line: Option<u32>,
+    col: Option<u32>,
+) -> CmdResult<OpenPathOutcome> {
+    let target = resolve_local_target(&path, cwd.as_deref(), distro.as_deref(), home.as_deref())?;
+    let meta = match check_symlink_chain_safe(&target, distro.as_deref())? {
+        Some((_, m)) => m,
+        None => std::fs::metadata(&target).map_err(|_| "err.fs.notFound".to_string())?,
+    };
+    // Reject special files (FIFOs, device nodes, sockets).
+    if !meta.is_file() && !meta.is_dir() {
+        return Err("err.fs.invalidPath".into());
+    }
+    let canonical =
+        std::fs::canonicalize(&target).map_err(|_| "err.fs.notFound".to_string())?;
+    if is_unc_or_device_path(&canonical, distro.as_deref()) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let resolved = target.to_string_lossy().into_owned();
+
+    if reveal_only {
+        fs_reveal(resolved.clone())?;
+        return Ok(OpenPathOutcome {
+            action: "revealed".into(),
+            resolved,
+        });
+    }
+
+    // If a regular file has a `:line[:col]` target and the user configured an external editor,
+    // open it directly in the editor (safe even for executable scripts like `run.sh:42`).
+    if meta.is_file()
+        && line.is_some()
+        && let Some(ed) = editor.as_deref().map(str::trim).filter(|e| !e.is_empty())
+    {
+        match crate::external_edit::open_local_in_editor(ed, &target, line, col) {
+            Ok(()) => {
+                return Ok(OpenPathOutcome {
+                    action: "editor".into(),
+                    resolved,
+                });
+            }
+            // Never silently fall through to OS default opener when batch metacharacter validation failed.
+            Err(e) if e == "err.fs.invalidPath" => return Err(e),
+            Err(_) => {}
+        }
+    }
+
+    // Check executable status on BOTH the link path and canonical target path so symlinks
+    // like `notes.txt -> evil.bat` cannot bypass executable detection.
+    if is_executable_file(&target, &meta) || is_executable_file(&canonical, &meta) {
+        fs_reveal(resolved.clone())?;
+        return Ok(OpenPathOutcome {
+            action: "revealed".into(),
+            resolved,
+        });
+    }
+
+    open_with_os_default(&target)?;
+    Ok(OpenPathOutcome {
+        action: "opened".into(),
+        resolved,
+    })
+}
+
+pub fn fs_stat_paths(
+    paths: Vec<String>,
+    cwd: Option<String>,
+    distro: Option<String>,
+    home: Option<PathBuf>,
+) -> Vec<PathStat> {
+    paths
+        .into_iter()
+        .take(MAX_STAT_BATCH)
+        .map(|raw| {
+            let Ok(target) =
+                resolve_local_target(&raw, cwd.as_deref(), distro.as_deref(), home.as_deref())
+            else {
+                return PathStat {
+                    raw,
+                    exists: false,
+                    is_dir: false,
+                    is_executable: false,
+                    resolved: None,
+                };
+            };
+            let Ok(safe_leaf) = check_symlink_chain_safe(&target, distro.as_deref()) else {
+                return PathStat {
+                    raw,
+                    exists: false,
+                    is_dir: false,
+                    is_executable: false,
+                    resolved: None,
+                };
+            };
+            let resolved_and_meta = match safe_leaf {
+                Some(pair) => Some(pair),
+                None => std::fs::metadata(&target).ok().map(|m| (target.clone(), m)),
+            };
+            match resolved_and_meta {
+                Some((resolved_leaf, meta)) if meta.is_file() || meta.is_dir() => {
+                    // On Unix, `check_symlink_chain_safe` already walked symlinks and returned the resolved leaf;
+                    // skip redundant `canonicalize()` in batch stat. Keep `canonicalize()` on Windows for UNC/trailing-dot safety.
+                    #[cfg(windows)]
+                    let final_path = {
+                        let c = std::fs::canonicalize(&target).ok();
+                        if c.as_deref()
+                            .is_some_and(|p| is_unc_or_device_path(p, distro.as_deref()))
+                        {
+                            return PathStat {
+                                raw,
+                                exists: false,
+                                is_dir: false,
+                                is_executable: false,
+                                resolved: None,
+                            };
+                        }
+                        c.unwrap_or(resolved_leaf)
+                    };
+                    #[cfg(not(windows))]
+                    let final_path = resolved_leaf;
+                    let is_exec = is_executable_file(&target, &meta)
+                        || is_executable_file(&final_path, &meta);
+                    PathStat {
+                        raw,
+                        exists: true,
+                        is_dir: meta.is_dir(),
+                        is_executable: is_exec,
+                        resolved: Some(target.to_string_lossy().into_owned()),
+                    }
+                }
+                _ => PathStat {
+                    raw,
+                    exists: false,
+                    is_dir: false,
+                    is_executable: false,
+                    resolved: None,
+                },
+            }
+        })
+        .collect()
+}
+
 /// Tauri commands: file system calls run on a separate thread. A slow or unresponsive
 /// (network/USB) disk must not block the tokio worker and stall SSH/SFTP sessions (RUST-05).
 pub mod cmd {
@@ -951,6 +1479,50 @@ pub mod cmd {
     #[tauri::command]
     pub async fn folder_reveal(path: String, distro: Option<String>) -> CmdResult<()> {
         blocking(move || super::fs_reveal(super::reported_folder(&path, distro.as_deref())?)).await
+    }
+
+    /// Opens a terminal-clicked local path/folder with the OS default handler (or configured editor for :line:col);
+    /// executables are always revealed in their folder instead of launched.
+    #[tauri::command]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fs_open_path<R: tauri::Runtime>(
+        app: tauri::AppHandle<R>,
+        path: String,
+        cwd: Option<String>,
+        distro: Option<String>,
+        reveal_only: Option<bool>,
+        editor: Option<String>,
+        line: Option<u32>,
+        col: Option<u32>,
+    ) -> CmdResult<super::OpenPathOutcome> {
+        use tauri::Manager;
+        let home = app.path().home_dir().ok();
+        blocking(move || {
+            super::fs_open_path(
+                path,
+                cwd,
+                distro,
+                home,
+                reveal_only.unwrap_or(false),
+                editor,
+                line,
+                col,
+            )
+        })
+        .await
+    }
+
+    /// Batch-validates candidate terminal paths (capped at 32) without launching anything.
+    #[tauri::command]
+    pub async fn fs_stat_paths<R: tauri::Runtime>(
+        app: tauri::AppHandle<R>,
+        paths: Vec<String>,
+        cwd: Option<String>,
+        distro: Option<String>,
+    ) -> CmdResult<Vec<super::PathStat>> {
+        use tauri::Manager;
+        let home = app.path().home_dir().ok();
+        blocking(move || Ok(super::fs_stat_paths(paths, cwd, distro, home))).await
     }
 }
 
@@ -1879,4 +2451,178 @@ fn only_old_pasted_images_are_removed() {
     clean_pasted_images(d.path());
     let left = |n: &str| d.path().join(n).exists();
     assert!(!left("xaxa-paste-old.png") && left("xaxa-paste-new.png") && left("other.png"));
+}
+
+#[cfg(test)]
+#[test]
+fn resolve_local_target_blocks_unc_and_expands_relative_and_home() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("proj");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let file = cwd.join("notes.md");
+    std::fs::write(&file, "hi").unwrap();
+    let script = cwd.join("run.sh");
+    std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+
+    // UNC & device paths are always rejected
+    assert!(resolve_local_target(r"\\evil\share\a.txt", None, None, Some(home.path())).is_err());
+    assert!(resolve_local_target("//evil/share/a.txt", None, None, Some(home.path())).is_err());
+
+    // Home & relative resolution work
+    let resolved_rel = resolve_local_target(
+        "./notes.md",
+        Some(&cwd.display().to_string()),
+        None,
+        Some(home.path()),
+    )
+    .unwrap();
+    assert_eq!(resolved_rel, file);
+    let resolved_home = resolve_local_target("~/proj", None, None, Some(home.path())).unwrap();
+    assert_eq!(resolved_home, cwd);
+
+    // Executable detection marks scripts as executable so Ctrl+Click reveals instead of running
+    let stats = fs_stat_paths(
+        vec!["./notes.md".into(), "./run.sh".into(), "./missing".into()],
+        Some(cwd.display().to_string()),
+        None,
+        Some(home.path().to_path_buf()),
+    );
+    assert!(stats[0].exists && !stats[0].is_dir && !stats[0].is_executable);
+    assert!(stats[1].exists && stats[1].is_executable);
+    assert!(!stats[2].exists);
+
+    // Symlink with benign extension pointing to an executable script is still detected as executable
+    #[cfg(unix)]
+    {
+        let link = cwd.join("readme.txt");
+        std::os::unix::fs::symlink(&script, &link).unwrap();
+        let link_stats = fs_stat_paths(
+            vec!["./readme.txt".into()],
+            Some(cwd.display().to_string()),
+            None,
+            Some(home.path().to_path_buf()),
+        );
+        assert!(link_stats[0].exists && link_stats[0].is_executable);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unc_device_checks_wsl_expansion_batch_cap_and_symlink_safety() {
+    // 1. is_unc_or_device_path: local extended-length allowed, UNC/device blocked, WSL UNC only for matching distro
+    assert!(!is_unc_or_device_path(Path::new(r"\\?\C:\Users\dev\a.txt"), None));
+    assert!(is_unc_or_device_path(Path::new(r"\\?\UNC\evil\share\a.txt"), None));
+    assert!(is_unc_or_device_path(Path::new(r"\\.\PhysicalDrive0"), None));
+    assert!(is_unc_or_device_path(Path::new(r"\\wsl.localhost\Ubuntu\home\u"), None));
+    assert!(is_unc_or_device_path(
+        Path::new(r"\\wsl.localhost\Ubuntu\home\u"),
+        Some("Debian")
+    ));
+    assert!(!is_unc_or_device_path(
+        Path::new(r"\\wsl.localhost\Ubuntu\home\u"),
+        Some("Ubuntu")
+    ));
+    assert!(!is_unc_or_device_path(
+        Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\u"),
+        Some("Ubuntu")
+    ));
+
+    // 2. resolve_local_target: control chars, >4096 bytes, `..` normalization, missing cwd/home, WSL `~/` & drive
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("a").join("b");
+    std::fs::create_dir_all(&cwd).unwrap();
+    assert!(resolve_local_target("bad\x07path", Some(&cwd.display().to_string()), None, Some(home.path())).is_err());
+    assert!(resolve_local_target(&"a".repeat(4097), Some(&cwd.display().to_string()), None, Some(home.path())).is_err());
+    assert_eq!(
+        resolve_local_target("../b/./file.txt", Some(&cwd.display().to_string()), None, Some(home.path())).unwrap(),
+        cwd.join("file.txt")
+    );
+    assert_eq!(
+        resolve_local_target("~", None, None, None).unwrap_err(),
+        "err.fs.home"
+    );
+    assert_eq!(
+        resolve_local_target("rel.txt", None, None, Some(home.path())).unwrap_err(),
+        "err.fs.absolute"
+    );
+    assert_eq!(wsl_home_from_cwd("/home/alice/proj"), Some("/home/alice".into()));
+    assert_eq!(wsl_home_from_cwd("/root/work"), Some("/root".into()));
+    assert_eq!(wsl_home_from_cwd("/var/log"), None);
+    assert!(is_windows_drive_path(r"C:\Users\dev"));
+    assert!(is_windows_drive_path("D:/work"));
+    assert!(!is_windows_drive_path("/home/dev"));
+    // WSL `~/` expands against POSIX home derived from cwd (mapped via reported_folder)
+    assert_eq!(
+        resolve_local_target("~/notes.md", Some("/var/tmp"), Some("Ubuntu"), None).unwrap_err(),
+        "err.fs.absolute"
+    );
+    #[cfg(windows)]
+    {
+        let wsl_res =
+            resolve_local_target("~/notes.md", Some("/home/alice/repo"), Some("Ubuntu"), None)
+                .unwrap();
+        assert!(wsl_res.to_string_lossy().ends_with(r"\home\alice\notes.md"));
+        let win_in_wsl =
+            resolve_local_target(r"C:\Temp\a.txt", Some("/home/alice"), Some("Ubuntu"), None)
+                .unwrap();
+        assert_eq!(win_in_wsl, PathBuf::from(r"C:\Temp\a.txt"));
+    }
+
+    // 3. fs_stat_paths enforces MAX_STAT_BATCH (32), marks dirs and executable files
+    let dir_target = cwd.join("sub");
+    std::fs::create_dir(&dir_target).unwrap();
+    let plain = cwd.join("plain.txt");
+    std::fs::write(&plain, "ok").unwrap();
+    let batch: Vec<String> = (0..40)
+        .map(|i| {
+            if i == 0 {
+                "./sub".into()
+            } else if i == 1 {
+                "./plain.txt".into()
+            } else {
+                format!("./missing-{i}")
+            }
+        })
+        .collect();
+    let stats = fs_stat_paths(
+        batch,
+        Some(cwd.display().to_string()),
+        None,
+        Some(home.path().to_path_buf()),
+    );
+    assert_eq!(stats.len(), MAX_STAT_BATCH);
+    assert!(stats[0].exists && stats[0].is_dir && !stats[0].is_executable);
+    assert!(stats[1].exists && !stats[1].is_dir && !stats[1].is_executable);
+    assert!(!stats[2].exists);
+
+    // 4. check_symlink_chain_safe: intermediate dir symlink, relative chain, symlink loop, executable bit
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exec_bin = cwd.join("mytool");
+        std::fs::write(&exec_bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exec_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let meta = std::fs::metadata(&exec_bin).unwrap();
+        assert!(is_executable_file(&exec_bin, &meta));
+
+        // Relative symlink chain through an intermediate directory symlink resolves safely
+        let real_dir = cwd.join("real_dir");
+        std::fs::create_dir(&real_dir).unwrap();
+        let leaf = real_dir.join("leaf.txt");
+        std::fs::write(&leaf, "ok").unwrap();
+        let dir_link = cwd.join("dir_link");
+        std::os::unix::fs::symlink(&real_dir, &dir_link).unwrap();
+        let resolved = check_symlink_chain_safe(&dir_link.join("leaf.txt"), None).unwrap();
+        assert!(resolved.is_some());
+
+        // Symlink loop (>16 hops) is rejected cleanly
+        let loop_a = cwd.join("loop_a");
+        let loop_b = cwd.join("loop_b");
+        std::os::unix::fs::symlink(&loop_b, &loop_a).unwrap();
+        std::os::unix::fs::symlink(&loop_a, &loop_b).unwrap();
+        assert_eq!(
+            check_symlink_chain_safe(&loop_a, None).unwrap_err(),
+            "err.fs.invalidPath"
+        );
+    }
 }

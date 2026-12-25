@@ -153,6 +153,8 @@ fn sample_profile(id: &str, name: &str) -> ProfileInput {
         wol_mac: None,
         identity_id: None,
         max_transfers: None,
+        ai_access: None,
+        ai_notes: String::new(),
     }
 }
 

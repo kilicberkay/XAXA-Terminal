@@ -239,6 +239,7 @@ pub(crate) type SshHandle = client::Handle<Client>;
 
 /// Registered connection: other modules only use the target session.
 struct Conn {
+    profile_id: Option<String>,
     conservative_sftp: bool,
     sftp_lanes: usize,
     target: Arc<SshHandle>,
@@ -447,6 +448,31 @@ impl SshState {
             .get(conn_id)
             .map(|c| c.target.clone())
             .ok_or_else(|| "err.ssh.notFound".to_string())
+    }
+
+    /// Finds an already-connected live SSH session for `profile_id` matching `!exclude(id)`.
+    pub(crate) fn find_live_handle_by_profile(
+        &self,
+        profile_id: &str,
+        exclude: impl Fn(&str) -> bool,
+    ) -> Option<(String, Arc<SshHandle>)> {
+        let map = self.conns.lock().unwrap();
+        map.iter()
+            .find(|(id, c)| {
+                c.profile_id.as_deref() == Some(profile_id)
+                    && !c.target.is_closed()
+                    && !exclude(id)
+            })
+            .map(|(id, c)| (id.clone(), c.target.clone()))
+    }
+
+    /// Returns all profile IDs that currently have at least one non-closed SSH connection.
+    pub(crate) fn live_profile_ids(&self) -> std::collections::HashSet<String> {
+        let map = self.conns.lock().unwrap();
+        map.values()
+            .filter(|c| !c.target.is_closed())
+            .filter_map(|c| c.profile_id.clone())
+            .collect()
     }
 
     /// Forgets the "Connect once" trust: it belongs to the unlocked vault's session, not to whoever unlocks next.
@@ -2489,6 +2515,55 @@ pub fn ssh_cancel_auto_reconnects(app: AppHandle) {
     app.state::<SshState>().cancel_reconnects.notify_waiters();
 }
 
+/// Non-interactive SSH connection for the agent broker: uses vault secrets and strict `known_hosts`
+/// (fails immediately on unknown host keys or interactive 2FA prompts instead of hanging).
+pub(crate) async fn connect_profile_headless(
+    app: &AppHandle,
+    profile: profiles::ProfileInput,
+) -> CmdResult<String> {
+    let req = ConnectRequest {
+        automatic_reconnect: true,
+        host: profile.host,
+        port: u32::from(profile.port),
+        username: profile.username,
+        auth: profile.auth,
+        key_path: profile.key_path,
+        profile_id: Some(profile.id),
+        secret: None,
+        save_secret: false,
+        jump_profile_id: if profile.no_jump {
+            None
+        } else {
+            profile.jump_profile_id
+        },
+        jump_secrets: std::collections::HashMap::new(),
+        forward_agent: false,
+        forward_x11: false,
+        forward_x11_trusted: false,
+        x11_display: None,
+        keepalive_secs: profile.keepalive_secs,
+        compression: profile.compression,
+        conservative_sftp: profile.conservative_sftp,
+        sftp_lanes: profile.sftp_lanes,
+        cert_path: profile.cert_path,
+        proxy: profile.proxy,
+        proxy_command: profile.proxy_command,
+        proxy_secret: None,
+        save_proxy_secret: false,
+    };
+    match ssh_connect(app.clone(), req).await? {
+        ConnectResult::Connected { conn_id, .. } => Ok(conn_id),
+        ConnectResult::HostKeyUnknown { .. } | ConnectResult::HostKeyChanged { .. } => {
+            Err("err.ssh.hostKeyUntrusted".into())
+        }
+        ConnectResult::AuthFailed { message, .. } if message == "err.ssh.authCancelled" => {
+            Err("err.ssh.interactiveAuthRequired".into())
+        }
+        ConnectResult::AuthFailed { message, .. } => Err(message),
+        _ => Err("err.ssh.interactiveAuthRequired".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<ConnectResult> {
     let (reply, rx) = oneshot::channel();
@@ -2695,6 +2770,7 @@ async fn connect(
             eprintln!("Could not save the proxy password to the vault: {e}");
         }
     }
+    let conn_profile_id = target.profile_id.clone();
     if save_target_secret {
         save_secret(target.profile_id, to_save).await;
     }
@@ -2703,6 +2779,7 @@ async fn connect(
     app.state::<SshState>().conns.lock().unwrap().insert(
         conn_id.clone(),
         Conn {
+            profile_id: conn_profile_id,
             conservative_sftp: req.conservative_sftp,
             sftp_lanes: match req.sftp_lanes {
                 Some(n @ (2 | 4)) if !req.conservative_sftp => usize::from(n),

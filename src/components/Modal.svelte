@@ -11,6 +11,7 @@
     onBeforeClose,
     onclose,
     describedby,
+    role,
     children,
     footer,
   }: {
@@ -22,6 +23,8 @@
     onclose?: () => void;
     /** Id of the element that explains the dialog (e.g. a confirmation's body text) */
     describedby?: string;
+    /** Optional ARIA role override (e.g. "alertdialog" for urgent approvals); omits role for native dialog semantics */
+    role?: "dialog" | "alertdialog";
     children: Snippet;
     footer?: Snippet;
   } = $props();
@@ -30,17 +33,36 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let body: HTMLDivElement | undefined = $state();
   let backdropDown = false;
+  let prevFocus: HTMLElement | null = null;
+
+  function restoreFocus(): void {
+    const el = prevFocus;
+    prevFocus = null;
+    if (!el || !el.isConnected) return;
+    if (document.querySelector("dialog[open]")) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || dialog?.contains(active)) {
+      el.focus({ preventScroll: true });
+    }
+  }
 
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
+      prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
       focusContent(dialog);
     } else if (!open && dialog.open) {
       dialog.close();
       // Reported here, not from the browser's queued event: by then the dialog may show the next question
       untrack(() => onclose?.());
+      restoreFocus();
     }
+  });
+
+  $effect(() => () => {
+    if (dialog?.open) dialog.close();
+    restoreFocus();
   });
 
   /** showModal focuses the first button (the header's X): start in the content instead, unless something has autofocus */
@@ -73,6 +95,7 @@
      Named by the visible heading; aria-label is the fallback while the content (and the heading) is not rendered. -->
 <dialog
   bind:this={dialog}
+  role={role === "alertdialog" ? "alertdialog" : undefined}
   aria-label={title}
   aria-labelledby="{uid}-title"
   aria-describedby={describedby}
@@ -97,6 +120,7 @@
     }
     open = false;
     onclose?.();
+    restoreFocus();
   }}
 >
   {#if open}

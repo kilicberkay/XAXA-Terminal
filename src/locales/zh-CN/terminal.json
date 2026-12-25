@@ -139,5 +139,18 @@
     "other": "出错的代理：{count}"
   },
   "terminal.agentAnnounce": "{app}，{tab}：{state}",
-  "terminal.equalPanes": "均分窗格"
+  "terminal.equalPanes": "均分窗格",
+  "terminal.openUrl": "打开链接",
+  "terminal.openPath": "打开路径",
+  "terminal.openInSftp": "在 SFTP 中打开",
+  "terminal.revealInFolder": "在文件夹中显示",
+  "terminal.copyLink": "复制链接 / 路径",
+  "terminal.openUrlHint": "在浏览器中打开",
+  "terminal.openPathHint": "使用默认应用打开",
+  "terminal.openSftpHint": "在 SFTP 中打开",
+  "terminal.executableRevealed": "已在文件夹中显示可执行文件，未直接运行。",
+  "terminal.linkPickerTitle": "打开链接或路径",
+  "terminal.linkPickerPlaceholder": "筛选屏幕中的 URL 和文件路径…",
+  "terminal.linkPickerEmpty": "未找到链接或路径。",
+  "terminal.linkPickerHint": "Enter 打开 · Shift+Enter 在文件夹中显示 · {key:Ctrl+C} 复制"
 }

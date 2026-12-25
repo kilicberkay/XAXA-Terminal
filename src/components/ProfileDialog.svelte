@@ -27,6 +27,7 @@
   } from "../lib/api";
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile, profileTarget } from "../lib/app.svelte";
   import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
+  import { brokerState, effectiveBrokerDefault, readStoredJitAsk } from "../lib/broker.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { safeDecode } from "../lib/protocols";
@@ -172,6 +173,8 @@
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     sftpLanes: src?.sftpLanes ?? 1,
     maxTransfers: (src?.maxTransfers ?? null) as number | null,
+    aiAccess: (src?.aiAccess ?? "") as "" | "off" | "read-only" | "ask" | "session",
+    aiNotes: src?.aiNotes ?? "",
     conservativeSftp: src?.conservativeSftp ?? false,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
@@ -255,6 +258,8 @@
           f.keepaliveSecs != null ||
           f.maxTransfers != null ||
           f.sftpLanes > 1 ||
+          f.aiAccess ||
+          f.aiNotes ||
           f.conservativeSftp ||
           f.compression ||
           f.ftpActive ||
@@ -921,6 +926,13 @@
           certPath: isSsh && !groupIdentity && f.auth === "key" ? f.certPath.trim() || null : null,
           ...(linked ? { identityId: linked.id } : {}),
           ...((isSsh || isFileProto) && f.maxTransfers ? { maxTransfers: f.maxTransfers } : {}),
+          ...(isSsh && f.aiAccess ? { aiAccess: f.aiAccess } : {}),
+          ...(isSsh &&
+          f.aiAccess !== "off" &&
+          ((f.aiAccess || effectiveBrokerDefault()) !== "off" || (brokerState.status?.jitAsk ?? readStoredJitAsk())) &&
+          f.aiNotes.trim()
+            ? { aiNotes: f.aiNotes.trim().slice(0, 500) }
+            : {}),
           ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim() || f.rfc2217)
             ? { telnet: {
                 ttype: f.telnetType.trim(), user: f.telnetUser.trim(),
@@ -2398,6 +2410,42 @@
             {#if err("maxTransfers")}<p id="pf-max-transfers-err" class="field-error" role="alert">{err("maxTransfers")}</p>{/if}
             <p id="pf-max-transfers-help" class="help">{t("profile.maxTransfersHelp")}</p>
           </div>
+        {/if}
+        {#if isSsh}
+          {@const globalAi = effectiveBrokerDefault()}
+          {@const jitAsk = brokerState.status?.jitAsk ?? readStoredJitAsk()}
+          {@const showAiNotes = f.aiAccess !== "off" && ((f.aiAccess || globalAi) !== "off" || jitAsk)}
+          {@const globalAiLabel = t(globalAi === "read-only" ? "profile.aiAccessShortReadOnly" : globalAi === "ask" ? "profile.aiAccessShortAsk" : "profile.aiAccessShortOff")}
+          <div>
+            <label class="label" for="pf-ai-access">{t("profile.aiAccess")}</label>
+            <select
+              id="pf-ai-access"
+              class="field w-80 max-w-full"
+              aria-describedby="pf-ai-access-help"
+              bind:value={f.aiAccess}
+            >
+              <option value="">{t("profile.aiAccessDefault", { mode: globalAiLabel })}</option>
+              <option value="off">{t("profile.aiAccessOff")}</option>
+              <option value="read-only">{t("profile.aiAccessReadOnly")}</option>
+              <option value="ask">{t("profile.aiAccessAsk")}</option>
+              <option value="session">{t("profile.aiAccessSession")}</option>
+            </select>
+            <p id="pf-ai-access-help" class="help">{t("profile.aiAccessHelp")}</p>
+          </div>
+          {#if showAiNotes}
+            <div>
+              <label class="label" for="pf-ai-notes">{t("profile.aiNotes")}</label>
+              <textarea
+                id="pf-ai-notes"
+                class="textarea min-h-16 resize-y text-xs"
+                maxlength="500"
+                placeholder={t("profile.aiNotesPlaceholder")}
+                aria-describedby="pf-ai-notes-help"
+                bind:value={f.aiNotes}
+              ></textarea>
+              <p id="pf-ai-notes-help" class="help">{t("profile.aiNotesHelp")}</p>
+            </div>
+          {/if}
         {/if}
       </div>
     </details>

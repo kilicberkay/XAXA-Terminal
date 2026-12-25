@@ -351,6 +351,9 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in ids {
+        if let Some(broker) = app.try_state::<crate::agent_broker::AgentBroker>() {
+            broker.unregister_tunnel(Some(app), &id);
+        }
         if let Some(e) = map.remove(&id) {
             let app = app.clone();
             match e.kind {
@@ -966,6 +969,94 @@ async fn cancel_remote(handle: &SshHandle, host: &str, port: u32) -> CmdResult<(
         addr = format!("{host}:{port}"),
         error = error
     ))
+}
+
+/// Opens a localhost-only (`127.0.0.1`) port forward for the agent broker; `local_port == 0` binds an ephemeral port.
+pub(crate) async fn start_local_for_broker(
+    app: &AppHandle,
+    conn_id: &str,
+    local_port: u16,
+    dest_host: String,
+    dest_port: u16,
+) -> CmdResult<(String, u16)> {
+    if !ssh::valid_host(&dest_host) {
+        return Err("err.forward.target".into());
+    }
+    let dest_port = port(Some(u32::from(dest_port)))?;
+    let ssh_state = app.state::<SshState>();
+    let fwd_state = app.state::<ForwardState>();
+    let handle = ssh_state.handle(conn_id)?;
+    let bind_ip: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    let listener = TcpListener::bind((bind_ip, local_port))
+        .await
+        .map_err(|e| crate::err!("err.forward.listen", addr = SocketAddr::from((bind_ip, local_port)), error = e))?;
+    let actual_port = listener
+        .local_addr()
+        .map_err(|e| e.to_string())?
+        .port();
+    let id = uuid::Uuid::new_v4().to_string();
+    let traffic = Traffic::new(&ssh_state, conn_id);
+    let handle_check = handle.clone();
+    let spec = ForwardSpec {
+        kind: ForwardKind::Local,
+        bind_host: "127.0.0.1".into(),
+        bind_port: u32::from(actual_port),
+        dest_host: Some(dest_host.clone()),
+        dest_port: Some(u32::from(dest_port)),
+    };
+    {
+        let mut map = fwd_state.inner.lock().unwrap();
+        let task = {
+            let traffic = traffic.clone();
+            let (app, id) = (app.clone(), id.clone());
+            tokio::spawn(async move {
+                let error = run_listener(listener, handle, Some((dest_host, dest_port)), traffic).await;
+                if let Some(broker) = app.try_state::<crate::agent_broker::AgentBroker>() {
+                    broker.unregister_tunnel(Some(&app), &id);
+                }
+                if app
+                    .state::<ForwardState>()
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .remove(&id)
+                    .is_some()
+                {
+                    let _ = app.emit(
+                        "forward-closed",
+                        ForwardClosed {
+                            forward_id: &id,
+                            error: Some(error),
+                        },
+                    );
+                }
+            })
+        };
+        map.insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    traffic,
+                    id: id.clone(),
+                    conn_id: conn_id.to_owned(),
+                    spec,
+                },
+                kind: EntryKind::LocalTask(task),
+            },
+        );
+    }
+    if !ssh_state
+        .handle(conn_id)
+        .is_ok_and(|cur| Arc::ptr_eq(&cur, &handle_check))
+    {
+        let _ = forward_stop_inner(&fwd_state, id).await;
+        return Err("err.ssh.notFound".into());
+    }
+    Ok((id, actual_port))
+}
+
+pub(crate) async fn stop_for_broker(fwd_state: &ForwardState, forward_id: String) -> CmdResult<()> {
+    forward_stop_inner(fwd_state, forward_id).await
 }
 
 #[tauri::command]

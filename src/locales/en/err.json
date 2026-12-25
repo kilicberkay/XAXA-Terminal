@@ -348,5 +348,16 @@
   "err.serial.denied": "No permission to use the serial port. Add your user to the dialout or uucp group, then log out and in.",
   "err.serial.busy": "The serial port is in use by another tab or program.",
   "err.serial.gone": "The device was disconnected.",
-  "err.fs.moveKept": "Copied to the other disk, but {count} item(s) changed meanwhile or could not be deleted and are still in the old place: {names}"
+  "err.fs.moveKept": "Copied to the other disk, but {count} item(s) changed meanwhile or could not be deleted and are still in the old place: {names}",
+  "err.broker.accessDenied": "AI agent access is disabled for this profile.",
+  "err.broker.denied": "Action denied by user in XAXA Terminal.",
+  "err.broker.targetRequired": "Target profile id or name is required.",
+  "err.broker.commandRequired": "Command is required.",
+  "err.broker.commandTooLong": "Command exceeds maximum allowed length.",
+  "err.broker.sshOnly": "This tool is only supported on SSH profiles.",
+  "err.broker.unsupportedProtocol": "Protocol is not supported by this tool yet.",
+  "err.broker.timeout": "Remote command timed out.",
+  "err.ssh.hostKeyUntrusted": "Server host key is not trusted yet. Connect interactively in XAXA first.",
+  "err.ssh.interactiveAuthRequired": "Interactive authentication (e.g. 2FA) is required. Open the profile tab in XAXA first so the broker can reuse it.",
+  "err.broker.tunnelNotFound": "Broker tunnel not found."
 }

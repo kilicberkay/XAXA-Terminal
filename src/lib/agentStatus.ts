@@ -6,7 +6,7 @@
 export type AgentState = "blocked" | "working" | "done" | "error" | "idle";
 
 /** Where the state came from: shown in the tooltip so low-confidence states can be told apart */
-export type AgentSource = "osc7501" | "command";
+export type AgentSource = "osc7501" | "signal" | "process" | "command";
 
 /** Why a blocked agent waits (OSC 7501 kind) */
 export type BlockedKind = "permission" | "question" | "auth";
@@ -33,6 +33,12 @@ const AGENT_NAMES: Record<string, string> = {
   "gemini-cli": "Gemini CLI",
   aider: "Aider",
   opencode: "OpenCode",
+  "oh-my-pi": "Oh My Pi",
+  omp: "Oh My Pi",
+  pi: "Pi",
+  "pi-coding-agent": "Pi",
+  "command-code": "Command Code",
+  commandcode: "Command Code",
   "cursor-agent": "Cursor Agent",
   amp: "Amp",
   goose: "Goose",

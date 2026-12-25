@@ -126,6 +126,10 @@ describe("GitWorktreeDialog", () => {
     expect(buildAgentCommand("claude", 'say "hi" %PATH%', "cmd")).toBe(`claude "say 'hi' %%PATH%%"`);
     expect(buildAgentCommand("claude", "keep posix", "/usr/local/cmd-tools/bash")).toBe("claude 'keep posix'");
     expect(buildAgentCommand("antigravity", "audit", null)).toBe("agy 'audit'");
+    expect(buildAgentCommand("opencode", "review", null)).toBe("opencode 'review'");
+    expect(buildAgentCommand("oh-my-pi", "plan", null)).toBe("omp 'plan'");
+    expect(buildAgentCommand("pi", "", null)).toBe("pi");
+    expect(buildAgentCommand("command-code", "check", null)).toBe("cmd 'check'");
     expect(buildAgentCommand("gemini", "fix", null)).toBe("gemini 'fix'");
     expect(buildAgentCommand("custom", "task", null, "aider --yes")).toBe("aider --yes 'task'");
   });

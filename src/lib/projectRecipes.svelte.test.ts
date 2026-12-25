@@ -65,6 +65,13 @@ describe("projectRecipes", () => {
   it("detects startup commands from agent state", () => {
     expect(detectPaneCommand(makePane({ agent: { app: "claude-code", state: "working", since: 1, source: "osc7501" } }))).toBe("claude");
     expect(detectPaneCommand(makePane({ agent: { app: "codex", state: "idle", since: 1, source: "osc7501" } }))).toBe("codex");
+    expect(detectPaneCommand(makePane({ agent: { app: "opencode", state: "working", since: 1, source: "process" } }))).toBe("opencode");
+    expect(detectPaneCommand(makePane({ agent: { app: "oh-my-pi", state: "working", since: 1, source: "osc7501" } }))).toBe("omp");
+    expect(detectPaneCommand(makePane({ agent: { app: "omp", state: "working", since: 1, source: "process" } }))).toBe("omp");
+    expect(detectPaneCommand(makePane({ agent: { app: "pi", state: "working", since: 1, source: "process" } }))).toBe("pi");
+    expect(detectPaneCommand(makePane({ agent: { app: "pi-coding-agent", state: "working", since: 1, source: "process" } }))).toBe("pi");
+    expect(detectPaneCommand(makePane({ agent: { app: "command-code", state: "working", since: 1, source: "process" } }))).toBe("cmd");
+    expect(detectPaneCommand(makePane({ agent: { app: "commandcode", state: "working", since: 1, source: "process" } }))).toBe("cmd");
     expect(detectPaneCommand(makePane())).toBe("");
   });
 

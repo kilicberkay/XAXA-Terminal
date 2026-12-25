@@ -21,7 +21,7 @@
   "terminal.regex": "Expression régulière",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Résultat précédent",
-  "terminal.prevMatchTitle": "Précédent ({key:Shift+Entrée})",
+  "terminal.prevMatchTitle": "Précédent ({key:Shift+Enter})",
   "terminal.nextMatch": "Résultat suivant",
   "terminal.nextMatchTitle": "Suivant (Entrée)",
   "terminal.closeSearch": "Fermer la recherche",
@@ -143,5 +143,18 @@
     "other": "Agents en erreur : {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab} : {state}",
-  "terminal.equalPanes": "Égaliser les volets"
+  "terminal.equalPanes": "Égaliser les volets",
+  "terminal.openUrl": "Ouvrir l'URL",
+  "terminal.openPath": "Ouvrir le chemin",
+  "terminal.openInSftp": "Ouvrir dans SFTP",
+  "terminal.revealInFolder": "Afficher dans le dossier",
+  "terminal.copyLink": "Copier le lien / chemin",
+  "terminal.openUrlHint": "Ouvrir dans le navigateur",
+  "terminal.openPathHint": "Ouvrir avec l'app par défaut",
+  "terminal.openSftpHint": "Ouvrir dans SFTP",
+  "terminal.executableRevealed": "Fichier exécutable affiché dans son dossier au lieu d'être lancé.",
+  "terminal.linkPickerTitle": "Ouvrir un lien ou chemin",
+  "terminal.linkPickerPlaceholder": "Filtrer les URLs et chemins…",
+  "terminal.linkPickerEmpty": "Aucun lien ni chemin trouvé.",
+  "terminal.linkPickerHint": "Entrée : ouvrir · Maj+Entrée : dossier · {key:Ctrl+C} : copier"
 }

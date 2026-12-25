@@ -348,5 +348,16 @@
   "err.serial.denied": "Sem permissão para usar a porta serial. Adicione seu usuário ao grupo dialout ou uucp e entre de novo na sessão.",
   "err.serial.busy": "A porta serial está em uso por outra aba ou programa.",
   "err.serial.gone": "O dispositivo foi desconectado.",
-  "err.fs.moveKept": "Copiado para o outro disco, mas {count} item(ns) mudaram nesse meio-tempo ou não puderam ser excluídos e continuam no local antigo: {names}"
+  "err.fs.moveKept": "Copiado para o outro disco, mas {count} item(ns) mudaram nesse meio-tempo ou não puderam ser excluídos e continuam no local antigo: {names}",
+  "err.broker.accessDenied": "O acesso de agentes de IA está desativado para este perfil.",
+  "err.broker.denied": "Ação negada pelo usuário no XAXA Terminal.",
+  "err.broker.targetRequired": "O ID ou nome do perfil de destino é obrigatório.",
+  "err.broker.commandRequired": "O comando é obrigatório.",
+  "err.broker.commandTooLong": "O comando excede o comprimento máximo permitido.",
+  "err.broker.sshOnly": "Esta ferramenta só é compatível com perfis SSH.",
+  "err.broker.unsupportedProtocol": "Este protocolo ainda não é suportado por esta ferramenta.",
+  "err.broker.timeout": "Tempo limite do comando remoto esgotado.",
+  "err.ssh.hostKeyUntrusted": "A chave de host do servidor ainda não é confiável. Conecte-se interativamente no XAXA primeiro.",
+  "err.ssh.interactiveAuthRequired": "Autenticação interativa (ex.: 2FA) necessária. Abra a aba do perfil no XAXA primeiro para que o broker possa reutilizá-la.",
+  "err.broker.tunnelNotFound": "Túnel do broker não encontrado."
 }

@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Empty = the app setting. Lower it for servers that limit connections.",
   "profile.maxTransfersRange": "Enter a whole number between 1 and 10.",
   "profile.jumpDirect": "Connect directly (ignore the group's)",
-  "profile.secretDrops": "The saved password will be removed: it belongs to the previous sign-in method."
+  "profile.secretDrops": "The saved password will be removed: it belongs to the previous sign-in method.",
+  "profile.aiAccess": "AI agent access (MCP / CLI)",
+  "profile.aiAccessOff": "Off (hidden from AI agents)",
+  "profile.aiAccessReadOnly": "Observer (read-only fast, writes ask)",
+  "profile.aiAccessAsk": "Ask before every action",
+  "profile.aiAccessSession": "Session allow (risky commands still ask)",
+  "profile.aiAccessHelp": "Controls whether local AI agents connected through XAXA AI Bridge can use this profile without ever seeing its password or key.",
+  "profile.aiNotes": "AI context notes",
+  "profile.aiNotesPlaceholder": "e.g. App lives in /srv/api, Docker Compose v2, never stop postgres",
+  "profile.aiNotesHelp": "Optional short hint returned to AI agents in list_targets (never put passwords here).",
+  "profile.aiAccessDefault": "App default ({mode})",
+  "profile.aiAccessShortOff": "Off",
+  "profile.aiAccessShortReadOnly": "Observer",
+  "profile.aiAccessShortAsk": "Ask every time",
+  "profile.aiAccessShortSession": "Session allow"
 }

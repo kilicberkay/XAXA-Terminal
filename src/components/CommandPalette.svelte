@@ -114,6 +114,7 @@
       item("resize-pane", t("terminal.paneDivider"), "", undefined, leader && `${leader} W Shift+←↑→↓`),
       item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
       item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search), undefined, leaderSequence("find")),
+      item("open-link", t("terminal.linkPickerTitle"), fixedKeys(FIXED_KEYS.openLink)),
       item("fm-switch", t("settings.shortcutFmSwitchPane"), "Tab"),
       item("git-stage", t("git.stage"), "Space", undefined, "", t("palette.groupGit")),
       item("git-discard", t("git.discard"), "D", undefined, "", t("palette.groupGit")),

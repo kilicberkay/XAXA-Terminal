@@ -249,5 +249,19 @@
   "profile.maxTransfersHelp": "Пусто — настройка приложения. Уменьшите для серверов, ограничивающих число подключений.",
   "profile.maxTransfersRange": "Введите целое число от 1 до 10.",
   "profile.jumpDirect": "Подключаться напрямую (без сервера группы)",
-  "profile.secretDrops": "Сохранённый пароль будет удалён: он относится к прежнему способу входа."
+  "profile.secretDrops": "Сохранённый пароль будет удалён: он относится к прежнему способу входа.",
+  "profile.aiAccess": "Доступ ИИ-агентов (MCP / CLI)",
+  "profile.aiAccessOff": "Выкл. (скрыто от ИИ-агентов)",
+  "profile.aiAccessReadOnly": "Наблюдатель (чтение сразу, запись с запросом)",
+  "profile.aiAccessAsk": "Спрашивать перед каждым действием",
+  "profile.aiAccessSession": "Разрешить на сессию (опасные команды с запросом)",
+  "profile.aiAccessHelp": "Определяет, могут ли локальные ИИ-агенты использовать этот профиль через XAXA AI Bridge без доступа к паролям и ключам.",
+  "profile.aiNotes": "Заметки контекста для ИИ",
+  "profile.aiNotesPlaceholder": "напр. Приложение в /srv/api, Docker Compose v2, никогда не останавливать postgres",
+  "profile.aiNotesHelp": "Необязательная короткая подсказка для ИИ-агентов в list_targets (никогда не указывайте здесь пароли).",
+  "profile.aiAccessDefault": "По умолчанию ({mode})",
+  "profile.aiAccessShortOff": "Выкл",
+  "profile.aiAccessShortReadOnly": "Наблюдатель",
+  "profile.aiAccessShortAsk": "Спрашивать всегда",
+  "profile.aiAccessShortSession": "Разрешить на сессию"
 }

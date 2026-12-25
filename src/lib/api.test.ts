@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { SERIAL_VIEW_DEFAULTS, api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
+import * as apiModule from "./api";
+import { SERIAL_VIEW_DEFAULTS, api, onBrokerActivity, onBrokerApproval, onBrokerApprovalResolved, onBrokerStatusChanged, onDragOutEnd, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onLaunchRequest, onOpProgress, onQuitRequested, onRdpCapabilities, onRdpClipboard, onRdpClosed, onRdpCursor, onRdpMonitorsClosed, onRdpNativeFailed, onRdpNativeSaved, onRdpStats, onSessionLogError, onSshClosed, onSshSign, onSshWarning, onTermEcho, onTermExit, onTransferProgress,
+  onTransferScan, onVaultConflict, onVaultForeign, onVaultLocked, onVaultReset, onVaultSynced, onVaultUnlocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { deferred, ipc, settle } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -406,6 +407,17 @@ const cases: Case[] = [
   ["externalEditOverwrite", ["e1"], "external_edit_overwrite", { editId: "e1" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
   ["localTermCwd", [["t1", "t2"]], "local_term_cwd", { termIds: ["t1", "t2"] }],
+  ["localDetectAgents", [["opencode", "omp"]], "local_detect_agents", { binaries: ["opencode", "omp"] }],
+  ["localTermFgProc", [["t1"]], "local_term_fg_proc", { termIds: ["t1"] }],
+  ["fsOpenPath", [{ path: "/tmp/a", cwd: "/tmp", distro: null, revealOnly: false }], "fs_open_path", { path: "/tmp/a", cwd: "/tmp", distro: null, revealOnly: false }],
+  ["fsStatPaths", [["./a"], "/tmp", null], "fs_stat_paths", { paths: ["./a"], cwd: "/tmp", distro: null }],
+  ["brokerStatus", [], "broker_status", {}],
+  ["brokerSetEnabled", [true], "broker_set_enabled", { enabled: true }],
+  ["brokerSetPolicy", ["read-only", true], "broker_set_policy", { defaultPolicy: "read-only", jitAsk: true }],
+  ["brokerApprove", ["req-1", "allow-once"], "broker_approve", { requestId: "req-1", decision: "allow-once" }],
+  ["brokerKillAll", [], "broker_kill_all", {}],
+  ["brokerRevokeLease", ["p1"], "broker_revoke_lease", { profileId: "p1" }],
+  ["brokerMcpConfig", [], "broker_mcp_config", {}],
   ["localPortsSupported", [], "local_ports_supported", {}],
   ["gitBranches", ["/repo", "Ubuntu"], "git_branches", { path: "/repo", distro: "Ubuntu" }],
   ["gitCheckout", ["/repo", null, "feat/x", true], "git_checkout", { path: "/repo", distro: null, branch: "feat/x", create: true }],
@@ -811,23 +823,61 @@ describe("desktopRecordWrite", () => {
 });
 
 describe("events", () => {
-  it.each([
+  const payloadEvents = [
     ["term-exit", onTermExit, { termId: "t1", code: 0 }],
+    ["term-echo", onTermEcho, { termId: "t1", echo: true }],
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
+    ["ssh-sign", onSshSign, { id: "s1", host: "h", key: "k", fp: "fp" }],
     ["ssh-warning", onSshWarning, { connId: "c1", message: "err.x11.refused" }],
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
+    ["op-progress", onOpProgress, { id: "op1", done: 4 }],
     ["vnc-clipboard", onVncClipboard, { connId: "v1", text: "copied" }],
     ["vnc-closed", onVncClosed, { connId: "v1", reason: "EOF" }],
-    ["vnc-stats", onVncStats, { canResize:true, connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" }],
+    ["vnc-stats", onVncStats, { canResize: true, connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" }],
     ["rdp-native-failed", onRdpNativeFailed, 7],
     ["rdp-closed", onRdpClosed, { connId: "r1", reason: "EOF" }],
+    ["rdp-capabilities", onRdpCapabilities, { connId: "r1", clipboard: true, audio: false }],
     ["rdp-monitors-closed", onRdpMonitorsClosed, { connId: "r1" }],
+    ["rdp-clipboard", onRdpClipboard, { connId: "r1", text: "hi" }],
+    ["rdp-cursor", onRdpCursor, { connId: "r1", kind: "default" }],
+    ["rdp-stats", onRdpStats, { connId: "r1", fps: 60, wireBytesPerSec: 2048, codec: "H264" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["drag-out-fetch", onDragOutFetch, "batch"],
+    ["drag-out-end", onDragOutEnd, "batch"],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
+    ["session-log-error", onSessionLogError, { termId: "t1", message: "disk full" }],
+    ["vault-foreign", onVaultForeign, "err.vault.foreign"],
+    ["broker-approval-request", onBrokerApproval, { requestId: "req-1", client: "claude", profileId: "p1", profileName: "prod", tool: "exec", detail: "ls", risky: false, jit: false, readOnly: true }],
+    ["broker-approval-resolved", onBrokerApprovalResolved, { requestId: "req-1" }],
+    ["broker-activity", onBrokerActivity, { id: "a1", at: 1, client: "claude", target: "prod", tool: "exec", summary: "ls", ok: true, durationMs: 12 }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
-  ] as const)("%s forwards only the payload; listening can be stopped", async (event, on, payload) => {
+  ] as const;
+
+  const voidEvents = [
+    ["vault-locked", onVaultLocked],
+    ["vault-conflict", onVaultConflict],
+    ["vault-synced", onVaultSynced],
+    ["vault-reset", onVaultReset],
+    ["vault-unlocked", onVaultUnlocked],
+    ["broker-status-changed", onBrokerStatusChanged],
+    ["rdp-native-saved", onRdpNativeSaved],
+    ["quit-requested", onQuitRequested],
+    ["launch-request", onLaunchRequest],
+  ] as const;
+
+  it("covers every exported on* event listener", () => {
+    const testedFns = new Set<unknown>([
+      ...payloadEvents.map(([, fn]) => fn),
+      ...voidEvents.map(([, fn]) => fn),
+    ]);
+    const untested = Object.entries(apiModule)
+      .filter(([k, v]) => /^on[A-Z]/.test(k) && typeof v === "function" && !testedFns.has(v))
+      .map(([k]) => k);
+    expect(untested).toEqual([]);
+  });
+
+  it.each(payloadEvents)("%s forwards only the payload; listening can be stopped", async (event, on, payload) => {
     const cb = vi.fn();
     const unlisten = await (on as (cb: (p: unknown) => void) => Promise<() => void>)(cb);
     await io.emit(event, payload);
@@ -843,19 +893,23 @@ describe("events", () => {
     expect(spy).toHaveBeenCalledWith("plugin:event|listen", expect.objectContaining({ target: { kind: "WebviewWindow", label: "main" } }), undefined);
   });
 
-  it("vault-locked is called without arguments", async () => {
+  it.each(voidEvents)("%s is called without arguments; listening can be stopped", async (event, on) => {
     const cb = vi.fn();
-    await onVaultLocked(cb);
-    await io.emit("vault-locked", { unused: 1 });
+    const unlisten = await on(cb);
+    await io.emit(event, { unused: 1 });
     expect(cb).toHaveBeenCalledWith();
+    unlisten();
+    await io.emit(event, { unused: 2 });
+    expect(cb).toHaveBeenCalledOnce();
   });
 });
 
 describe("profileInput", () => {
-  it("drops only the vault flags, so a save keeps the stored secrets", () => {
+  it("drops only the vault flags, so a save keeps stored secrets and AI access fields", () => {
     const p = {
       id: "p1", name: "web", group: "prod", host: "192.0.2.10", port: 22, username: "root", auth: "password" as const,
-      keyPath: null, jumpProfileId: "j1", favorite: true, hasSecret: true, hasTotp: true, hasProxySecret: true,
+      keyPath: null, jumpProfileId: "j1", favorite: true, aiAccess: "read-only" as const, aiNotes: "Docker nginx stack",
+      hasSecret: true, hasTotp: true, hasProxySecret: true,
     };
     const { hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest } = p;
     expect(profileInput(p)).toEqual(rest);

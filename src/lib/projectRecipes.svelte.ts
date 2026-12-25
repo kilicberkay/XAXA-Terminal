@@ -92,6 +92,9 @@ export function detectPaneCommand(pane: Pane): string {
   if (id === "gemini" || id === "gemini-cli") return "gemini";
   if (id === "aider") return "aider";
   if (id === "opencode") return "opencode";
+  if (id === "oh-my-pi" || id === "omp") return "omp";
+  if (id === "pi" || id === "pi-coding-agent") return "pi";
+  if (id === "command-code" || id === "commandcode") return "cmd";
   return "";
 }
 

@@ -141,5 +141,18 @@
     "other": "Agents with an error: {count}"
   },
   "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.equalPanes": "Make panes equal"
+  "terminal.equalPanes": "Make panes equal",
+  "terminal.openUrl": "Open URL",
+  "terminal.openPath": "Open path",
+  "terminal.openInSftp": "Open in SFTP",
+  "terminal.revealInFolder": "Reveal in folder",
+  "terminal.copyLink": "Copy link / path",
+  "terminal.openUrlHint": "Open in browser",
+  "terminal.openPathHint": "Open with default app",
+  "terminal.openSftpHint": "Open in SFTP",
+  "terminal.executableRevealed": "Executable file shown in its folder instead of running it.",
+  "terminal.linkPickerTitle": "Open link or path",
+  "terminal.linkPickerPlaceholder": "Filter URLs and file paths on screen…",
+  "terminal.linkPickerEmpty": "No links or paths found on screen.",
+  "terminal.linkPickerHint": "Enter to open · Shift+Enter to reveal in folder · {key:Ctrl+C} to copy"
 }
