@@ -89,6 +89,7 @@
   } from "../lib/app.svelte";
   import {
     isMac,
+    FIXED_KEYS,
     keyHint,
     markRuleSlow,
     settings,
@@ -108,6 +109,7 @@
   import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { PASSWORD_PROMPT, recordClip, recordPaste } from "../lib/clipboard.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { baseName, caseInsensitiveLocal, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
@@ -915,9 +917,9 @@
   function openMenu(x: number, y: number): void {
     const items: MenuItem[] = [];
     const hasSel = !!term?.hasSelection();
-    if (hasSel) items.push({ label: t("termMenu.copy"), icon: "copy", run: copy });
+    if (hasSel) items.push({ label: t("termMenu.copy"), icon: "copy", keys: FIXED_KEYS.copyPaste[0], run: copy });
     items.push(
-      { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
+      { label: t("termMenu.paste"), icon: "import", keys: FIXED_KEYS.copyPaste[1], run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
     );
     const telnet = telnetPane;
@@ -957,19 +959,19 @@
     }
     if (commands.length)
       items.push(
-        { label: keyHint(t("terminal.prevCommand"), shortcut("prevCommand")), icon: "chevron-up", sep: true, run: () => jumpCommand(-1) },
-        { label: keyHint(t("terminal.nextCommand"), shortcut("nextCommand")), icon: "chevron-down", run: () => jumpCommand(1) },
+        { label: t("terminal.prevCommand"), icon: "chevron-up", sep: true, keys: actionKeys("prevCommand"), run: () => jumpCommand(-1) },
+        { label: t("terminal.nextCommand"), icon: "chevron-down", keys: actionKeys("nextCommand"), run: () => jumpCommand(1) },
         { label: t("terminal.copyLastOutput"), icon: "copy", run: copyLastOutput },
       );
     items.push(
-      { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
+      { label: t("termMenu.find"), icon: "search", sep: true, keys: FIXED_KEYS.search[0], run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
       { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
     );
     if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push(
-        { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
-        { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
+        { label: t("terminal.splitRow"), icon: "split-h", sep: true, keys: actionKeys("splitPane"), run: () => splitPane(tab, "row") },
+        { label: t("terminal.splitCol"), icon: "split-v", keys: actionKeys("splitDown"), run: () => splitPane(tab, "col") },
       );
     if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push({
@@ -979,7 +981,10 @@
         run: () => (menu = { x, y, items: launchItems((target) => void requestOpenInPane(tab, pane, target)) }),
       });
     if (tab.panes.length > 1)
-      items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
+      items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", keys: actionKeys("zoomPane"), run: () => toggleZoom(tab) });
+    // The header's own controls are out of reach of the keyboard: Tab belongs to the shell
+    if (header) items.push({ label: t("terminal.renamePane"), icon: "pencil", run: () => void startPaneRename() });
+    if (app.multiExec) items.push({ label: t("terminal.join"), icon: "broadcast", toggle: true, checked: pane.joined, run: () => setJoined(pane, !pane.joined) });
     // Restored where Claude Code ran; not while a program reports its status here (the line would go to it)
     if (pane.resumeAgent && pane.termId && isLocal && !pane.agent)
       items.push({ label: t("termMenu.resumeClaude"), icon: "refresh", sep: true, run: () => resumeClaude(pane) });

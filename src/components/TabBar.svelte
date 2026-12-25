@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import {
     app,
     capacity,
@@ -37,9 +37,11 @@
   import { tabKindIcon } from "../lib/protocols";
   import { toggleWatch, watching, type WatchKind } from "../lib/notify";
   import { tabDisplayTitle, tabProjectColor } from "../lib/projects.svelte";
+  import { actionKeys, type ActionId } from "../lib/leaderKeys";
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
   import StatusDot from "./StatusDot.svelte";
@@ -51,6 +53,12 @@
   const ordered = $derived(tabStrip().tabs);
   const projects = $derived(tabStrip().projects);
   const projectCount = $derived(projects.reduce((n, tab) => n + tab.panes.length, 0));
+  /** Into the active tab: its terminal, file list or remote screen */
+  let { onenter }: { onenter: () => void } = $props();
+  function enter(tab: Tab): void {
+    activate(tab);
+    onenter();
+  }
   function activate(tab: Tab): void {
     app.activeId = tab.id;
     if (inProjects(tab)) {
@@ -187,8 +195,12 @@
     else if (target >= 0 && target !== from) moveTab(orderIndex(from), orderIndex(target));
   }
 
-  /** Arrow keys, Home and End move between tabs, the Projects tab included */
+  /** Arrow keys, Home and End move between tabs, the Projects tab included; Enter and Down go into the tab */
   function arrowKey(e: KeyboardEvent, i: number): void {
+    if ((e.key === "Enter" || e.key === "ArrowDown") && !e.repeat) {
+      e.preventDefault();
+      return enter(ordered[i]);
+    }
     if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const delta = (e.key === "ArrowRight" ? 1 : -1) * (isRtl() ? -1 : 1);
@@ -211,7 +223,9 @@
     return ordered.filter((t) => ids.has(t.id) && !t.pinned && !inProjects(t));
   }
   function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
-    const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => void requestClose(tab) }];
+    // The keys act on the active tab
+    const keys = (id: ActionId) => (tab.id === app.activeId ? actionKeys(id) : undefined);
+    const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", keys: keys("closeTab"), run: () => void requestClose(tab) }];
     if (tab.kind === "local" && !tabWindow && !tab.pinned && tab.panes.some((pane) => pane.localCwd)) {
       items.push({
         label: t("sidebar.moveToProjectTab"), icon: "folder",
@@ -225,11 +239,11 @@
     if (afterOf(tab).length) items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseUnpinned(afterOf(tab)) });
     if (ordered.length > 1 && ordered.some((t) => !t.pinned && !inProjects(t)))
       items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseUnpinned(app.tabs) });
-    items.push({ label: t("palette.reopenTab"), icon: "refresh", disabled: !closedTabCount(), run: reopenClosedTab });
-    items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
-    items.push({ label: t(tab.pinned ? "tabMenu.unpin" : "tabMenu.pin"), icon: "pin", run: () => toggleTabPin(tab.id) });
+    items.push({ label: t("palette.reopenTab"), icon: "refresh", keys: actionKeys("reopenTab"), disabled: !closedTabCount(), run: reopenClosedTab });
+    items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, keys: keys("renameTab"), run: () => void startRename(tab) });
+    items.push({ label: t(tab.pinned ? "tabMenu.unpin" : "tabMenu.pin"), icon: "pin", keys: keys("pinTab"), run: () => toggleTabPin(tab.id) });
     if (tab.kind !== "forwards" && tab.kind !== "serial")
-      items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+      items.push({ label: t("tabMenu.duplicate"), icon: "copy", keys: keys("duplicateTab"), run: () => duplicateTab(tab) });
     if (detachable(tab)) items.push({ label: t("tabMenu.moveToWindow"), icon: "maximize", run: () => void moveTabToWindow(tab) });
     if (tabWindow && movable(tab.kind))
       items.push({ label: t("tabMenu.moveToMain"), icon: "monitor", run: () => void moveTabToWindow(tab, MAIN_WINDOW) });
@@ -238,7 +252,7 @@
     if (reconnect) {
       const terminalOnly = tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial";
       const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
-      items.push({ label: t(label), icon: "refresh", run: () => void requestReconnect(tab) });
+      items.push({ label: t(label), icon: "refresh", keys: keys("reconnect"), run: () => void requestReconnect(tab) });
     }
     if (hasTerminal(tab.kind)) {
       const watch = (kind: WatchKind, label: string, icon: MenuItem["icon"]): MenuItem => ({
@@ -280,9 +294,9 @@
     menu = { x, y, items, opener, tab };
   }
 
-  function menuAtElement(tab: Tab, el: HTMLElement): void {
+  function menuAtElement(tab: Tab, el: HTMLElement, opener = el): void {
     const r = el.getBoundingClientRect();
-    openMenu(tab, isRtl() ? r.right : r.left, r.bottom, el);
+    openMenu(tab, isRtl() ? r.right : r.left, r.bottom, opener);
   }
 
   // If the tabs do not fit, a list of all tabs opens at the end
@@ -302,21 +316,42 @@
     return () => ro.disconnect();
   });
 
-  function openTabList(el: HTMLElement): void {
+  /** opener: where the focus goes back; not the list's own button when the list was opened by its keys */
+  function openTabList(el: HTMLElement, opener = el): void {
     if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
     menu = {
       x: isRtl() ? r.left : r.right,
       y: r.bottom,
-      opener: el,
+      opener,
       items: ordered.map((tab) => ({
         label: inProjects(tab) ? t("sidebar.projects") : tabDisplayTitle(tab),
         icon: inProjects(tab) ? "folder" : tabKindIcon(tab.kind),
         checked: tab.id === app.activeId,
-        run: () => activate(tab),
+        run: () => enter(tab),
       })),
     };
   }
+
+  /** The tab list and the active tab's menu, for the palette and the key menu */
+  function tabItems(): ActionItem[] {
+    const tab = ordered.find((x) => x.id === app.activeId);
+    if (!tab || !strip) return [];
+    const opener = () => (document.activeElement instanceof HTMLElement ? document.activeElement : strip!);
+    const button = () => strip!.querySelector<HTMLElement>(`[data-tab="${CSS.escape(tab.id)}"] button`);
+    return [
+      viewItem(t("palette.groupTabs"), "chevron-down", t("tabs.allTabs"), () => openTabList(tabListBtn ?? strip!, opener()), "allTabs"),
+      ...(inProjects(tab)
+        ? []
+        : [
+            viewItem(t("palette.groupTabs"), "more", t("tabMenu.open"), () => {
+              const el = button();
+              if (el) menuAtElement(tab, el, opener());
+            }, "tabMenu"),
+          ]),
+    ];
+  }
+  onMount(() => addViewItems(tabItems));
 
   // Rename from the command palette
   $effect(() => {
@@ -531,7 +566,7 @@
         type="button"
         class="btn-icon"
         aria-label={t("tabs.allTabs")}
-        title={t("tabs.allTabs")}
+        title={keyHint(t("tabs.allTabs"), actionKeys("allTabs"))}
         aria-haspopup="menu"
         aria-expanded={menu?.opener === tabListBtn}
         onclick={(e) => openTabList(e.currentTarget)}
@@ -559,14 +594,14 @@
       type="button"
       class="btn btn-sm {app.multiExec ? 'border-warn-line bg-warn-soft text-warning hover:bg-warn-soft' : 'btn-ghost text-subtle'}"
       aria-pressed={app.multiExec}
-      title={keyHint(t("tabs.multiExecHelp"), shortcut("toggleBroadcast"))}
+      title={keyHint(t("tabs.multiExecHelp"), actionKeys("toggleBroadcast"))}
       onclick={() => setMultiExec(!app.multiExec)}
     >
       <Icon name="broadcast" size={14} />
       <span class="@max-sm:sr-only">{t("tabs.multiExec")}</span>
     </button>
     {#if !tabWindow}
-      <button type="button" class="btn-icon @max-3xs:hidden" aria-label={t("tabs.forwards")} title={t("tabs.forwards")} onclick={openForwards}>
+      <button type="button" class="btn-icon @max-3xs:hidden" aria-label={t("tabs.forwards")} title={keyHint(t("tabs.forwards"), actionKeys("forwards"))} onclick={openForwards}>
         <Icon name="network" />
       </button>
     {/if}
