@@ -121,6 +121,11 @@
   "sidebar.copySshCommand": "Copy ssh command",
   "sidebar.copyHost": "Copy host",
   "sidebar.connectAll": "Connect all",
+  "sidebar.openManyTitle": {
+    "one": "Open {count} session?",
+    "other": "Open {count} sessions?"
+  },
+  "sidebar.openManyBody": "Each one opens in its own tab, and all of them sign in at once.",
   "sidebar.selectAll": "Select all",
   "sidebar.colorAll": "Set color for all",
   "sidebar.newSessionInGroup": "New session in this group",

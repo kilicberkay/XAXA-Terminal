@@ -1,6 +1,7 @@
 {
   "snippets.compose": "Compose",
   "snippets.targetGone": "Not sent: the terminal it was meant for has closed.",
+  "snippets.textDropped": "The command you were writing was dropped when the app locked.",
   "snippets.targets": "Focused pane in each tab",
   "snippets.sendDraft": "Send ({count})",
   "snippets.new": "New snippet",

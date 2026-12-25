@@ -104,7 +104,7 @@
   "settings.startMinimized": "Iniciar minimizado en la bandeja",
   "settings.startMinimizedHelp": "Mantiene la ventana oculta en la bandeja al iniciar automáticamente.",
   "settings.confirmCloseTab": "Confirmar antes de cerrar pestañas activas",
-  "settings.confirmCloseTabHelp": "Pide confirmación al cerrar una pestaña con una sesión activa.",
+  "settings.confirmCloseTabHelp": "Pide confirmación al cerrar una pestaña con una sesión activa, también de escritorio remoto.",
   "settings.notifications": "Notificaciones de escritorio",
   "settings.notifyDisconnect": "Desconexión",
   "settings.notifyDisconnectHelp": "Notifica cuando se pierde una conexión en segundo plano.",

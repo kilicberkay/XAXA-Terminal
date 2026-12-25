@@ -667,6 +667,25 @@ describe("tab extras", () => {
     expect(a.app.tabs.length).toBe(before);
   });
 
+  it("a reopened tab that never connects is offered again", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    const p = prof("p1");
+    a.app.profiles = [p];
+    a.openLocal(null);
+    a.closeTab(tab().id);
+    await a.openProfile(p);
+    a.closeTab(tab().id);
+    a.io.handlers.ssh_connect = () => Promise.reject("unreachable");
+    a.reopenClosedTab();
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.reopenClosedTab();
+    await settle();
+    expect(tab()).toMatchObject({ kind: "ssh", connId: "c2" });
+    expect(a.closedTabCount()).toBe(1);
+  });
+
   it("serial tabs reopen but are not duplicated; tab color falls back to the profile", () => {
     a.openSerial("/dev/ttyUSB0", 9600);
     const s = tab();

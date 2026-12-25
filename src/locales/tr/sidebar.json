@@ -113,6 +113,10 @@
   "sidebar.copySshCommand": "ssh komutunu kopyala",
   "sidebar.copyHost": "Sunucu adresini kopyala",
   "sidebar.connectAll": "Tümüne bağlan",
+  "sidebar.openManyTitle": {
+    "other": "{count} oturum açılsın mı?"
+  },
+  "sidebar.openManyBody": "Her biri kendi sekmesinde açılır ve hepsi aynı anda giriş yapar.",
   "sidebar.selectAll": "Tümünü seç",
   "sidebar.colorAll": "Tümünün rengini ayarla",
   "sidebar.newSessionInGroup": "Bu grupta yeni oturum",

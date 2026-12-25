@@ -136,6 +136,50 @@ describe("panes", () => {
     expect(a.prompt.current).toBeNull();
   });
 
+  it("closeHiddenPanes closes the panes it asked about, not ones hidden meanwhile", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 3, rows: 1 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const [p1, p2, p3] = t.panes;
+    const run = a.closeHiddenPanes(t);
+    a.setLayout(t, { cols: 1, rows: 1 });
+    a.answer(a.prompt.current!, true);
+    await run;
+    expect(t.panes).not.toContain(p3);
+    expect(t.panes.map((p) => p.id).sort()).toEqual([p1.id, p2.id].sort());
+  });
+
+  it("a connected remote desktop asks before its tab closes; a disconnected one does not", async () => {
+    a.settings.confirmCloseTab = true;
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "" });
+    await a.openProfile(prof("r", { protocol: "rdp", port: 3389 }));
+    await settle();
+    expect(await answering(a, a.confirmCloseTabs([tab()]), false)).not.toBeNull();
+    a.app.connections.r1.status = "closed";
+    expect(await answering(a, a.confirmCloseTabs([tab()]), false)).toBeNull();
+  });
+
+  it("disconnecting a session closes its panes in other tabs and leaves other servers' panes open", async () => {
+    a.settings.confirmCloseTab = false;
+    const [p1, p2] = [prof("p1"), prof("p2")];
+    a.app.profiles = [p1, p2];
+    const t = await sshTab(p1, "c1");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: p2 });
+    await settle();
+    expect(a.profileSessions("p2")).toEqual([{ tab: t, pane: t.panes[1] }]);
+    const other = t.panes[1];
+    await a.disconnectProfile("p1");
+    await settle();
+    expect(a.app.tabs).toEqual([t]);
+    expect(t.panes).toEqual([other]);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    await a.disconnectProfile("p2");
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }, { connId: "c2" }]);
+  });
+
   it("with hidden panes: the next one replaces a closed visible pane; a new pane goes before the hidden ones", () => {
     a.openLocal(null);
     const t = tab();

@@ -104,7 +104,7 @@
   "settings.startMinimized": "Iniciar minimizado na bandeja",
   "settings.startMinimizedHelp": "Mantém a janela oculta na bandeja na inicialização automática.",
   "settings.confirmCloseTab": "Confirmar antes de fechar abas ativas",
-  "settings.confirmCloseTabHelp": "Pede confirmação ao fechar uma aba com shell ou sessão SSH ativa.",
+  "settings.confirmCloseTabHelp": "Pede confirmação ao fechar uma aba com shell, sessão SSH ou área de trabalho remota ativa.",
   "settings.notifications": "Notificações da área de trabalho",
   "settings.notifyDisconnect": "Desconexão",
   "settings.notifyDisconnectHelp": "Notifica quando uma conexão cai em segundo plano.",

@@ -607,6 +607,7 @@
   function confirmPaste(oneLine = false): void {
     const text = pendingPaste;
     pendingPaste = null;
+    if (!pane.termId) return toast(t("session.openTerminalFirst"));
     if (text && pendingRecord) notePaste(text);
     if (text) pasteText(oneLine ? text.replace(/[\r\n]+$/, "").replace(/\r\n|[\r\n]/g, " ") : text);
     term?.focus();
@@ -654,6 +655,11 @@
    * record: the text came from the OS clipboard and goes into the clipboard history once pasted.
    */
   function holdMultiline(text: string, record = true): boolean {
+    // One question at a time: the text it is about stays
+    if (pendingPaste !== null) {
+      cancelPasteBtn?.focus();
+      return true;
+    }
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
     // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
@@ -1553,13 +1559,16 @@
   let ignoredUntil = 0;
   let declineButton: HTMLButtonElement | undefined = $state();
   $effect(() => {
-    if (offer && (app.vault !== "unlocked" || app.activeId !== tab.id || !focused || ended || multi)) clearOffer();
+    if (offer && ended) clearOffer();
   });
 
   function stopTransfer() {
     if (transferring) void api.termZmodemCancel(transferring.id, transferring.generation).catch((e) => toast(errorText(e), "error"));
   }
   let offerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Out of view it only hides: the remote program still waits for an answer
+  const offerShown = $derived(!!offer && !ended && app.vault === "unlocked" && app.activeId === tab.id && focused && !multi);
 
   function clearOffer() {
     clearTimeout(offerTimer);
@@ -1621,6 +1630,7 @@
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     clearOffer();
+    ignoredUntil = 0;
     clearTimeout(expectTimer);
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
@@ -1714,7 +1724,10 @@
         if (crc) continue;
         offer = { id, upload: hex.startsWith("01") };
         ignoredUntil = Date.now() + 30000;
-        offerTimer = setTimeout(clearOffer, 30000);
+        offerTimer = setTimeout(() => {
+          if (offer) declineTransfer(offer.id);
+          clearOffer();
+        }, 30000);
         if (!document.querySelector("dialog[open]") && host?.contains(document.activeElement)) {
           void tick().then(() => declineButton?.focus());
         }
@@ -2257,7 +2270,7 @@
     </div>
   {/if}
 
-  {#if offer && !ended && app.vault === "unlocked" && !multi}
+  {#if offer && offerShown}
     <div class="absolute inset-x-3 bottom-6 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-raised p-2 text-sm text-fg shadow-lg">
       <span role="status">ZMODEM · {offer.upload ? t("fm.upload") : t("fm.download")} · <bdi>{ownSource?.title ?? tab.title}</bdi></span>
       <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { if (offer) declineTransfer(offer.id); clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>

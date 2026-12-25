@@ -1,6 +1,7 @@
 {
   "snippets.compose": "Taslak",
   "snippets.targetGone": "Gönderilmedi: gideceği terminal kapanmış.",
+  "snippets.textDropped": "Uygulama kilitlenince yazmakta olduğun komut silindi.",
   "snippets.targets": "Her sekmenin odaktaki bölmesi",
   "snippets.sendDraft": "Gönder ({count})",
   "snippets.new": "Yeni komut",

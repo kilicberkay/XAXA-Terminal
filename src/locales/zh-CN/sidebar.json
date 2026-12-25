@@ -113,6 +113,10 @@
   "sidebar.copySshCommand": "复制 ssh 命令",
   "sidebar.copyHost": "复制主机",
   "sidebar.connectAll": "全部连接",
+  "sidebar.openManyTitle": {
+    "other": "打开 {count} 个会话？"
+  },
+  "sidebar.openManyBody": "每个会话都会在各自的标签页中打开，并同时登录。",
   "sidebar.selectAll": "全选",
   "sidebar.colorAll": "为全部设置颜色",
   "sidebar.newSessionInGroup": "在此分组中新建会话",

@@ -1,6 +1,7 @@
 {
   "snippets.compose": "Draf",
   "snippets.targetGone": "Tidak dikirim: terminal tujuannya sudah ditutup.",
+  "snippets.textDropped": "Perintah yang sedang Anda tulis dibuang saat aplikasi terkunci.",
   "snippets.targets": "Panel aktif tiap tab",
   "snippets.sendDraft": "Kirim ({count})",
   "snippets.new": "Snippet baru",

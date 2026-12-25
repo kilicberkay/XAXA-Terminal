@@ -18,7 +18,7 @@ vi.hoisted(() => {
 
 import type { Profile } from "../lib/api";
 import { flushSync } from "svelte";
-import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
+import { answer, app, beforeLock, beforeQuit, prompt } from "../lib/app.svelte";
 import { history } from "../lib/history.svelte";
 import { settings } from "../lib/settings.svelte";
 import { pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
@@ -75,7 +75,11 @@ beforeEach(() => {
   toasts.length = 0;
 });
 
-afterEach(() => clearMocks());
+afterEach(async () => {
+  // A pending delete outlives the component
+  await Promise.all([...beforeLock].map((f) => f()));
+  clearMocks();
+});
 
 const nav = () => screen.getByRole("navigation", { name: "Session list" });
 const profileButton = (name: string) => within(nav()).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -428,11 +432,21 @@ describe("Sidebar — delete with Undo", () => {
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }, { id: "p1" }]);
   });
 
-  it("unmounting and quitting commit a pending delete", async () => {
+  it("hiding the sidebar keeps Undo; quitting commits the delete, also while it is hidden", async () => {
     const { unmount } = render(Sidebar);
     await deleteViaMenu("nas");
     unmount();
     await vi.advanceTimersByTimeAsync(0);
+    expect(ipc.called("profile_delete")).toBe(false);
+    undoToast()!.action!.run();
+    const again = render(Sidebar);
+    expect(within(nav()).getByRole("button", { name: /^nas/ })).toBeTruthy();
+
+    await deleteViaMenu("nas");
+    again.unmount();
+    render(Sidebar);
+    expect(within(nav()).queryByRole("button", { name: /^nas/ })).toBeNull();
+    await Promise.all([...beforeQuit].map((f) => f()));
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
   });
 
@@ -1526,6 +1540,20 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(app.tabs).toEqual([]);
     await fireEvent.contextMenu(screen.getByText("nas"));
     expect(screen.queryByRole("menuitem", { name: "Go to session" })).toBeNull();
+  });
+
+  it("opening more than 10 sessions at once asks first", async () => {
+    app.profiles = Array.from({ length: 11 }, (_, i) => ({ ...structuredClone(PROFILES[0]), id: `m${i}`, name: `m-${i}`, group: "Many" }));
+    app.vault = "unlocked";
+    render(Sidebar);
+    for (const yes of [false, true]) {
+      await fireEvent.contextMenu(header(/^Many/));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Connect all" }));
+      expect(prompt.current).toMatchObject({ type: "confirm", title: "Open 11 sessions?" });
+      answer(prompt.current!, yes);
+      await flush();
+      expect(app.tabs).toHaveLength(yes ? 11 : 0);
+    }
   });
 
   it("group header: Set color for all, Connect all, Select all, New session in this group", async () => {

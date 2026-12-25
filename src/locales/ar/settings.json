@@ -104,7 +104,7 @@
   "settings.startMinimized": "البدء مصغّرًا في شريط النظام",
   "settings.startMinimizedHelp": "إبقاء النافذة مخفية في شريط النظام عند البدء التلقائي.",
   "settings.confirmCloseTab": "التأكيد قبل إغلاق علامات التبويب النشطة",
-  "settings.confirmCloseTabHelp": "طلب التأكيد عند إغلاق علامة تبويب بها جلسة نشطة.",
+  "settings.confirmCloseTabHelp": "طلب التأكيد عند إغلاق علامة تبويب بها جلسة نشطة، بما في ذلك سطح المكتب البعيد.",
   "settings.notifications": "إشعارات سطح المكتب",
   "settings.notifyDisconnect": "انقطاع الاتصال",
   "settings.notifyDisconnectHelp": "إشعار عند انقطاع أي اتصال في الخلفية.",

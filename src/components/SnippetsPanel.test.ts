@@ -46,7 +46,9 @@ describe("SnippetsPanel", () => {
   beforeEach(() => {
     toasts.length = 0;
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // A pending delete outlives the component
+    await Promise.all([...beforeLock].map((f) => f()));
     clearMocks();
     vi.restoreAllMocks();
   });
@@ -128,6 +130,28 @@ describe("SnippetsPanel", () => {
     app.tabs = [];
   });
 
+  it("Compose asks before it drops the command", async () => {
+    app.tabs = [{ id: "tab1", kind: "local", title: "one", layout: { cols: 1, rows: 1 }, panes: [{ id: "p1", termId: "t1" }] }] as unknown as typeof app.tabs;
+    app.vault = "unlocked";
+    try {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+      const modal = within(dialog("Compose"));
+      await fireEvent.input(modal.getByLabelText("Command"), { target: { value: "uptime" } });
+      await fireEvent.click(modal.getByRole("button", { name: "Cancel" }));
+      expect(openDialogs()).toHaveLength(1);
+      await fireEvent.click(modal.getByRole("button", { name: "Keep editing" }));
+      expect((modal.getByLabelText("Command") as HTMLInputElement).value).toBe("uptime");
+      await fireEvent.click(modal.getByRole("button", { name: "Cancel" }));
+      await fireEvent.click(modal.getByRole("button", { name: "Discard" }));
+      expect(openDialogs()).toEqual([]);
+      expect(m.called("term_write")).toBe(false);
+    } finally {
+      app.tabs = [];
+      app.vault = "loading";
+    }
+  });
+
   it("a vault lock closes the form and drops the typed command", async () => {
     setup();
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
@@ -135,6 +159,7 @@ describe("SnippetsPanel", () => {
     app.vault = "locked";
     await tick();
     expect(openDialogs()).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual(["The command you were writing was dropped when the app locked."]);
     app.vault = "unlocked";
     await tick();
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
@@ -419,11 +444,14 @@ describe("SnippetsPanel", () => {
       expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }, { snippets: [], base: [s2] }]);
     });
 
-    it("unmounting (section collapsed) commits a pending delete", async () => {
+    it("closing the panel keeps Undo; the delete runs when the toast expires", async () => {
       const { m, unmount } = setup();
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
       unmount();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(m.called("snippets_set")).toBe(false);
+      expect(undoToast()).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3000);
       expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }]);
     });
 

@@ -2,7 +2,7 @@
   import { tick, onDestroy, onMount, untrack } from "svelte";
   import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { ask, save as saveFile } from "@tauri-apps/plugin-dialog";
+  import { save as saveFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
     onRdpCapabilities,
@@ -18,7 +18,9 @@
   } from "../lib/api";
   import {
     app,
+    ask,
     attachDesktopFrameSink,
+    closeTab,
     connectRdpTab,
     connectVncTab,
     desktopSizes,
@@ -421,7 +423,10 @@
     const req = tab.rdpReq;
     const connId = tab.connId;
     if (connId && connected && engine !== "IronRDP" && (req?.microphone || req?.sharedFolder?.trim() || req?.printers || req?.smartcards)) {
-      const ok = await ask(t("desktop.redirectReconnect"), { title: t("desktop.viewOnly"), kind: "warning" }).catch(() => false);
+      const ok = await ask<boolean>(
+        { type: "confirm", title: t("desktop.viewOnly"), body: t("desktop.redirectReconnect"), action: t("app.reconnect") },
+        tab.id,
+      );
       if (!ok || !connected || tab.connId !== connId || app.vault === "locked") return;
       await disconnect();
       viewOnly = !viewOnly;
@@ -1529,6 +1534,18 @@
     (imeEl ?? canvasEl)?.focus();
   }
 
+  // A tab that comes to the front by itself (after one closed, from the palette) takes the keyboard, as a terminal does
+  let lastFocusSeq = app.focusSeq;
+  $effect(() => {
+    const changed = app.focusSeq !== lastFocusSeq;
+    lastFocusSeq = app.focusSeq;
+    if (!changed || app.activeId !== tab.id || !connected || app.vault === "locked") return;
+    if (document.querySelector("dialog[open]")) return;
+    const active = document.activeElement;
+    if (active?.closest("input, textarea, select, [contenteditable]") && !active.closest(".xterm")) return;
+    untrack(focusRemote);
+  });
+
   /** The focus ring is for keyboard users: whether the last input before the focus was a key */
   let lastInputWasKey = false;
   let focusRing = $state(false);
@@ -1837,8 +1854,13 @@
     const connId = tab.connId;
     if (!(await sendRdpChord(RDP_WIN_R))) return;
     try {
-      const ready = await ask(t("desktop.confirmMacro", { cmd }), { title: t("desktop.keyWinR") });
-      if (!ready || !canSendClipboard(connId)) return;
+      const ready = await ask<boolean>(
+        { type: "confirm", title: t("desktop.keyWinR"), body: t("desktop.confirmMacro", { cmd }), action: t("snippets.broadcastRun") },
+        tab.id,
+      );
+      if (!canSendClipboard(connId)) return;
+      // The Run box this opened does not stay behind
+      if (!ready) return void (await sendRdpChord([{ scancode: 0x01, extended: false }]));
       await api.rdpTypeText(connId, `${cmd}\n`);
     } catch (e) {
       toast(errorText(e), "error");
@@ -1902,11 +1924,21 @@
     if (!connId || !canSendClipboard(connId)) return;
     try {
       const text = await readLocalClipboard();
-      if (!text || !canSendClipboard(connId)) return;
+      if (!canSendClipboard(connId)) return;
+      if (!text) return toast(t("desktop.clipboardEmpty"), "info");
+      if (/[\r\n]/.test(text)) {
+        // Every line break is an Enter: what a remote shell gets runs
+        const count = text.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).length;
+        const title = t("terminal.multilinePasteTitle", { count });
+        if (!(await ask<boolean>({ type: "confirm", title, body: t("desktop.typeLines"), action: t("desktop.typeClipboard") }, tab.id))) return;
+        if (!canSendClipboard(connId)) return toast(t("desktop.typeStopped"), "error");
+      }
+      let skipped = 0;
       if (isRdp) {
         await api.rdpTypeText(connId, text);
       } else {
-        const keys = [...text.replace(/\r\n/g, "\n")]
+        const chars = [...text.replace(/\r\n/g, "\n")];
+        const keys = chars
           .map((ch) =>
             ch === "\n" || ch === "\r"
               ? 0xff0d
@@ -1915,13 +1947,15 @@
                 : keyEventToKeysym({ key: ch, code: "", location: 0 }),
           )
           .filter((sym) => sym !== null);
+        skipped = chars.length - keys.length;
         // In pieces: typing stops when the user leaves the tab, and the server is not flooded
         for (let i = 0; i < keys.length; i += TYPE_KEYS) {
-          if (!canSendClipboard(connId)) return;
+          if (!canSendClipboard(connId)) return toast(t("desktop.typeStopped"), "error");
           await api.vncTypeKeys(connId, keys.slice(i, i + TYPE_KEYS));
         }
       }
-      toast(t("desktop.clipboardTyped"), "success");
+      if (skipped) toast(t("desktop.typeSkipped", { count: skipped }), "info");
+      else toast(t("desktop.clipboardTyped"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -3730,9 +3764,15 @@
     {:else}
       <div class="grid h-full w-full place-items-center text-sm text-muted">
         {#if tab.connecting}
-          <span class="flex items-center gap-2" role="status">
-            <Icon name="refresh" class="animate-spin" />{t("app.connecting")}
-          </span>
+          <div class="flex flex-col items-center gap-3">
+            <span class="flex items-center gap-2" role="status">
+              <Icon name="refresh" class="animate-spin" />{t("app.connecting")}
+            </span>
+            <!-- A tab that never connected closes, as when its password prompt is cancelled -->
+            {#if !tab.connId && !tab.vncMeta}
+              <button type="button" class="btn btn-sm" onclick={() => closeTab(tab.id, false)}>{t("common.cancel")}</button>
+            {/if}
+          </div>
         {:else}
           <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
             <span class="flex items-center gap-2" role="status">

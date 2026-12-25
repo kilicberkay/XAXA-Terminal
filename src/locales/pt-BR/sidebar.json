@@ -129,6 +129,12 @@
   "sidebar.copySshCommand": "Copiar comando ssh",
   "sidebar.copyHost": "Copiar host",
   "sidebar.connectAll": "Conectar todas",
+  "sidebar.openManyTitle": {
+    "one": "Abrir {count} sessão?",
+    "many": "Abrir {count} sessões?",
+    "other": "Abrir {count} sessões?"
+  },
+  "sidebar.openManyBody": "Cada uma abre em sua própria aba, e todas fazem login ao mesmo tempo.",
   "sidebar.selectAll": "Selecionar todas",
   "sidebar.colorAll": "Cor para todas",
   "sidebar.newSessionInGroup": "Nova sessão neste grupo",

@@ -51,6 +51,10 @@
   "forwards.stopAllWarning": {
     "other": "将停止 {count} 个活动隧道。"
   },
+  "forwards.stopAllOthers": {
+    "other": "其中 {count} 个属于其他窗口。"
+  },
+  "forwards.stoppedSome": "已停止 {done}/{count} 个隧道：{error}",
   "forwards.stopped": "已停止的隧道",
   "forwards.restart": "重新启动",
   "forwards.restartLabel": "重新启动隧道 {addr}",

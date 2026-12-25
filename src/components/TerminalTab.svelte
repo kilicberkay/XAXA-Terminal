@@ -20,6 +20,7 @@
     paneShell,
     paneTarget,
     readStore,
+    closeTab,
     queuePaneCommand,
     requestClosePane,
     resetPaneSizes,
@@ -474,7 +475,11 @@
       {#snippet notConnected(pane?: Pane)}
         <div class="dark grid min-w-0 flex-1 place-items-center bg-term-bg text-sm text-muted {pane ? '' : 'col-span-full row-span-full'}">
           {#if tab.connecting || (pane ? pane.connecting : tab.panes.some((p) => p.connecting))}
-            <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+            <div class="flex flex-col items-center gap-3">
+              <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+              <!-- A tab that never connected closes, as when its password prompt is cancelled -->
+              {#if !pane}<button type="button" class="btn btn-sm" onclick={() => closeTab(tab.id, false)}>{t("common.cancel")}</button>{/if}
+            </div>
           {:else}
             <!-- First connection failed: offer retry instead of an endless "Connecting" -->
             <div class="flex flex-col items-center gap-3">

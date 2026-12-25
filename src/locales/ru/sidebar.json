@@ -137,6 +137,13 @@
   "sidebar.copySshCommand": "Копировать команду ssh",
   "sidebar.copyHost": "Копировать хост",
   "sidebar.connectAll": "Подключить все",
+  "sidebar.openManyTitle": {
+    "one": "Открыть {count} сессию?",
+    "few": "Открыть {count} сессии?",
+    "many": "Открыть {count} сессий?",
+    "other": "Открыть {count} сессии?"
+  },
+  "sidebar.openManyBody": "Каждая откроется в своей вкладке, и вход во все начнётся одновременно.",
   "sidebar.selectAll": "Выбрать все",
   "sidebar.colorAll": "Цвет для всех",
   "sidebar.newSessionInGroup": "Новый сеанс в этой группе",

@@ -12,7 +12,7 @@ vi.hoisted(() => {
 });
 
 import type { ClipEdit, ClipEntry } from "../lib/api";
-import { app, openLocal, paneActions } from "../lib/app.svelte";
+import { app, openLocal, paneActions, setPaneTerm } from "../lib/app.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import { drawer } from "../lib/drawer.svelte";
 import { settings } from "../lib/settings.svelte";
@@ -172,11 +172,17 @@ describe("ClipboardPanel", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Focus a terminal to paste into"]);
     openLocal(null);
     const pane = app.tabs[0].panes[0];
+    setPaneTerm(pane, "t1");
     const paste = vi.fn();
     paneActions.set(pane.id, { paste } as unknown as Parameters<typeof paneActions.set>[1]);
     try {
       await fireEvent.click(screen.getByRole("button", { name: "Paste into terminal: echo hi" }));
       expect(paste).toHaveBeenCalledWith("echo hi");
+      pane.termId = null; // its shell ended
+      toasts.length = 0;
+      await fireEvent.click(screen.getByRole("button", { name: "Paste into terminal: echo hi" }));
+      expect(paste).toHaveBeenCalledOnce();
+      expect(toasts).toHaveLength(1);
     } finally {
       paneActions.delete(pane.id);
     }
@@ -187,6 +193,19 @@ describe("ClipboardPanel", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save as snippet: systemctl status nginx" }));
     expect(drawer.open).toBe("snippets");
     expect(drawer.snippetDraft).toBe("systemctl status nginx");
+  });
+
+  it("a deleted entry comes back with Undo, pinned as it was", async () => {
+    const { m } = await setup([entry("1", "one", { pinned: true }), entry("2", "two")]);
+    await fireEvent.click(screen.getByRole("button", { name: "Delete: one" }));
+    await flush();
+    expect(rowTexts()).toEqual(["two"]);
+    expect(toasts.at(-1)!.message).toBe("Deleted: one");
+    toasts.at(-1)!.action!.run();
+    await flush();
+    expect(rowTexts()).toEqual(["one", "two"]);
+    expect(screen.getByRole("button", { name: "Pin: one" }).getAttribute("aria-pressed")).toBe("true");
+    expect(m.argsOf("clipboard_edit").at(-1)).toEqual({ edit: { pin: { id: "1", pinned: true } } });
   });
 
   it("pin, delete (focus moves on) and clear with or without pinned", async () => {

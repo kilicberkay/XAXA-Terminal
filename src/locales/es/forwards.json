@@ -53,6 +53,12 @@
     "many": "Se detendrán {count} de túneles activos.",
     "other": "Se detendrán {count} túneles activos."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} de ellos pertenece a otra ventana.",
+    "many": "{count} de ellos pertenecen a otras ventanas.",
+    "other": "{count} de ellos pertenecen a otras ventanas."
+  },
+  "forwards.stoppedSome": "Túneles detenidos: {done} de {count}: {error}",
   "forwards.stopped": "Túneles detenidos",
   "forwards.restart": "Reiniciar",
   "forwards.restartLabel": "Reiniciar el túnel {addr}",

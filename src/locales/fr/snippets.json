@@ -1,6 +1,7 @@
 {
   "snippets.compose": "Brouillon",
   "snippets.targetGone": "Non envoyé : le terminal de destination est fermé.",
+  "snippets.textDropped": "La commande en cours de rédaction a été supprimée au verrouillage de l’application.",
   "snippets.targets": "Volet actif de chaque onglet",
   "snippets.sendDraft": "Envoyer ({count})",
   "snippets.new": "Nouvelle commande",

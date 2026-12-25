@@ -153,6 +153,15 @@
   "sidebar.copySshCommand": "نسخ أمر ssh",
   "sidebar.copyHost": "نسخ المضيف",
   "sidebar.connectAll": "اتصال بالكل",
+  "sidebar.openManyTitle": {
+    "zero": "فتح {count} جلسة؟",
+    "one": "فتح جلسة واحدة ({count})؟",
+    "two": "فتح جلستين ({count})؟",
+    "few": "فتح {count} جلسات؟",
+    "many": "فتح {count} جلسة؟",
+    "other": "فتح {count} جلسة؟"
+  },
+  "sidebar.openManyBody": "تُفتح كل واحدة في علامة تبويب خاصة بها، وتسجّل جميعها الدخول في آن واحد.",
   "sidebar.selectAll": "تحديد الكل",
   "sidebar.colorAll": "تعيين اللون للكل",
   "sidebar.newSessionInGroup": "جلسة جديدة في هذه المجموعة",

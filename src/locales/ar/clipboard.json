@@ -33,6 +33,7 @@
   "clipboard.pinned": "مثبّت",
   "clipboard.delete": "حذف",
   "clipboard.deleteFor": "حذف: {text}",
+  "clipboard.deleted": "حُذف: {text}",
   "clipboard.expand": "عرض النص كاملًا",
   "clipboard.collapse": "إخفاء النص الكامل",
   "clipboard.expandFor": "عرض النص كاملًا: {text}"

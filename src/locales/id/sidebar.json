@@ -113,6 +113,10 @@
   "sidebar.copySshCommand": "Salin perintah ssh",
   "sidebar.copyHost": "Salin host",
   "sidebar.connectAll": "Hubungkan semua",
+  "sidebar.openManyTitle": {
+    "other": "Buka {count} sesi?"
+  },
+  "sidebar.openManyBody": "Masing-masing terbuka di tab sendiri, dan semuanya masuk sekaligus.",
   "sidebar.selectAll": "Pilih semua",
   "sidebar.colorAll": "Atur warna untuk semua",
   "sidebar.newSessionInGroup": "Sesi baru di grup ini",

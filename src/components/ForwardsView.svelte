@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
+  import { api, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { activeTab, app, loadProfiles } from "../lib/app.svelte";
   import { locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
-  import { forgetStopped, forwardChanges, noteStopped, sameForward, startForward, stopForward, stoppedForwards } from "../lib/forwards.svelte";
+  import { forgetStopped, forwardChanges, sameForward, startForward, stopForward, stoppedForwards } from "../lib/forwards.svelte";
   import { record } from "../lib/history.svelte";
   import { formatSize, isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
@@ -28,6 +28,8 @@
   // One that runs again (restarted after a reconnect) is not stopped
   const stopped = $derived(stoppedForwards.filter((s) => !forwards.some((f) => f.connId === s.connId && sameForward(f.spec, s.spec))));
   let stopAllOpen = $state(false);
+  /** Listed too, so "Stop all" stops them as well */
+  const elsewhere = $derived(forwards.filter((f) => !known(f.connId)).length);
 
   /** The selected connection's server (saved session, else its label): a reconnect gives it a new connection id */
   const serverOf = (id: string): string | undefined => app.connections[id]?.profileId ?? connections.find((c) => c.connId === id)?.label;
@@ -159,8 +161,9 @@
     stopAllOpen = false;
     const list = [...forwards];
     const results = await Promise.allSettled(list.map(stopForward));
-    const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-    if (firstErr) toast(errorText(firstErr.reason), "error");
+    const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed.length)
+      toast(t("forwards.stoppedSome", { done: list.length - failed.length, count: list.length, error: errorText(failed[0].reason) }), "error");
   }
 
   function loadIntoForm(f: ActiveForward) {
@@ -187,8 +190,6 @@
 
   onMount(() => {
     void load();
-    let unlisten: (() => void) | undefined;
-    let destroyed = false;
     let refreshing = false;
     const timer = setInterval(async () => {
       if (refreshing || !forwards.length || document.hidden || !shown) return;
@@ -199,20 +200,9 @@
         refreshing = false;
       }
     }, 2000);
-    onForwardClosed((ev) => {
-      const ended = forwards.find((f) => f.id === ev.forwardId);
-      if (ended) noteStopped(ended);
-      if (ev.error) toast(t("forwards.closed", { error: errorText(ev.error) }), "error");
-      void load();
-    }).then(
-      (fn) => (destroyed ? fn() : (unlisten = fn)),
-      (e) => console.error("forward-closed listener failed:", e),
-    );
     return () => {
       clearInterval(timer);
-      destroyed = true;
       request++;
-      unlisten?.();
     };
   });
 </script>
@@ -509,4 +499,5 @@
 
 <ConfirmDialog bind:open={stopAllOpen} title={t("forwards.stopAllTitle")} action={t("forwards.stopAll")} icon="stop" onconfirm={stopAll}>
   <p class="text-fg-2">{t("forwards.stopAllWarning", { count: forwards.length })}</p>
+  {#if elsewhere}<p class="mt-2 text-fg-2">{t("forwards.stopAllOthers", { count: elsewhere })}</p>{/if}
 </ConfirmDialog>

@@ -1508,7 +1508,7 @@ const hasAgent = (pane: Pane): boolean => livePane(pane) && !!pane.agent && !pan
 const hasAgentTabs = (tabs: Tab[]): boolean => tabs.some((tab) => tab.panes.some(hasAgent));
 
 const hasLiveTabs = (tabs: Tab[]): boolean =>
-  tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected"));
+  tabs.some((t) => t.panes.some(livePane) || ((t.kind === "ssh" || t.kind === "vnc" || t.kind === "rdp") && tabStatus(t) === "connected"));
 
 /** Running agents and work that would be lost need confirmation regardless of the general close setting */
 export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
@@ -1702,7 +1702,11 @@ export function closeTab(id: string, remember = true): void {
   if (!tab) return;
   for (const p of tab.panes) cancelPaneCommand(p.id);
   tabErrorToasts.delete(id);
+  const again = reopened.get(id);
+  reopened.delete(id);
   if (remember) rememberClosed(tab);
+  // Reopened but never connected: the next try opens the same tab, not an older one
+  else if (again && !tab.connId) closedTabs.push(again);
   if (remember && (tabReq(tab) || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (ownsConn(tab.kind)) {
@@ -2289,6 +2293,8 @@ export function duplicateTab(tab: Tab): void {
 const MAX_CLOSED = 10;
 export type ClosedTab = LaunchParams & { projectSpace?: boolean; renamed: boolean; color: ProfileColor | null };
 const closedTabs = $state<ClosedTab[]>([]);
+/** Tab id → what it was reopened from */
+const reopened = new Map<string, ClosedTab>();
 export const closedTabCount = (): number => closedTabs.length;
 
 type SecretField = "secret" | "saveSecret" | "jumpSecrets" | "proxySecret" | "saveProxySecret";
@@ -2337,7 +2343,8 @@ function rememberClosed(tab: Tab): void {
 export function reopenClosedTab(): void {
   const src = closedTabs.pop();
   if (!src) return void toast(tr("tabs.noClosedTabs"));
-  reopenTab(src);
+  const tab = reopenTab(src);
+  if (tab) reopened.set(tab.id, src);
 }
 
 /** After a terminal closed: a new shell in the same place (what ran in it is gone) */
@@ -2346,7 +2353,7 @@ function offerReopen(run: () => void): void {
 }
 
 /** Opens a closed tab from its snapshot (reopen shortcut, History); secrets are asked for as usual */
-export function reopenTab(snapshot: ClosedTab): void {
+export function reopenTab(snapshot: ClosedTab): Tab | undefined {
   const src: ClosedTab = {
     ...snapshot,
     req: snapshot.req && { ...snapshot.req, secret: null, saveSecret: false },
@@ -2361,6 +2368,7 @@ export function reopenTab(snapshot: ClosedTab): void {
   if (src.projectSpace === true && tab.kind === "local") tab.projectSpace = true;
   if (src.renamed) renameTab(tab.id, src.title);
   if (src.color) tab.color = src.color;
+  return tab;
 }
 
 export const inProjects = (tab: Tab): boolean =>
@@ -2568,13 +2576,9 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
         action: tr("terminal.closeHiddenAction"),
       });
   if (!ok || !app.tabs.includes(tab)) return;
-  // The layout may have changed while the dialog was open: close the current hidden ones
-  const keep = tab.panes.slice(0, capacity(tab.layout));
-  const dropped = tab.panes.slice(keep.length).map(paneConn);
-  tab.panes = keep;
-  for (const c of new Set(dropped)) if (c) releaseConn(c);
-  if (!keep.some((p) => p.id === tab.focusedPane)) tab.focusedPane = keep[0].id;
-  if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
+  // Those the question was about and that are still hidden: the layout may have changed meanwhile
+  const now = hiddenPanes(tab);
+  for (const p of hidden) if (now.includes(p)) closePane(tab, p.id);
 }
 
 /** Closing the last pane asks as for closing the whole tab. `reopenToast`: offer to open the closed terminal again */
@@ -3642,6 +3646,34 @@ export function disconnectSession(session: LiveSession): void {
     return;
   }
   if (session.tabId) closeTab(session.tabId);
+}
+
+/** Where a saved session is open: its own tabs, and its panes in other tabs */
+export const profileSessions = (id: string): { tab: Tab; pane?: Pane }[] =>
+  app.tabs.flatMap((tab): { tab: Tab; pane?: Pane }[] =>
+    tabProfileId(tab) === id ? [{ tab }] : tab.panes.filter((p) => paneProfileId(tab, p) === id).map((pane) => ({ tab, pane })),
+  );
+
+/** Disconnects a saved session everywhere; terminals of other servers in the same tab stay open */
+export async function disconnectProfile(id: string): Promise<void> {
+  const open = profileSessions(id);
+  const own = (tab: Tab) => tab.panes.filter((p) => paneProfileId(tab, p) === id);
+  const mixed = open.filter((s) => !s.pane && own(s.tab).length < s.tab.panes.length).map((s) => s.tab);
+  const tabs = open.filter((s) => !s.pane && !mixed.includes(s.tab)).map((s) => s.tab);
+  const panes = [...open.filter((s) => s.pane), ...mixed.flatMap((tab) => own(tab).map((pane) => ({ tab, pane })))] as { tab: Tab; pane: Pane }[];
+  const list = panes.map((s) => s.pane);
+  const conns = connsClosedWith(tabs, list);
+  for (const tab of mixed) if (tab.connId) conns.add(tab.connId);
+  const live = hasLiveTabs(tabs) || mixed.some((tab) => tabStatus(tab) === "connected") || list.some(livePane);
+  if (!(await confirmLive(live, pendingWork(conns), hasAgentTabs(tabs) || list.some(hasAgent)))) return;
+  for (const tab of tabs) closeTab(tab.id);
+  for (const { tab, pane } of panes) if (tab.panes.includes(pane)) closePane(tab, pane.id);
+  for (const tab of mixed) {
+    const connId = tab.connId;
+    if (!connId || !app.tabs.includes(tab)) continue;
+    tab.connId = null;
+    trackConnClose(releaseConn(connId));
+  }
 }
 
 /** A connection closed for good: its transfers and kept editor text go with it (resolves after part cleanup) */
@@ -5795,7 +5827,7 @@ class PromptState {
 export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
-function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
+export function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
   if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner) && !profileWaiters.has(owner))) {
     return Promise.resolve(null);
   }

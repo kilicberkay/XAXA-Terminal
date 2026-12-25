@@ -33,6 +33,7 @@
   "clipboard.pinned": "Sabitlendi",
   "clipboard.delete": "Sil",
   "clipboard.deleteFor": "Sil: {text}",
+  "clipboard.deleted": "Silindi: {text}",
   "clipboard.expand": "Metnin tamamını göster",
   "clipboard.collapse": "Metnin tamamını gizle",
   "clipboard.expandFor": "Metnin tamamını göster: {text}"

@@ -53,6 +53,12 @@
     "many": "{count} de tunnels actifs seront arrêtés.",
     "other": "{count} tunnels actifs seront arrêtés."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} d’entre eux appartient à une autre fenêtre.",
+    "many": "{count} d’entre eux appartiennent à d’autres fenêtres.",
+    "other": "{count} d’entre eux appartiennent à d’autres fenêtres."
+  },
+  "forwards.stoppedSome": "Tunnels arrêtés : {done} sur {count} : {error}",
   "forwards.stopped": "Tunnels arrêtés",
   "forwards.restart": "Redémarrer",
   "forwards.restartLabel": "Redémarrer le tunnel {addr}",

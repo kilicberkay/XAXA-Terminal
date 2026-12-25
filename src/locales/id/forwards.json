@@ -51,6 +51,10 @@
   "forwards.stopAllWarning": {
     "other": "{count} tunnel aktif akan dihentikan."
   },
+  "forwards.stopAllOthers": {
+    "other": "{count} di antaranya milik jendela lain."
+  },
+  "forwards.stoppedSome": "{done} dari {count} tunnel dihentikan: {error}",
   "forwards.stopped": "Tunnel yang dihentikan",
   "forwards.restart": "Mulai ulang",
   "forwards.restartLabel": "Mulai ulang tunnel {addr}",

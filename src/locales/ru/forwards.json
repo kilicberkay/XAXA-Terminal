@@ -54,6 +54,13 @@
     "many": "Будут остановлены {count} активных туннелей.",
     "other": "Будут остановлены {count} активного туннеля."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} из них относится к другому окну.",
+    "few": "{count} из них относятся к другим окнам.",
+    "many": "{count} из них относятся к другим окнам.",
+    "other": "{count} из них относятся к другим окнам."
+  },
+  "forwards.stoppedSome": "Остановлено туннелей: {done} из {count}: {error}",
   "forwards.stopped": "Остановленные туннели",
   "forwards.restart": "Перезапустить",
   "forwards.restartLabel": "Перезапустить туннель {addr}",

@@ -51,6 +51,10 @@
   "forwards.stopAllWarning": {
     "other": "{count} etkin tünel durdurulacak."
   },
+  "forwards.stopAllOthers": {
+    "other": "{count} tanesi başka pencerelere ait."
+  },
+  "forwards.stoppedSome": "{count} tünelden {done} tanesi durduruldu: {error}",
   "forwards.stopped": "Durdurulan tüneller",
   "forwards.restart": "Yeniden başlat",
   "forwards.restartLabel": "{addr} tünelini yeniden başlat",

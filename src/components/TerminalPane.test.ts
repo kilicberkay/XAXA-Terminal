@@ -200,6 +200,24 @@ describe("ZMODEM", () => {
     expect(screen.getByText("Download…")).toBeTruthy();
   });
 
+  it("an offer stays while the pane is out of view, and is declined when nobody answers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { ipc, outputs } = await mountLocal();
+    outputs[0].onmessage(new TextEncoder().encode(download).buffer as ArrayBuffer);
+    await flush();
+    const id = app.activeId;
+    app.activeId = "other";
+    await flush();
+    expect(screen.queryByText("Download…")).toBeNull();
+    app.activeId = id;
+    await flush();
+    expect(screen.getByText("Download…")).toBeTruthy();
+    expect(ipc.called("term_write")).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(screen.queryByText("Download…")).toBeNull();
+    expect(ipc.argsOf("term_write")).toEqual([stopped]);
+  });
+
   it("works on a serial port", async () => {
     const outputs: Output[] = [];
     mockApi({ serial_open: (a) => (outputs.push(a.onData as Output), "ser1") });
@@ -1585,6 +1603,23 @@ describe("TerminalPane — clipboard", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Paste without line breaks" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
+  });
+
+  it("a second paste does not replace the text the open question is about; an ended pane says so", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("first 1\nfirst 2");
+    const { ipc, term, pane } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    paneActions.get(pane.id)!.paste!("second 1\nsecond 2");
+    await flush();
+    expect(screen.getByRole("alertdialog").textContent).toContain("first 1");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    pane.termId = null;
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+    expect(toasts.at(-1)?.message).toBe("Open a terminal first");
   });
 
   it.each(["echo 1\recho 2\r", "echo 1\r\necho 2\r", "echo 1\recho 2\n"])(

@@ -51,6 +51,12 @@
   "desktop.keyPrintScreen": "Ekran Görüntüsü (PrtSc)",
   "desktop.typeClipboard": "Panoyu tuşlayarak yapıştır",
   "desktop.clipboardTyped": "Pano uzak ekrana tuşlandı",
+  "desktop.clipboardEmpty": "Panoda tuşlanacak metin yok.",
+  "desktop.typeLines": "Her satır sonu Enter olarak tuşlanır; uzaktaki bir komut istemi satırları tek tek çalıştırır.",
+  "desktop.typeStopped": "Tuşlama sona varmadan durdu: sekmeden çıkıldı veya bağlantı değişti.",
+  "desktop.typeSkipped": {
+    "other": "Pano tuşlandı; tuşu olmayan {count} karakter atlandı."
+  },
   "desktop.clipboardSync": "Pano senkronizasyonu",
   "desktop.clipboardSyncOn": "Pano senkronizasyonu açık",
   "desktop.clipboardSyncOff": "Pano senkronizasyonu kapalı",

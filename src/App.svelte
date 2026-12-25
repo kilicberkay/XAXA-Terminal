@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermEcho, onTermExit, onVaultConflict, onVaultForeign, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onForwardClosed, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onRdpNativeSaved, onSshClosed, onSshSign, onSshWarning, onTermEcho, onTermExit, onVaultConflict, onVaultForeign, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -64,6 +64,7 @@
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, ui, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { dismiss, errorText, toast, toasts } from "./lib/toast.svelte";
+  import { handleForwardClosed } from "./lib/forwards.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
@@ -209,9 +210,22 @@
     document.querySelector<HTMLElement>(`[data-disconnect="${CSS.escape(sessionId)}"]`)?.focus();
   }
 
-  function disconnect(session: LiveSession): void {
-    void endConfirm(session.id);
+  /** The row goes: focus moves to the next one, else to the drawer's button in the status bar */
+  async function disconnect(session: LiveSession): Promise<void> {
+    const at = liveSessions().findIndex((s) => s.id === session.id);
+    confirmDisconnect = null;
     disconnectSession(session);
+    await tick();
+    const rest = [...document.querySelectorAll<HTMLElement>("[data-disconnect]")].filter((b) => b.dataset.disconnect !== session.id);
+    (rest[Math.min(at, rest.length - 1)] ?? document.querySelector<HTMLElement>('[data-drawer-toggle="connections"]'))?.focus();
+  }
+
+  /** A question the user can see: the paste question of a pane out of view must not block the keys everywhere else */
+  function questionOpen(): boolean {
+    const pane = activeTab()?.focusedPane;
+    return !!document.querySelector(
+      `dialog[open]${pane ? `, [data-pane="${CSS.escape(pane)}"] [role="alertdialog"][aria-modal="true"]` : ""}`,
+    );
   }
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
@@ -227,6 +241,7 @@
       onTermExit(handleTermExit),
       onTermEcho(handleTermEcho),
       onSshClosed(handleSshClosed),
+      onForwardClosed((e) => handleForwardClosed(e, app.connections)),
       onSshWarning(handleSshWarning),
       onSshSign(handleSshSign),
       onFtpClosed(handleFtpClosed),
@@ -390,7 +405,7 @@
       // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
       const digit = /^Digit[1-9]$/.test(e.code) && (macCommand || (e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")));
       if (arrow || digit) {
-        if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
+        if (questionOpen()) return;
         // In RTL the grid columns run right to left
         const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
         if (!arrow) switchTab(e.code);
@@ -403,7 +418,7 @@
 
     const combo = comboOf(e);
     if (!combo) return;
-    const dialogOpen = !!document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]');
+    const dialogOpen = questionOpen();
     // Keys don't trigger actions while a shortcut is being recorded (settings)
     if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
     // Plain Ctrl+letter/digit belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal.
@@ -677,7 +692,7 @@
                     <button type="button" class="btn btn-xs" {@attach (el) => el.focus()} onclick={() => endConfirm(s.id)}>
                       {t("common.cancel")}
                     </button>
-                    <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(s)}>
+                    <button type="button" class="btn btn-xs btn-danger" onclick={() => void disconnect(s)}>
                       {t("drawer.disconnectConfirm")}
                     </button>
                   {:else}

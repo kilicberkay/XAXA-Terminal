@@ -52,6 +52,11 @@
     "one": "{count} aktiver Tunnel wird gestoppt.",
     "other": "{count} aktive Tunnel werden gestoppt."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} davon gehört zu einem anderen Fenster.",
+    "other": "{count} davon gehören zu anderen Fenstern."
+  },
+  "forwards.stoppedSome": "{done} von {count} Tunneln beendet: {error}",
   "forwards.stopped": "Gestoppte Tunnel",
   "forwards.restart": "Neu starten",
   "forwards.restartLabel": "Tunnel {addr} neu starten",
