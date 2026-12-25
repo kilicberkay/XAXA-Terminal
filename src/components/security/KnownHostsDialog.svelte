@@ -54,12 +54,14 @@
   }
 
   async function remove(): Promise<void> {
-    if (!target || busy) return;
+    const h = target;
+    if (!h || busy) return;
     busy = true;
     try {
-      await api.knownHostsRemove(target.host, target.fingerprint);
-      toast(t("security.khRemoved", { host: hostName(target.host) }), "success");
-      confirmOpen = false;
+      await api.knownHostsRemove(h.host, h.fingerprint);
+      toast(t("security.khRemoved", { host: hostName(h.host) }), "success");
+      // Another host may have been asked about meanwhile
+      if (target === h) confirmOpen = false;
       await load();
     } catch (e) {
       toast(errorText(e), "error");

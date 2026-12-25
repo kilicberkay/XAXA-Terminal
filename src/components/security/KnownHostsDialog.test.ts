@@ -208,6 +208,23 @@ describe("KnownHostsDialog", () => {
     expect(hostsInTable()).toEqual(["[db.example.com]:2222", "192.0.2.5"]);
   });
 
+  it("a removal that ends after another host was asked about names its own host and leaves that question open", async () => {
+    let done!: () => void;
+    mockApi({ known_hosts_list: () => HOSTS, known_hosts_remove: () => new Promise<void>((r) => (done = r)) });
+    render(KnownHostsDialog, { open: true });
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove key for web.example.com" }));
+    const confirm = screen.getByRole("dialog", { name: "Remove key" }) as HTMLDialogElement;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove key for 192.0.2.5" }));
+    done();
+    await flush();
+    expect(lastToast()?.message).toContain("web.example.com");
+    expect(confirm.open).toBe(true);
+    expect(confirm.textContent).toContain("192.0.2.5");
+  });
+
   it("if removal fails the confirmation stays open and the error is reported", async () => {
     mockApi({ known_hosts_list: () => HOSTS, known_hosts_remove: () => Promise.reject("could not write known_hosts") });
     render(KnownHostsDialog, { open: true });

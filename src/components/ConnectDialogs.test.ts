@@ -579,6 +579,19 @@ describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
     expect(api.argsOf("ssh_auth_respond")).toEqual([{ pendingId: "pend-42", responses: ["287082", "", ""] }]);
   });
 
+  it("a one-time code that comes late does not go into the next server's prompt", async () => {
+    let code!: (v: unknown) => void;
+    mockApi({ totp_code: () => new Promise((r) => (code = r)) });
+    render(ConnectDialogs);
+    const p: Prompt = { type: "interactive", hop: "target", target: "root@a", name: "", instructions: "", prompts: [{ text: "Code:", echo: true }], totpProfileId: "p1" };
+    await ask(p);
+    await fireEvent.click(btn("Fill TOTP code"));
+    await ask({ ...p, target: "root@b" });
+    code({ code: "287082", remainingSecs: 9 });
+    await flush();
+    expect((screen.getByLabelText("Code:") as HTMLInputElement).value).toBe("");
+  });
+
   it("the title names the host for a jump host", async () => {
     render(ConnectDialogs);
     await ask({ type: "interactive", hop: "jump", target: "deploy@bastion.example", name: "", instructions: "", prompts: [] });

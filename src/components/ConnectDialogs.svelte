@@ -57,8 +57,11 @@
 
   /** Fills the first code-like field (else the first field) with the profile's current TOTP code */
   async function fillTotp(profileId: string, prompts: { text: string }[]): Promise<void> {
+    const asked = prompt.current;
     try {
       const { code } = await api.totpCode(profileId);
+      // The next server's prompt has the same field ids
+      if (prompt.current !== asked) return;
       const i = Math.max(0, prompts.findIndex((q) => codeLike(q.text)));
       const input = document.getElementById(`interactive-${i}`) as HTMLInputElement | null;
       if (!input) return;
