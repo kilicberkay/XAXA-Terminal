@@ -601,7 +601,7 @@
     setMultiExec(true);
     await Promise.allSettled(opening);
     // None of them connected (a lock keeps the tab with its reason): neither the tab nor broadcast input stays for the next terminals
-    if (app.vault === "unlocked" && !tab.connId && !tab.connecting && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
+    if (app.vault !== "locked" && !tab.connId && !tab.connecting && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
     if (!before && !app.tabs.includes(tab) && !app.tabs.some((x) => x.panes.some((p) => p.joined))) app.multiExec = false;
   }
 

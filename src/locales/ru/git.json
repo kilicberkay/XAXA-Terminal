@@ -24,6 +24,7 @@
   "git.newWorktree": "Новое рабочее дерево…",
   "git.newWorktreeTitle": "Новое рабочее дерево",
   "git.branchName": "Новая ветка",
+  "git.branchField": "Имя ветки",
   "git.base": "Начать с",
   "git.worktreeWhere": "Создаётся в папке {folder} рядом с репозиторием и открывается в новой вкладке.",
   "git.worktrees": "Существующие рабочие деревья",

@@ -10,12 +10,13 @@
   import { api, type GitBranch, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
   import { app, markAgentSeen } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import { folderHead, forceRefreshRepo, projectKey, repoChanges } from "../lib/projects.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { viewAction, viewKey, type ActionId } from "../lib/leaderKeys";
   import { keyHint, keyLabel } from "../lib/settings.svelte";
   import DiffView from "./fm/DiffView.svelte";
+  import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import GitBranchDialog from "./GitBranchDialog.svelte";
   import { openGitWorktree } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
@@ -248,7 +249,7 @@
   const actions: Partial<Record<ActionId, () => void>> = {
     commit: () => content?.querySelector<HTMLElement>("[data-commit]")?.focus(),
     stageAll: () => unstagedFiles.length && stageAll(),
-    switchBranch: () => content?.querySelector<HTMLElement>("[data-branches]")?.focus(),
+    switchBranch: openBranches,
     newBranch: () => (creating = true),
     newWorktree: () => openGitWorktree({ root, distro, shell, name, branch: currentBranch || "HEAD" }),
     gitFetch: () => void syncRemote("fetch"),
@@ -261,6 +262,8 @@
   function onkeydown(e: KeyboardEvent): void {
     const dialog = content?.closest("dialog");
     const target = e.target as Element;
+    // The branch menu has its own keys
+    if (target.closest?.('[role="menu"]')) return;
     // The new branch dialog on top has its own keys; with the focus lost the key arrives at the body
     if (!dialog || (target.closest?.("dialog") ?? (creating ? null : dialog)) !== dialog || e.isComposing) return;
     // A held key presses a button again and again: that must not answer the question its first press asked
@@ -321,6 +324,7 @@
     const el = at && content?.querySelector<HTMLElement>(`${at}:not(:disabled)`);
     if (el) el.focus();
     else focusRow();
+    if (start === "switchBranch") openBranches();
   });
 
   /** The last read files, so going to one shows it at once; it is still read again then. Oldest first. */
@@ -447,14 +451,20 @@
     );
   }
 
-  async function switchBranch(e: Event): Promise<void> {
-    const select = e.currentTarget as HTMLSelectElement;
-    const target = select.value;
-    if (!target || target === currentBranch) return;
-    if (await runGitAction(`checkout:${target}`, () => api.gitCheckout(root, distro, target, false))) return;
-    // HEAD did not move (e.g. the branch is checked out in another worktree): show the branch commits still go to
-    select.value = currentBranch;
-    loadBranches();
+  async function switchBranch(target: string): Promise<void> {
+    if (target === currentBranch) return;
+    if (!(await runGitAction(`checkout:${target}`, () => api.gitCheckout(root, distro, target, false)))) loadBranches();
+  }
+
+  /** A menu, not a select: there an arrow key alone would check the next branch out */
+  let branchMenu = $state<{ button: HTMLElement; items: MenuItem[] } | null>(null);
+  function openBranches(): void {
+    const button = content?.querySelector<HTMLElement>("[data-branches]");
+    if (!button || !branches.length) return;
+    branchMenu = {
+      button,
+      items: branches.map((b) => ({ label: b.name, icon: "git-branch", checked: b.current, run: () => void switchBranch(b.name) })),
+    };
   }
 
   async function syncRemote(op: "fetch" | "pull" | "push"): Promise<void> {
@@ -494,24 +504,21 @@
         {#if branches.length > 0}
           <div class="flex items-center gap-1.5">
             <Icon name="git-branch" size={13} class="text-muted" />
-            <select
-              class="field field-sm h-7 w-auto max-w-[14rem] truncate py-0 font-mono text-xs"
+            <button
+              type="button"
+              class="field field-sm flex h-7 w-auto max-w-[14rem] items-center gap-1.5 py-0 font-mono text-xs"
               dir="ltr"
               data-branches
-              title={keyHint(currentBranch, viewKey("switchBranch"))}
+              title={keyHint(t("git.switchBranch"), viewKey("switchBranch"))}
               aria-keyshortcuts={viewKey("switchBranch")}
-              aria-label={t("git.switchBranch")}
-              value={currentBranch}
+              aria-haspopup="menu"
+              aria-expanded={!!branchMenu}
+              aria-label={`${t("git.switchBranch")}: ${currentBranch || "HEAD"}`}
               disabled={!!busyOp}
-              onchange={switchBranch}
+              onclick={(e) => !closedByPress(e.currentTarget) && openBranches()}
             >
-              {#if !currentBranch}
-                <option value="" disabled>HEAD</option>
-              {/if}
-              {#each branches as b (b.name)}
-                <option value={b.name}>{b.name}</option>
-              {/each}
-            </select>
+              <span class="truncate">{currentBranch || "HEAD"}</span><Icon name="chevron-down" size={12} class="shrink-0 text-muted" />
+            </button>
             {@render key(viewKey("switchBranch"))}
             <button type="button" class="btn btn-sm h-7 gap-1.5 px-2 text-xs" disabled={!!busyOp} aria-keyshortcuts={viewKey("newBranch")} onclick={actions.newBranch}>
               {t("git.branchName")}{@render key(viewKey("newBranch"))}
@@ -745,7 +752,7 @@
                 aria-describedby={hasConflicts ? `${uid}-conflicts` : undefined}
               >
                 {stagedFiles.length ? t("git.commitStaged", { count: stagedFiles.length }) : t("git.commitAll")}
-                <span class="font-mono text-[10px] opacity-75" dir="ltr" aria-hidden="true">{keyLabel("Ctrl+Enter")}</span>
+                <span class="font-mono text-[10px]" dir="ltr" aria-hidden="true">{keyLabel("Ctrl+Enter")}</span>
               </button>
               {#if hasConflicts}
                 <p id="{uid}-conflicts" class="text-xs text-muted">{t("git.resolveConflicts")}</p>
@@ -863,6 +870,10 @@
       </div>
     {/if}
   </div>
+  {#if branchMenu}
+    {@const r = branchMenu.button.getBoundingClientRect()}
+    <ContextMenu x={isRtl() ? r.right : r.left} y={r.bottom + 4} button={branchMenu.button} items={branchMenu.items} onclose={() => (branchMenu = null)} />
+  {/if}
   {#if creating}
     <GitBranchDialog {root} {distro} {name} base={currentBranch || "HEAD"} onclose={() => (creating = false)} />
   {/if}

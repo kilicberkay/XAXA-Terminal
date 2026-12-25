@@ -3,6 +3,7 @@
   "palette.placeholder": "Введите команду, сессию, вкладку или сниппет…",
   "palette.results": "Команды",
   "palette.noResults": "Подходящих команд нет",
+  "palette.notHere": "{name}: здесь недоступно",
   "palette.tabs": "Открытые вкладки",
   "palette.activeTab": "Активна",
   "palette.profiles": "Сессии",

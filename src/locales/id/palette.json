@@ -3,6 +3,7 @@
   "palette.placeholder": "Ketik perintah, sesi, tab, atau cuplikan…",
   "palette.results": "Perintah",
   "palette.noResults": "Tidak ada perintah yang cocok",
+  "palette.notHere": "{name}: tidak tersedia di sini",
   "palette.tabs": "Tab Terbuka",
   "palette.activeTab": "Aktif",
   "palette.profiles": "Sesi",

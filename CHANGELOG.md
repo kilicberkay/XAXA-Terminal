@@ -31,6 +31,8 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Terminal and Multi-exec**: a paste question in a hidden pane no longer blocks the shortcuts, a second paste keeps the first text, and a pane that reconnects joins the broadcast at the next line. Snippets with variables go to the terminal they were started for.
 - **Tunnels**: one that fails is reported without the Tunnels tab open, and the form no longer changes to another server.
 - **Undo**: a deleted snippet, session, clipboard entry or recipe can be brought back, also after its panel closed. Messages work while a dialog is open.
+- **Git changes with large files**: going from one file to the next no longer stalls. The lines in view are drawn first, the neighboring files are read ahead, and a file you come back to shows at once.
+- **Git changes: switching branches** asks for a choice from a menu. Before, an arrow key on the list was enough to check out another branch.
 - **Quitting**: installing an update asks the same question as closing the window.
 
 ## [0.9.39]

@@ -3,6 +3,7 @@
   "palette.placeholder": "Escribe un comando, sesión, pestaña o fragmento…",
   "palette.results": "Comandos",
   "palette.noResults": "No hay comandos coincidentes",
+  "palette.notHere": "{name}: no disponible aquí",
   "palette.tabs": "Pestañas abiertas",
   "palette.activeTab": "Activa",
   "palette.profiles": "Sesiones",

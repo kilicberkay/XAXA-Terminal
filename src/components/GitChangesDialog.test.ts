@@ -239,8 +239,8 @@ describe("GitChangesDialog", () => {
       });
       await settle();
       const dialog = screen.getByRole("dialog", { name: "Changes in app" });
-      const select = within(dialog).getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-      await fireEvent.change(select, { target: { value: "feat/x" } });
+      await fireEvent.click(within(dialog).getByRole("button", { name: /^Switch branch: / }));
+      await fireEvent.click(within(dialog).getByRole("menuitemradio", { name: "feat/x" }));
       await settle();
       expect(ipc.argsOf("git_checkout")).toEqual([{ path: "/r", distro: null, branch: "feat/x", create: false }]);
 
@@ -343,10 +343,10 @@ describe("GitChangesDialog", () => {
     });
     render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
     await settle();
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-    await fireEvent.change(select, { target: { value: "feat/x" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Switch branch: main" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "feat/x" }));
     await settle();
-    expect(select.value).toBe("main");
+    screen.getByRole("button", { name: "Switch branch: main" });
   });
 
   it("a commit message survives closing the dialog, per repository, until it is committed", async () => {
@@ -449,7 +449,7 @@ describe("GitChangesDialog", () => {
     await settle();
     await settle();
     expect(ipc.argsOf("git_branches")).toHaveLength(2);
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" }).value).toBe("next");
+    screen.getByRole("button", { name: "Switch branch: next" });
   });
 
   it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {
@@ -873,9 +873,15 @@ describe("GitChangesDialog", () => {
       await press("a");
       expect(ipc.argsOf("git_sync").map((a) => a.op)).toEqual(["pull", "push", "fetch"]);
       expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["a.ts", "b.ts", "c.ts"] }]);
+      // In the branch menu the arrows only move and the letters are the menu's; Enter (a click) would switch
       await press("b");
-      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Switch branch" }));
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "main" }));
+      await press("ArrowDown");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "dev" }));
       await press("p");
+      expect(ipc.called("git_checkout")).toBe(false);
+      await press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
       button("Fetch").focus();
       await press("c");
       const message = screen.getByRole("textbox", { name: "Commit message…" });
@@ -891,7 +897,7 @@ describe("GitChangesDialog", () => {
     it("N opens the new branch dialog on top, whose keys are its own", async () => {
       const ipc = await open();
       await press("n");
-      const field = screen.getByRole("textbox", { name: "New branch" });
+      const field = screen.getByRole("textbox", { name: "Branch name" });
       expect(document.activeElement).toBe(field);
       within(screen.getByRole("dialog", { name: "New branch" })).getByRole("button", { name: "Cancel" }).focus();
       await press("p");
@@ -901,7 +907,7 @@ describe("GitChangesDialog", () => {
     it.each([
       ["commit", () => screen.getByRole("textbox", { name: "Commit message…" })],
       ["stageAll", () => button("Stage all")],
-      ["switchBranch", () => screen.getByRole("combobox", { name: "Switch branch" })],
+      ["switchBranch", () => screen.getByRole("menuitemradio", { name: "main" })],
     ] as const)("opened for %s it starts there", async (start, target) => {
       const ipc = await open({ start });
       expect(document.activeElement).toBe(target());

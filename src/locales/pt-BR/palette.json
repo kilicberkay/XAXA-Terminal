@@ -3,6 +3,7 @@
   "palette.placeholder": "Digite um comando, sessão, aba ou snippet…",
   "palette.results": "Comandos",
   "palette.noResults": "Nenhum comando correspondente",
+  "palette.notHere": "{name}: não disponível aqui",
   "palette.tabs": "Abas Abertas",
   "palette.activeTab": "Ativa",
   "palette.profiles": "Sessões",

@@ -526,7 +526,11 @@
     else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
     else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
     else if (id === "prevCommand" || id === "nextCommand") pane && paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1);
-    else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
+    else if (id === "toggleSidebar") {
+      app.sidebarOpen = !app.sidebarOpen;
+      // It may have had the focus
+      void tick().then(() => (document.activeElement === document.body ? focusTabContent() : undefined));
+    }
     else if (id === "togglePanels") {
       if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
       else app.sidebarOpen = !app.sidebarOpen;

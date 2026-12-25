@@ -769,6 +769,19 @@ describe("TabBar — overflow and rename request", () => {
     elsewhere.remove();
   });
 
+  it("a rename started by a key or the palette ends in the active tab's content, also when canceled", async () => {
+    app.activeId = "t2";
+    render(TabBar, { onenter });
+    for (const key of ["Enter", "Escape"]) {
+      onenter.mockClear();
+      app.renameId = "t2";
+      await flush();
+      await fireEvent.keyDown(screen.getByRole("textbox", { name: "Rename tab" }), { key });
+      await flush();
+      expect(onenter).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("local tab in a project displays project name and project color accent, while respecting manual rename", async () => {
     const { setProjectColor, resetProjectColors, resetHeads } = await import("../lib/projects.svelte");
     localStorage.clear();

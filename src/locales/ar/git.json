@@ -26,6 +26,7 @@
   "git.newWorktree": "شجرة عمل جديدة…",
   "git.newWorktreeTitle": "شجرة عمل جديدة",
   "git.branchName": "فرع جديد",
+  "git.branchField": "اسم الفرع",
   "git.base": "البدء من",
   "git.worktreeWhere": "يُنشأ في المجلد {folder} بجوار المستودع ويُفتح في علامة تبويب جديدة.",
   "git.worktrees": "أشجار العمل الموجودة",
