@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { Profile } from "./api";
-import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { answering, deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -136,6 +136,50 @@ describe("panes", () => {
     expect(a.prompt.current).toBeNull();
   });
 
+  it("closeHiddenPanes closes the panes it asked about, not ones hidden meanwhile", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 3, rows: 1 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const [p1, p2, p3] = t.panes;
+    const run = a.closeHiddenPanes(t);
+    a.setLayout(t, { cols: 1, rows: 1 });
+    a.answer(a.prompt.current!, true);
+    await run;
+    expect(t.panes).not.toContain(p3);
+    expect(t.panes.map((p) => p.id).sort()).toEqual([p1.id, p2.id].sort());
+  });
+
+  it("a connected remote desktop asks before its tab closes; a disconnected one does not", async () => {
+    a.settings.confirmCloseTab = true;
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "" });
+    await a.openProfile(prof("r", { protocol: "rdp", port: 3389 }));
+    await settle();
+    expect(await answering(a, a.confirmCloseTabs([tab()]), false)).not.toBeNull();
+    a.app.connections.r1.status = "closed";
+    expect(await answering(a, a.confirmCloseTabs([tab()]), false)).toBeNull();
+  });
+
+  it("disconnecting a session closes its panes in other tabs and leaves other servers' panes open", async () => {
+    a.settings.confirmCloseTab = false;
+    const [p1, p2] = [prof("p1"), prof("p2")];
+    a.app.profiles = [p1, p2];
+    const t = await sshTab(p1, "c1");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: p2 });
+    await settle();
+    expect(a.profileSessions("p2")).toEqual([{ tab: t, pane: t.panes[1] }]);
+    const other = t.panes[1];
+    await a.disconnectProfile("p1");
+    await settle();
+    expect(a.app.tabs).toEqual([t]);
+    expect(t.panes).toEqual([other]);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    await a.disconnectProfile("p2");
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }, { connId: "c2" }]);
+  });
+
   it("with hidden panes: the next one replaces a closed visible pane; a new pane goes before the hidden ones", () => {
     a.openLocal(null);
     const t = tab();
@@ -262,14 +306,15 @@ describe("panes", () => {
     a.setPaneTerm(p, "t2");
     a.applyStatusReport(p, { id: "", state: "blocked", app: "codex" });
     a.io.handlers["plugin:dialog|message"] = () => "No";
-    await a.requestClosePane(t, p.id);
+    expect(await answering(a, a.requestClosePane(t, p.id), false)).toContain("still running");
     expect(t.panes).toHaveLength(2);
-    expect(await a.confirmCloseTabs([t])).toBe(false);
+    const tabs = a.confirmCloseTabs([t]);
+    expect(await answering(a, tabs, false)).toContain("still running");
+    expect(await tabs).toBe(false);
     await a.requestQuit();
     expect(a.io.of("app_quit")).toHaveLength(0);
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
-    a.io.handlers["plugin:dialog|message"] = () => "Yes";
-    await a.requestClosePane(t, p.id);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    await answering(a, a.requestClosePane(t, p.id), true);
     expect(t.panes).toHaveLength(1);
   });
 
@@ -282,8 +327,6 @@ describe("panes", () => {
     a.setPaneTerm(p1, "t1");
     a.setPaneTerm(p2, "t2");
     a.markExited(p2, 0);
-    let answer = false;
-    a.io.handlers["plugin:dialog|message"] = () => (answer ? "Yes" : "No");
     const seq = a.app.focusSeq;
 
     // Setting off: no question
@@ -293,21 +336,17 @@ describe("panes", () => {
     expect(a.app.focusSeq).toBe(seq + 1);
 
     a.settings.confirmCloseTab = true;
-    await a.requestClosePane(t, p2.id); // ended: closes without asking
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(0);
+    expect(await answering(a, a.requestClosePane(t, p2.id), false)).toBeNull(); // ended: closes without asking
     expect(t.panes.map((p) => p.id)).toEqual([p1.id]);
 
     a.splitPane(t);
-    await a.requestClosePane(t, p1.id); // live: asks, stays when declined
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    expect(await answering(a, a.requestClosePane(t, p1.id), false)).not.toBeNull(); // live: asks, stays when declined
     expect(t.panes).toHaveLength(2);
-    answer = true;
-    await a.requestClosePane(t, p1.id);
+    await answering(a, a.requestClosePane(t, p1.id), true);
     expect(t.panes).toHaveLength(1);
 
     a.setPaneTerm(t.panes[0], "t9");
-    await a.requestClosePane(t, t.panes[0].id); // last pane: tab confirmation
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    expect(await answering(a, a.requestClosePane(t, t.panes[0].id), true)).not.toBeNull(); // last pane: tab confirmation
     expect(a.app.tabs).toEqual([]);
     a.settings.confirmCloseTab = false;
   });
@@ -367,12 +406,9 @@ describe("panes", () => {
     enqueue({ connId: "c1", direction: "upload", from: "/l/b", to: "/r/b", name: "b" }, undefined, true);
     await settle();
 
-    expect(await a.confirmCloseTabs([sftp])).toBe(true); // the SSH tab keeps c1 open
-    expect(a.io.of("plugin:dialog|message")).toEqual([]);
+    expect(await answering(a, a.confirmCloseTabs([sftp]), false)).toBeNull(); // the SSH tab keeps c1 open
 
-    expect(await a.confirmCloseTabs([ssh, sftp])).toBe(false);
-    const [asked] = a.io.of("plugin:dialog|message");
-    expect(asked.message).toContain("2 unfinished transfers");
+    expect(await answering(a, a.confirmCloseTabs([ssh, sftp]), false)).toContain("2 unfinished transfers");
 
     // Quitting asks the same way and quits only when confirmed
     a.io.handlers.app_quit = () => null;
@@ -380,28 +416,25 @@ describe("panes", () => {
     expect(a.io.of("app_quit")).toEqual([]);
     answer = "Yes";
     await a.requestQuit();
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
     expect(a.io.of("app_quit")).toHaveLength(1);
   });
 
   it("a failed transfer waiting for its automatic retry counts as pending work", async () => {
     a.settings.confirmCloseTab = false;
     a.io.handlers.sftp_upload = () => Promise.reject('err.ftp.busy|{"code":450,"reply":"busy"}');
-    a.io.handlers["plugin:dialog|message"] = () => "No";
     const ssh = await sshTab();
     const { enqueue, cancelTransfer } = await import("./transfers.svelte");
     const t = enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
     await settle();
     expect(t).toMatchObject({ status: "error" });
     expect(t.retryAt).not.toBeNull();
-    expect(await a.confirmCloseTabs([ssh])).toBe(false);
-    expect(a.io.of("plugin:dialog|message")[0].message).toContain("1 unfinished transfer");
+    expect(await answering(a, a.confirmCloseTabs([ssh]), false)).toContain("1 unfinished transfer");
     await cancelTransfer(t.id); // stops the pending retry timer
   });
 
   it("an unsaved editor counts as pending work; quitting without any quits at once", async () => {
     a.settings.confirmCloseTab = false;
-    a.io.handlers["plugin:dialog|message"] = () => "No";
     a.io.handlers.app_quit = () => null;
     await a.requestQuit();
     expect(a.io.of("app_quit")).toHaveLength(1);
@@ -411,9 +444,8 @@ describe("panes", () => {
     await a.openProfile(prof("p1"), "sftp");
     expect(await a.confirmCloseTabs([tab()])).toBe(true);
     a.unsavedEditors.push("c1");
-    expect(await a.confirmCloseTabs([tab()])).toBe(false);
+    expect(await answering(a, a.confirmCloseTabs([tab()]), false)).not.toBeNull();
     a.unsavedEditors.length = 0;
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
   });
 
   it("the backend is told to ask before quitting once the quit-requested listener is up", async () => {
@@ -487,13 +519,12 @@ describe("panes", () => {
   it("kept editor text of a dropped connection counts when closing and quitting, follows the reconnect, goes with the tab", async () => {
     a.settings.confirmCloseTab = false;
     a.settings.autoReconnect = false;
-    let answer = "No";
-    a.io.handlers["plugin:dialog|message"] = () => answer;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
     a.io.handlers.app_quit = () => null;
     const t = await sshTab();
     a.handleSshClosed({ connId: "c1", reason: null });
     a.strandedEditors.push({ scope: "sftp|p1", connId: "c1", path: "/srv/app.conf", text: "new", original: "old" });
-    expect(await a.confirmCloseTabs([t])).toBe(false);
+    expect(await answering(a, a.confirmCloseTabs([t]), false)).not.toBeNull();
     await a.requestQuit();
     expect(a.io.of("app_quit")).toEqual([]);
 
@@ -501,11 +532,9 @@ describe("panes", () => {
     await a.connectTab(t);
     expect(a.strandedEditors.map((s) => s.connId)).toEqual(["c2"]);
 
-    answer = "Yes";
-    expect(await a.confirmCloseTabs([t])).toBe(true);
+    expect(await answering(a, a.confirmCloseTabs([t]), true)).not.toBeNull();
     a.closeTab(t.id);
     expect(a.strandedEditors).toEqual([]);
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
   });
 
   it("a second close while the question is on screen does not ask again", async () => {
@@ -513,17 +542,12 @@ describe("panes", () => {
     const t = tab();
     a.setPaneTerm(t.panes[0], "t1");
     a.applyStatusReport(t.panes[0], { id: "", state: "working", app: "codex" });
-    let answer = (_: string) => {};
-    a.io.handlers["plugin:dialog|message"] = () => new Promise((r) => (answer = r as typeof answer));
     const first = a.confirmCloseTabs([t]);
     expect(await a.confirmCloseTabs([t])).toBe(false);
-    await settle();
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
-    answer("No");
+    expect(await answering(a, first, false)).not.toBeNull();
+    expect(a.prompt.current).toBeNull();
     expect(await first).toBe(false);
-    a.io.handlers["plugin:dialog|message"] = () => "No";
-    await a.confirmCloseTabs([t]);
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+    expect(await answering(a, a.confirmCloseTabs([t]), false)).not.toBeNull();
   });
 
   it("closing the focused pane focuses the one that takes its place, or the one before it", () => {
@@ -598,7 +622,6 @@ describe("panes", () => {
 
   it("closing a pane or hidden panes counts the transfers of the pane's own connection", async () => {
     a.settings.confirmCloseTab = false;
-    a.io.handlers["plugin:dialog|message"] = () => "No";
     a.io.handlers.sftp_upload = () => new Promise(() => {});
     a.openLocal(null);
     const t = tab();
@@ -609,17 +632,57 @@ describe("panes", () => {
     enqueue({ connId: "c9", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
     await settle();
 
-    await a.requestClosePane(t, p.id);
+    expect(await answering(a, a.requestClosePane(t, p.id), false)).toContain("1 unfinished transfer");
     expect(t.panes).toContain(p);
-    expect(a.io.of("plugin:dialog|message")[0].message).toContain("1 unfinished transfer");
 
     a.focusPane(t, t.panes[0]);
     a.setLayout(t, { cols: 1, rows: 1 });
     expect(a.hiddenPanes(t)).toEqual([p]);
-    await a.closeHiddenPanes(t);
-    expect(a.prompt.current).toBeNull(); // the transfer warning replaces the hidden-terminals prompt
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+    // The transfer warning replaces the hidden-terminals prompt
+    expect(await answering(a, a.closeHiddenPanes(t), false)).toContain("1 unfinished transfer");
     expect(t.panes).toContain(p);
+  });
+
+  it("Reconnect (force) and Open in this pane ask before they end a running shell; nothing running, no question", async () => {
+    a.settings.confirmCloseTab = true;
+    const t = await sshTab();
+    a.duplicateTab(t);
+    await settle();
+    const twin = tab();
+    twin.connId = "c1";
+    a.setPaneTerm(t.panes[0], "t1");
+    a.setPaneTerm(twin.panes[0], "t2");
+    a.markExited(t.panes[0], 0); // the shell that runs is in the other tab
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    expect(await answering(a, a.requestReconnect(t), false)).toContain("still running");
+    await settle();
+    expect(t.connId).toBe("c1");
+    expect(twin.panes[0].termId).toBe("t2");
+
+    const zsh = { kind: "local" as const, shell: null };
+    expect(await answering(a, a.requestOpenInPane(twin, twin.panes[0], zsh), false)).toContain("still running");
+    expect(twin.panes[0]).toMatchObject({ termId: "t2" });
+    expect(twin.panes[0].source).toBeUndefined();
+    await answering(a, a.requestOpenInPane(twin, twin.panes[0], zsh), true);
+    expect(twin.panes[0].source?.kind).toBe("local");
+
+    expect(await answering(a, a.requestReconnect(t), false)).toBeNull();
+    await settle();
+    expect(t.connId).toBe("c2");
+  });
+
+  it("a tab whose own server fails stays while panes with another server are open or connecting in it", async () => {
+    const first = deferred<unknown>();
+    a.io.handlers.ssh_connect = ({ req }) => ((req as { profileId: string }).profileId === "p1" ? first.promise : { status: "connected", connId: "c2" });
+    void a.openProfile(prof("p1"), "ssh");
+    const t = tab();
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p2") });
+    first.reject("err.ssh.refused");
+    await settle();
+    expect(a.app.tabs).toContain(t);
+    expect(t.connId).toBeNull();
+    expect(t.panes[1].source).toMatchObject({ connId: "c2" });
+    expect(a.app.connections.c2.status).toBe("connected");
   });
 
   it("manual reconnect of a live connection pauses its running transfers instead of failing them", async () => {

@@ -80,6 +80,8 @@
   "profile.addTunnel": "Tünel ekle",
   "profile.tunnelsHelp": "Sunucuya bağlanınca otomatik başlatılır. -L: yerel porttan sunucu üzerinden hedefe; -R: sunucudaki porttan bu bilgisayardaki hedefe; -D: SOCKS5 proxy.",
   "profile.signConfirm": "{host} sunucusunun bu isteğini {key} anahtarıyla imzalamaya izin verilsin mi?",
+  "profile.signTitle": "İmza isteği",
+  "profile.signAllow": "İzin ver",
   "profile.forwardAgent": "SSH agent yönlendir (-A)",
   "profile.sftpLanes": "SFTP yükleme kanalları (≥ 64 MiB)",
   "profile.conservativeSftp": "SFTP uyumluluk modu",

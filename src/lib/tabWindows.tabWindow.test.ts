@@ -1,7 +1,7 @@
 // A window holding moved tabs (label tab-N): what it reports to the main window
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
-import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { answering, deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 // The IPC mock does not route emitTo: targeted events are recorded here
 const sent = vi.hoisted(() => [] as { target: string; event: string; payload: Record<string, unknown> }[]);
@@ -146,7 +146,6 @@ describe("tab window state", () => {
 
   it("closing the window discards a closed FTP tab's paused upload part before disconnecting once", async () => {
     a.settings.confirmCloseTab = false;
-    a.io.handlers["plugin:dialog|message"] = () => "Yes";
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;
     a.io.handlers.ftp_transfer_pause = () => null;
@@ -177,7 +176,7 @@ describe("tab window state", () => {
     await settle();
     expect(t.status).toBe("paused");
 
-    await a.io.emit("tauri://close-requested");
+    expect(await answering(a, a.io.emit("tauri://close-requested"), true)).toContain("1 unfinished transfer");
     await settle();
     expect(a.app.tabs).toEqual([]);
     expect(a.io.of("transfer_discard")).toEqual([{ transferId: t.id }]);

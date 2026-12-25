@@ -509,12 +509,36 @@ describe("saved workspaces", () => {
     expect([ws1.name, ws2.name, ws3.name]).toEqual(["Ops", "ops (2)", "OPS (3)"]);
     expect(a.workspaces.filter((w) => w.name.toLowerCase().startsWith("ops"))).toHaveLength(3);
 
-    // Delete the profile and reopen the workspace: skips missing profile without throwing
+    // Delete the profile and reopen the workspace: skips missing profile without throwing, and says so
     a.closeTab(tab().id);
     a.app.profiles = [];
     expect(await a.openWorkspace(ws2.id)).toBe(true);
     expect(a.app.tabs).toHaveLength(0);
+    expect(lastToast()?.message).toBe("ops (2): 1 tab was not opened (deleted session or locked vault).");
     a.deleteWorkspace(ws2.id);
+  });
+
+  it("counts the quick connections a saved workspace leaves out; a lock while it opens is reported", async () => {
+    a.app.vault = "unlocked";
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.openLocal(null);
+    a.openLocal(null);
+    a.quickConnect("root@srv.example.com");
+    await settle();
+    const saved = a.saveWorkspace("Mixed")!;
+    expect(saved.ws.session.tabs).toHaveLength(2);
+    expect(saved.skipped).toBe(1);
+
+    a.app.vault = "locked";
+    const id = saved.ws.id;
+    expect(await a.openWorkspace(id)).toBe(false);
+    a.app.vault = "unlocked";
+    const before = a.app.tabs.length;
+    const opening = a.openWorkspace(id);
+    a.app.vault = "locked";
+    expect(await opening).toBe(false);
+    expect(a.app.tabs).toHaveLength(before);
+    expect(lastToast()?.message).toContain("Mixed: 2 tabs were not opened");
   });
 
   it("a workspace saved in another window is picked up, so a delete from here keeps it", () => {

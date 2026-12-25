@@ -109,6 +109,11 @@
   "sidebar.openAll": "Abrir todas",
   "sidebar.openEachTab": "Cada una en una pestaña nueva",
   "sidebar.openTiled": "En mosaico en una pestaña (multiejecución)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} sesión no se abrió en la pestaña en mosaico: {names}. Una pestaña admite hasta 9 terminales SSH o Telnet.",
+    "many": "{count} sesiones no se abrieron en la pestaña en mosaico: {names}. Una pestaña admite hasta 9 terminales SSH o Telnet.",
+    "other": "{count} sesiones no se abrieron en la pestaña en mosaico: {names}. Una pestaña admite hasta 9 terminales SSH o Telnet."
+  },
   "sidebar.bulkEdit": "Editar campos…",
   "sidebar.bulkEditTitle": {
     "one": "Editar {count} sesión",
@@ -125,6 +130,12 @@
   "sidebar.copySshCommand": "Copiar comando ssh",
   "sidebar.copyHost": "Copiar host",
   "sidebar.connectAll": "Conectar todas",
+  "sidebar.openManyTitle": {
+    "one": "¿Abrir {count} sesión?",
+    "many": "¿Abrir {count} sesiones?",
+    "other": "¿Abrir {count} sesiones?"
+  },
+  "sidebar.openManyBody": "Cada una se abre en su propia pestaña y todas inician sesión a la vez.",
   "sidebar.selectAll": "Seleccionar todas",
   "sidebar.colorAll": "Color para todas",
   "sidebar.newSessionInGroup": "Nueva sesión en este grupo",

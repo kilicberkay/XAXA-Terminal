@@ -80,6 +80,8 @@
   "profile.tunnels": "Terowongan tersimpan",
   "profile.tunnelsHelp": "Dimulai otomatis saat server terhubung. -L: port lokal ke target melalui server; -R: port server ke target di komputer ini; -D: proxy SOCKS5.",
   "profile.signConfirm": "Izinkan permintaan tanda tangan dari {host} dengan kunci {key}?",
+  "profile.signTitle": "Permintaan tanda tangan",
+  "profile.signAllow": "Izinkan",
   "profile.forwardAgent": "Teruskan agen SSH (-A)",
   "profile.sftpLanes": "Kanal unggah SFTP (≥ 64 MiB)",
   "profile.conservativeSftp": "Mode kompatibilitas SFTP",

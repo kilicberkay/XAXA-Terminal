@@ -33,6 +33,7 @@
   "clipboard.pinned": "Angeheftet",
   "clipboard.delete": "Löschen",
   "clipboard.deleteFor": "Löschen: {text}",
+  "clipboard.deleted": "Gelöscht: {text}",
   "clipboard.expand": "Ganzen Text anzeigen",
   "clipboard.collapse": "Ganzen Text ausblenden",
   "clipboard.expandFor": "Ganzen Text anzeigen: {text}"

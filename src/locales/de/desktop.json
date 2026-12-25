@@ -51,6 +51,13 @@
   "desktop.keyPrintScreen": "Druck (Screenshot)",
   "desktop.typeClipboard": "Zwischenablage eintippen (Tastenanschläge)",
   "desktop.clipboardTyped": "Zwischenablage auf Remote eingetippt",
+  "desktop.clipboardEmpty": "Die Zwischenablage enthält keinen Text zum Eintippen.",
+  "desktop.typeLines": "Jeder Zeilenumbruch wird als Eingabetaste getippt: Eine Eingabeaufforderung auf dem Remote führt die Zeilen einzeln aus.",
+  "desktop.typeStopped": "Eintippen vorzeitig beendet: Der Tab wurde verlassen oder die Verbindung hat sich geändert.",
+  "desktop.typeSkipped": {
+    "one": "Zwischenablage eingetippt; {count} Zeichen ohne Taste wurde ausgelassen.",
+    "other": "Zwischenablage eingetippt; {count} Zeichen ohne Taste wurden ausgelassen."
+  },
   "desktop.clipboardSync": "Zwischenablage synchronisieren",
   "desktop.clipboardSyncOn": "Zwischenablage-Sync aktiviert",
   "desktop.clipboardSyncOff": "Zwischenablage-Sync pausiert",

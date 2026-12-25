@@ -103,6 +103,10 @@
   "sidebar.openAll": "Alle öffnen",
   "sidebar.openEachTab": "Jede in einem neuen Tab",
   "sidebar.openTiled": "Gekachelt in einem Tab (Multi-Exec)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} Sitzung nicht im gekachelten Tab geöffnet: {names}. Ein Tab fasst bis zu 9 SSH- oder Telnet-Terminals.",
+    "other": "{count} Sitzungen nicht im gekachelten Tab geöffnet: {names}. Ein Tab fasst bis zu 9 SSH- oder Telnet-Terminals."
+  },
   "sidebar.bulkEdit": "Felder bearbeiten…",
   "sidebar.bulkEditTitle": {
     "one": "{count} Sitzung bearbeiten",
@@ -118,6 +122,11 @@
   "sidebar.copySshCommand": "ssh-Befehl kopieren",
   "sidebar.copyHost": "Host kopieren",
   "sidebar.connectAll": "Alle verbinden",
+  "sidebar.openManyTitle": {
+    "one": "{count} Sitzung öffnen?",
+    "other": "{count} Sitzungen öffnen?"
+  },
+  "sidebar.openManyBody": "Jede öffnet sich in einem eigenen Tab, und alle melden sich gleichzeitig an.",
   "sidebar.selectAll": "Alle auswählen",
   "sidebar.colorAll": "Farbe für alle festlegen",
   "sidebar.newSessionInGroup": "Neue Sitzung in dieser Gruppe",

@@ -1,5 +1,7 @@
 {
   "snippets.compose": "草稿",
+  "snippets.targetGone": "未发送：目标终端已关闭。",
+  "snippets.textDropped": "应用锁定时，您正在编写的命令已被丢弃。",
   "snippets.targets": "各标签页的焦点窗格",
   "snippets.sendDraft": "发送 ({count})",
   "snippets.new": "新建片段",

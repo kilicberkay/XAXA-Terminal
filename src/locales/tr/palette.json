@@ -31,6 +31,13 @@
   "palette.saveWorkspace": "Çalışma alanını kaydet",
   "palette.workspaceDefault": "Çalışma alanı {n}",
   "palette.workspaceSaved": "Çalışma alanı kaydedildi: {name} ({tabs})",
+  "palette.workspaceEmpty": "Kaydedilecek bir şey yok: hızlı bağlantıların yeniden açılacak kayıtlı oturumu olmaz.",
+  "palette.workspaceSkipped": {
+    "other": "{count} hızlı bağlantı buna dahil değil."
+  },
+  "palette.workspaceMissing": {
+    "other": "{name}: {count} sekme açılmadı (silinmiş oturum veya kilitli kasa)."
+  },
   "palette.workspaceDropped": "Sınırı aşmamak için en eski çalışma alanı ({name}) silindi.",
   "palette.workspaceDeleted": "Çalışma alanı silindi: {name}",
   "palette.workspaceTabs": {

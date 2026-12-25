@@ -51,6 +51,17 @@
   "desktop.keyPrintScreen": "طباعة الشاشة (Print Screen)",
   "desktop.typeClipboard": "كتابة الحافظة (ضغطات مفاتيح)",
   "desktop.clipboardTyped": "تمت كتابة الحافظة إلى الجهاز البعيد",
+  "desktop.clipboardEmpty": "لا تحتوي الحافظة على نص لكتابته.",
+  "desktop.typeLines": "يُكتب كل فاصل أسطر كمفتاح Enter، لذا ينفّذ موجه الأوامر البعيد الأسطر واحدًا تلو الآخر.",
+  "desktop.typeStopped": "توقفت الكتابة قبل النهاية: غادرت علامة التبويب أو تغيّر الاتصال.",
+  "desktop.typeSkipped": {
+    "zero": "كُتبت الحافظة؛ أُهمل {count} حرف بلا مفتاح.",
+    "one": "كُتبت الحافظة؛ أُهمل حرف واحد ({count}) بلا مفتاح.",
+    "two": "كُتبت الحافظة؛ أُهمل حرفان ({count}) بلا مفتاح.",
+    "few": "كُتبت الحافظة؛ أُهملت {count} أحرف بلا مفتاح.",
+    "many": "كُتبت الحافظة؛ أُهمل {count} حرفًا بلا مفتاح.",
+    "other": "كُتبت الحافظة؛ أُهمل {count} حرف بلا مفتاح."
+  },
   "desktop.clipboardSync": "مزامنة الحافظة",
   "desktop.clipboardSyncOn": "تم تفعيل مزامنة الحافظة",
   "desktop.clipboardSyncOff": "تم إيقاف مزامنة الحافظة مؤقتاً",

@@ -117,6 +117,7 @@
     "many": "La multi-exécution est activée : cette commande sudo / rm -rf ira vers {count} de terminaux.",
     "other": "La multi-exécution est activée : cette commande sudo / rm -rf ira vers {count} terminaux."
   },
+  "terminal.riskyProdBody": "C’est une session de production (rouge) : les commandes s’y exécutent.",
   "terminal.pasteOneLineNote": "Sans sauts de ligne, les lignes sont jointes par des espaces en une seule commande ; rien ne s'exécute avant d'appuyer sur Entrée.",
   "terminal.commandDoneMany": {
     "other": "Commande terminée dans {count} onglets"

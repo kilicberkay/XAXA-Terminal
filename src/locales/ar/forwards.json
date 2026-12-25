@@ -8,6 +8,7 @@
   "forwards.newTunnel": "نفق جديد",
   "forwards.needConnection": "إنشاء نفق يتطلب اتصال SSH مفتوحًا. اتصل بخادم ثم عد إلى هذا التبويب.",
   "forwards.connection": "الاتصال",
+  "forwards.chooseConnection": "اختر اتصالًا",
   "forwards.kind": "النوع",
   "forwards.kindLocal": "محلي (-L)",
   "forwards.kindDynamic": "SOCKS ديناميكي (-D)",
@@ -55,6 +56,15 @@
     "many": "سيتم إيقاف {count} نفقًا نشطًا.",
     "other": "سيتم إيقاف {count} نفق نشط."
   },
+  "forwards.stopAllOthers": {
+    "zero": "{count} منها يخص نوافذ أخرى.",
+    "one": "{count} منها يخص نافذة أخرى.",
+    "two": "{count} منها يخصان نوافذ أخرى.",
+    "few": "{count} منها تخص نوافذ أخرى.",
+    "many": "{count} منها تخص نوافذ أخرى.",
+    "other": "{count} منها تخص نوافذ أخرى."
+  },
+  "forwards.stoppedSome": "أُوقف {done} من {count} من الأنفاق: {error}",
   "forwards.stopped": "الأنفاق المتوقفة",
   "forwards.restart": "إعادة التشغيل",
   "forwards.restartLabel": "إعادة تشغيل النفق {addr}",

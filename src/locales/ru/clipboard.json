@@ -33,6 +33,7 @@
   "clipboard.pinned": "Закреплено",
   "clipboard.delete": "Удалить",
   "clipboard.deleteFor": "Удалить: {text}",
+  "clipboard.deleted": "Удалено: {text}",
   "clipboard.expand": "Показать весь текст",
   "clipboard.collapse": "Скрыть весь текст",
   "clipboard.expandFor": "Показать весь текст: {text}"

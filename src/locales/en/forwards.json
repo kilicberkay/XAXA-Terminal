@@ -8,6 +8,7 @@
   "forwards.newTunnel": "New tunnel",
   "forwards.needConnection": "Creating a tunnel requires an open SSH connection. Connect to a server, then come back to this tab.",
   "forwards.connection": "Connection",
+  "forwards.chooseConnection": "Choose a connection",
   "forwards.kind": "Type",
   "forwards.kindLocal": "Local (-L)",
   "forwards.kindDynamic": "Dynamic SOCKS (-D)",
@@ -51,6 +52,11 @@
     "one": "{count} active tunnel will stop.",
     "other": "{count} active tunnels will stop."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} of them belongs to another window.",
+    "other": "{count} of them belong to other windows."
+  },
+  "forwards.stoppedSome": "{done} of {count} tunnels stopped: {error}",
   "forwards.stopped": "Stopped tunnels",
   "forwards.restart": "Restart",
   "forwards.restartLabel": "Restart tunnel {addr}",

@@ -104,7 +104,7 @@
   "settings.startMinimized": "Tepside küçültülmüş başlat",
   "settings.startMinimizedHelp": "Otomatik başlangıçta pencereyi sistem tepsisinde gizli tutar.",
   "settings.confirmCloseTab": "Canlı sekmeyi kapatmadan önce sor",
-  "settings.confirmCloseTabHelp": "Çalışan kabuk veya SSH oturumu olan sekme kapatılırken onay ister.",
+  "settings.confirmCloseTabHelp": "Çalışan kabuk, SSH oturumu veya uzak masaüstü olan sekme kapatılırken onay ister.",
   "settings.notifications": "Masaüstü bildirimleri",
   "settings.notifyDisconnect": "Bağlantı kopması",
   "settings.notifyDisconnectHelp": "Pencere arka plandayken bir bağlantı koptuğunda bildirir.",

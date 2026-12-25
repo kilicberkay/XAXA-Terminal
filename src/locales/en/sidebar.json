@@ -103,6 +103,10 @@
   "sidebar.openAll": "Open all",
   "sidebar.openEachTab": "Each in a new tab",
   "sidebar.openTiled": "Tiled in one tab (multi-exec)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} session not opened in the tiled tab: {names}. A tab holds up to 9 SSH or Telnet terminals.",
+    "other": "{count} sessions not opened in the tiled tab: {names}. A tab holds up to 9 SSH or Telnet terminals."
+  },
   "sidebar.bulkEdit": "Edit fields…",
   "sidebar.bulkEditTitle": {
     "one": "Edit {count} session",
@@ -118,6 +122,11 @@
   "sidebar.copySshCommand": "Copy ssh command",
   "sidebar.copyHost": "Copy host",
   "sidebar.connectAll": "Connect all",
+  "sidebar.openManyTitle": {
+    "one": "Open {count} session?",
+    "other": "Open {count} sessions?"
+  },
+  "sidebar.openManyBody": "Each one opens in its own tab, and all of them sign in at once.",
   "sidebar.selectAll": "Select all",
   "sidebar.colorAll": "Set color for all",
   "sidebar.newSessionInGroup": "New session in this group",

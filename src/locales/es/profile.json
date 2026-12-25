@@ -80,6 +80,8 @@
   "profile.tunnels": "Túneles guardados",
   "profile.tunnelsHelp": "Se inician automáticamente al conectar con el servidor. -L: puerto local hacia un destino a través del servidor; -R: puerto del servidor hacia un destino en este equipo; -D: proxy SOCKS5.",
   "profile.signConfirm": "¿Permitir esta firma solicitada por {host} con la clave {key}?",
+  "profile.signTitle": "Solicitud de firma",
+  "profile.signAllow": "Permitir",
   "profile.forwardAgent": "Reenviar agente SSH (-A)",
   "profile.sftpLanes": "Canales de subida SFTP (≥ 64 MiB)",
   "profile.conservativeSftp": "Modo de compatibilidad SFTP",

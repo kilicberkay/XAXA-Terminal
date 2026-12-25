@@ -70,7 +70,7 @@ let ipc: ReturnType<typeof mockApi>;
 beforeEach(() => {
   vi.clearAllMocks();
   app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
-  ipc = mockApi({ set_content_protection: () => null, set_close_to_tray: () => true });
+  ipc = mockApi({ set_content_protection: () => null, set_close_to_tray: () => true, forward_list: () => [] });
   app.vault = "unlocked";
   app.sidebarOpen = true;
   app.settingsOpen = false;
@@ -259,6 +259,27 @@ describe("App", () => {
     }
   });
 
+  it("a paste question in a pane out of view does not block shortcuts; one in the focused pane does", async () => {
+    render(App);
+    await flush();
+    app.tabs = [{ id: "a", kind: "forwards", panes: [], focusedPane: "p-front" }] as unknown as typeof app.tabs;
+    app.activeId = "a";
+    await flush();
+    const pane = document.createElement("div");
+    pane.dataset.pane = "p-hidden";
+    pane.innerHTML = '<div role="alertdialog" aria-modal="true"></div>';
+    document.body.append(pane);
+    try {
+      key({ key: "T", code: "KeyT", ctrlKey: true, shiftKey: true });
+      expect(appMod.openLocal).toHaveBeenCalledOnce();
+      pane.dataset.pane = "p-front";
+      key({ key: "T", code: "KeyT", ctrlKey: true, shiftKey: true });
+      expect(appMod.openLocal).toHaveBeenCalledOnce();
+    } finally {
+      pane.remove();
+    }
+  });
+
   it("Ctrl+Shift+W / D do nothing without tabs", async () => {
     render(App);
     await flush();
@@ -392,6 +413,25 @@ describe("App", () => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Disconnect ops@192.0.2.20:22" }));
       expect(ipc.called("ssh_disconnect")).toBe(false);
     } finally {
+      delete app.connections["c9"];
+    }
+  });
+
+  it("connections drawer: after Disconnect the focus is on the next row", async () => {
+    app.connections["c8"] = { label: "one", profileId: null, status: "connected" };
+    app.connections["c9"] = { label: "two", profileId: null, status: "connected" };
+    vi.mocked(appMod.disconnectSession).mockImplementationOnce(() => void delete app.connections["c8"]);
+    try {
+      drawer.open = "connections";
+      render(App);
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Disconnect one" }));
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      await flush();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Disconnect two" }));
+    } finally {
+      delete app.connections["c8"];
       delete app.connections["c9"];
     }
   });

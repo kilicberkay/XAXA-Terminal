@@ -8,6 +8,7 @@
   "forwards.newTunnel": "Nuevo túnel",
   "forwards.needConnection": "Crear un túnel requiere una conexión SSH abierta. Conéctate a un servidor y vuelve a esta pestaña.",
   "forwards.connection": "Conexión",
+  "forwards.chooseConnection": "Elige una conexión",
   "forwards.kind": "Tipo",
   "forwards.kindLocal": "Local (-L)",
   "forwards.kindDynamic": "SOCKS dinámico (-D)",
@@ -52,6 +53,12 @@
     "many": "Se detendrán {count} de túneles activos.",
     "other": "Se detendrán {count} túneles activos."
   },
+  "forwards.stopAllOthers": {
+    "one": "{count} de ellos pertenece a otra ventana.",
+    "many": "{count} de ellos pertenecen a otras ventanas.",
+    "other": "{count} de ellos pertenecen a otras ventanas."
+  },
+  "forwards.stoppedSome": "Túneles detenidos: {done} de {count}: {error}",
   "forwards.stopped": "Túneles detenidos",
   "forwards.restart": "Reiniciar",
   "forwards.restartLabel": "Reiniciar el túnel {addr}",
