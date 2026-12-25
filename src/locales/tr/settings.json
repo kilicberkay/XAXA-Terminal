@@ -257,5 +257,9 @@
   "settings.desktopIdleActionHelp": "Bu eylemi etkinleştirmek için boşta kalma süresi seç. Etkileşimli RDP uzak ekranı kilitleyebilir; VNC ve salt görüntüleme oturumları kesilir.",
   "settings.desktopGpuVideoUnavailable": "GPU video çözme FreeRDP 3 gerektirir. Bu kurulum IronRDP kullanıyor.",
   "settings.displaySession": "Görüntü oturumu: {session}",
-  "settings.click": "Tıklama"
+  "settings.click": "Tıklama",
+  "settings.shortcutLeader": "Tuş menüsü",
+  "settings.shortcutGitChanges": "Git değişiklikleri",
+  "settings.shortcutTabLeft": "Soldaki sekme",
+  "settings.shortcutTabRight": "Sağdaki sekme"
 }

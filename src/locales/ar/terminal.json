@@ -13,7 +13,7 @@
   "terminal.closePane": "إغلاق الجزء",
   "terminal.searchPlaceholder": "بحث",
   "terminal.search": "البحث في الطرفية",
-  "terminal.searchTitle": "بحث (Ctrl+Shift+F)",
+  "terminal.searchTitle": "بحث ({key:Ctrl+Shift+F})",
   "terminal.searchError": "خطأ",
   "terminal.caseSensitive": "مطابقة حالة الأحرف",
   "terminal.caseSensitiveShort": "حالة الأحرف",
@@ -21,7 +21,7 @@
   "terminal.regex": "تعبير نمطي",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "التطابق السابق",
-  "terminal.prevMatchTitle": "السابق (Shift+Enter)",
+  "terminal.prevMatchTitle": "السابق ({key:Shift+Enter})",
   "terminal.nextMatch": "التطابق التالي",
   "terminal.nextMatchTitle": "التالي (Enter)",
   "terminal.closeSearch": "إغلاق البحث",
@@ -152,5 +152,6 @@
   "terminal.agentErrorMany": {
     "other": "الوكلاء الذين لديهم خطأ: {count}"
   },
-  "terminal.agentAnnounce": "{app}، {tab}: {state}"
+  "terminal.agentAnnounce": "{app}، {tab}: {state}",
+  "terminal.equalPanes": "مساواة أحجام الأجزاء"
 }

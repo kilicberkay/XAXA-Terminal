@@ -59,10 +59,37 @@ describe("project git menu", () => {
     expect(gitMenu(project({ cwd: undefined }))).toEqual([]);
   });
 
+  it("New branch creates it and switches to it; git's refusal stays in the dialog", async () => {
+    await known(summary());
+    let refuse = true;
+    ipc = mockApi({
+      git_head: () => ({ root: "/r", branch: "main", sha: null, ahead: null, behind: null }),
+      git_change_summary: () => sum,
+      git_checkout: () => (refuse ? Promise.reject("err.git.branchName") : null),
+    });
+    render(GitDialogs);
+    gitMenu(project({ name: "api", cwd: "/r" }))[1].run!();
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "New branch" });
+    const field = screen.getByRole("textbox", { name: "New branch" });
+    expect(document.activeElement).toBe(field);
+    await fireEvent.input(field, { target: { value: " feature/x " } });
+    await fireEvent.submit(dialog.querySelector("form")!);
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    refuse = false;
+    await fireEvent.submit(dialog.querySelector("form")!);
+    await settle();
+    expect(ipc.argsOf("git_checkout").at(-1)).toEqual({ path: "/r", distro: null, branch: "feature/x", create: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(toasts.map((t) => t.message)).toEqual(["api: now on the new branch feature/x"]);
+  });
+
   it("Remove worktree only for a linked worktree, disabled while it has changes", async () => {
     await known(summary());
     expect(labels(gitMenu(project()))).toEqual([
       ["Show changes", false, null],
+      ["New branch", false, null],
       ["New worktree…", false, null],
     ]);
     await known(summary({ worktree: true, untracked: 1 }));
@@ -74,7 +101,7 @@ describe("project git menu", () => {
   it("each item opens its dialog; confirming the removal removes the worktree", async () => {
     await known(summary({ worktree: true }));
     render(GitDialogs);
-    const [changes, worktree, remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [changes, , worktree, remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     changes.run!();
     await settle();
     screen.getByRole("dialog", { name: "Changes in feat-x" });
@@ -104,7 +131,7 @@ describe("project git menu", () => {
     otherTab.panes[0].termId = "term-other";
 
     render(GitDialogs);
-    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [, , , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     remove.run!();
     await settle();
 
@@ -146,7 +173,7 @@ describe("project git menu", () => {
     const wtTab = app.tabs.at(-1)!;
     wtTab.panes[0].termId = "term-agent";
     render(GitDialogs);
-    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [, , , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     remove.run!();
     await settle();
     // The agent writes a file after the menu was opened
@@ -166,7 +193,7 @@ describe("project git menu", () => {
     await known(summary({ worktree: true }));
     branchError = "err.git.failed|" + JSON.stringify({ error: "error: the branch 'feat-x' is not fully merged." });
     render(GitDialogs);
-    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    const [, , , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
     remove.run!();
     await settle();
     await fireEvent.click(screen.getByRole("checkbox", { name: "Also delete local branch" }));

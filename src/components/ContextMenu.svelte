@@ -13,6 +13,8 @@
     children?: MenuItem[];
     /** Secondary muted text after the label (e.g. a group name) */
     hint?: string;
+    /** The action's keys, e.g. "Ctrl+Shift+G" */
+    keys?: string;
     /** Color dot class shown instead of the icon (e.g. bg-red-500) */
     swatch?: string;
     /** One choice of a set (e.g. the active tab): set on every item of the set, true on the selected one */
@@ -35,6 +37,7 @@
 <script lang="ts">
   import { fold } from "../lib/fold";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { keyLabel } from "../lib/settings.svelte";
   import Icon from "./Icon.svelte";
   import Self from "./ContextMenu.svelte";
 
@@ -222,6 +225,7 @@
         {/if}
         <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
         {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
+        {#if item.keys}<span class="ms-auto shrink-0 ps-3 font-mono text-[11px] text-muted" dir="ltr">{keyLabel(item.keys)}</span>{/if}
         {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
         {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
       </button>

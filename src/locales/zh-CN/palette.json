@@ -45,5 +45,9 @@
   "palette.projectGitChanges": "{name}：查看 git 更改",
   "palette.projectNewWorktree": "{name}：新建 worktree",
   "palette.projectRestoreRecipe": "{name}：恢复方案",
-  "palette.openFolder": "将文件夹作为项目打开…"
+  "palette.openFolder": "将文件夹作为项目打开…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "标签页",
+  "palette.groupPanes": "窗格",
+  "palette.groupPanels": "侧边面板"
 }

@@ -13,7 +13,7 @@
   "terminal.closePane": "Bölmeyi kapat",
   "terminal.searchPlaceholder": "Ara",
   "terminal.search": "Terminalde ara",
-  "terminal.searchTitle": "Ara (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Ara ({key:Ctrl+Shift+F})",
   "terminal.searchError": "hata",
   "terminal.caseSensitive": "Büyük/küçük harf duyarlı",
   "terminal.caseSensitiveShort": "Büyük/küçük harf",
@@ -21,7 +21,7 @@
   "terminal.regex": "Düzenli ifade",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Önceki eşleşme",
-  "terminal.prevMatchTitle": "Önceki (Shift+Enter)",
+  "terminal.prevMatchTitle": "Önceki ({key:Shift+Enter})",
   "terminal.nextMatch": "Sonraki eşleşme",
   "terminal.nextMatchTitle": "Sonraki (Enter)",
   "terminal.closeSearch": "Aramayı kapat",
@@ -137,5 +137,6 @@
   "terminal.agentErrorMany": {
     "other": "Hatalı ajan sayısı: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Bölmeleri eşitle"
 }

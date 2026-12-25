@@ -2,7 +2,7 @@
   "fmEditor.saved": "Salvo",
   "fmEditor.dialogLabel": "Editar: {path}",
   "fmEditor.unsavedMark": "não salvo",
-  "fmEditor.saveTitle": "Salvar (Ctrl+S)",
+  "fmEditor.saveTitle": "Salvar ({key:Ctrl+S})",
   "fmEditor.save": "Salvar",
   "fmEditor.close": "Fechar",
   "fmEditor.closeTitle": "Fechar (Esc)",

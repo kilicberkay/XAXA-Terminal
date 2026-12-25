@@ -2,7 +2,7 @@
   "fmEditor.saved": "Tersimpan",
   "fmEditor.dialogLabel": "Edit: {path}",
   "fmEditor.unsavedMark": "belum disimpan",
-  "fmEditor.saveTitle": "Simpan (Ctrl+S)",
+  "fmEditor.saveTitle": "Simpan ({key:Ctrl+S})",
   "fmEditor.save": "Simpan",
   "fmEditor.close": "Tutup",
   "fmEditor.closeTitle": "Tutup (Esc)",

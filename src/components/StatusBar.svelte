@@ -22,6 +22,7 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
   import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { speedLimit, transferSummary } from "../lib/transfers.svelte";
@@ -547,7 +548,7 @@
       type="button"
       class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"
       aria-label={t("status.snippets")}
-      title={t("status.snippets")}
+      title={keyHint(t("status.snippets"), actionKeys("snippets"))}
       {...toggle("snippets")}
     >
       <Icon name="code" size={14} />
@@ -556,7 +557,7 @@
       type="button"
       class="btn-icon size-6 {drawer.open === 'history' ? 'bg-wash text-fg' : ''}"
       aria-label={t("status.history")}
-      title={t("status.history")}
+      title={keyHint(t("status.history"), actionKeys("history"))}
       {...toggle("history")}
     >
       <Icon name="clock" size={14} />
@@ -568,7 +569,7 @@
       aria-keyshortcuts={shortcut("clipboardHistory")
         ? ["Control", "Meta"].map((m) => shortcut("clipboardHistory").replace(/^Ctrl\+/, `${m}+`)).join(" ")
         : undefined}
-      title={keyHint(t("status.clipboard"), shortcut("clipboardHistory"))}
+      title={keyHint(t("status.clipboard"), actionKeys("clipboardHistory"))}
       {...toggle("clipboard")}
     >
       <Icon name="clipboard" size={14} />
@@ -581,7 +582,7 @@
       aria-keyshortcuts={shortcut("lock")
         ? ["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")
         : undefined}
-      title={keyHint(t("status.lockVaultShortcut"), shortcut("lock"))}
+      title={keyHint(t("status.lockVaultShortcut"), actionKeys("lock"))}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />
@@ -599,7 +600,7 @@
       type="button"
       class="btn-icon size-6"
       aria-label={t("status.settings")}
-      title={t("status.settings")}
+      title={keyHint(t("status.settings"), actionKeys("settings"))}
       onclick={() => (app.settingsOpen = true)}
     >
       <Icon name="settings" size={14} />

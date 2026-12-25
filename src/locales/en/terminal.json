@@ -13,7 +13,7 @@
   "terminal.closePane": "Close pane",
   "terminal.searchPlaceholder": "Search",
   "terminal.search": "Search in terminal",
-  "terminal.searchTitle": "Search (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Search ({key:Ctrl+Shift+F})",
   "terminal.searchError": "error",
   "terminal.caseSensitive": "Match case",
   "terminal.caseSensitiveShort": "Match case",
@@ -21,7 +21,7 @@
   "terminal.regex": "Regular expression",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Previous match",
-  "terminal.prevMatchTitle": "Previous (Shift+Enter)",
+  "terminal.prevMatchTitle": "Previous ({key:Shift+Enter})",
   "terminal.nextMatch": "Next match",
   "terminal.nextMatchTitle": "Next (Enter)",
   "terminal.closeSearch": "Close search",
@@ -139,5 +139,6 @@
   "terminal.agentErrorMany": {
     "other": "Agents with an error: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Make panes equal"
 }

@@ -152,7 +152,8 @@ describe("TerminalTab — panes", () => {
 
   it("the record and stop buttons name the shortcut once the user assigned one", async () => {
     const { tab } = await mountLocal({ session_log_start: () => 1 });
-    expect(btn("Record session…").title).toBe("Record session…");
+    // No shortcut of its own by default: the key menu's keys
+    expect(btn("Record session…").title).toBe("Record session… (Ctrl+Shift+K T L)");
     settings.shortcuts = { ...settings.shortcuts, toggleRecording: "Ctrl+Shift+L" };
     try {
       await flush();

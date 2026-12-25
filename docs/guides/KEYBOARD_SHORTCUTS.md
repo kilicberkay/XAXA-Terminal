@@ -1,6 +1,25 @@
 # Keyboard Shortcuts
 
-29 application shortcuts can be rebound in **Settings → Shortcuts** (with live key recording, conflict detection, and one-click replace). Three of them have no default key: **Start / stop recording**, **Toggle multi-exec** and **Show projects**. Shortcut handling ignores keystrokes during IME composition.
+33 application shortcuts can be rebound in **Settings → Shortcuts** (with live key recording, conflict detection, and one-click replace). Three of them have no default key: **Start / stop recording**, **Toggle multi-exec** and **Show projects**. Shortcut handling ignores keystrokes during IME composition.
+
+## Key Menu
+
+`Ctrl+Shift+K` (`⌘⇧K`) opens a small menu at the bottom of the window: the next one or two keys run an action, wherever the focus is, also in the terminal. Someone who knows the keys can type them at once. Letters go by what the key types, so they are right on AZERTY and Turkish layouts too.
+
+| Then | Group |
+| --- | --- |
+| `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `N` new branch, `W` new worktree |
+| `T` | Tabs: `N` new, `X` close, `R` rename, `U` reopen, `D` duplicate, `P` pin, `F` search, `M` multi-exec, `L` record |
+| `W` | Panes: `R` split right, `B` split below, `X` close, `Z` zoom, `E` equal sizes |
+| `S` | Sessions: `N` new, `C` reconnect, `E` edit |
+| `Q` | Transfers: `Q` show, `P` pause / resume all, `C` clear finished |
+| `V` | Side panels: `S` sidebar, `F` file panel, `H` command history, `C` clipboard history, `N` snippets, `T` tunnels, `X` close |
+| `P` `A` `L` `H` `,` `Space` | Projects, next waiting agent, lock, shortcut list, settings, command palette |
+| `1` – `9`, arrows | Go to a tab, move the focus between panes |
+
+- After `T` the menu stays open for `←` / `→` (walk through the tabs) and `Shift+←` / `Shift+→` (move the tab); after `W` for the arrows (walk through the panes) and `Shift+Arrow` (resize). `Enter` or `Esc` ends it.
+- `Backspace` goes back a level, `Esc` closes. An unknown key does nothing and never reaches the terminal.
+- What cannot run right now is not listed. The cheat sheet (`Ctrl+Shift+H`) lists every sequence.
 
 ## Navigation, Tabs & Panes
 
@@ -14,6 +33,7 @@
 | `Ctrl+Shift+Y` | `⌘⇧Y` | Reopen last closed tab |
 | `Ctrl+Shift+F2` | `⌘⇧F2` | Rename active tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | `⌃Tab` / `⌃⇧Tab` | Next / previous tab |
+| `Ctrl+Shift+Left` / `Ctrl+Shift+Right` | `⌘⇧Left` / `⌘⇧Right` | Tab on the left / right (text fields and remote screens keep these keys) |
 | `Home` / `End` (on tab bar) | `Home` / `End` | Jump to first / last tab |
 | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | `⌘⇧PageUp` / `⌘⇧PageDown` | Move tab left / right |
 | `Ctrl+1` – `Ctrl+9` | `⌘1` – `⌘9` (works inside terminal) | Go to tab 1–9 (outside terminal on Lin/Win) |
@@ -41,6 +61,7 @@
 | `Ctrl+Shift+Backspace` | `⌘⇧Backspace` | Jump back from agent |
 | `Alt+1` – `Alt+9` | `⌥1` – `⌥9` | Jump to pinned project 1–9 (fixed; outside terminal) |
 | `Ctrl+Enter` | `⌘Enter` | New terminal in focused project row (Projects view) |
+| `Ctrl+Shift+G` | `⌘⇧G` | Git changes of the current project |
 | `Ctrl+B` | `⌘B` (works inside terminal) | Toggle sidebar |
 | `Ctrl+Shift+B` | `⌘⇧B` | Toggle SFTP side panel (SSH tabs) or sidebar (other tabs) |
 | `Ctrl+,` | `⌘,` | Open Settings |

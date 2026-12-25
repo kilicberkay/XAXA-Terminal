@@ -258,5 +258,9 @@
   "settings.desktopIdleActionHelp": "Choisissez un délai d’inactivité. Le verrouillage de l’écran est disponible en RDP interactif ; les sessions VNC et en lecture seule se déconnectent.",
   "settings.desktopGpuVideoUnavailable": "Le décodage vidéo par GPU nécessite FreeRDP 3. Cette installation utilise IronRDP.",
   "settings.displaySession": "Session d’affichage : {session}",
-  "settings.click": "Clic"
+  "settings.click": "Clic",
+  "settings.shortcutLeader": "Menu des touches",
+  "settings.shortcutGitChanges": "Modifications Git",
+  "settings.shortcutTabLeft": "Onglet de gauche",
+  "settings.shortcutTabRight": "Onglet de droite"
 }

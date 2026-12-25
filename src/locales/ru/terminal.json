@@ -13,7 +13,7 @@
   "terminal.closePane": "Закрыть панель",
   "terminal.searchPlaceholder": "Поиск",
   "terminal.search": "Поиск в терминале",
-  "terminal.searchTitle": "Поиск (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Поиск ({key:Ctrl+Shift+F})",
   "terminal.searchError": "ошибка",
   "terminal.caseSensitive": "Учитывать регистр",
   "terminal.caseSensitiveShort": "Регистр",
@@ -21,7 +21,7 @@
   "terminal.regex": "Регулярное выражение",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Предыдущее совпадение",
-  "terminal.prevMatchTitle": "Предыдущее (Shift+Enter)",
+  "terminal.prevMatchTitle": "Предыдущее ({key:Shift+Enter})",
   "terminal.nextMatch": "Следующее совпадение",
   "terminal.nextMatchTitle": "Следующее (Enter)",
   "terminal.closeSearch": "Закрыть поиск",
@@ -143,5 +143,6 @@
   "terminal.agentErrorMany": {
     "other": "Агентов с ошибкой: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Выровнять размеры панелей"
 }

@@ -13,7 +13,7 @@
   "terminal.closePane": "Bereich schließen",
   "terminal.searchPlaceholder": "Suchen",
   "terminal.search": "Im Terminal suchen",
-  "terminal.searchTitle": "Suchen (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Suchen ({key:Ctrl+Shift+F})",
   "terminal.searchError": "Fehler",
   "terminal.caseSensitive": "Groß-/Kleinschreibung beachten",
   "terminal.caseSensitiveShort": "Aa",
@@ -21,7 +21,7 @@
   "terminal.regex": "Regulärer Ausdruck",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Vorheriger Treffer",
-  "terminal.prevMatchTitle": "Zurück (Shift+Enter)",
+  "terminal.prevMatchTitle": "Zurück ({key:Shift+Enter})",
   "terminal.nextMatch": "Nächster Treffer",
   "terminal.nextMatchTitle": "Weiter (Enter)",
   "terminal.closeSearch": "Suche schließen",
@@ -139,5 +139,6 @@
   "terminal.agentErrorMany": {
     "other": "Agenten mit Fehler: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Bereiche gleich groß machen"
 }

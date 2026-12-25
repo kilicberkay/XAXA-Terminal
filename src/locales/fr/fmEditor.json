@@ -2,7 +2,7 @@
   "fmEditor.saved": "Enregistré",
   "fmEditor.dialogLabel": "Modifier : {path}",
   "fmEditor.unsavedMark": "non enregistré",
-  "fmEditor.saveTitle": "Enregistrer (Ctrl+S)",
+  "fmEditor.saveTitle": "Enregistrer ({key:Ctrl+S})",
   "fmEditor.save": "Enregistrer",
   "fmEditor.close": "Fermer",
   "fmEditor.closeTitle": "Fermer (Échap)",

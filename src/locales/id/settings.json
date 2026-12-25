@@ -256,5 +256,9 @@
   "settings.desktopIdleActionHelp": "Pilih batas waktu tidak aktif. Penguncian layar tersedia untuk RDP interaktif; sesi VNC dan hanya lihat akan terputus.",
   "settings.desktopGpuVideoUnavailable": "Dekode video GPU memerlukan FreeRDP 3. Instalasi ini menggunakan IronRDP.",
   "settings.displaySession": "Sesi tampilan: {session}",
-  "settings.click": "Klik"
+  "settings.click": "Klik",
+  "settings.shortcutLeader": "Menu tombol",
+  "settings.shortcutGitChanges": "Perubahan Git",
+  "settings.shortcutTabLeft": "Tab di kiri",
+  "settings.shortcutTabRight": "Tab di kanan"
 }

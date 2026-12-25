@@ -427,16 +427,26 @@
 <!-- While importing, closing (and switching sources) is blocked so the run is not cut off halfway -->
 <Modal bind:open title={t("sshImport.title")} width="max-w-3xl" onBeforeClose={() => !busy}>
   <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-    <!-- Arrow keys move between tabs (roving tabindex) -->
+    <!-- Arrow keys, Home and End move between tabs (roving tabindex); Enter or Down goes on to the content -->
     <div
       class="inline-flex overflow-hidden rounded-lg border border-line bg-wash p-0.5"
       role="tablist"
       tabindex="-1"
       onkeydown={(e) => {
-        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-        const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        const strip = e.currentTarget;
+        if (e.key === "Enter" || e.key === "ArrowDown") {
+          const fields = [...(strip.closest("dialog")?.querySelectorAll<HTMLElement>("button, input, select") ?? [])];
+          e.preventDefault();
+          fields.find((el) => !el.matches(":disabled") && strip.compareDocumentPosition(el) === Node.DOCUMENT_POSITION_FOLLOWING)?.focus();
+          return;
+        }
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        const tabs = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
         const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
-        const next = tabs[(i + ((e.key === "ArrowRight") !== isRtl() ? 1 : -1) + tabs.length) % tabs.length];
+        const next =
+          e.key === "Home" ? tabs[0]
+          : e.key === "End" ? tabs[tabs.length - 1]
+          : tabs[(i + ((e.key === "ArrowRight") !== isRtl() ? 1 : -1) + tabs.length) % tabs.length];
         e.preventDefault();
         next.focus();
         next.click();

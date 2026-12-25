@@ -2,7 +2,7 @@
   "fmEditor.saved": "Gespeichert",
   "fmEditor.dialogLabel": "Bearbeiten: {path}",
   "fmEditor.unsavedMark": "ungespeichert",
-  "fmEditor.saveTitle": "Speichern (Ctrl+S)",
+  "fmEditor.saveTitle": "Speichern ({key:Ctrl+S})",
   "fmEditor.save": "Speichern",
   "fmEditor.close": "Schließen",
   "fmEditor.closeTitle": "Schließen (Esc)",

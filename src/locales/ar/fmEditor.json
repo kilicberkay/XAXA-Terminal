@@ -2,7 +2,7 @@
   "fmEditor.saved": "تم الحفظ",
   "fmEditor.dialogLabel": "تحرير: {path}",
   "fmEditor.unsavedMark": "غير محفوظ",
-  "fmEditor.saveTitle": "حفظ (Ctrl+S)",
+  "fmEditor.saveTitle": "حفظ ({key:Ctrl+S})",
   "fmEditor.save": "حفظ",
   "fmEditor.close": "إغلاق",
   "fmEditor.closeTitle": "إغلاق (Esc)",

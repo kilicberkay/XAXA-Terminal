@@ -282,7 +282,7 @@
     focusRow(row);
   }
 
-  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends */
+  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends, Enter goes into the category */
   // Narrow window: the tabs lie on top (matches the @xl container query below); arrows follow the tab direction
   const NARROW_REM = 36;
   let layoutEl: HTMLDivElement | undefined = $state();
@@ -297,6 +297,11 @@
   });
 
   function tabKey(e: KeyboardEvent, i: number): void {
+    if (e.key === "Enter" || (narrow && e.key === "ArrowDown")) {
+      e.preventDefault();
+      panel?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      return;
+    }
     const n = visibleCategories.length;
     const nextKey = narrow ? (isRtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
     const prevKey = narrow ? (isRtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
