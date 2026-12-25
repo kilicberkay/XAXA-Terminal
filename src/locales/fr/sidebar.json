@@ -104,6 +104,7 @@
     "other": "{count} sessions mises à jour"
   },
   "sidebar.updatedPartial": "{done} sur {count} sessions mises à jour : {error}",
+  "sidebar.deletedPartial": "{done} sur {count} sessions supprimées. {error}",
   "sidebar.copied": "Copié dans le presse-papiers",
   "sidebar.openAll": "Tout ouvrir",
   "sidebar.openEachTab": "Chacune dans un nouvel onglet",

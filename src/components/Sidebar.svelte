@@ -385,6 +385,7 @@
     return Object.fromEntries(Object.keys(ownDefaults(p)).map((k) => [k, p[k as keyof ProfileInput] ?? null]));
   }
 
+  /** False when some of the sessions could not be saved */
   async function setGroup(
     list: Profile[],
     group: string | ((p: Profile) => string),
@@ -392,7 +393,7 @@
     type: HistoryType = "group.move",
     name = typeof group === "string" ? group : "",
     defaults?: { from: string; to: string },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
     // History restores each profile's old group and the fields leaving it copied in
     const moves = list
@@ -404,7 +405,9 @@
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));
-    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves, ...(defaults && { defaults }) } });
+    const all = doneMoves.length === moves.length;
+    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves, ...(all && defaults && { defaults }) } });
+    return all;
   }
 
   const updated = (count: number): string => t("sidebar.updated", { count });
@@ -596,29 +599,30 @@
   function submitBulk(e: SubmitEvent): void {
     e.preventDefault();
     if (!bulk || bulkError || !Object.values(bulk.on).some(Boolean)) return;
-    const b = bulk;
+    const b = $state.snapshot(bulk);
     bulk = null;
     // An S3 "user name" is its access key, and an identity brings its own login
     const takesUser = (p: Profile) => usesLogin(p.protocol) && !identityOf(p);
     const skipped = b.on.username ? b.list.filter((p) => !takesUser(p)).length : 0;
     if (skipped) toast(t("sidebar.usernameSkipped", { count: skipped }), "info");
-    void saveMany(
-      b.list,
-      (p) => {
-        const ssh = isSshProfile(p);
-        const c: Partial<ProfileInput> = {};
-        if (b.on.username && takesUser(p)) c.username = b.username.trim();
-        if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
-        if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
-        if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
-        if (ssh && b.on.agent) c.forwardAgent = b.agent;
-        if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
-        if (b.on.tagsAdd || b.on.tagsRemove)
-          Object.assign(c, retag(p, b.on.tagsAdd ? splitTags(b.tagsAdd) : [], b.on.tagsRemove ? splitTags(b.tagsRemove) : []));
-        return Object.keys(c).length ? c : null;
-      },
-      updated,
-    );
+    const change = (p: Profile): Partial<ProfileInput> | null => {
+      const ssh = isSshProfile(p);
+      const c: Partial<ProfileInput> = {};
+      if (b.on.username && takesUser(p)) c.username = b.username.trim();
+      if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
+      if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
+      if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
+      if (ssh && b.on.agent) c.forwardAgent = b.agent;
+      if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
+      if (b.on.tagsAdd || b.on.tagsRemove)
+        Object.assign(c, retag(p, b.on.tagsAdd ? splitTags(b.tagsAdd) : [], b.on.tagsRemove ? splitTags(b.tagsRemove) : []));
+      return Object.keys(c).length ? c : null;
+    };
+    void saveMany(b.list, change, updated).then((saved) => {
+      // The form comes back for the sessions that could not be saved
+      const failed = new Set(b.list.filter((p) => change(p) && !saved.has(p.id)).map((p) => p.id));
+      if (failed.size && !bulk && app.vault === "unlocked") bulk = { ...b, list: app.profiles.filter((p) => failed.has(p.id)) };
+    });
   }
 
   function submitMove(e: SubmitEvent): void {
@@ -629,9 +633,12 @@
     void setGroup(list, moveTarget);
   }
 
+  /** When the merge question came up: it takes the place of Save, so a double click or second Enter must not answer it */
+  let mergeAskedAt = -Infinity;
+
   function submitRename(e: SubmitEvent): void {
     e.preventDefault();
-    if (!renaming) return;
+    if (!renaming || (renaming.merge && performance.now() - mergeAskedAt < 400)) return;
     const { from } = renaming;
     const to = cleanPath(renaming.to);
     if (!to) return;
@@ -647,13 +654,14 @@
     // Renaming onto an existing group merges both: asked once
     if (!renaming.merge && app.profiles.some((p) => underGroup(groupPath(p), to) && !underGroup(groupPath(p), from))) {
       renaming.merge = true;
+      mergeAskedAt = performance.now();
       return;
     }
     renaming = null;
     // Undo moves the defaults back too, unless the new name had its own: the two cannot be told apart then
     const withDefaults = Object.keys(creds.groupDefaults);
     const tookDefaults = withDefaults.some((k) => underGroup(k, from)) && !withDefaults.some((k) => underGroup(k, to) && !underGroup(k, from));
-    moveGroupDefaults(from, to);
+    const moveDefaults = groupDefaultsMover(from, to);
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
     void setGroup(
       inGroup(from),
@@ -662,21 +670,25 @@
       "group.rename",
       `${from} → ${to}`,
       tookDefaults ? { from, to } : undefined,
-    );
+    ).then(moveDefaults);
   }
 
   function removeGroup(): void {
     if (removingGroup === null) return;
     const g = removingGroup;
     removingGroup = null;
-    moveGroupDefaults(g, "");
-    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g);
+    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g).then(groupDefaultsMover(g, ""));
   }
 
-  /** Group defaults follow a rename and go with a removal (`to` = "") */
-  function moveGroupDefaults(from: string, to: string): void {
-    if (!Object.keys(creds.groupDefaults).some((k) => underGroup(k, from))) return;
-    api.groupDefaultsMove(from, to).then(loadProfiles, (e) => toast(errorText(e), "error"));
+  /**
+   * Group defaults follow a rename and go with a removal (`to` = ""): called with the result of setGroup, as a session left
+   * behind still inherits them
+   */
+  function groupDefaultsMover(from: string, to: string): (all: boolean) => void {
+    const any = Object.keys(creds.groupDefaults).some((k) => underGroup(k, from));
+    return (all) => {
+      if (any && all) api.groupDefaultsMove(from, to).then(loadProfiles, (e) => toast(errorText(e), "error"));
+    };
   }
 
   // ---- Drag and drop: dropping a row (or the selection) on a group header changes its group ----
@@ -1027,16 +1039,20 @@
       order.push(...next);
       rest = rest.filter((p) => !next.includes(p));
     }
-    try {
-      for (const p of order) {
+    let error = "";
+    let done = 0;
+    for (const p of order) {
+      try {
         await api.profileDelete(p.id);
+        done++;
         record("profile.delete", p.name, { target: `${p.host}:${p.port}`, restore: { kind: "profile", id: p.id } });
         forgetRecent(p.id);
+      } catch (e) {
+        error ||= order.length > 1 ? t("session.labeledError", { label: p.name, error: errorText(e) }) : errorText(e);
       }
-    } catch (e) {
-      // The rows come back; the reload drops the ones already deleted
-      toast(errorText(e), "error");
     }
+    // The rows come back; the reload drops the ones already deleted
+    if (error) toast(order.length > 1 ? t("sidebar.deletedPartial", { done, count: order.length, error }) : error, "error");
     await loadProfiles();
     const ids = entry.list.map((p) => p.id);
     hiddenIds = hiddenIds.filter((id) => !ids.includes(id));

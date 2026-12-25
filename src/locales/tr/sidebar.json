@@ -92,6 +92,7 @@
     "other": "{count} oturum güncellendi"
   },
   "sidebar.updatedPartial": "{count} oturumdan {done} tanesi güncellendi: {error}",
+  "sidebar.deletedPartial": "{count} oturumdan {done} tanesi silindi. {error}",
   "sidebar.copied": "Panoya kopyalandı",
   "sidebar.openAll": "Tümünü aç",
   "sidebar.openEachTab": "Her biri yeni sekmede",

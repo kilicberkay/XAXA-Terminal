@@ -122,6 +122,7 @@
     "other": "حُدّثت {count} جلسة"
   },
   "sidebar.updatedPartial": "حُدّثت {done} من {count} جلسة: {error}",
+  "sidebar.deletedPartial": "حُذفت {done} من {count} جلسة. {error}",
   "sidebar.copied": "نُسخ إلى الحافظة",
   "sidebar.openAll": "فتح الكل",
   "sidebar.openEachTab": "كل واحدة في علامة تبويب جديدة",

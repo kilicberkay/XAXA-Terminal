@@ -110,6 +110,7 @@
     "other": "Обновлено {count} сеанса"
   },
   "sidebar.updatedPartial": "Обновлено {done} из {count}: {error}",
+  "sidebar.deletedPartial": "Удалено {done} из {count}. {error}",
   "sidebar.copied": "Скопировано в буфер обмена",
   "sidebar.openAll": "Открыть все",
   "sidebar.openEachTab": "Каждый в новой вкладке",

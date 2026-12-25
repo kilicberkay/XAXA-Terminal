@@ -92,6 +92,7 @@
     "other": "已更新 {count} 个会话"
   },
   "sidebar.updatedPartial": "已更新 {done}/{count} 个会话：{error}",
+  "sidebar.deletedPartial": "已删除 {done}/{count} 个会话。{error}",
   "sidebar.copied": "已复制到剪贴板",
   "sidebar.openAll": "全部打开",
   "sidebar.openEachTab": "各自在新标签页中",

@@ -92,6 +92,7 @@
     "other": "{count} sesi diperbarui"
   },
   "sidebar.updatedPartial": "{done} dari {count} sesi diperbarui: {error}",
+  "sidebar.deletedPartial": "{done} dari {count} sesi dihapus. {error}",
   "sidebar.copied": "Disalin ke papan klip",
   "sidebar.openAll": "Buka semua",
   "sidebar.openEachTab": "Masing-masing di tab baru",

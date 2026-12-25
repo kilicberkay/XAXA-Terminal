@@ -470,6 +470,20 @@ describe("Sidebar — delete with Undo", () => {
     expect(within(nav()).getByRole("button", { name: /^nas/ })).toBeTruthy();
   });
 
+  it("a bulk delete goes on after a failure and says which session failed and how many are gone", async () => {
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_delete: ({ id }) => (id === "p2" ? Promise.reject("in use") : null),
+    });
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.keyDown(profileButton("nas"), { key: "Delete" });
+    await expire();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }, { id: "p4" }]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "1 of 2 sessions deleted. db-1: in use"]]);
+  });
+
   it("the Delete key deletes the focused row, or the selection it belongs to", async () => {
     render(Sidebar);
     await fireEvent.click(profileButton("db-1"));
@@ -1024,6 +1038,11 @@ describe("Sidebar — multi-select and grouping", () => {
     await flush();
     expect(ipc.called("profile_save")).toBe(false);
     expect(within(dlg).getByRole("alert").textContent).toContain('"Dev" already exists');
+    // Merge is where Save was: the second half of a double click (or a second Enter) does not answer
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(ipc.called("profile_save")).toBe(false);
+    await new Promise((r) => setTimeout(r, 420));
     await fireEvent.click(within(dlg).getByRole("button", { name: "Merge" }));
     await flush();
     expect(saves().map((p) => [p.id, p.group])).toEqual([
@@ -1400,6 +1419,24 @@ describe("Sidebar — bulk actions and copy", () => {
       { id: "p2", tags: ["keep", "web"] },
       { id: "p4", tags: ["web", "KEEP"] },
     ]);
+  });
+
+  it("a bulk edit that failed for some sessions comes back for those, as typed", async () => {
+    app.vault = "unlocked";
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_save: ({ profile }) => ((profile as { id: string }).id === "p2" ? Promise.reject("disk full") : profile),
+    });
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit fields…" }));
+    const dlg = screen.getByRole("dialog", { name: "Edit 2 sessions" });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Add tags" }));
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Add tags" }), { target: { value: "web" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    const again = screen.getByRole("dialog", { name: /^Edit 1 session/ });
+    expect((within(again).getByRole("textbox", { name: "Add tags" }) as HTMLInputElement).value).toBe("web");
   });
 
   it("bulk edit of the user name leaves S3 access keys and identity logins alone and says so", async () => {
@@ -1804,6 +1841,32 @@ describe("Sidebar — group defaults", () => {
     expect(await rename(/^Dev/, "Test")).toMatchObject({ kind: "groups", defaults: { from: "Dev", to: "Test" } });
     credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" }, Spare: { username: "own" } } });
     expect(await rename(/^Üretim/, "Spare")).not.toHaveProperty("defaults");
+  });
+
+  it("defaults stay with the group while a session could not leave it", async () => {
+    app.vault = "unlocked";
+    history.loaded = true;
+    credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" } } });
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_save: ({ profile }) => ((profile as { id: string }).id === "p2" ? Promise.reject("disk full") : profile),
+    });
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Remove group" })).getByRole("button", { name: "Remove group" }));
+    await flush();
+    expect(ipc.argsOf("profile_save")).toHaveLength(2);
+    expect(ipc.called("group_defaults_move")).toBe(false);
+
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename group" }));
+    const dlg = screen.getByRole("dialog", { name: "Rename group" });
+    await fireEvent.input(within(dlg).getByLabelText("Group name"), { target: { value: "Test" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(ipc.called("group_defaults_move")).toBe(false);
+    expect(history.events.at(-1)!.restore).not.toHaveProperty("defaults");
   });
 
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {

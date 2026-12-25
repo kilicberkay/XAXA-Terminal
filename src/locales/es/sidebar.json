@@ -104,6 +104,7 @@
     "other": "{count} sesiones actualizadas"
   },
   "sidebar.updatedPartial": "{done} de {count} sesiones actualizadas: {error}",
+  "sidebar.deletedPartial": "{done} de {count} sesiones eliminadas. {error}",
   "sidebar.copied": "Copiado al portapapeles",
   "sidebar.openAll": "Abrir todas",
   "sidebar.openEachTab": "Cada una en una pestaña nueva",

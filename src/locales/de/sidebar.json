@@ -98,6 +98,7 @@
     "other": "{count} Sitzungen aktualisiert"
   },
   "sidebar.updatedPartial": "{done} von {count} Sitzungen aktualisiert: {error}",
+  "sidebar.deletedPartial": "{done} von {count} Sitzungen gelöscht. {error}",
   "sidebar.copied": "In die Zwischenablage kopiert",
   "sidebar.openAll": "Alle öffnen",
   "sidebar.openEachTab": "Jede in einem neuen Tab",

@@ -98,6 +98,7 @@
     "other": "{count} sessions updated"
   },
   "sidebar.updatedPartial": "{done} of {count} sessions updated: {error}",
+  "sidebar.deletedPartial": "{done} of {count} sessions deleted. {error}",
   "sidebar.copied": "Copied to clipboard",
   "sidebar.openAll": "Open all",
   "sidebar.openEachTab": "Each in a new tab",
