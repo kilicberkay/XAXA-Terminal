@@ -170,7 +170,8 @@
   }
 </script>
 
-<Modal bind:open title={t("git.newWorktreeTitle")} {onclose}>
+<!-- git is not cancelled: closing now would open the new terminal, or fail, with nothing on screen -->
+<Modal bind:open title={t("git.newWorktreeTitle")} onBeforeClose={() => !busy} {onclose}>
   <form id="{uid}-form" class="space-y-4" onsubmit={create} novalidate>
     <!-- This switch and the list below are there before git answers: nothing moves when it does -->
     <div class="segmented w-full text-xs">
@@ -292,7 +293,7 @@
               type="button"
               class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start enabled:hover:bg-wash focus-visible:-outline-offset-2"
               title={w.path}
-              disabled={w.prunable}
+              disabled={w.prunable || busy}
               onclick={() => openExistingWorktree(w.path)}
             >
               <span dir="ltr" class="min-w-0 flex-1 truncate {w.prunable ? 'text-muted' : 'text-fg-2'}">{w.path}</span>
@@ -319,7 +320,7 @@
     </div>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</button>
     <button
       type="submit"
       form="{uid}-form"

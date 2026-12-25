@@ -32,6 +32,8 @@
   "git.removeBody": "The folder {name} is deleted, with its ignored files (build output, dependencies). The branch is kept. git refuses if there are uncommitted changes.",
   "git.remove": "Remove",
   "git.removed": "Worktree removed",
+  "git.removeFailed": "\"{name}\" was not removed: {error}",
+  "git.removeFailedClosed": "\"{name}\" was not removed, but its terminals were closed: {error}",
   "git.removeDirty": "{name} has uncommitted changes: commit or discard them first. No terminal was closed.",
   "git.branchKept": "The branch was kept: {error}",
   "git.closeAndRemove": "Close terminals and remove",

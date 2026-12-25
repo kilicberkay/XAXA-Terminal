@@ -33,6 +33,8 @@
   "git.removeBody": "Se elimina la carpeta {name} con sus archivos ignorados (compilaciones, dependencias). La rama se conserva. git se niega si hay cambios sin confirmar.",
   "git.remove": "Quitar",
   "git.removed": "Árbol de trabajo quitado",
+  "git.removeFailed": "\"{name}\" no se quitó: {error}",
+  "git.removeFailedClosed": "\"{name}\" no se quitó, pero se cerraron sus terminales: {error}",
   "git.removeDirty": "{name} tiene cambios sin confirmar: confírmalos o descártalos primero. No se cerró ninguna terminal.",
   "git.branchKept": "Se conservó la rama: {error}",
   "git.closeAndRemove": "Cerrar terminales y eliminar",

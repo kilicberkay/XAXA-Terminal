@@ -31,6 +31,8 @@
   "git.removeBody": "Folder {name} dihapus beserta file yang diabaikan (hasil build, dependensi). Branch tetap disimpan. git menolak jika ada perubahan yang belum di-commit.",
   "git.remove": "Hapus",
   "git.removed": "Worktree dihapus",
+  "git.removeFailed": "\"{name}\" tidak dihapus: {error}",
+  "git.removeFailedClosed": "\"{name}\" tidak dihapus, tetapi terminalnya sudah ditutup: {error}",
   "git.removeDirty": "{name} memiliki perubahan yang belum di-commit: commit atau buang dulu. Tidak ada terminal yang ditutup.",
   "git.branchKept": "Branch tetap disimpan: {error}",
   "git.closeAndRemove": "Tutup terminal dan hapus",

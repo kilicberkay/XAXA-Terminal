@@ -31,6 +31,8 @@
   "git.removeBody": "将删除文件夹 {name} 及其中被忽略的文件（构建产物、依赖）。分支会保留。如有未提交的更改，git 会拒绝。",
   "git.remove": "移除",
   "git.removed": "已移除工作树",
+  "git.removeFailed": "未能移除“{name}”：{error}",
+  "git.removeFailedClosed": "未能移除“{name}”，但其终端已关闭：{error}",
   "git.removeDirty": "{name} 有未提交的更改：请先提交或丢弃。未关闭任何终端。",
   "git.branchKept": "已保留分支：{error}",
   "git.closeAndRemove": "关闭终端并移除",

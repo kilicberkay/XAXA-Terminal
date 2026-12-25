@@ -32,6 +32,8 @@
   "git.removeBody": "Der Ordner {name} wird mit seinen ignorierten Dateien (Build-Ausgaben, Abhängigkeiten) gelöscht. Der Branch bleibt erhalten. Bei nicht committeten Änderungen lehnt git ab.",
   "git.remove": "Entfernen",
   "git.removed": "Worktree entfernt",
+  "git.removeFailed": "„{name}“ wurde nicht entfernt: {error}",
+  "git.removeFailedClosed": "„{name}“ wurde nicht entfernt, aber die zugehörigen Terminals wurden geschlossen: {error}",
   "git.removeDirty": "{name} hat nicht committete Änderungen: zuerst committen oder verwerfen. Es wurde kein Terminal geschlossen.",
   "git.branchKept": "Der Branch wurde behalten: {error}",
   "git.closeAndRemove": "Terminals schließen und entfernen",

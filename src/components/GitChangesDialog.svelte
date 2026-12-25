@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Commit messages typed but not committed yet, by repository; for this run only */
+  const commitDrafts = new Map<string, string>();
+</script>
+
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { onMount, tick, untrack } from "svelte";
@@ -54,7 +59,9 @@
   let feedbackNote = $state("");
   let sending = $state(false);
   let busyOp = $state<string | null>(null);
-  let commitMsg = $state("");
+  const draftKey = $derived(projectKey(root, distro));
+  // svelte-ignore state_referenced_locally
+  let commitMsg = $state(commitDrafts.get(draftKey) ?? "");
   let confirmDiscard = $state<string | null>(null);
   let discardTimer: ReturnType<typeof setTimeout> | undefined;
   let branches = $state<GitBranch[]>([]);
@@ -282,6 +289,7 @@
         }
         await api.gitCommit(root, distro, msg);
         commitMsg = "";
+        commitDrafts.delete(draftKey);
       },
       t("git.committed"),
     );
@@ -538,6 +546,7 @@
                 type="text"
                 class="field field-sm text-xs"
                 bind:value={commitMsg}
+                oninput={() => commitDrafts.set(draftKey, commitMsg)}
                 placeholder={t("git.commitPlaceholder")}
                 aria-label={t("git.commitPlaceholder")}
                 autocomplete="off"

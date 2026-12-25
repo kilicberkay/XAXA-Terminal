@@ -146,7 +146,8 @@
       toast(t("git.removed"), "success");
       if (branchError) toast(t("git.branchKept", { error: errorText(branchError) }), "error");
     } catch (e) {
-      toast(errorText(e), "error");
+      const params = { name: repo.name, error: errorText(e) };
+      toast(t(openPanes.length ? "git.removeFailedClosed" : "git.removeFailed", params), "error");
     }
   }
 </script>

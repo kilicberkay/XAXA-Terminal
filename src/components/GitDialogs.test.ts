@@ -121,6 +121,25 @@ describe("project git menu", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Worktree removed"]);
   });
 
+  it("a failed removal names the worktree and says that its terminals are closed", async () => {
+    await known(summary({ worktree: true }));
+    openLocalIn(null, "/r");
+    app.tabs.at(-1)!.panes[0].termId = "term-agent";
+    ipc = mockApi({
+      git_change_summary: () => sum,
+      git_worktree_remove: () => Promise.reject("file in use"),
+      term_close: () => null,
+    });
+    render(GitDialogs);
+    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    remove.run!();
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: "Close terminals and remove" }));
+    await settle();
+    await settle();
+    expect(toasts.map((t) => t.message)).toEqual(['"feat-x" was not removed, but its terminals were closed: file in use']);
+  });
+
   it("a worktree that got changes meanwhile is not removed and its terminals stay open", async () => {
     await known(summary({ worktree: true }));
     openLocalIn(null, "/r");

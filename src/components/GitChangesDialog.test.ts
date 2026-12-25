@@ -348,6 +348,31 @@ describe("GitChangesDialog", () => {
     expect(select.value).toBe("main");
   });
 
+  it("a commit message survives closing the dialog, per repository, until it is committed", async () => {
+    mockApi({
+      git_changed_files: () => ({ root: "/draft", files: [{ path: "a.ts", orig: null, kind: "modified", staged: true, unstaged: false }], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_commit: () => null,
+    });
+    const open = async (root: string) => {
+      const { unmount } = render(GitChangesDialog, { root, distro: null, name: "app", onclose: () => {} });
+      await settle();
+      return { unmount, msg: screen.getByRole<HTMLInputElement>("textbox", { name: /Commit message/ }) };
+    };
+    const first = await open("/draft");
+    await fireEvent.input(first.msg, { target: { value: "fix: half typed" } });
+    first.unmount();
+    const other = await open("/other");
+    expect(other.msg.value).toBe("");
+    other.unmount();
+    const again = await open("/draft");
+    expect(again.msg.value).toBe("fix: half typed");
+    await fireEvent.click(screen.getByRole("button", { name: /Commit \(1 staged\)/ }));
+    await settle();
+    again.unmount();
+    expect((await open("/draft")).msg.value).toBe("");
+  });
+
   it("a double click on Discard only asks; the file stays until a separate click", async () => {
     const ipc = mockApi({
       git_changed_files: () => ({ root: "/r", files: [{ path: "u.txt", orig: null, kind: "untracked", staged: false, unstaged: true }], truncated: false }),

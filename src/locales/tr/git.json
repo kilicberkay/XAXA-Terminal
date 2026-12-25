@@ -32,6 +32,8 @@
   "git.removeBody": "{name} klasörü yok sayılan dosyalarıyla (derleme çıktısı, bağımlılıklar) birlikte silinir. Dal korunur. Commit edilmemiş değişiklik varsa git reddeder.",
   "git.remove": "Kaldır",
   "git.removed": "Çalışma ağacı kaldırıldı",
+  "git.removeFailed": "\"{name}\" kaldırılmadı: {error}",
+  "git.removeFailedClosed": "\"{name}\" kaldırılmadı ama terminalleri kapatıldı: {error}",
   "git.removeDirty": "{name} içinde commit edilmemiş değişiklikler var: önce commit et ya da at. Hiçbir terminal kapatılmadı.",
   "git.branchKept": "Dal korundu: {error}",
   "git.closeAndRemove": "Terminalleri kapat ve kaldır",
