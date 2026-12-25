@@ -153,6 +153,7 @@ async function connectDesktop(password) {
   await waitFor(
     async () => {
       if (await visibleNow(canvasLocator)) return true;
+      await d.sleep(500); // the app ignores an answer given within 400 ms of the previous prompt's
       if (await visibleNow(By.css(changed))) {
         const checkbox = await d.findElement(By.css(`${changed} input[type="checkbox"]`));
         if (!(await checkbox.isSelected())) await checkbox.click();
@@ -456,6 +457,7 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
       await click(d, button("Connect"));
     }
     await visible(d, By.css('dialog[aria-label="Unknown host key"]'), { timeout: 30_000 });
+    await d.sleep(500); // the app ignores an answer given within 400 ms of the previous prompt's
     await click(d, button("Trust and connect"));
     // printf: same output whatever the remote user's shell (sh, bash, fish); the input does not contain "ssh-42".
     // Input typed before the shell opens is lost (a remote server is slower than local docker): retype until output arrives

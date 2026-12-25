@@ -80,11 +80,50 @@
   // so a typed password, save flag or MITM confirmation must not carry over to the next server.
   // While the vault is locked the pending request is hidden (shown again on unlock); a typed password is cleared.
   $effect.pre(() => {
-    void prompt.current;
+    const p = prompt.current;
     void app.vault;
     reset();
+    // Asked again after a rejected secret: the choice made for it still stands
+    if (p?.type === "secret") save = p.canSave && !!p.save;
   });
+
+  // The next prompt appears where the answered one was: a click, submit, Enter or Esc that began on one prompt (double
+  // click, second or held Enter) must not answer the next. Typed characters always pass.
+  const GUARD_MS = 400;
+  let last: typeof prompt.current = null;
+  let leftAt = -Infinity;
+  let guardUntil = -Infinity;
+  let clickedOn: typeof prompt.current = null;
+  let pressedOn: typeof prompt.current = null;
+  $effect.pre(() => {
+    const p = prompt.current;
+    if (p === last) return;
+    const now = performance.now();
+    if (last) leftAt = now;
+    // Also when the same connection asks again a moment later
+    if (p && now - leftAt < GUARD_MS) guardUntil = now + GUARD_MS;
+    last = p;
+  });
+  const guarded = (): boolean => !!prompt.current && performance.now() < guardUntil;
+
+  function swallow(e: Event): void {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  function guardClick(e: MouseEvent): void {
+    // A slow double click outlasts the guard; a third click is an answer again
+    const stray = guarded() || (!!prompt.current && e.detail === 2 && clickedOn !== prompt.current);
+    if (e.detail < 2) clickedOn = prompt.current;
+    if (stray) swallow(e);
+  }
+  function guardKey(e: KeyboardEvent): void {
+    if ((e.key !== "Enter" && e.key !== "Escape") || e.isComposing) return;
+    if (!e.repeat) pressedOn = guarded() ? null : prompt.current;
+    if (prompt.current && pressedOn !== prompt.current) swallow(e);
+  }
 </script>
+
+<svelte:window onclickcapture={guardClick} onsubmitcapture={(e) => guarded() && swallow(e)} onkeydowncapture={guardKey} />
 
 <!-- Host key dialogs of a chain with a jump host: which hop the key belongs to -->
 {#snippet hopNote(p: { hop: "jump" | "target"; target: string; viaJump: boolean })}

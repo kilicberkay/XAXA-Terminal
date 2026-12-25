@@ -154,6 +154,7 @@ describe("SSH + SFTP (real OpenSSH server)", { skip: skipSsh }, () => {
       await click(d, button("Connect"));
     }
     await visible(d, By.css('dialog[aria-label="Unknown host key"]'), { timeout: 30_000 });
+    await d.sleep(500); // the app ignores an answer given within 400 ms of the previous prompt's
     await click(d, button("Trust and connect"));
     await waitFor(
       async () => {
