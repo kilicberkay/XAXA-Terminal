@@ -1,7 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, app, handleSshClosed, handleTermExit, openLocal, openSerial, prompt, quickConnect, setLayout, setMultiExec, splitPane, startSessionLog } from "../lib/app.svelte";
+import { answer, app, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openSerial, prompt, quickConnect, setLayout, setMultiExec, splitPane, startSessionLog } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
@@ -693,6 +693,28 @@ describe("TerminalTab — session end and reconnect", () => {
 });
 
 describe("TerminalTab — first connection error", () => {
+  it("a pane with its own server is shown while the tab's server connects and after it failed; only its cell offers Reconnect", async () => {
+    let fail!: (e: unknown) => void;
+    mockApi({ ssh_connect: () => new Promise((_, r) => (fail = r)), local_open: () => "t1" });
+    quickConnect("root@srv.example.com");
+    const tab = app.tabs[0];
+    await launchInNewPane(tab, { kind: "local", shell: null });
+    render(TerminalTab, { tab });
+    await flush();
+    expect(terms).toHaveLength(1);
+    const cell = document.querySelector(`[data-pane="${tab.panes[0].id}"]`) as HTMLElement;
+    expect(cell.textContent).toContain("Connecting…");
+    expect(btn("Search in terminal").disabled).toBe(false);
+    fail("err.ssh.refused");
+    await flush();
+    expect(app.tabs).toEqual([tab]);
+    expect([...cell.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["Reconnect", "Close pane"]);
+    await fireEvent.click(cell.querySelectorAll("button")[1]);
+    await flush();
+    expect(tab.panes).toHaveLength(1);
+    expect(tab.panes[0].termId).toBe("t1");
+  });
+
   it("shows Reconnect instead of an endless 'Connecting' if the connection fails", async () => {
     let n = 0;
     const ipc = mockApi({

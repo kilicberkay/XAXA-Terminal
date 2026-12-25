@@ -96,6 +96,9 @@
   "sidebar.openAll": "Tümünü aç",
   "sidebar.openEachTab": "Her biri yeni sekmede",
   "sidebar.openTiled": "Tek sekmede yan yana (çoklu komut)",
+  "sidebar.tiledLeftOut": {
+    "other": "{count} oturum döşeli sekmede açılmadı: {names}. Bir sekmeye en fazla 9 SSH veya Telnet terminali sığar."
+  },
   "sidebar.bulkEdit": "Alanları düzenle…",
   "sidebar.bulkEditTitle": {
     "other": "{count} oturumu düzenle"

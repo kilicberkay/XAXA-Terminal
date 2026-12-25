@@ -102,6 +102,10 @@
   "sidebar.openAll": "Open all",
   "sidebar.openEachTab": "Each in a new tab",
   "sidebar.openTiled": "Tiled in one tab (multi-exec)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} session not opened in the tiled tab: {names}. A tab holds up to 9 SSH or Telnet terminals.",
+    "other": "{count} sessions not opened in the tiled tab: {names}. A tab holds up to 9 SSH or Telnet terminals."
+  },
   "sidebar.bulkEdit": "Edit fields…",
   "sidebar.bulkEditTitle": {
     "one": "Edit {count} session",

@@ -20,6 +20,7 @@
     paneShell,
     paneTarget,
     readStore,
+    requestClosePane,
     resetPaneSizes,
     resizePanes,
     showPane,
@@ -330,7 +331,7 @@
       class="btn-icon"
       aria-label={t("terminal.search")}
       title={t("terminal.searchTitle")}
-      disabled={!focused || (tab.kind === "ssh" && !tab.connId)}
+      disabled={!focused || (tab.kind === "ssh" && !tab.connId && !focused.source)}
       onclick={() => focused && openSearch(focused)}
     >
       <Icon name="search" />
@@ -451,21 +452,30 @@
       style:grid-template-columns={tab.zoomed ? "minmax(0, 1fr)" : template(colSizes)}
       style:grid-template-rows={tab.zoomed ? "minmax(0, 1fr)" : template(rowSizes)}
     >
-      {#if tab.kind === "ssh" && !tab.connId}
-        <div class="dark col-span-full row-span-full grid place-items-center bg-term-bg text-sm text-muted">
-          {#if tab.connecting}
+      <!-- The tab's own server is not connected yet or failed. `pane`: only its cell, the others have their own server -->
+      {#snippet notConnected(pane?: Pane)}
+        <div class="dark grid min-w-0 flex-1 place-items-center bg-term-bg text-sm text-muted {pane ? '' : 'col-span-full row-span-full'}">
+          {#if tab.connecting || (pane ? pane.connecting : tab.panes.some((p) => p.connecting))}
             <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
           {:else}
             <!-- First connection failed: offer retry instead of an endless "Connecting" -->
             <div class="flex flex-col items-center gap-3">
               <span class="flex items-center gap-2" role="status"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
               {#if tab.lastError}<p class="max-w-md px-6 text-center text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
-              <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
-                <Icon name="refresh" size={14} />{t("app.reconnect")}
-              </button>
+              <div class="flex flex-wrap justify-center gap-2">
+                <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                  <Icon name="refresh" size={14} />{t("app.reconnect")}
+                </button>
+                {#if pane}
+                  <button type="button" class="btn" onclick={() => void requestClosePane(tab, pane.id)}>{t("terminal.closePane")}</button>
+                {/if}
+              </div>
             </div>
           {/if}
         </div>
+      {/snippet}
+      {#if tab.kind === "ssh" && !tab.connId && !tab.panes.some((p) => p.source)}
+        {@render notConnected()}
       {:else}
         {#each tab.panes as pane, i (pane.id)}
           <!-- Panes other than the maximized one, those that do not fit the layout and all panes of a background tab are hidden
@@ -478,7 +488,7 @@
               : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
-            <TerminalPane {tab} {pane} />
+            {#if tab.kind === "ssh" && !tab.connId && !pane.source}{@render notConnected(pane)}{:else}<TerminalPane {tab} {pane} />{/if}
           </div>
         {/each}
         {#each { length: emptyCells }, i (i)}

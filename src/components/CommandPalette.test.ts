@@ -1,8 +1,7 @@
 import { fireEvent, render } from "@testing-library/svelte";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
-import { app, openLocal, paneActions, workspaces } from "../lib/app.svelte";
+import { answer, app, openLocal, paneActions, prompt, workspaces } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { setCredentials } from "../lib/credentials.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
@@ -276,7 +275,6 @@ describe("CommandPalette", () => {
 
   it("Close tab asks for confirmation on a live tab; the tab stays if declined", async () => {
     settings.confirmCloseTab = true;
-    vi.mocked(ask).mockResolvedValue(false);
     openLocal(null);
     app.tabs[0].panes[0].termId = "t1";
     const { getByRole } = render(CommandPalette, { props: { open: true } });
@@ -286,7 +284,9 @@ describe("CommandPalette", () => {
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
-    expect(ask).toHaveBeenCalledOnce();
+    expect(prompt.current).toMatchObject({ type: "confirm", action: "Close" });
+    answer(prompt.current!, false);
+    await flush();
     expect(app.tabs).toHaveLength(1);
     settings.confirmCloseTab = false;
   });

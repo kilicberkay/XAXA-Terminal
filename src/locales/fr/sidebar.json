@@ -108,6 +108,11 @@
   "sidebar.openAll": "Tout ouvrir",
   "sidebar.openEachTab": "Chacune dans un nouvel onglet",
   "sidebar.openTiled": "En mosaïque dans un onglet (multi-exécution)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} session non ouverte dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet.",
+    "many": "{count} sessions non ouvertes dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet.",
+    "other": "{count} sessions non ouvertes dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet."
+  },
   "sidebar.bulkEdit": "Modifier les champs…",
   "sidebar.bulkEditTitle": {
     "one": "Modifier {count} session",

@@ -1,8 +1,8 @@
-import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
+import { open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
+import { adoptTab, answer, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, prompt, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -407,6 +407,26 @@ describe("TerminalPane — input and output", () => {
 
     expect(received(ipc, "t1")).toBe("replyinput");
     expect(received(ipc, "t2")).toBe("input");
+  });
+
+  it("typing with an ended pane in the group reaches the others whole and does not restart the shell", async () => {
+    const { ipc, term, pane } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+    handleTermExit({ termId: "t1", code: 0, reason: null });
+    await flush();
+    const press = (key: string, code: string) => term.key(new KeyboardEvent("keydown", { key, code, cancelable: true }));
+    expect([press("r", "KeyR"), press("Enter", "Enter")]).toEqual([true, true]);
+    expect(pane.exited).toBe(true);
+    expect(ipc.argsOf("local_open")).toHaveLength(1);
+    expect(screen.queryByText(/Press Enter/)).toBeNull();
+    app.multiExec = false;
+    expect(press("Enter", "Enter")).toBe(false);
   });
 
   it("does not broadcast mouse reports or wheel cursor keys, but still broadcasts typed keys", async () => {
@@ -2092,17 +2112,19 @@ describe("TerminalPane — font size and pane actions", () => {
 
   it("closing a pane: with the setting on, a live pane asks for confirmation and stays open if declined", async () => {
     settings.confirmCloseTab = true;
-    const ask = vi.mocked(askDialog).mockResolvedValue(false);
     const { tab } = await mountLocal();
     splitPane(tab);
     await flush();
     await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
     await flush();
-    expect(ask).toHaveBeenCalledOnce();
+    expect(prompt.current?.type).toBe("confirm");
+    answer(prompt.current!, false);
+    await flush();
     expect(tab.panes).toHaveLength(2);
 
-    ask.mockResolvedValue(true);
     await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
+    await flush();
+    answer(prompt.current!, true);
     await flush();
     expect(tab.panes).toHaveLength(1);
   });

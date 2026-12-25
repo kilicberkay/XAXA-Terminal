@@ -260,7 +260,7 @@ export function writeStore(key: string, value: string | null): boolean {
   }
 }
 const FOLLOW_KEY = "xaxa.follow";
-const MAX_PANES = 9;
+export const MAX_PANES = 9;
 /** Max panes in a single row (side by side or stacked); more switch to a grid */
 const MAX_LINE = 4;
 
@@ -1517,6 +1517,12 @@ export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
 
 let askingClose = false;
 
+/**
+ * The window can show an in-app question, which starts on Cancel. The native one, whose default button may be Yes, is
+ * for a locked vault and a window that is hidden or minimized.
+ */
+const canAskHere = (): boolean => !vaultClosed() && !document.hidden;
+
 /** beforeAsk runs only when the dialog is shown (quitting, which has its own guard) */
 async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?: () => Promise<void>): Promise<boolean> {
   if (!work && !agent && (!settings.confirmCloseTab || !hasLive)) return true;
@@ -1525,11 +1531,11 @@ async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?
   askingClose = true;
   // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
   await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
+  const title = tr("tabs.confirmCloseTitle");
+  const body = work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody");
   try {
-    return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
-      title: tr("tabs.confirmCloseTitle"),
-      kind: "warning",
-    });
+    if (!beforeAsk && canAskHere()) return !!(await ask<boolean>({ type: "confirm", title, body, action: tr("tabMenu.close") }));
+    return await askDialog(body, { title, kind: "warning" });
   } catch (e) {
     console.error("Failed to ask before closing", e);
     return !work && !agent;
@@ -3236,6 +3242,12 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   return true;
 }
 
+/** openInPane from the pane's menu: asks like closing the pane, whose shell and connection it replaces */
+export async function requestOpenInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<void> {
+  const ok = await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])), hasAgent(pane));
+  if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) await openInPane(tab, pane, target);
+}
+
 /** Opens the selected source in a new pane (empty cell or split); the pane closes if the SSH connection fails */
 export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
   if (target.kind !== "ssh") {
@@ -3702,6 +3714,18 @@ export function reconnectState(tab: Tab): "reconnect" | "force" | null {
   return null;
 }
 
+/** Reconnect from a menu: replacing a live connection ends every shell on it, in other tabs too, so it asks like closing them */
+export async function requestReconnect(tab: Tab): Promise<void> {
+  const { connId } = tab;
+  if (connId && reconnectState(tab) === "force") {
+    const panes = app.tabs.flatMap((t) => t.panes.filter((p) => paneConnId(t, p) === connId));
+    if (!(await confirmLive(panes.some(livePane), 0, panes.some(hasAgent)))) return;
+    // Closed or reconnected by itself while the question was open
+    if (!app.tabs.includes(tab) || tab.connId !== connId) return;
+  }
+  reconnectTab(tab);
+}
+
 /** Reconnects SSH/SFTP/FTP tabs; terminal tabs (local, telnet, serial) restart their ended panes */
 export function reconnectTab(tab: Tab): void {
   if (tab.kind === "ftp") void connectFtpTab(tab);
@@ -3739,7 +3763,8 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId || !attachConn(tab, connId, req)) {
-    if (!tab.connId && !keepsFailed(tab)) closeTab(tab.id, false); // don't leave a tab that never connected
+    // Don't leave a tab that never connected, unless panes with their own server are open in it
+    if (!tab.connId && !keepsFailed(tab) && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
   } else {
     record("conn.open", tab.title, { target: paneTarget(tab) });
   }
@@ -4580,7 +4605,10 @@ export async function handleSshSign(e: SignRequest): Promise<void> {
   if (!app.connections[e.connId]) return;
   let allow = false;
   if (app.vault === "unlocked") {
-    allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
+    const body = tr("profile.signConfirm", { host: e.host, key: e.fingerprint });
+    allow = canAskHere()
+      ? !!(await ask<boolean>({ type: "confirm", title: tr("profile.signTitle"), body, action: tr("profile.signAllow") }))
+      : await askDialog(body, { kind: "warning" }).catch(() => false);
   }
   await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
 }

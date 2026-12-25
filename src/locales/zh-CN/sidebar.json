@@ -96,6 +96,9 @@
   "sidebar.openAll": "全部打开",
   "sidebar.openEachTab": "各自在新标签页中",
   "sidebar.openTiled": "在一个标签页中平铺（多终端同步）",
+  "sidebar.tiledLeftOut": {
+    "other": "{count} 个会话未在平铺标签页中打开：{names}。一个标签页最多容纳 9 个 SSH 或 Telnet 终端。"
+  },
   "sidebar.bulkEdit": "编辑字段…",
   "sidebar.bulkEditTitle": {
     "other": "编辑 {count} 个会话"

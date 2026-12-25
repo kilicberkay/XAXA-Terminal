@@ -1300,6 +1300,50 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(screen.getByRole("menuitem", { name: "Remove from favorites" })).toBeTruthy();
   });
 
+  it("two quick bulk actions both stay: the second one starts from what the first one saved", async () => {
+    Object.assign(ipc, mockApi({
+      profiles_list: () => structuredClone(saved),
+      profile_save: (a) => {
+        const p = a.profile as Profile;
+        saved = saved.map((x) => (x.id === p.id ? { ...x, ...p } : x));
+        return p;
+      },
+    }));
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Red (production)" }));
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Add to favorites" }));
+    await flush();
+    for (const id of ["p2", "p4"]) expect(saved.find((p) => p.id === id)).toMatchObject({ color: "red", favorite: true });
+  });
+
+  it("Tiled opens the first 9 terminals and names the sessions it left out", async () => {
+    app.profiles = [
+      ...Array.from({ length: 11 }, (_, i) => prof({ id: `s${i}`, name: `srv-${String(i).padStart(2, "0")}` })),
+      prof({ id: "f", name: "files", protocol: "ftp", port: 21 }),
+    ];
+    render(Sidebar);
+    await selectAndOpenMenu("srv-00", ...app.profiles.slice(1).map((p) => p.name));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }));
+    expect(app.tabs[0].panes).toHaveLength(9);
+    expect(toasts.map((x) => x.message)).toEqual([expect.stringMatching(/^3 sessions not opened in the tiled tab: .*files.*\./)]);
+  });
+
+  it("Tiled with every login cancelled leaves neither the tab nor broadcast input behind", async () => {
+    app.multiExec = false;
+    mockApi({ profiles_list: () => saved, ssh_connect: () => Promise.reject("err.ssh.refused") });
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }));
+    await flush();
+    expect(app.tabs).toEqual([]);
+    expect(app.multiExec).toBe(false);
+  });
+
   it("Open all › Each in a new tab opens one tab per profile", async () => {
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas");

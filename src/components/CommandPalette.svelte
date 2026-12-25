@@ -36,7 +36,7 @@
     profileTarget,
     quickConnect,
     reconnectState,
-    reconnectTab,
+    requestReconnect,
     reopenClosedTab,
     requestClosePane,
     runSnippet,
@@ -864,7 +864,7 @@
         categoryLabel: actionCat,
         label: t(terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect"),
         icon: "refresh",
-        run: () => reconnectTab(cur),
+        run: () => void requestReconnect(cur),
       });
     }
     const fontItem = (id: ShortcutId, delta: number): PaletteItem => ({

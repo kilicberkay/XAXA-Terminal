@@ -28,6 +28,7 @@
     forgetRecent,
     launchInNewPane,
     loadProfiles,
+    MAX_PANES,
     otherWaiting,
     openLocal,
     openProfile,
@@ -340,28 +341,42 @@
    * Saves a change for many profiles one by one (change null = nothing to do for that one), then refreshes the list once.
    * A failed save does not stop the rest; a partial result is reported as "X of N updated".
    */
-  async function saveMany(
+  function saveMany(
     list: Profile[],
     change: (p: Profile) => Partial<ProfileInput> | null,
     done: (count: number) => string,
   ): Promise<Set<string>> {
-    const todo = list.flatMap((p) => {
-      const c = change(p);
-      return c ? [{ id: p.id, input: { ...profileInput(p), ...c } }] : [];
-    });
+    const run = saving.then(() => saveEach(list, change, done));
+    saving = run.catch(() => {});
+    return run;
+  }
+  /** A save replaces the whole profile: the next action waits for the one before it and its reload */
+  let saving: Promise<unknown> = Promise.resolve();
+
+  async function saveEach(
+    list: Profile[],
+    change: (p: Profile) => Partial<ProfileInput> | null,
+    done: (count: number) => string,
+  ): Promise<Set<string>> {
     const saved = new Set<string>();
-    if (!todo.length) return saved;
+    let count = 0;
     let error: unknown = null;
-    for (const { id, input } of todo) {
+    for (const { id } of list) {
+      // As it is now: `list` may be older than another action or a sync
+      const p = app.profiles.find((x) => x.id === id);
+      const c = p && change(p);
+      if (!c) continue;
+      count++;
       try {
-        await api.profileSave(input);
+        await api.profileSave({ ...profileInput(p), ...c });
         saved.add(id);
       } catch (e) {
         error ??= e;
       }
     }
+    if (!count) return saved;
     if (error === null) toast(done(saved.size), "success");
-    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count: todo.length, error: errorText(error) }), "error");
+    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count, error: errorText(error) }), "error");
     else toast(errorText(error), "error");
     await loadProfiles();
     return saved;
@@ -394,13 +409,18 @@
     defaults?: { from: string; to: string },
   ): Promise<void> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
+    // Read now: removing a group deletes the defaults its sessions take along
+    const plan = new Map(list.map((p) => [p.id, { to: target(p), own: ownDefaults(p), before: ownBefore(p) }]));
     // History restores each profile's old group and the fields leaving it copied in
-    const moves = list
-      .filter((p) => (p.group?.trim() || null) !== target(p))
-      .map((p) => ({ id: p.id, group: p.group ?? null, ...(!target(p) && { before: ownBefore(p) }) }));
+    const moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[] = [];
     const saved = await saveMany(
       list,
-      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p), ...(!target(p) && ownDefaults(p)) }),
+      (p) => {
+        const { to, own, before } = plan.get(p.id)!;
+        if ((p.group?.trim() || null) === to) return null;
+        moves.push({ id: p.id, group: p.group ?? null, ...(!to && { before }) });
+        return { group: to, ...(!to && own) };
+      },
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));
@@ -528,16 +548,26 @@
   const tileable = (list: Profile[]): Profile[] => list.filter((p) => isSshProfile(p) || p.protocol === "telnet");
 
   /** SSH and Telnet profiles side by side in one tab with broadcast input on; the tab itself is the first SSH profile's */
-  function openTiled(list: Profile[]): void {
+  async function openTiled(list: Profile[]): Promise<void> {
     const all = tileable(list);
     const first = all.find(isSshProfile);
     if (!first) return;
-    void openProfile(first, "ssh");
+    const open = [first, ...all.filter((p) => p !== first)].slice(0, MAX_PANES);
+    const out = list.filter((p) => !open.includes(p));
+    if (out.length) {
+      const names = out.slice(0, 5).map((p) => p.name).join(", ") + (out.length > 5 ? ", …" : "");
+      toast(t("sidebar.tiledLeftOut", { count: out.length, names }), "info", 10_000);
+    }
+    const opening = [openProfile(first, "ssh")];
     const tab = activeTab();
     if (!tab) return;
-    for (const p of all)
-      if (p !== first) void launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p });
+    for (const p of open.slice(1)) opening.push(launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p }));
+    const before = app.multiExec;
     setMultiExec(true);
+    await Promise.allSettled(opening);
+    // None of them connected: neither the tab nor broadcast input stays for the next terminals
+    if (!tab.connId && !tab.connecting && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
+    if (!before && !app.tabs.includes(tab) && !app.tabs.some((x) => x.panes.some((p) => p.joined))) app.multiExec = false;
   }
 
   const profileTabs = (id: string) =>
@@ -832,7 +862,7 @@
             label: t("sidebar.openAll"),
             children: [
               { icon: "plus", label: t("sidebar.openEachTab"), run: () => openEach(list) },
-              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => openTiled(list) },
+              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => void openTiled(list) },
             ],
           },
           colorItem,

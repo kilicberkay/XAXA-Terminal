@@ -79,6 +79,8 @@
   "profile.tunnels": "Túneis salvos",
   "profile.tunnelsHelp": "Iniciados automaticamente ao conectar ao servidor. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5.",
   "profile.signConfirm": "Permitir esta assinatura solicitada por {host} com a chave {key}?",
+  "profile.signTitle": "Solicitação de assinatura",
+  "profile.signAllow": "Permitir",
   "profile.forwardAgent": "Encaminhar agente SSH (-A)",
   "profile.sftpLanes": "Canais de envio SFTP (≥ 64 MiB)",
   "profile.conservativeSftp": "Modo de compatibilidade SFTP",

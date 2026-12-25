@@ -47,7 +47,7 @@
     joinedCount,
     markExited,
     movedTerms,
-    openInPane,
+    requestOpenInPane,
     openSearch,
     paneActions,
     paneColor,
@@ -963,7 +963,7 @@
         label: t("terminal.openInPane"),
         icon: "terminal",
         // When the menu closes, the launcher opens in the same place
-        run: () => (menu = { x, y, items: launchItems((target) => void openInPane(tab, pane, target)) }),
+        run: () => (menu = { x, y, items: launchItems((target) => void requestOpenInPane(tab, pane, target)) }),
       });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
@@ -1066,7 +1066,7 @@
         if (e.type !== "keydown") return true;
         // Enter / R that confirm an IME composition are not shortcuts
         if (e.isComposing) return true;
-        if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Enter" || e.code === "KeyR")) {
+        if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && !multi && (e.key === "Enter" || e.code === "KeyR")) {
           e.preventDefault();
           restart();
           return false;
@@ -2380,7 +2380,8 @@
       <div class="toast max-w-full flex-wrap items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
         <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>
-        <span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>
+        <!-- While broadcasting the keys go to the other terminals -->
+        {#if !multi}<span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>{/if}
         <button type="button" class="btn btn-primary btn-sm ms-1" onclick={restart}>
           <Icon name="refresh" size={14} />
           {lost ? t("terminal.reconnect") : t("terminal.restart")}

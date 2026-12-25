@@ -102,6 +102,10 @@
   "sidebar.openAll": "Alle öffnen",
   "sidebar.openEachTab": "Jede in einem neuen Tab",
   "sidebar.openTiled": "Gekachelt in einem Tab (Multi-Exec)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} Sitzung nicht im gekachelten Tab geöffnet: {names}. Ein Tab fasst bis zu 9 SSH- oder Telnet-Terminals.",
+    "other": "{count} Sitzungen nicht im gekachelten Tab geöffnet: {names}. Ein Tab fasst bis zu 9 SSH- oder Telnet-Terminals."
+  },
   "sidebar.bulkEdit": "Felder bearbeiten…",
   "sidebar.bulkEditTitle": {
     "one": "{count} Sitzung bearbeiten",
