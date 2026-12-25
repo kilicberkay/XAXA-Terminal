@@ -61,11 +61,8 @@ describe("GitChangesDialog", () => {
     await fireEvent.click(rows[2]);
     await settle();
     await within(dialog).findByText("File too large to compare (over 1 MB)");
-    expect(ipc.argsOf("git_file_diff")).toEqual([
-      { path: "/r", distro: "Ubuntu", file: "src/a.ts", orig: null, base: null },
-      { path: "/r", distro: "Ubuntu", file: "logo.png", orig: null, base: null },
-      { path: "/r", distro: "Ubuntu", file: "new.txt", orig: "old.txt", base: null },
-    ]);
+    for (const [file, orig] of [["src/a.ts", null], ["logo.png", null], ["new.txt", "old.txt"]])
+      expect(ipc.argsOf("git_file_diff")).toContainEqual({ path: "/r", distro: "Ubuntu", file, orig, base: null });
     expect(rows[2].getAttribute("aria-current")).toBe("true");
     expectAccessibleNames(document.body);
   });
@@ -110,7 +107,11 @@ describe("GitChangesDialog", () => {
     await within(dialog).findByText("Lines added: 1, removed: 1");
     within(dialog).getByRole("region", { name: "aaaaaaa → Working tree" });
     expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: null, base }]);
-    expect(ipc.argsOf("git_file_diff")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", orig: null, base }]);
+    // The second one is read ahead
+    expect(ipc.argsOf("git_file_diff")).toEqual([
+      { path: "/r", distro: null, file: "src/a.ts", orig: null, base },
+      { path: "/r", distro: null, file: "new.txt", orig: "old.txt", base },
+    ]);
   });
 
   it("no changes, and an error, are said; closing calls onclose", async () => {
@@ -238,8 +239,8 @@ describe("GitChangesDialog", () => {
       });
       await settle();
       const dialog = screen.getByRole("dialog", { name: "Changes in app" });
-      const select = within(dialog).getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-      await fireEvent.change(select, { target: { value: "feat/x" } });
+      await fireEvent.click(within(dialog).getByRole("button", { name: /^Switch branch: / }));
+      await fireEvent.click(within(dialog).getByRole("menuitemradio", { name: "feat/x" }));
       await settle();
       expect(ipc.argsOf("git_checkout")).toEqual([{ path: "/r", distro: null, branch: "feat/x", create: false }]);
 
@@ -342,10 +343,52 @@ describe("GitChangesDialog", () => {
     });
     render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
     await settle();
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
-    await fireEvent.change(select, { target: { value: "feat/x" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Switch branch: main" }));
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "feat/x" }));
     await settle();
-    expect(select.value).toBe("main");
+    screen.getByRole("button", { name: "Switch branch: main" });
+  });
+
+  it("a commit message survives closing the dialog, per repository, until it is committed", async () => {
+    mockApi({
+      git_changed_files: () => ({ root: "/draft", files: [{ path: "a.ts", orig: null, kind: "modified", staged: true, unstaged: false }], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_commit: () => null,
+    });
+    const open = async (root: string) => {
+      const { unmount } = render(GitChangesDialog, { root, distro: null, name: "app", onclose: () => {} });
+      await settle();
+      return { unmount, msg: screen.getByRole<HTMLInputElement>("textbox", { name: /Commit message/ }) };
+    };
+    const first = await open("/draft");
+    await fireEvent.input(first.msg, { target: { value: "fix: half typed" } });
+    first.unmount();
+    const other = await open("/other");
+    expect(other.msg.value).toBe("");
+    other.unmount();
+    const again = await open("/draft");
+    expect(again.msg.value).toBe("fix: half typed");
+    await fireEvent.click(screen.getByRole("button", { name: /Commit \(1 staged\)/ }));
+    await settle();
+    again.unmount();
+    expect((await open("/draft")).msg.value).toBe("");
+  });
+
+  it("a double click on Discard only asks; the file stays until a separate click", async () => {
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files: [{ path: "u.txt", orig: null, kind: "untracked", staged: false, unstaged: true }], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_discard: () => null,
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes: u.txt" }), { detail: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes?: u.txt" }), { detail: 2 });
+    await settle();
+    expect(ipc.argsOf("git_discard")).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Discard changes?: u.txt" }), { detail: 1 });
+    await settle();
+    expect(ipc.argsOf("git_discard")).toHaveLength(1);
   });
 
   it("renames unstage and discard with their old path; Stage all leaves conflicts out", async () => {
@@ -406,7 +449,7 @@ describe("GitChangesDialog", () => {
     await settle();
     await settle();
     expect(ipc.argsOf("git_branches")).toHaveLength(2);
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" }).value).toBe("next");
+    screen.getByRole("button", { name: "Switch branch: next" });
   });
 
   it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {
@@ -564,6 +607,41 @@ describe("GitChangesDialog", () => {
     expect(dialog.querySelector("[data-changes]")).toBe(content);
   });
 
+  it("the files next to the shown one, and one under the pointer, are read ahead: going there shows them at once, then reads again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const files = ["a.ts", "b.ts", "c.ts", "d.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
+      let answer: (file: string) => GitFileDiff | Promise<GitFileDiff> = (file) => ({ before: "", after: `old ${file}\n`, binary: false, tooLarge: false });
+      const ipc = mockApi({
+        git_changed_files: () => ({ root: "/r", files, truncated: false }),
+        git_file_diff: (a) => answer(a.file as string),
+      });
+      render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+      for (let i = 0; i < 4; i++) await settle();
+      const read = () => ipc.argsOf("git_file_diff").map((a) => a.file);
+      expect(read()).toEqual(["a.ts", "b.ts"]);
+      const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
+
+      await fireEvent.pointerEnter(rows[3].closest("li")!);
+      vi.advanceTimersByTime(100);
+      for (let i = 0; i < 4; i++) await settle();
+      expect(read()).toEqual(["a.ts", "b.ts", "d.ts"]);
+
+      let done: (d: GitFileDiff) => void = () => {};
+      answer = () => new Promise((r) => (done = r));
+      await fireEvent.click(rows[3]);
+      await settle();
+      within(dialog).getByText("old d.ts");
+      done({ before: "", after: "new d.ts\n", binary: false, tooLarge: false });
+      for (let i = 0; i < 4; i++) await settle();
+      within(dialog).getByText("new d.ts");
+      expect(within(dialog).queryByText("old d.ts")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the last diff under its own name until the next one is there; no line of it can be picked", async () => {
     const files = ["a.ts", "b.ts"].map((path): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true }));
     const answers: Record<string, (d: GitFileDiff) => void> = {};
@@ -589,6 +667,7 @@ describe("GitChangesDialog", () => {
       const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
       answers["a.ts"]({ before: "", after: "in a\n", binary: false, tooLarge: false });
       await settle();
+      await settle();
       const pane = line().parentElement;
 
       await fireEvent.click(rows[1]);
@@ -605,6 +684,7 @@ describe("GitChangesDialog", () => {
       expect(ipc.argsOf("git_discard").map((a) => a.file)).toEqual(["a.ts"]);
 
       answers["b.ts"]({ before: "", after: "in b\n", binary: false, tooLarge: false });
+      await settle();
       await settle();
       expect([named(), line().textContent]).toEqual(["b.ts", expect.stringContaining("in b")]);
       // Another file starts at the top (a new pane), the same one read again keeps its place, the picked line and the note
@@ -699,5 +779,147 @@ describe("GitChangesDialog", () => {
     await fireEvent.input(filter()!, { target: { value: "" } });
     await settle();
     expect(dialog.querySelectorAll("[data-file-row]")).toHaveLength(5);
+  });
+
+  describe("by keyboard", () => {
+    const file = (path: string, o: Partial<GitChange> = {}): GitChange => ({ path, orig: null, kind: "modified", staged: false, unstaged: true, ...o });
+    const open = async (props: Record<string, unknown> = {}, files = ["a.ts", "b.ts", "c.ts"].map((p) => file(p)), handlers: Record<string, (a: Record<string, unknown>) => unknown> = {}) => {
+      const ipc = mockApi({
+        git_changed_files: () => ({ root: "/r", files, truncated: false }),
+        git_file_diff: () => DIFFS["src/a.ts"],
+        git_branches: () => [{ name: "main", current: true }, { name: "dev", current: false }],
+        ...handlers,
+      });
+      render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {}, ...props });
+      await settle();
+      await settle();
+      return ipc;
+    };
+    const press = async (key: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key, code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true, ...init });
+      document.activeElement!.dispatchEvent(e);
+      for (let i = 0; i < 4; i++) await settle();
+      return e;
+    };
+    const at = () => (document.activeElement as HTMLElement).closest<HTMLElement>("[data-file]")?.dataset.file;
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    it("the file list is one Tab stop; arrows show the files, Space stages, Enter goes into the diff", async () => {
+      const ipc = await open();
+      expect(at()).toBe("a.ts");
+      const list = screen.getByRole("list", { name: "Changed files" });
+      const stops = () => [...list.querySelectorAll("button")].filter((b) => b.tabIndex === 0).map((b) => b.closest<HTMLElement>("li")!.dataset.file);
+      expect(stops()).toEqual(["a.ts"]);
+      await press("ArrowDown");
+      expect(at()).toBe("b.ts");
+      expect(stops()).toEqual(["b.ts"]);
+      expect(screen.getByRole("dialog").querySelector("[data-selected-file-path]")?.textContent?.trim()).toBe("b.ts");
+      await press("End");
+      expect(at()).toBe("c.ts");
+      await press("ArrowDown");
+      expect(at()).toBe("c.ts");
+      await press(" ");
+      expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["c.ts"] }]);
+      expect(at()).toBe("c.ts");
+      await press("Enter");
+      await settle();
+      expect(document.activeElement!.closest("[data-diff]")).toBeTruthy();
+    });
+
+    it("a held arrow reads only the file it stops at", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const ipc = await open();
+        const read = ipc.argsOf("git_file_diff").length;
+        await press("ArrowDown", { repeat: true });
+        await press("ArrowDown", { repeat: true });
+        expect(at()).toBe("c.ts");
+        expect(ipc.argsOf("git_file_diff")).toHaveLength(read);
+        vi.advanceTimersByTime(200);
+        await settle();
+        expect(ipc.argsOf("git_file_diff").slice(read)).toMatchObject([{ file: "c.ts" }]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("D only asks, however often or long it is pressed; Enter on the question answers it, Esc takes it back", async () => {
+      const ipc = await open();
+      await press("ArrowDown");
+      await press("d");
+      await press("d", { repeat: true });
+      await press("d");
+      expect(ipc.called("git_discard")).toBe(false);
+      expect(document.activeElement).toBe(button("Discard changes?: b.ts"));
+      // The question goes, the dialog stays
+      expect((await press("Escape")).defaultPrevented).toBe(true);
+      expect(at()).toBe("b.ts");
+      button("Discard changes: b.ts").focus();
+      // A held Enter would press the button again and answer its own question: the browser's click is prevented
+      expect((await press("Enter")).defaultPrevented).toBe(false);
+      await fireEvent.click(document.activeElement!);
+      expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+      expect(ipc.called("git_discard")).toBe(false);
+      await fireEvent.click(button("Discard changes?: b.ts"));
+      await settle();
+      expect(ipc.argsOf("git_discard")).toMatchObject([{ file: "b.ts" }]);
+    });
+
+    it("the key menu's git letters work alone, except in a text field; Ctrl+Enter commits from the message", async () => {
+      const ipc = await open();
+      await press("p");
+      await press("P", { shiftKey: true });
+      await press("f");
+      await press("a");
+      expect(ipc.argsOf("git_sync").map((a) => a.op)).toEqual(["pull", "push", "fetch"]);
+      expect(ipc.argsOf("git_stage")).toMatchObject([{ files: ["a.ts", "b.ts", "c.ts"] }]);
+      // In the branch menu the arrows only move and the letters are the menu's; Enter (a click) would switch
+      await press("b");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "main" }));
+      await press("ArrowDown");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "dev" }));
+      await press("p");
+      expect(ipc.called("git_checkout")).toBe(false);
+      await press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      button("Fetch").focus();
+      await press("c");
+      const message = screen.getByRole("textbox", { name: "Commit message…" });
+      expect(document.activeElement).toBe(message);
+      for (const key of ["p", "d", "a", " "]) expect((await press(key)).defaultPrevented).toBe(false);
+      expect(ipc.argsOf("git_sync")).toHaveLength(3);
+      await fireEvent.input(message, { target: { value: "fix: x" } });
+      await press("Enter", { ctrlKey: true });
+      await settle();
+      expect(ipc.argsOf("git_commit")).toMatchObject([{ message: "fix: x" }]);
+    });
+
+    it("N opens the new branch dialog on top, whose keys are its own", async () => {
+      const ipc = await open();
+      await press("n");
+      const field = screen.getByRole("textbox", { name: "Branch name" });
+      expect(document.activeElement).toBe(field);
+      within(screen.getByRole("dialog", { name: "New branch" })).getByRole("button", { name: "Cancel" }).focus();
+      await press("p");
+      expect(ipc.called("git_sync")).toBe(false);
+    });
+
+    it.each([
+      ["commit", () => screen.getByRole("textbox", { name: "Commit message…" })],
+      ["stageAll", () => button("Stage all")],
+      ["switchBranch", () => screen.getByRole("menuitemradio", { name: "main" })],
+    ] as const)("opened for %s it starts there", async (start, target) => {
+      const ipc = await open({ start });
+      expect(document.activeElement).toBe(target());
+      expect(ipc.called("git_stage")).toBe(false);
+    });
+
+    it("an agent's review has the arrows, but nothing that changes files", async () => {
+      const ipc = await open({ review: { base: null, paths: ["a.ts", "b.ts"] } });
+      await press("ArrowDown");
+      expect(at()).toBe("b.ts");
+      for (const key of [" ", "d", "a", "p"]) await press(key);
+      expect(["git_stage", "git_discard", "git_sync"].filter((c) => ipc.called(c))).toEqual([]);
+    });
   });
 });

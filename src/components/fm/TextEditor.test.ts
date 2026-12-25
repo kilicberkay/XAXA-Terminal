@@ -352,6 +352,49 @@ describe("TextEditor", () => {
     expect(ipc.called("sftp_write_text")).toBe(false);
   });
 
+  it("repeated Esc never discards unsaved text, also when the browser closes the dialog by itself", async () => {
+    await setup();
+    await edit("x");
+    // Chromium closes on the second Esc unless the key press itself is taken
+    for (let i = 0; i < 3; i++) expect(await fireEvent.keyDown(area(), { key: "Escape" })).toBe(false);
+    dialog().close();
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("x");
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes.");
+  });
+
+  it("the conflict bar offers to copy the user's text before a reload discards it", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await setup({ sftp_write_text: () => Promise.reject("err.editor.conflict") });
+      await edit("mine");
+      await fireEvent.click(saveBtn());
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Copy my text" }));
+      expect(writeText).toHaveBeenCalledWith("mine");
+      expect(area().value).toBe("mine");
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("'Save and close' stays open for what was typed while saving", async () => {
+    let written!: () => void;
+    await setup({ sftp_write_text: () => new Promise<void>((r) => (written = r)) });
+    await edit("x");
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save and close" }));
+    await flush();
+    await edit("xy");
+    written();
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("xy");
+    expect(dirtyMark()).toBeTruthy();
+  });
+
   it("'Save and close' saves and closes; stays open if saving fails", async () => {
     let fail = true;
     const { ipc } = await setup({
@@ -720,6 +763,21 @@ describe("TextEditor: switching to the external editor", () => {
     expect(dialog().open).toBe(false);
   });
 
+  it("dirty → Save and switch stays open for what was typed while saving", async () => {
+    let written!: () => void;
+    const { onOpenExternal } = await open({ sftp_write_text: () => new Promise<void>((r) => (written = r)) });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    await edit("a=23\n");
+    written();
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=23\n");
+  });
+
   it("dirty → Save and switch hits a conflict: no switch, the conflict banner takes over, the changes stay", async () => {
     const { onOpenExternal } = await open({
       sftp_write_text: () => {
@@ -733,7 +791,7 @@ describe("TextEditor: switching to the external editor", () => {
     expect(onOpenExternal).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
     expect(prompt()).toBeNull();
-    expect(screen.getByText("This file changed on the server since you opened it. Reload or overwrite?")).toBeTruthy();
+    expect(screen.getByText(/^This file changed on the server since you opened it\. Reload discards your changes/)).toBeTruthy();
     expect(area().value).toBe("a=2\n");
   });
 

@@ -1,9 +1,9 @@
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActiveForward } from "../lib/api";
+import { onForwardClosed, type ActiveForward } from "../lib/api";
 import { app } from "../lib/app.svelte";
-import { startForward } from "../lib/forwards.svelte";
+import { handleForwardClosed, startForward } from "../lib/forwards.svelte";
 import { toasts } from "../lib/toast.svelte";
 import ForwardsView from "./ForwardsView.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -27,6 +27,8 @@ const toastList = () => toasts.map((t) => [t.kind, t.message]);
 
 async function setup(handlers: Record<string, Handler> = {}, connections = conns) {
   const m = mockApi({ forward_list: () => [], forward_start: () => "f-new", ...handlers });
+  // As App.svelte does
+  void onForwardClosed((e) => handleForwardClosed(e, { c1: {}, c2: {} }));
   const r = render(ForwardsView, { connections });
   await flush();
   return { m, ...r };
@@ -121,6 +123,25 @@ describe("ForwardsView", () => {
     expect((screen.getByRole("radio", { name: "Local (-L)" }) as HTMLInputElement).checked).toBe(true);
     expect(field("Destination address")).toBeTruthy();
     expect(field("Destination port")).toBeTruthy();
+  });
+
+  it("the form follows the chosen server to its new connection and never switches to another one", async () => {
+    const { m, rerender } = await setup();
+    await fireEvent.change(field("Connection"), { target: { value: "c2" } });
+    await type("Local port", "8080");
+    await type("Destination address", "db");
+    await type("Destination port", "5432");
+    await rerender({ connections: [conns[0]] });
+    await flush();
+    expect(field("Connection").value).toBe("");
+    expect(screen.getByRole("option", { name: "Choose a connection" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start tunnel" }) as HTMLButtonElement).disabled).toBe(true);
+    await rerender({ connections: [conns[0], { connId: "c3", label: "db-01" }] });
+    await flush();
+    expect(field("Connection").value).toBe("c3");
+    await submit();
+    await flush();
+    expect(m.argsOf("forward_start").map((a) => a.connId)).toEqual(["c3"]);
   });
 
   it("submitting an empty form shows field errors and sends no request", async () => {
@@ -272,11 +293,12 @@ describe("ForwardsView", () => {
     expect(m.argsOf("forward_start")[0].connId).toBe("c2");
   });
 
-  it("switches to the first open connection when the selected one closes", async () => {
+  it("after the selected connection closed, another one is used only once it is chosen", async () => {
     const { m, rerender } = await setup();
     await fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "c2" } });
     await rerender({ connections: [conns[0]] });
-    expect((screen.getByLabelText("Connection") as HTMLSelectElement).value).toBe("c1");
+    expect((screen.getByLabelText("Connection") as HTMLSelectElement).value).toBe("");
+    await fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "c1" } });
     await fireEvent.click(screen.getByRole("radio", { name: "Dynamic SOCKS (-D)" }));
     await type("Local port", "1080");
     await submit();
@@ -418,7 +440,8 @@ describe("ForwardsView", () => {
 
   it("a closed tunnel is listed as stopped; Restart is disabled once its connection is gone", async () => {
     let list = [fwd("f1")];
-    const { rerender } = await setup({ forward_list: () => list });
+    const { rerender } = await setup({ forward_list: () => list, forward_start: () => "f1" });
+    await startForward("c1", fwd("f1").spec);
     list = [];
     await emit("forward-closed", { forwardId: "f1", error: null });
     await flush();
@@ -496,19 +519,44 @@ describe("ForwardsView", () => {
     expect(toastList()).toEqual([]);
     expect(screen.getByText("No active tunnels.")).toBeTruthy();
 
-    await emit("forward-closed", { forwardId: "f9", error: "Connection lost" });
+    // Another window's tunnel is reported there; the loss of the connection has its own message
+    await emit("forward-closed", { forwardId: "f9", error: "Listener failed" });
+    await startForward("c1", fwd("f1").spec);
+    await emit("forward-closed", { forwardId: "f-new", error: "err.ssh.closed" });
+    expect(toastList()).toEqual([]);
+    await startForward("c1", fwd("f1").spec);
+    await emit("forward-closed", { forwardId: "f-new", error: "Listener failed" });
     await flush();
-    expect(m.argsOf("forward_list")).toHaveLength(3);
-    expect(toastList()).toEqual([["error", "Tunnel closed: Connection lost"]]);
+    expect(toastList()).toEqual([["error", "Tunnel closed: 127.0.0.1:8080: Listener failed"]]);
   });
 
-  it("forward-closed is no longer handled after unmount", async () => {
+  it("a tunnel that dies without this tab open is reported, and listed as stopped when it opens", async () => {
     const { m, unmount } = await setup();
     unmount();
-    await emit("forward-closed", { forwardId: "f1", error: "x" });
+    await startForward("c1", fwd("f1").spec);
+    await emit("forward-closed", { forwardId: "f-new", error: "Listener failed" });
     await flush();
     expect(m.argsOf("forward_list")).toHaveLength(1);
-    expect(toastList()).toEqual([]);
+    expect(toastList()).toEqual([["error", "Tunnel closed: 127.0.0.1:8080: Listener failed"]]);
+    render(ForwardsView, { connections: conns });
+    await flush();
+    expect(screen.getByRole("button", { name: "Restart tunnel 127.0.0.1:8080" })).toBeTruthy();
+  });
+
+  it("Stop all names tunnels of other windows and says how many stopped", async () => {
+    await setup({
+      forward_list: () => [fwd("f1"), fwd("f2", { bindPort: 9090 }), fwd("f3", { bindPort: 7070 }, "other")],
+      forward_stop: (a) => {
+        if (a.forwardId !== "f1") throw "Tunnel not found";
+      },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Stop all" }));
+    const dialog = screen.getByRole("dialog", { name: "Stop all tunnels?" });
+    expect(dialog.textContent).toContain("3 active tunnels will stop.");
+    expect(dialog.textContent).toContain("1 of them belongs to another window.");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stop all" }));
+    await flush();
+    expect(toastList()).toEqual([["error", "1 of 3 tunnels stopped: Tunnel not found"]]);
   });
 
   it("accessibility: controls are named in form, error and list states", async () => {

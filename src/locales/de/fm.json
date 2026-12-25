@@ -206,12 +206,12 @@
   "fm.copyDifferencesTitle": "Kopiert aus dem zuletzt verwendeten Bereich die Elemente, die auf der anderen Seite fehlen, neuer oder anders sind",
   "fm.noDifferences": "Nichts zu kopieren: keine fehlenden, neueren oder abweichenden Elemente auf dieser Seite.",
   "fm.bookmarkExists": "Für diese Ordner gibt es bereits ein Lesezeichen.",
-  "fm.bookmarkAddTitle": "Lesezeichen für die aktuellen Ordner setzen (Ctrl+D)",
+  "fm.bookmarkAddTitle": "Lesezeichen für die aktuellen Ordner setzen ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "Dieses Lesezeichen öffnen",
   "fm.bookmarkUp": "{name} nach oben verschieben",
   "fm.bookmarkDown": "{name} nach unten verschieben",
   "fm.bookmarkRemoveNamed": "Lesezeichen {name} entfernen",
-  "fm.bookmarksEmpty": "Noch keine Lesezeichen. Drücken Sie Ctrl+D, um die aktuellen Ordner zu speichern.",
+  "fm.bookmarksEmpty": "Noch keine Lesezeichen. Drücken Sie {key:Ctrl+D}, um die aktuellen Ordner zu speichern.",
   "fm.bookmarkName": "Name (optional)",
   "fm.bookmarkNameHelp": "Ohne Namen zeigt das Lesezeichen seine Ordner an.",
   "fm.bookmarkSave": "Lesezeichen speichern",
@@ -248,5 +248,15 @@
   "fm.mirrorBadName": "dieser Name kann nicht synchronisiert werden",
   "fm.mirrorOverwriteNewer": "Auch Dateien überschreiben, die am Ziel neuer sind ({count})",
   "fm.mirrorDatesNotKept": "Dieser Server speichert den Zeitpunkt des Hochladens statt des Dateidatums: Hochgeladene Dateien gelten dort als neuer und werden übersprungen, bis Sie sie hier ändern.",
-  "fm.mirrorBadNames": "Einige Namen sind auf der anderen Seite nicht möglich. Benenne diese Elemente um oder trage sie unter „{exclude}“ ein."
+  "fm.mirrorBadNames": "Einige Namen sind auf der anderen Seite nicht möglich. Benenne diese Elemente um oder trage sie unter „{exclude}“ ein.",
+  "fm.moveSourceReconnected": "„{name}“ wurde übertragen, aber nicht vom Server entfernt: Die Verbindung wurde während der Übertragung ersetzt.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} Quellen wurden übertragen, aber nicht vom Server entfernt: Die Verbindung wurde während der Übertragung ersetzt."
+  },
+  "fm.pasteOtherConnection": "Diese Elemente können nur in der Verbindung eingefügt werden, aus der sie kopiert wurden.",
+  "fm.stoppedEarly": "Der Dateibereich wurde geschlossen, bevor alles erledigt war. Nicht verarbeitete Elemente: {count}.",
+  "fm.dropBehindDialog": "Die abgelegten Dateien wurden ignoriert, weil ein Dialog geöffnet ist. Schließen Sie ihn und legen Sie sie erneut ab.",
+  "fm.focusList": "Zur Dateiliste / anderen Seite",
+  "fm.copyOther": "Auf die andere Seite kopieren",
+  "fm.moveOther": "Auf die andere Seite verschieben"
 }

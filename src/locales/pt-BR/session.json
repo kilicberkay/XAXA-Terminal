@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Este nome de pasta não pode ser enviado ao terminal",
   "session.openTerminalFirst": "Abra um terminal primeiro",
   "session.connectionLost": "{label}: conexão perdida",
+  "session.lockedWhileConnecting": "O cofre foi bloqueado antes que a conexão estivesse pronta",
   "session.connectionLostReason": "{label}: conexão perdida ({reason})",
   "session.terminalNotOpen": "O terminal não está aberto",
   "session.saveLogTitle": "Salvar sessão",

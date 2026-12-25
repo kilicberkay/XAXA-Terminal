@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
 
@@ -36,7 +36,11 @@
     if (open && !dialog.open) {
       dialog.showModal();
       focusContent(dialog);
-    } else if (!open && dialog.open) dialog.close();
+    } else if (!open && dialog.open) {
+      dialog.close();
+      // Reported here, not from the browser's queued event: by then the dialog may show the next question
+      untrack(() => onclose?.());
+    }
   });
 
   /** showModal focuses the first button (the header's X): start in the content instead, unless something has autofocus */
@@ -52,6 +56,16 @@
     if (onBeforeClose?.() === false) return;
     open = false;
   }
+
+  /** Chromium lets a page refuse only one Esc, the next one closes the dialog: a guarded dialog takes the key itself */
+  function onkeydown(e: KeyboardEvent): void {
+    if (!onBeforeClose || e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+    // An Esc in a dialog rendered inside this one is that dialog's
+    if ((e.target as Element).closest("dialog") !== dialog) return;
+    e.preventDefault();
+    // Held down, its repeats would answer the question the first one asked
+    if (!e.repeat) requestClose();
+  }
 </script>
 
 <!-- Native <dialog>: focus trap, Esc and accessibility come from the browser.
@@ -63,15 +77,24 @@
   aria-labelledby="{uid}-title"
   aria-describedby={describedby}
   class="modal m-auto max-h-none w-[calc(100%-2rem)] {width} overflow-hidden whitespace-normal rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  {onkeydown}
   onpointerdown={(e) => (backdropDown = e.target === dialog)}
   onclick={(e) => {
     if (backdropDown && e.target === dialog) requestClose();
     backdropDown = false;
   }}
   oncancel={(e) => {
-    if (onBeforeClose?.() === false) e.preventDefault();
+    if (e.cancelable && onBeforeClose?.() === false) e.preventDefault();
   }}
   onclose={() => {
+    // Only the browser's own close (Esc) is news here; the late event of a close from the code must not touch a reopened or replaced dialog
+    if (!open || !dialog || dialog.open) return;
+    // Closed without a question (an Esc that never reached onkeydown, e.g. with the focus lost)
+    if (onBeforeClose?.() === false) {
+      dialog.showModal();
+      focusContent(dialog);
+      return;
+    }
     open = false;
     onclose?.();
   }}

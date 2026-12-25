@@ -3,6 +3,7 @@
   "palette.placeholder": "Ketik perintah, sesi, tab, atau cuplikan…",
   "palette.results": "Perintah",
   "palette.noResults": "Tidak ada perintah yang cocok",
+  "palette.notHere": "{name}: tidak tersedia di sini",
   "palette.tabs": "Tab Terbuka",
   "palette.activeTab": "Aktif",
   "palette.profiles": "Sesi",
@@ -31,6 +32,13 @@
   "palette.saveWorkspace": "Simpan ruang kerja",
   "palette.workspaceDefault": "Ruang kerja {n}",
   "palette.workspaceSaved": "Ruang kerja disimpan: {name} ({tabs})",
+  "palette.workspaceEmpty": "Tidak ada yang disimpan: koneksi cepat tidak punya sesi tersimpan untuk dibuka lagi.",
+  "palette.workspaceSkipped": {
+    "other": "{count} koneksi cepat tidak termasuk."
+  },
+  "palette.workspaceMissing": {
+    "other": "{name}: {count} tab tidak dibuka (sesi dihapus atau brankas terkunci)."
+  },
   "palette.workspaceDropped": "Ruang kerja terlama, {name}, dihapus agar tetap dalam batas.",
   "palette.workspaceDeleted": "Ruang kerja dihapus: {name}",
   "palette.workspaceTabs": {
@@ -45,5 +53,11 @@
   "palette.projectGitChanges": "{name}: Lihat perubahan git",
   "palette.projectNewWorktree": "{name}: Worktree baru",
   "palette.projectRestoreRecipe": "{name}: Pulihkan resep",
-  "palette.openFolder": "Buka folder sebagai proyek…"
+  "palette.openFolder": "Buka folder sebagai proyek…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Tab",
+  "palette.groupPanes": "Panel",
+  "palette.groupPanels": "Panel samping",
+  "palette.groupFiles": "Berkas",
+  "palette.toastAction": "Tindakan pesan terakhir (Urungkan…)"
 }

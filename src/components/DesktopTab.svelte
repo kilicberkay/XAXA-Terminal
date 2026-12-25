@@ -2,7 +2,7 @@
   import { tick, onDestroy, onMount, untrack } from "svelte";
   import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { ask, save as saveFile } from "@tauri-apps/plugin-dialog";
+  import { save as saveFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
     onRdpCapabilities,
@@ -18,7 +18,9 @@
   } from "../lib/api";
   import {
     app,
+    ask,
     attachDesktopFrameSink,
+    closeUnconnected,
     connectRdpTab,
     connectVncTab,
     desktopSizes,
@@ -58,7 +60,8 @@
     RDP_WIN_R,
     type RdpScancode,
   } from "../lib/rdpScancodes";
-  import { desktopWheelSpeed, isMac, onWindows, settings } from "../lib/settings.svelte";
+  import { actionKeys, leaderSequence, type ActionId } from "../lib/leaderKeys";
+  import { desktopWheelSpeed, isMac, keyHint, onWindows, settings } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { recordClip } from "../lib/clipboard.svelte";
@@ -79,10 +82,11 @@
   } from "../lib/vncKeys";
   import { tabWindow } from "../lib/windowRole";
   import { windowView } from "../lib/windowView.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import SaveOffer from "./SaveOffer.svelte";
   import DesktopWallModal from "./DesktopWallModal.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
   import ScreenshotAnnotator from "./ScreenshotAnnotator.svelte";
 
   type ScaleMode = "auto" | "fit" | "stretch" | "1:1" | "zoom";
@@ -421,7 +425,10 @@
     const req = tab.rdpReq;
     const connId = tab.connId;
     if (connId && connected && engine !== "IronRDP" && (req?.microphone || req?.sharedFolder?.trim() || req?.printers || req?.smartcards)) {
-      const ok = await ask(t("desktop.redirectReconnect"), { title: t("desktop.viewOnly"), kind: "warning" }).catch(() => false);
+      const ok = await ask<boolean>(
+        { type: "confirm", title: t("desktop.viewOnly"), body: t("desktop.redirectReconnect"), action: t("app.reconnect") },
+        tab.id,
+      );
       if (!ok || !connected || tab.connId !== connId || app.vault === "locked") return;
       await disconnect();
       viewOnly = !viewOnly;
@@ -435,6 +442,36 @@
     }
     viewOnly = !viewOnly;
     setDesktopViewOnly(tab, viewOnly);
+  }
+
+  /** A toolbar tooltip with the command's keys; a focused screen keeps every key, so it also says how to release them */
+  const tip = (label: string, id: ActionId): string =>
+    keyHint(label, actionKeys(id)) + (captured && keyboardGrab && !viewOnly ? ` · ${t("desktop.releaseHint")}` : "");
+
+  /** The commands of the palette and the key menu, for the desktop in view */
+  function desktopItems(): ActionItem[] {
+    if (app.activeId !== tab.id) return [];
+    const item = (icon: IconName, label: string, run: () => void, action?: ActionId) => viewItem(t("profile.groupDesktop"), icon, label, run, action);
+    return [
+      item(fullscreen ? "minimize" : "maximize", t(fullscreen ? "desktop.exitFullscreen" : "desktop.fullscreen"), () => void toggleFullscreen(), "fullScreen"),
+      item(viewOnly ? "eye" : "eye-off", t("desktop.viewOnly"), () => void toggleViewOnly(), "viewOnly"),
+      ...(connected
+        ? [
+            item("image", t("desktop.screenshot"), () => void takeScreenshot(), "screenshot"),
+            item("video", t(recording ? "desktop.recordStop" : "desktop.recordStart"), () => void (recording ? stopRecording() : startRecording())),
+            ...(viewOnly ? [] : [item("zap", t("desktop.sendCtrlAltDel"), sendCtrlAltDel, "ctrlAltDel")]),
+            isRdp
+              ? item(audioMuted ? "volume-x" : "volume-2", t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute"), toggleAudioMute)
+              : item("refresh", t("desktop.refresh"), requestRefresh),
+            item("unplug", t("desktop.disconnect"), () => void disconnect(), "disconnectDesktop"),
+          ]
+        : []),
+    ];
+  }
+  onMount(() => addViewItems(desktopItems));
+
+  function sendCtrlAltDel(): void {
+    void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE]));
   }
 
   function toggleAudioMute(): void {
@@ -1529,6 +1566,18 @@
     (imeEl ?? canvasEl)?.focus();
   }
 
+  // A tab that comes to the front by itself (after one closed, from the palette) takes the keyboard, as a terminal does
+  let lastFocusSeq = app.focusSeq;
+  $effect(() => {
+    const changed = app.focusSeq !== lastFocusSeq;
+    lastFocusSeq = app.focusSeq;
+    if (!changed || app.activeId !== tab.id || !connected || app.vault === "locked") return;
+    if (document.querySelector("dialog[open]")) return;
+    const active = document.activeElement;
+    if (active?.closest("input, textarea, select, [contenteditable]") && !active.closest(".xterm")) return;
+    untrack(focusRemote);
+  });
+
   /** The focus ring is for keyboard users: whether the last input before the focus was a key */
   let lastInputWasKey = false;
   let focusRing = $state(false);
@@ -1837,8 +1886,13 @@
     const connId = tab.connId;
     if (!(await sendRdpChord(RDP_WIN_R))) return;
     try {
-      const ready = await ask(t("desktop.confirmMacro", { cmd }), { title: t("desktop.keyWinR") });
-      if (!ready || !canSendClipboard(connId)) return;
+      const ready = await ask<boolean>(
+        { type: "confirm", title: t("desktop.keyWinR"), body: t("desktop.confirmMacro", { cmd }), action: t("snippets.broadcastRun") },
+        tab.id,
+      );
+      if (!canSendClipboard(connId)) return;
+      // The Run box this opened does not stay behind
+      if (!ready) return void (await sendRdpChord([{ scancode: 0x01, extended: false }]));
       await api.rdpTypeText(connId, `${cmd}\n`);
     } catch (e) {
       toast(errorText(e), "error");
@@ -1902,11 +1956,21 @@
     if (!connId || !canSendClipboard(connId)) return;
     try {
       const text = await readLocalClipboard();
-      if (!text || !canSendClipboard(connId)) return;
+      if (!canSendClipboard(connId)) return;
+      if (!text) return toast(t("desktop.clipboardEmpty"), "info");
+      if (/[\r\n]/.test(text)) {
+        // Every line break is an Enter: what a remote shell gets runs
+        const count = text.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).length;
+        const title = t("terminal.multilinePasteTitle", { count });
+        if (!(await ask<boolean>({ type: "confirm", title, body: t("desktop.typeLines"), action: t("desktop.typeClipboard") }, tab.id))) return;
+        if (!canSendClipboard(connId)) return toast(t("desktop.typeStopped"), "error");
+      }
+      let skipped = 0;
       if (isRdp) {
         await api.rdpTypeText(connId, text);
       } else {
-        const keys = [...text.replace(/\r\n/g, "\n")]
+        const chars = [...text.replace(/\r\n/g, "\n")];
+        const keys = chars
           .map((ch) =>
             ch === "\n" || ch === "\r"
               ? 0xff0d
@@ -1915,13 +1979,15 @@
                 : keyEventToKeysym({ key: ch, code: "", location: 0 }),
           )
           .filter((sym) => sym !== null);
+        skipped = chars.length - keys.length;
         // In pieces: typing stops when the user leaves the tab, and the server is not flooded
         for (let i = 0; i < keys.length; i += TYPE_KEYS) {
-          if (!canSendClipboard(connId)) return;
+          if (!canSendClipboard(connId)) return toast(t("desktop.typeStopped"), "error");
           await api.vncTypeKeys(connId, keys.slice(i, i + TYPE_KEYS));
         }
       }
-      toast(t("desktop.clipboardTyped"), "success");
+      if (skipped) toast(t("desktop.typeSkipped", { count: skipped }), "info");
+      else toast(t("desktop.clipboardTyped"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -2661,7 +2727,8 @@
         label: "Ctrl+Alt+Del",
         icon: "zap",
         disabled: viewOnly,
-        run: () => void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE])),
+        keys: leaderSequence("ctrlAltDel"),
+        run: sendCtrlAltDel,
       },
       {
         label: t("desktop.keyTaskMgr"),
@@ -2820,6 +2887,7 @@
       {
         label: t("desktop.screenshot"),
         icon: "image",
+        keys: leaderSequence("screenshot"),
         run: takeScreenshot,
       },
       {
@@ -3008,7 +3076,7 @@
         class="btn-icon"
         aria-label={t("desktop.viewOnly")}
         aria-pressed={viewOnly}
-        title={t("desktop.viewOnly")}
+        title={tip(t("desktop.viewOnly"), "viewOnly")}
         onclick={toggleViewOnly}
       >
         <Icon name={viewOnly ? "eye" : "eye-off"} />
@@ -3133,7 +3201,7 @@
         class="btn-icon"
         aria-label={t("desktop.fullscreen")}
         aria-pressed={fullscreen}
-        title={t("desktop.fullscreen")}
+        title={tip(t("desktop.fullscreen"), "fullScreen")}
         onclick={() => void toggleFullscreen()}
       >
         <Icon name="maximize" />
@@ -3146,7 +3214,7 @@
           type="button"
           class="btn-icon text-danger"
           aria-label={t("desktop.disconnect")}
-          title={t("desktop.disconnectTitle")}
+          title={tip(t("desktop.disconnectTitle"), "disconnectDesktop")}
           onclick={disconnect}
         >
           <Icon name="unplug" />
@@ -3250,7 +3318,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.screenshot")}
-          title={t("desktop.screenshot")}
+          title={tip(t("desktop.screenshot"), "screenshot")}
           disabled={!connected}
           onclick={takeScreenshot}
         >
@@ -3283,7 +3351,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("desktop.exitFullscreen")}
-          title={t("desktop.exitFullscreen")}
+          title={tip(t("desktop.exitFullscreen"), "fullScreen")}
           onclick={() => void toggleFullscreen()}
         >
           <Icon name="minimize" size={14} />
@@ -3293,7 +3361,7 @@
             type="button"
             class="btn-icon text-danger"
             aria-label={t("desktop.disconnect")}
-            title={t("desktop.disconnectTitle")}
+            title={tip(t("desktop.disconnectTitle"), "disconnectDesktop")}
             onclick={disconnect}
           >
             <Icon name="unplug" size={14} />
@@ -3684,6 +3752,7 @@
           <textarea
             bind:this={imeEl}
             data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+            data-desktop-view-only={viewOnly ? "" : undefined}
             aria-label={t("desktop.canvasLabel", { target })}
             class="pointer-events-none absolute top-0 left-0 h-px w-px resize-none opacity-0"
             autocomplete="off"
@@ -3705,6 +3774,7 @@
           bind:this={canvasEl}
           tabindex={composesText ? -1 : 0}
           data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+          data-desktop-view-only={viewOnly ? "" : undefined}
           aria-label={t("desktop.canvasLabel", { target })}
           class="block outline-none {focusRing ? 'ring-1 ring-primary-500' : ''} {viewportScrollable
             ? 'm-auto shrink-0'
@@ -3730,9 +3800,15 @@
     {:else}
       <div class="grid h-full w-full place-items-center text-sm text-muted">
         {#if tab.connecting}
-          <span class="flex items-center gap-2" role="status">
-            <Icon name="refresh" class="animate-spin" />{t("app.connecting")}
-          </span>
+          <div class="flex flex-col items-center gap-3">
+            <span class="flex items-center gap-2" role="status">
+              <Icon name="refresh" class="animate-spin" />{t("app.connecting")}
+            </span>
+            <!-- A tab that never connected closes, as when its password prompt is cancelled -->
+            {#if !tab.connId && !tab.vncMeta}
+              <button type="button" class="btn btn-sm" onclick={() => closeUnconnected(tab)}>{t("common.cancel")}</button>
+            {/if}
+          </div>
         {:else}
           <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
             <span class="flex items-center gap-2" role="status">

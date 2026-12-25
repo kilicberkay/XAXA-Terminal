@@ -3,6 +3,7 @@
   "palette.placeholder": "Digite um comando, sessão, aba ou snippet…",
   "palette.results": "Comandos",
   "palette.noResults": "Nenhum comando correspondente",
+  "palette.notHere": "{name}: não disponível aqui",
   "palette.tabs": "Abas Abertas",
   "palette.activeTab": "Ativa",
   "palette.profiles": "Sessões",
@@ -31,6 +32,17 @@
   "palette.saveWorkspace": "Salvar espaço de trabalho",
   "palette.workspaceDefault": "Espaço de trabalho {n}",
   "palette.workspaceSaved": "Espaço de trabalho salvo: {name} ({tabs})",
+  "palette.workspaceEmpty": "Nada para salvar: conexões rápidas não têm uma sessão salva para reabrir.",
+  "palette.workspaceSkipped": {
+    "one": "{count} conexão rápida ficou de fora.",
+    "many": "{count} conexões rápidas ficaram de fora.",
+    "other": "{count} conexões rápidas ficaram de fora."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name}: {count} aba não foi aberta (sessão excluída ou cofre bloqueado).",
+    "many": "{name}: {count} abas não foram abertas (sessões excluídas ou cofre bloqueado).",
+    "other": "{name}: {count} abas não foram abertas (sessões excluídas ou cofre bloqueado)."
+  },
   "palette.workspaceDropped": "O espaço de trabalho mais antigo, {name}, foi removido para respeitar o limite.",
   "palette.workspaceDeleted": "Espaço de trabalho excluído: {name}",
   "palette.workspaceTabs": {
@@ -47,5 +59,11 @@
   "palette.projectGitChanges": "{name}: Ver alterações do git",
   "palette.projectNewWorktree": "{name}: Novo worktree",
   "palette.projectRestoreRecipe": "{name}: Restaurar receita",
-  "palette.openFolder": "Abrir pasta como projeto…"
+  "palette.openFolder": "Abrir pasta como projeto…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Abas",
+  "palette.groupPanes": "Painéis",
+  "palette.groupPanels": "Painéis laterais",
+  "palette.groupFiles": "Arquivos",
+  "palette.toastAction": "Ação da última mensagem (Desfazer…)"
 }

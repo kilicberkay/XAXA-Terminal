@@ -196,12 +196,12 @@
   "fm.copyDifferencesTitle": "Son kullandığın paneldeki eksik, daha yeni veya farklı öğeleri diğer tarafa kopyalar",
   "fm.noDifferences": "Kopyalanacak bir şey yok: bu tarafta eksik, daha yeni veya farklı öğe yok.",
   "fm.bookmarkExists": "Bu klasörler zaten yer imlerinde.",
-  "fm.bookmarkAddTitle": "Geçerli klasörleri yer imlerine ekle (Ctrl+D)",
+  "fm.bookmarkAddTitle": "Geçerli klasörleri yer imlerine ekle ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "Bu yer imini aç",
   "fm.bookmarkUp": "{name} öğesini yukarı taşı",
   "fm.bookmarkDown": "{name} öğesini aşağı taşı",
   "fm.bookmarkRemoveNamed": "{name} yer imini kaldır",
-  "fm.bookmarksEmpty": "Henüz yer imi yok. Geçerli klasörleri eklemek için Ctrl+D'ye bas.",
+  "fm.bookmarksEmpty": "Henüz yer imi yok. Geçerli klasörleri eklemek için {key:Ctrl+D}'ye bas.",
   "fm.bookmarkName": "Ad (isteğe bağlı)",
   "fm.bookmarkNameHelp": "Ad verilmezse yer imi klasörlerini gösterir.",
   "fm.bookmarkSave": "Yer imini kaydet",
@@ -235,5 +235,15 @@
   "fm.mirrorBadName": "bu ad eşitlenemez",
   "fm.mirrorOverwriteNewer": "Hedefte daha yeni olan dosyaların da üzerine yaz ({count})",
   "fm.mirrorDatesNotKept": "Bu sunucu dosyanın kendi tarihini değil yükleme zamanını saklar: yüklenen dosyalar orada daha yeni sayılır ve burada değiştirilene kadar atlanır.",
-  "fm.mirrorBadNames": "Bazı adlar karşı tarafta kullanılamıyor. O öğeleri yeniden adlandır veya “{exclude}” alanına ekle."
+  "fm.mirrorBadNames": "Bazı adlar karşı tarafta kullanılamıyor. O öğeleri yeniden adlandır veya “{exclude}” alanına ekle.",
+  "fm.moveSourceReconnected": "“{name}” aktarıldı ama sunucudan silinmedi: aktarım sırasında bağlantı yenilendi.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} kaynak aktarıldı ama sunucudan silinmedi: aktarım sırasında bağlantı yenilendi."
+  },
+  "fm.pasteOtherConnection": "Bu öğeler yalnızca kopyalandıkları bağlantıda yapıştırılabilir.",
+  "fm.stoppedEarly": "Dosya paneli işlem bitmeden kapandı. İşlenmeyen öğe sayısı: {count}.",
+  "fm.dropBehindDialog": "Bir pencere açık olduğu için bırakılan dosyalar yok sayıldı. Pencereyi kapatıp yeniden bırak.",
+  "fm.focusList": "Dosya listesine / karşı tarafa geç",
+  "fm.copyOther": "Karşı tarafa kopyala",
+  "fm.moveOther": "Karşı tarafa taşı"
 }

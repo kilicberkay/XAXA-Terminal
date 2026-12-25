@@ -3,6 +3,7 @@
   "palette.placeholder": "Saisissez une commande, session, onglet ou extrait…",
   "palette.results": "Commandes",
   "palette.noResults": "Aucune commande correspondante",
+  "palette.notHere": "{name} : indisponible ici",
   "palette.tabs": "Onglets ouverts",
   "palette.activeTab": "Actif",
   "palette.profiles": "Sessions",
@@ -31,6 +32,17 @@
   "palette.saveWorkspace": "Enregistrer l'espace de travail",
   "palette.workspaceDefault": "Espace de travail {n}",
   "palette.workspaceSaved": "Espace de travail enregistré : {name} ({tabs})",
+  "palette.workspaceEmpty": "Rien à enregistrer : les connexions rapides n’ont pas de session enregistrée à rouvrir.",
+  "palette.workspaceSkipped": {
+    "one": "{count} connexion rapide n’en fait pas partie.",
+    "many": "{count} connexions rapides n’en font pas partie.",
+    "other": "{count} connexions rapides n’en font pas partie."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name} : {count} onglet n’a pas été ouvert (session supprimée ou coffre verrouillé).",
+    "many": "{name} : {count} onglets n’ont pas été ouverts (sessions supprimées ou coffre verrouillé).",
+    "other": "{name} : {count} onglets n’ont pas été ouverts (sessions supprimées ou coffre verrouillé)."
+  },
   "palette.workspaceDropped": "L'espace de travail le plus ancien, {name}, a été supprimé pour respecter la limite.",
   "palette.workspaceDeleted": "Espace de travail supprimé : {name}",
   "palette.workspaceTabs": {
@@ -47,5 +59,11 @@
   "palette.projectGitChanges": "{name} : Voir les modifications git",
   "palette.projectNewWorktree": "{name} : Nouveau worktree",
   "palette.projectRestoreRecipe": "{name} : Restaurer la recette",
-  "palette.openFolder": "Ouvrir un dossier comme projet…"
+  "palette.openFolder": "Ouvrir un dossier comme projet…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Onglets",
+  "palette.groupPanes": "Volets",
+  "palette.groupPanels": "Panneaux latéraux",
+  "palette.groupFiles": "Fichiers",
+  "palette.toastAction": "Action du dernier message (Annuler…)"
 }

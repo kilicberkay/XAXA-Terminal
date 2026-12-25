@@ -104,10 +104,16 @@
     "other": "{count} sessions mises à jour"
   },
   "sidebar.updatedPartial": "{done} sur {count} sessions mises à jour : {error}",
+  "sidebar.deletedPartial": "{done} sur {count} sessions supprimées. {error}",
   "sidebar.copied": "Copié dans le presse-papiers",
   "sidebar.openAll": "Tout ouvrir",
   "sidebar.openEachTab": "Chacune dans un nouvel onglet",
   "sidebar.openTiled": "En mosaïque dans un onglet (multi-exécution)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} session non ouverte dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet.",
+    "many": "{count} sessions non ouvertes dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet.",
+    "other": "{count} sessions non ouvertes dans l’onglet en mosaïque : {names}. Un onglet contient jusqu’à 9 terminaux SSH ou Telnet."
+  },
   "sidebar.bulkEdit": "Modifier les champs…",
   "sidebar.bulkEditTitle": {
     "one": "Modifier {count} session",
@@ -124,6 +130,12 @@
   "sidebar.copySshCommand": "Copier la commande ssh",
   "sidebar.copyHost": "Copier l'hôte",
   "sidebar.connectAll": "Tout connecter",
+  "sidebar.openManyTitle": {
+    "one": "Ouvrir {count} session ?",
+    "many": "Ouvrir {count} sessions ?",
+    "other": "Ouvrir {count} sessions ?"
+  },
+  "sidebar.openManyBody": "Chacune s’ouvre dans son propre onglet et toutes se connectent en même temps.",
   "sidebar.selectAll": "Tout sélectionner",
   "sidebar.colorAll": "Couleur pour toutes",
   "sidebar.newSessionInGroup": "Nouvelle session dans ce groupe",

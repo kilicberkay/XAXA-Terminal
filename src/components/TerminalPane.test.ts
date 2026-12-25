@@ -1,8 +1,8 @@
-import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
+import { open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
+import { adoptTab, answer, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermEcho, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, paneTarget, prompt, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane, tabStatus } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -198,6 +198,24 @@ describe("ZMODEM", () => {
     offer();
     await flush();
     expect(screen.getByText("Download…")).toBeTruthy();
+  });
+
+  it("an offer stays while the pane is out of view, and is declined when nobody answers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { ipc, outputs } = await mountLocal();
+    outputs[0].onmessage(new TextEncoder().encode(download).buffer as ArrayBuffer);
+    await flush();
+    const id = app.activeId;
+    app.activeId = "other";
+    await flush();
+    expect(screen.queryByText("Download…")).toBeNull();
+    app.activeId = id;
+    await flush();
+    expect(screen.getByText("Download…")).toBeTruthy();
+    expect(ipc.called("term_write")).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(screen.queryByText("Download…")).toBeNull();
+    expect(ipc.argsOf("term_write")).toEqual([stopped]);
   });
 
   it("works on a serial port", async () => {
@@ -407,6 +425,26 @@ describe("TerminalPane — input and output", () => {
 
     expect(received(ipc, "t1")).toBe("replyinput");
     expect(received(ipc, "t2")).toBe("input");
+  });
+
+  it("typing with an ended pane in the group reaches the others whole and does not restart the shell", async () => {
+    const { ipc, term, pane } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+    handleTermExit({ termId: "t1", code: 0, reason: null });
+    await flush();
+    const press = (key: string, code: string) => term.key(new KeyboardEvent("keydown", { key, code, cancelable: true }));
+    expect([press("r", "KeyR"), press("Enter", "Enter")]).toEqual([true, true]);
+    expect(pane.exited).toBe(true);
+    expect(ipc.argsOf("local_open")).toHaveLength(1);
+    expect(screen.queryByText(/Press Enter/)).toBeNull();
+    app.multiExec = false;
+    expect(press("Enter", "Enter")).toBe(false);
   });
 
   it("does not broadcast mouse reports or wheel cursor keys, but still broadcasts typed keys", async () => {
@@ -1567,6 +1605,23 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
   });
 
+  it("a second paste does not replace the text the open question is about; an ended pane says so", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("first 1\nfirst 2");
+    const { ipc, term, pane } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    paneActions.get(pane.id)!.paste!("second 1\nsecond 2");
+    await flush();
+    expect(screen.getByRole("alertdialog").textContent).toContain("first 1");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    pane.termId = null;
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+    expect(toasts.at(-1)?.message).toBe("Open a terminal first");
+  });
+
   it.each(["echo 1\recho 2\r", "echo 1\r\necho 2\r", "echo 1\recho 2\n"])(
     "CR ve karma satır sonlarını onay isterken sayar ve tek satırda temizler (%j)",
     async (text) => {
@@ -1598,12 +1653,21 @@ describe("TerminalPane — clipboard", () => {
       term.pressCtrlShift("KeyV");
       await flush();
       const dialog = screen.getByRole("alertdialog", { name: "Paste a risky command?" });
-      expect(dialog.querySelector("[data-paste-danger]")).not.toBeNull();
+      expect(dialog.querySelector("[data-paste-danger]")?.textContent).toContain("Multi-exec is on");
       expect(screen.queryByRole("button", { name: "Paste without line breaks" })).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await flush();
     }
     expect(ipc.argsOf("term_write")).toHaveLength(1);
+    app.multiExec = false;
+    app.tabs[0].color = "red";
+    clipboard.readText.mockResolvedValue("sudo reboot");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(document.querySelector("[data-paste-danger]")?.textContent).toBe("This is a production session (red): the commands run on it.");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    app.tabs[0].color = null;
+    setMultiExec(true);
     clipboard.readText.mockResolvedValue("ls -rf; echo sudoers");
     term.pressCtrlShift("KeyV");
     await flush();
@@ -1833,8 +1897,8 @@ describe("TerminalPane — clipboard", () => {
     const { ipc, container, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
-    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(labels()).toEqual(["Paste", "Select all", "Find…", "Clear", "Reset terminal", "Split side by side", "Split top and bottom", "Open in this pane…"]);
+    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+    expect(labels()).toEqual(["Paste Ctrl+Shift+V", "Select all", "Find… Ctrl+Shift+F", "Clear", "Reset terminal", "Split side by side Ctrl+Shift+D", "Split top and bottom Ctrl+Shift+O", "Open in this pane…"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
@@ -1842,7 +1906,7 @@ describe("TerminalPane — clipboard", () => {
 
     term.selection = "selected";
     await fireEvent.contextMenu(host);
-    expect(labels()[0]).toBe("Copy");
+    expect(labels()[0]).toBe("Copy Ctrl+Shift+C");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
     expect(clipboard.writeText).toHaveBeenCalledWith("selected");
 
@@ -2090,19 +2154,35 @@ describe("TerminalPane — font size and pane actions", () => {
     expect(paneActions.has(pane.id)).toBe(false);
   });
 
+  it("Open in this pane asks before it replaces a running shell", async () => {
+    settings.confirmCloseTab = true;
+    const { ipc, pane, container } = await mountLocal();
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open in this pane…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Local terminal" }));
+    await flush();
+    expect(prompt.current?.type).toBe("confirm");
+    answer(prompt.current!, false);
+    await flush();
+    expect(pane.termId).toBe("t1");
+    expect(ipc.argsOf("local_open")).toHaveLength(1);
+  });
+
   it("closing a pane: with the setting on, a live pane asks for confirmation and stays open if declined", async () => {
     settings.confirmCloseTab = true;
-    const ask = vi.mocked(askDialog).mockResolvedValue(false);
     const { tab } = await mountLocal();
     splitPane(tab);
     await flush();
     await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
     await flush();
-    expect(ask).toHaveBeenCalledOnce();
+    expect(prompt.current?.type).toBe("confirm");
+    answer(prompt.current!, false);
+    await flush();
     expect(tab.panes).toHaveLength(2);
 
-    ask.mockResolvedValue(true);
     await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
+    await flush();
+    answer(prompt.current!, true);
     await flush();
     expect(tab.panes).toHaveLength(1);
   });
@@ -2579,7 +2659,7 @@ describe("TerminalPane — downloading a path selected in an SSH terminal", () =
 describe("TerminalPane — dropping files onto an SSH terminal", () => {
   const file = (dir: string, name: string) => ({ name, path: `${dir}/${name}`, kind: "file", size: 10, mtime: 100, perms: null });
 
-  async function mountDrop() {
+  async function mountDrop(names = ["a.txt"]) {
     osDrop.tauri = true;
     app.vault = "unlocked";
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500, x: 0, y: 0, toJSON() {} });
@@ -2587,8 +2667,8 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
       ssh_connect: () => ({ status: "connected", connId: "c1" }),
       ssh_open_shell: () => "s1",
       sftp_home: () => "/srv",
-      sftp_list: () => [file("/srv", "a.txt")],
-      fs_list: () => [file("/home/alice", "a.txt"), file("/home/alice", "new.txt")],
+      sftp_list: () => names.map((n) => file("/srv", n)),
+      fs_list: () => [...names, "new.txt"].map((n) => file("/home/alice", n)),
       sftp_upload: () => undefined,
     });
     quickConnect("alice@server.example");
@@ -2624,6 +2704,35 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(uploads().at(-1)).toEqual(["/home/alice/a.txt", "/srv/a.txt"]);
+  });
+
+  it("asks for each of 3 existing files, one after another", async () => {
+    const { drop, uploads } = await mountDrop(["a.txt", "b.txt", "c.txt"]);
+    await drop(["a.txt", "b.txt", "c.txt"].map((n) => `/home/alice/${n}`));
+    for (const [name, answer] of [["a.txt", "Overwrite"], ["b.txt", "Skip"], ["c.txt", "Overwrite"]]) {
+      expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain(`${name} already exists`);
+      await fireEvent.click(screen.getByRole("button", { name: answer }));
+      await flush();
+    }
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(uploads().map(([from]) => from)).toEqual(["/home/alice/a.txt", "/home/alice/c.txt"]);
+  });
+
+  it("says how many files the rule left out, and that the connection is gone", async () => {
+    const { drop, uploads } = await mountDrop(["a.txt", "b.txt"]);
+    settings.overwriteUpload = "skip";
+    await drop(["/home/alice/a.txt", "/home/alice/b.txt"]);
+    expect(uploads()).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual(["2 skipped"]);
+    toasts.length = 0;
+    settings.overwriteUpload = "ask";
+    void drop(["/home/alice/a.txt"]);
+    await drop(["/home/alice/new.txt"]); // waits for the first one's question
+    app.connections.c1.status = "closed";
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(uploads()).toEqual([]);
+    expect(toasts.map((x) => x.message)).toEqual(["Connection lost"]);
   });
 
   it("follows the overwrite rule without asking: rename writes under a new name, skip uploads nothing", async () => {

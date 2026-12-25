@@ -51,6 +51,14 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Digitar área de transferência (teclas)",
   "desktop.clipboardTyped": "Área de transferência digitada no remoto",
+  "desktop.clipboardEmpty": "A área de transferência não tem texto para digitar.",
+  "desktop.typeLines": "Cada quebra de linha é digitada como Enter: um prompt de comando remoto executa as linhas uma a uma.",
+  "desktop.typeStopped": "A digitação parou antes do fim: você saiu da aba ou a conexão mudou.",
+  "desktop.typeSkipped": {
+    "one": "Área de transferência digitada; {count} caractere sem tecla foi omitido.",
+    "many": "Área de transferência digitada; {count} caracteres sem tecla foram omitidos.",
+    "other": "Área de transferência digitada; {count} caracteres sem tecla foram omitidos."
+  },
   "desktop.clipboardSync": "Sincronização da área de transferência",
   "desktop.clipboardSyncOn": "Sincronização da área de transferência ativada",
   "desktop.clipboardSyncOff": "Sincronização da área de transferência pausada",
@@ -118,5 +126,6 @@
   "desktop.lockRequested": "Solicitação de bloqueio enviada",
   "desktop.clipboardTextOnly": "Só é possível colar texto no computador remoto. Imagens e arquivos copiados aqui não são enviados.",
   "desktop.resizeUnsupported": "Este servidor não consegue alterar o tamanho da área de trabalho durante uma sessão.",
-  "desktop.clipboardUnsupported": "Esta sessão não tem área de transferência compartilhada."
+  "desktop.clipboardUnsupported": "Esta sessão não tem área de transferência compartilhada.",
+  "desktop.sendCtrlAltDel": "Enviar Ctrl+Alt+Del"
 }

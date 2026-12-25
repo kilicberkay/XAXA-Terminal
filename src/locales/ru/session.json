@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Это имя папки нельзя отправить в терминал",
   "session.openTerminalFirst": "Сначала откройте терминал",
   "session.connectionLost": "{label}: соединение потеряно",
+  "session.lockedWhileConnecting": "Хранилище было заблокировано до того, как соединение было готово",
   "session.connectionLostReason": "{label}: соединение потеряно ({reason})",
   "session.terminalNotOpen": "Терминал не открыт",
   "session.saveLogTitle": "Сохранить сеанс",

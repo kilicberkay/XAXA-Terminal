@@ -3,6 +3,7 @@
   "palette.placeholder": "Введите команду, сессию, вкладку или сниппет…",
   "palette.results": "Команды",
   "palette.noResults": "Подходящих команд нет",
+  "palette.notHere": "{name}: здесь недоступно",
   "palette.tabs": "Открытые вкладки",
   "palette.activeTab": "Активна",
   "palette.profiles": "Сессии",
@@ -31,6 +32,19 @@
   "palette.saveWorkspace": "Сохранить рабочую область",
   "palette.workspaceDefault": "Рабочая область {n}",
   "palette.workspaceSaved": "Рабочая область сохранена: {name} ({tabs})",
+  "palette.workspaceEmpty": "Нечего сохранять: у быстрых подключений нет сохранённой сессии, которую можно открыть снова.",
+  "palette.workspaceSkipped": {
+    "one": "{count} быстрое подключение не вошло.",
+    "few": "{count} быстрых подключения не вошли.",
+    "many": "{count} быстрых подключений не вошли.",
+    "other": "{count} быстрого подключения не вошло."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name}: не открыта {count} вкладка (сессия удалена или хранилище заблокировано).",
+    "few": "{name}: не открыты {count} вкладки (сессии удалены или хранилище заблокировано).",
+    "many": "{name}: не открыто {count} вкладок (сессии удалены или хранилище заблокировано).",
+    "other": "{name}: не открыто {count} вкладки (сессии удалены или хранилище заблокировано)."
+  },
   "palette.workspaceDropped": "Самая старая рабочая область, {name}, удалена из-за ограничения.",
   "palette.workspaceDeleted": "Рабочая область удалена: {name}",
   "palette.workspaceTabs": {
@@ -48,5 +62,11 @@
   "palette.projectGitChanges": "{name}: Показать изменения git",
   "palette.projectNewWorktree": "{name}: Новый worktree",
   "palette.projectRestoreRecipe": "{name}: Восстановить рецепт",
-  "palette.openFolder": "Открыть папку как проект…"
+  "palette.openFolder": "Открыть папку как проект…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Вкладки",
+  "palette.groupPanes": "Панели",
+  "palette.groupPanels": "Боковые панели",
+  "palette.groupFiles": "Файлы",
+  "palette.toastAction": "Действие последнего сообщения (Отменить…)"
 }

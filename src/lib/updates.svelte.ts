@@ -1,7 +1,7 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
-import { settleBeforeQuit } from "./app.svelte";
+import { confirmQuit, settleBeforeQuit } from "./app.svelte";
 import { t } from "./i18n.svelte";
 import { isMac, onWindows, settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
@@ -244,7 +244,11 @@ export async function downloadAndInstall(): Promise<void> {
         } else updates.progress = 1;
       });
     }
-    // On Windows install() ends the app: what quitting writes has to go first
+    // On Windows install() ends the app: the quit question and what quitting writes have to go first
+    if (onWindows() && !(await confirmQuit())) {
+      updates.phase = "ready";
+      return;
+    }
     await settleBeforeQuit();
     await u.install();
     updates.phase = "installed";
@@ -260,6 +264,7 @@ export async function downloadAndInstall(): Promise<void> {
 
 export async function restart(): Promise<void> {
   try {
+    if (!(await confirmQuit())) return;
     // relaunch exits without the quit-requested path: pending deletes, scrollback, session and history go first
     await settleBeforeQuit();
     await relaunch();

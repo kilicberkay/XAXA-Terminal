@@ -51,6 +51,14 @@
   "desktop.keyPrintScreen": "Impr. écran",
   "desktop.typeClipboard": "Saisir le presse-papiers (frappes)",
   "desktop.clipboardTyped": "Presse-papiers saisi sur l’hôte distant",
+  "desktop.clipboardEmpty": "Le presse-papiers ne contient aucun texte à saisir.",
+  "desktop.typeLines": "Chaque saut de ligne est saisi comme Entrée : une invite de commandes distante exécute les lignes une par une.",
+  "desktop.typeStopped": "Saisie interrompue avant la fin : l’onglet a été quitté ou la connexion a changé.",
+  "desktop.typeSkipped": {
+    "one": "Presse-papiers saisi ; {count} caractère sans touche a été ignoré.",
+    "many": "Presse-papiers saisi ; {count} caractères sans touche ont été ignorés.",
+    "other": "Presse-papiers saisi ; {count} caractères sans touche ont été ignorés."
+  },
   "desktop.clipboardSync": "Synchronisation du presse-papiers",
   "desktop.clipboardSyncOn": "Synchronisation du presse-papiers activée",
   "desktop.clipboardSyncOff": "Synchronisation du presse-papiers en pause",
@@ -118,5 +126,6 @@
   "desktop.lockRequested": "Demande de verrouillage envoyée",
   "desktop.clipboardTextOnly": "Seul du texte peut être collé sur l'ordinateur distant. Les images et fichiers copiés ici ne sont pas envoyés.",
   "desktop.resizeUnsupported": "Ce serveur ne peut pas modifier la taille du bureau pendant une session.",
-  "desktop.clipboardUnsupported": "Cette session n’a pas de presse-papiers partagé."
+  "desktop.clipboardUnsupported": "Cette session n’a pas de presse-papiers partagé.",
+  "desktop.sendCtrlAltDel": "Envoyer Ctrl+Alt+Suppr"
 }

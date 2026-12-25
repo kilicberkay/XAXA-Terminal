@@ -17,5 +17,6 @@
   "tabMenu.notify": "Beri tahu saya",
   "tabMenu.notifyActivity": "Saat ada keluaran baru",
   "tabMenu.notifySilence": "Saat keluaran berhenti (30 dtk)",
-  "tabMenu.notifyCommand": "Saat perintah selesai"
+  "tabMenu.notifyCommand": "Saat perintah selesai",
+  "tabMenu.open": "Menu tab"
 }

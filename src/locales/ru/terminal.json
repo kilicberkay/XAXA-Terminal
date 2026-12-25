@@ -13,7 +13,7 @@
   "terminal.closePane": "Закрыть панель",
   "terminal.searchPlaceholder": "Поиск",
   "terminal.search": "Поиск в терминале",
-  "terminal.searchTitle": "Поиск (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Поиск ({key:Ctrl+Shift+F})",
   "terminal.searchError": "ошибка",
   "terminal.caseSensitive": "Учитывать регистр",
   "terminal.caseSensitiveShort": "Регистр",
@@ -21,7 +21,7 @@
   "terminal.regex": "Регулярное выражение",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Предыдущее совпадение",
-  "terminal.prevMatchTitle": "Предыдущее (Shift+Enter)",
+  "terminal.prevMatchTitle": "Предыдущее ({key:Shift+Enter})",
   "terminal.nextMatch": "Следующее совпадение",
   "terminal.nextMatchTitle": "Следующее (Enter)",
   "terminal.closeSearch": "Закрыть поиск",
@@ -119,6 +119,7 @@
     "many": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминалов.",
     "other": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминала."
   },
+  "terminal.riskyProdBody": "Это рабочая сессия production (красная): команды выполнятся на ней.",
   "terminal.pasteOneLineNote": "Без переносов строки объединяются пробелами в одну команду; ничего не выполнится, пока вы не нажмёте Enter.",
   "terminal.commandDoneMany": {
     "other": "Команда завершена во вкладках: {count}"
@@ -143,5 +144,6 @@
   "terminal.agentErrorMany": {
     "other": "Агентов с ошибкой: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Выровнять размеры панелей"
 }

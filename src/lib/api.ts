@@ -874,6 +874,8 @@ export interface TransferScanEvent {
   files: number;
   /** Only once a folder transfer is planned: files is final, with its first remote paths (bounded) */
   paths?: string[];
+  /** With paths: files the conflict rule leaves out, if any */
+  skipped?: number;
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { app } from "../../lib/app.svelte";
 import { externalEdits, type ExternalEdit } from "../../lib/externalEdits.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
@@ -267,6 +268,22 @@ describe("ExternalEditList", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(ipc.argsOf("external_edit_preview")).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Review changes" })).toBeTruthy();
+    });
+
+    it("in a hidden tab the review waits for the tab", async () => {
+      const ipc = mockApi({ external_edit_preview: preview });
+      add({ editId: "a1", name: "app.conf", review: true, status: "conflict", conflict: true });
+      const target = document.body.appendChild(document.createElement("div"));
+      target.setAttribute("inert", "");
+      render(ExternalEditList, { target, props: { connId: "c1" } });
+      await flush();
+      expect(ipc.called("external_edit_preview")).toBe(false);
+      target.removeAttribute("inert");
+      const before = app.activeId;
+      app.activeId = "t1";
+      await flush();
+      expect(ipc.called("external_edit_preview")).toBe(true);
+      app.activeId = before;
     });
 
     it("another connection's list does not open it", async () => {

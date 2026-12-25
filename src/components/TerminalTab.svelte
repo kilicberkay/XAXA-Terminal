@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../lib/api";
   import {
@@ -20,6 +21,9 @@
     paneShell,
     paneTarget,
     readStore,
+    closeUnconnected,
+    queuePaneCommand,
+    requestClosePane,
     resetPaneSizes,
     resizePanes,
     showPane,
@@ -36,11 +40,13 @@
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { paneHead, paneProject, shellDistro } from "../lib/projects.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./LazyFileManager.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
   import { launchItems } from "./launchItems";
   import { capturePointer } from "./pointerDrag";
@@ -118,6 +124,23 @@
   // Folder following and "cd" only when the focused pane is on the panel's connection (no remote path into a local shell)
   const followPath = $derived(tab.follow && focusedConn === fileConn ? (focused?.cwd ?? null) : null);
 
+  /** A command of the server panel: in the focused pane if it is on that server, else in a new one, not in a pane the user is not looking at */
+  function runInServerPane(cmd: string): void {
+    const failed = (e: unknown) => toast(errorText(e), "error");
+    if (focusedConn === fileConn && focused?.termId && !focused.exited) {
+      api.termWrite(focused.termId, `${cmd}\r`).catch(failed);
+    } else {
+      const own = tab.panes.find((p) => paneConnId(tab, p) === fileConn);
+      if (!own) return toast(t("session.openTerminalFirst"));
+      // A split takes over the source of the focused pane; a pane without one is on the tab's server
+      showPane(tab, own);
+      const pane = splitPane(tab, undefined, own.source ? { source: $state.snapshot(own.source) } : {});
+      if (!pane) return;
+      queuePaneCommand(pane, cmd, failed);
+    }
+    app.focusSeq++;
+  }
+
   function openLauncher(el: HTMLElement): void {
     if (closedByPress(el)) return;
     const r = el.getBoundingClientRect();
@@ -153,6 +176,23 @@
     if (dual && !tab.sidePanel) toggleSidePanel(tab);
     if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
   }
+
+  /** Toolbar commands without keys of their own: the palette lists them, as Tab belongs to the shell */
+  function toolbarItems(): ActionItem[] {
+    if (app.activeId !== tab.id) return [];
+    const item = (icon: IconName, label: string, run: () => void) => viewItem(t("palette.actions"), icon, label, run);
+    return [
+      ...(hasRemote
+        ? [
+            item("monitor", t("dnd.showLocal"), toggleDual),
+            item("locate", t("terminal.follow"), () => toggleFollow(tab)),
+            ...(fileStatus === "connected" ? [item("key", t("terminal.installPublicKey"), () => void installPublicKey())] : []),
+          ]
+        : []),
+      ...hidden.map((p) => item("eye-off", `${t("terminal.hiddenPanes", { count: hidden.length })}: ${paneLabel(tab, p)}`, () => showPane(tab, p))),
+    ];
+  }
+  onMount(() => addViewItems(toolbarItems));
 
   // ---- ssh-copy-id ----
   let copyingKey = $state(false);
@@ -248,7 +288,7 @@
         class="btn-icon"
         aria-label={t("terminal.toggleFilePanel")}
         aria-pressed={tab.sidePanel}
-        title={t("terminal.filePanel")}
+        title={keyHint(t("terminal.filePanel"), actionKeys("togglePanels"))}
         onclick={() => toggleSidePanel(tab)}
       >
         <Icon name="panel-left" class="rtl:-scale-x-100" />
@@ -330,7 +370,7 @@
       class="btn-icon"
       aria-label={t("terminal.search")}
       title={t("terminal.searchTitle")}
-      disabled={!focused || (tab.kind === "ssh" && !tab.connId)}
+      disabled={!focused || (tab.kind === "ssh" && !tab.connId && !focused.source)}
       onclick={() => focused && openSearch(focused)}
     >
       <Icon name="search" />
@@ -340,7 +380,7 @@
         type="button"
         class="btn-icon text-danger"
         aria-label={t("terminal.stopRecording")}
-        title={keyHint(t("terminal.stopRecordingShort"), shortcut("toggleRecording"))}
+        title={keyHint(t("terminal.stopRecordingShort"), actionKeys("toggleRecording"))}
         onclick={() => stopSessionLog(focused)}
       >
         <Icon name="stop" />
@@ -352,7 +392,7 @@
         aria-label={t("terminal.recordSession")}
         aria-haspopup="menu"
         aria-expanded={logMenu?.kind === "log"}
-        title={keyHint(t("terminal.recordSession"), shortcut("toggleRecording"))}
+        title={keyHint(t("terminal.recordSession"), actionKeys("toggleRecording"))}
         disabled={!focused?.termId || focused.connecting || focused.exited || tab.connecting}
         onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
       >
@@ -451,21 +491,34 @@
       style:grid-template-columns={tab.zoomed ? "minmax(0, 1fr)" : template(colSizes)}
       style:grid-template-rows={tab.zoomed ? "minmax(0, 1fr)" : template(rowSizes)}
     >
-      {#if tab.kind === "ssh" && !tab.connId}
-        <div class="dark col-span-full row-span-full grid place-items-center bg-term-bg text-sm text-muted">
-          {#if tab.connecting}
-            <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+      <!-- The tab's own server is not connected yet or failed. `pane`: only its cell, the others have their own server -->
+      {#snippet notConnected(pane?: Pane)}
+        <div class="dark grid min-w-0 flex-1 place-items-center bg-term-bg text-sm text-muted {pane ? '' : 'col-span-full row-span-full'}">
+          {#if tab.connecting || (pane ? pane.connecting : tab.panes.some((p) => p.connecting))}
+            <div class="flex flex-col items-center gap-3">
+              <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+              <!-- A tab that never connected closes, as when its password prompt is cancelled -->
+              {#if !pane}<button type="button" class="btn btn-sm" onclick={() => closeUnconnected(tab)}>{t("common.cancel")}</button>{/if}
+            </div>
           {:else}
             <!-- First connection failed: offer retry instead of an endless "Connecting" -->
             <div class="flex flex-col items-center gap-3">
               <span class="flex items-center gap-2" role="status"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
               {#if tab.lastError}<p class="max-w-md px-6 text-center text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
-              <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
-                <Icon name="refresh" size={14} />{t("app.reconnect")}
-              </button>
+              <div class="flex flex-wrap justify-center gap-2">
+                <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                  <Icon name="refresh" size={14} />{t("app.reconnect")}
+                </button>
+                {#if pane}
+                  <button type="button" class="btn" onclick={() => void requestClosePane(tab, pane.id)}>{t("terminal.closePane")}</button>
+                {/if}
+              </div>
             </div>
           {/if}
         </div>
+      {/snippet}
+      {#if tab.kind === "ssh" && !tab.connId && !tab.panes.some((p) => p.source)}
+        {@render notConnected()}
       {:else}
         {#each tab.panes as pane, i (pane.id)}
           <!-- Panes other than the maximized one, those that do not fit the layout and all panes of a background tab are hidden
@@ -478,7 +531,7 @@
               : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
-            <TerminalPane {tab} {pane} />
+            {#if tab.kind === "ssh" && !tab.connId && !pane.source}{@render notConnected(pane)}{:else}<TerminalPane {tab} {pane} />{/if}
           </div>
         {/each}
         {#each { length: emptyCells }, i (i)}
@@ -546,15 +599,7 @@
       <ServerStats
         connId={fileConn}
         active={app.activeId === tab.id && fileStatus === "connected" && !shellsOpening}
-        onRunCommand={(cmd) => {
-          const pane =
-            focusedConn === fileConn && focused?.termId
-              ? focused
-              : tab.panes.find((p) => paneConnId(tab, p) === fileConn && p.termId);
-          if (!pane?.termId) return;
-          api.termWrite(pane.termId, `${cmd}\r`).catch((e) => toast(errorText(e), "error"));
-          app.focusSeq++;
-        }}
+        onRunCommand={runInServerPane}
       />
     {/key}
   {/if}

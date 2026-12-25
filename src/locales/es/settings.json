@@ -104,7 +104,7 @@
   "settings.startMinimized": "Iniciar minimizado en la bandeja",
   "settings.startMinimizedHelp": "Mantiene la ventana oculta en la bandeja al iniciar automáticamente.",
   "settings.confirmCloseTab": "Confirmar antes de cerrar pestañas activas",
-  "settings.confirmCloseTabHelp": "Pide confirmación al cerrar una pestaña con una sesión activa.",
+  "settings.confirmCloseTabHelp": "Pide confirmación al cerrar una pestaña con una sesión activa, también de escritorio remoto.",
   "settings.notifications": "Notificaciones de escritorio",
   "settings.notifyDisconnect": "Desconexión",
   "settings.notifyDisconnectHelp": "Notifica cuando se pierde una conexión en segundo plano.",
@@ -258,5 +258,9 @@
   "settings.desktopIdleActionHelp": "Selecciona un tiempo de inactividad. El bloqueo de pantalla está disponible en RDP interactivo; las sesiones VNC y de solo vista se desconectan.",
   "settings.desktopGpuVideoUnavailable": "La decodificación por GPU requiere FreeRDP 3. Esta instalación usa IronRDP.",
   "settings.displaySession": "Sesión gráfica: {session}",
-  "settings.click": "Clic"
+  "settings.click": "Clic",
+  "settings.shortcutLeader": "Menú de teclas",
+  "settings.shortcutGitChanges": "Cambios de Git",
+  "settings.shortcutTabLeft": "Pestaña de la izquierda",
+  "settings.shortcutTabRight": "Pestaña de la derecha"
 }

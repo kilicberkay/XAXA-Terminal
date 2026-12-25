@@ -927,6 +927,43 @@ describe("ProfileDialog — editing", () => {
     expect(onclose).toHaveBeenCalledTimes(1);
   });
 
+  it("a double click on X or Cancel does not discard; a separate click does", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await type("Name", "Changed");
+    for (const name of ["Close", "Cancel"]) {
+      await fireEvent.click(btn(name), { detail: 1 });
+      await fireEvent.click(btn(name), { detail: 2 });
+      expect(dialogOpen()).toBe(true);
+      await fireEvent.click(btn("Keep editing"));
+    }
+    await fireEvent.click(btn("Cancel"), { detail: 1 });
+    await fireEvent.click(btn("Cancel"), { detail: 1 });
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("a key imported for a saved session replaces the stored one only on Save", async () => {
+    const keyed = prof({ id: "p1", name: "Web", auth: "key", keyPath: "/k", hasEmbeddedKey: true });
+    savedProfile = keyed;
+    vi.mocked(openFile).mockResolvedValue("/home/alice/new_key");
+    const first = render(ProfileDialog, { profile: keyed, onclose: vi.fn() });
+    const importKey = async () => {
+      await fireEvent.click(btn("Import key file"));
+      await flush();
+      expect(screen.getByText("Private key will be saved to the vault on Save")).toBeTruthy();
+    };
+    await importKey();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Cancel" }).at(-1)!);
+    await fireEvent.click(btn("Discard"));
+    await flush();
+    first.unmount();
+    expect(api.called("secret_import_ssh_key_file")).toBe(false);
+
+    render(ProfileDialog, { profile: keyed, onclose: vi.fn() });
+    await importKey();
+    await submit();
+    expect(api.argsOf("secret_import_ssh_key_file")).toEqual([{ profileId: "p1", path: "/home/alice/new_key" }]);
+  });
+
   it("editing after the unsaved changes warning asks again; a second Esc right away discards", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     const esc = () => fireEvent.keyDown(document.body, { key: "Escape" });
@@ -1181,9 +1218,10 @@ describe("ProfileDialog — TOTP secret", () => {
     expect(api.called("totp_set")).toBe(false);
   });
 
-  it("an invalid secret keeps the dialog open with the error", async () => {
+  it("an invalid secret keeps the dialog open with the error; the list shows the session, which is saved", async () => {
     api = mockApi({
       profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
       totp_set: () => {
         throw "err.totp.invalidSecret";
       },
@@ -1194,6 +1232,7 @@ describe("ProfileDialog — TOTP secret", () => {
     await submit();
     expect(dialogOpen()).toBe(true);
     expect(screen.getByRole("alert").textContent).toContain("Invalid TOTP secret");
+    expect(app.profiles.map((p) => p.id)).toEqual(["new-id"]);
   });
 
   it("configured: the secret is not shown; the live code and seconds left are shown and can be copied", async () => {
@@ -1299,18 +1338,30 @@ describe("ProfileDialog — proxy password", () => {
     expect(api.called("proxy_secret_set")).toBe(false);
   });
 
-  it("editing: the saved badge shows; an empty field keeps it; Delete calls proxy_secret_clear", async () => {
+  it("Delete of the saved proxy password is undone by discarding the form", async () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    await fireEvent.click(btn("Delete saved proxy password"));
+    await fireEvent.click(btn("Cancel"));
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes");
+    await fireEvent.click(btn("Discard"));
+    await flush();
+    expect(dialogOpen()).toBe(false);
+    expect(api.called("proxy_secret_clear")).toBe(false);
+  });
+
+  it("editing: the saved badge shows; an empty field keeps it; Delete calls proxy_secret_clear on Save", async () => {
     savedProfile = proxied;
     render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
     expect(field(PW).value).toBe("");
     expect(screen.getByText("Proxy password saved in vault")).toBeTruthy();
     await fireEvent.click(btn("Delete saved proxy password"));
     await flush();
-    expect(api.argsOf("proxy_secret_clear")).toEqual([{ profileId: "p1" }]);
+    expect(api.called("proxy_secret_clear")).toBe(false);
     expect(screen.queryByText("Proxy password saved in vault")).toBeNull();
-    expect(toasts.map((t) => t.message)).toContain("Saved proxy password deleted");
     await submit();
     expect(api.called("profile_save")).toBe(true);
+    expect(api.argsOf("proxy_secret_clear")).toEqual([{ profileId: "p1" }]);
+    expect(toasts.map((t) => t.message)).toContain("Saved proxy password deleted");
     expect(api.called("proxy_secret_set")).toBe(false);
   });
 

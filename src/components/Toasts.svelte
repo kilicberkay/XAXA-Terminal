@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { t } from "../lib/i18n.svelte";
-  import { copyText, dismiss, pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
+  import { actionKeys } from "../lib/leaderKeys";
+  import { keyHint } from "../lib/settings.svelte";
+  import { actionToast, copyText, dismiss, pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
   let container: HTMLDivElement | undefined = $state();
@@ -11,12 +13,50 @@
   let announced = 0;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
+  let home: HTMLDivElement | undefined = $state();
+
+  /**
+   * Everything outside the open modal <dialog> is inert, popovers above it too: a press on a toast there reached the
+   * dialog and closed it. The toasts are inside the top dialog while one is open (it has the focus).
+   */
+  function place(el: HTMLElement): boolean {
+    const focused = document.activeElement?.closest<HTMLElement>("dialog[open]");
+    if (!focused && el.isConnected && el.parentElement?.matches("dialog[open]")) return false;
+    const parent = focused ?? [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1) ?? home;
+    if (!parent || el.parentElement === parent) return false;
+    parent.append(el);
+    // The move took the focus away without telling the timers
+    for (const x of toasts) resumeToast(x.id, "focus");
+    try {
+      el.showPopover?.(); // the move closed it
+    } catch {
+      // as in raise
+    }
+    return true;
+  }
+  // A dialog opened or closed while toasts are shown
+  $effect(() => {
+    const el = container;
+    if (!el || !toasts.length) return;
+    const watch = new MutationObserver((records) => {
+      // The dialog closed and opened again at once: it is above them now
+      if (!place(el) && records.some((r) => r.type === "attributes" && r.target === el.parentElement)) raise(el);
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    return () => watch.disconnect();
+  });
+  // Not left behind in a dialog
+  $effect(() => {
+    const el = container;
+    return () => el?.remove();
+  });
+
   $effect(() => {
     const el = container;
     const latest = toasts.at(-1);
     if (!el || !latest || latest.id <= announced) return;
     announced = latest.id;
-    untrack(() => raise(el));
+    untrack(() => place(el) || raise(el));
     // Set after the region is in the top layer so the change is announced; not cancelled when the list changes
     setTimeout(() => {
       alertText = statusText = "";
@@ -58,6 +98,7 @@
   }
 </script>
 
+<div bind:this={home} class="contents">
 <div
   bind:this={container}
   popover="manual"
@@ -89,7 +130,7 @@
         {#if item.action}
           {@const action = item.action}
           <div>
-            <button type="button" class="btn btn-ghost btn-xs -ms-2 h-6 px-2 text-link" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
+            <button type="button" class="btn btn-ghost btn-xs -ms-2 h-6 px-2 text-link" title={item.id === actionToast()?.id ? keyHint(action.label, actionKeys("toastAction")) : undefined} onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
           </div>
         {/if}
       </div>
@@ -118,6 +159,7 @@
   {/each}
   <div class="sr-only" role="alert">{alertText}</div>
   <div class="sr-only" role="status">{statusText}</div>
+</div>
 </div>
 
 <style>

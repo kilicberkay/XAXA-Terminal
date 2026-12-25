@@ -17,5 +17,6 @@
     "one": "Auf den verbleibenden {count} Konflikt dieser Übertragung anwenden",
     "other": "Auf die verbleibenden {count} Konflikte dieser Übertragung anwenden"
   },
-  "overwrite.closeSkipsAll": "Schließen überspringt dieses Element und alle verbleibenden Konflikte."
+  "overwrite.closeSkipsAll": "Schließen überspringt dieses Element und alle verbleibenden Konflikte.",
+  "overwrite.queued": "Bereits in der Übertragungswarteschlange"
 }

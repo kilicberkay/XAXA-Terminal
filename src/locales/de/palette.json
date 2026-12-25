@@ -3,6 +3,7 @@
   "palette.placeholder": "Befehl, Sitzung, Tab oder Snippet eingeben…",
   "palette.results": "Befehle",
   "palette.noResults": "Keine passenden Befehle",
+  "palette.notHere": "{name}: hier nicht verfügbar",
   "palette.tabs": "Offene Tabs",
   "palette.activeTab": "Aktiv",
   "palette.profiles": "Sitzungen",
@@ -31,6 +32,15 @@
   "palette.saveWorkspace": "Arbeitsbereich speichern",
   "palette.workspaceDefault": "Arbeitsbereich {n}",
   "palette.workspaceSaved": "Arbeitsbereich gespeichert: {name} ({tabs})",
+  "palette.workspaceEmpty": "Nichts zu speichern: Schnellverbindungen haben keine gespeicherte Sitzung, die sich wieder öffnen lässt.",
+  "palette.workspaceSkipped": {
+    "one": "{count} Schnellverbindung ist nicht enthalten.",
+    "other": "{count} Schnellverbindungen sind nicht enthalten."
+  },
+  "palette.workspaceMissing": {
+    "one": "{name}: {count} Tab wurde nicht geöffnet (gelöschte Sitzung oder gesperrter Tresor).",
+    "other": "{name}: {count} Tabs wurden nicht geöffnet (gelöschte Sitzungen oder gesperrter Tresor)."
+  },
   "palette.workspaceDropped": "Der älteste Arbeitsbereich, {name}, wurde wegen des Limits entfernt.",
   "palette.workspaceDeleted": "Arbeitsbereich gelöscht: {name}",
   "palette.workspaceTabs": {
@@ -46,5 +56,11 @@
   "palette.projectGitChanges": "{name}: Git-Änderungen anzeigen",
   "palette.projectNewWorktree": "{name}: Neuer Worktree",
   "palette.projectRestoreRecipe": "{name}: Rezept wiederherstellen",
-  "palette.openFolder": "Ordner als Projekt öffnen…"
+  "palette.openFolder": "Ordner als Projekt öffnen…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "Tabs",
+  "palette.groupPanes": "Bereiche",
+  "palette.groupPanels": "Seitenleisten",
+  "palette.groupFiles": "Dateien",
+  "palette.toastAction": "Aktion der letzten Meldung (Rückgängig…)"
 }

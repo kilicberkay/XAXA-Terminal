@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Nama folder ini tidak dapat dikirim ke terminal",
   "session.openTerminalFirst": "Buka terminal terlebih dahulu",
   "session.connectionLost": "{label}: koneksi terputus",
+  "session.lockedWhileConnecting": "Brankas terkunci sebelum koneksi siap",
   "session.connectionLostReason": "{label}: koneksi terputus ({reason})",
   "session.terminalNotOpen": "Terminal tidak terbuka",
   "session.saveLogTitle": "Simpan sesi",

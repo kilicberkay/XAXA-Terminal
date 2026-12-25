@@ -1,5 +1,7 @@
 {
   "snippets.compose": "مسودة",
+  "snippets.targetGone": "لم يُرسل: أُغلقت الطرفية المقصودة.",
+  "snippets.textDropped": "حُذف الأمر الذي كنت تكتبه عند قفل التطبيق.",
   "snippets.targets": "الجزء النشط لكل علامة تبويب",
   "snippets.sendDraft": "إرسال ({count})",
   "snippets.new": "مقتطف جديد",

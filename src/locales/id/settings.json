@@ -104,7 +104,7 @@
   "settings.startMinimized": "Mulai diminimalkan ke baki",
   "settings.startMinimizedHelp": "Sembunyikan jendela di baki sistem saat mulai otomatis.",
   "settings.confirmCloseTab": "Konfirmasi sebelum menutup tab aktif",
-  "settings.confirmCloseTabHelp": "Minta konfirmasi saat menutup tab dengan sesi aktif.",
+  "settings.confirmCloseTabHelp": "Minta konfirmasi saat menutup tab dengan sesi aktif, termasuk desktop jarak jauh.",
   "settings.notifications": "Notifikasi desktop",
   "settings.notifyDisconnect": "Pemutusan koneksi",
   "settings.notifyDisconnectHelp": "Beri tahu saat koneksi terputus di latar belakang.",
@@ -256,5 +256,9 @@
   "settings.desktopIdleActionHelp": "Pilih batas waktu tidak aktif. Penguncian layar tersedia untuk RDP interaktif; sesi VNC dan hanya lihat akan terputus.",
   "settings.desktopGpuVideoUnavailable": "Dekode video GPU memerlukan FreeRDP 3. Instalasi ini menggunakan IronRDP.",
   "settings.displaySession": "Sesi tampilan: {session}",
-  "settings.click": "Klik"
+  "settings.click": "Klik",
+  "settings.shortcutLeader": "Menu tombol",
+  "settings.shortcutGitChanges": "Perubahan Git",
+  "settings.shortcutTabLeft": "Tab di kiri",
+  "settings.shortcutTabRight": "Tab di kanan"
 }

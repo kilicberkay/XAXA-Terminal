@@ -24,6 +24,7 @@
   let overwrite = $state<ExternalEdit | null>(null);
   let overwriteOpen = $state(false);
   let request = 0;
+  let section: HTMLElement | undefined = $state();
   const conflict = $derived(preview !== null && preview.remote !== null && preview.remote !== preview.baseline);
   const noChanges = $derived(preview !== null && !conflict && !preview.issue && preview.remote != null && preview.draft === preview.baseline);
   const canSave = $derived(!busy && !conflict && preview?.remote != null && preview.draft !== preview.baseline);
@@ -39,7 +40,9 @@
   // An auto upload found the server copy changed: the edit is now a review edit, show its diff once
   $effect(() => {
     const x = list.find((e) => e.conflict);
-    if (!x || open || app.vault === "locked") return;
+    void app.activeId;
+    // In a hidden tab the dialog would open over another one: it waits for its tab
+    if (!x || open || app.vault === "locked" || section?.closest("[inert]")) return;
     delete x.conflict;
     untrack(() => void loadReview(x));
   });
@@ -112,7 +115,7 @@
 </script>
 
 {#if list.length}
-  <section class="shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmEditor.extListLabel")}>
+  <section bind:this={section} class="shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmEditor.extListLabel")}>
     <div class="px-2 pt-2 pb-1">
       <h3 class="eyebrow">{t(connId ? "fmEditor.extTitle" : "fmEditor.reviewOfflineTitle")}</h3>
       {#if list.some((edit) => !edit.review)}

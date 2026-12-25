@@ -23,6 +23,7 @@
   "git.newWorktree": "Nuevo árbol de trabajo…",
   "git.newWorktreeTitle": "Nuevo árbol de trabajo",
   "git.branchName": "Rama nueva",
+  "git.branchField": "Nombre de la rama",
   "git.base": "Partir de",
   "git.worktreeWhere": "Se crea en la carpeta {folder} junto al repositorio y se abre en una pestaña nueva.",
   "git.worktrees": "Árboles de trabajo existentes",
@@ -33,6 +34,8 @@
   "git.removeBody": "Se elimina la carpeta {name} con sus archivos ignorados (compilaciones, dependencias). La rama se conserva. git se niega si hay cambios sin confirmar.",
   "git.remove": "Quitar",
   "git.removed": "Árbol de trabajo quitado",
+  "git.removeFailed": "\"{name}\" no se quitó: {error}",
+  "git.removeFailedClosed": "\"{name}\" no se quitó, pero se cerraron sus terminales: {error}",
   "git.removeDirty": "{name} tiene cambios sin confirmar: confírmalos o descártalos primero. No se cerró ninguna terminal.",
   "git.branchKept": "Se conservó la rama: {error}",
   "git.closeAndRemove": "Cerrar terminales y eliminar",
@@ -81,5 +84,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Personalizado",
-  "git.customCommand": "Comando"
+  "git.customCommand": "Comando",
+  "git.branchCreated": "{name}: ahora en la rama nueva {branch}",
+  "git.commit": "Commit"
 }

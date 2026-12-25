@@ -210,6 +210,18 @@ describe("SshConfigImport", () => {
     await flush();
     expect(tabs[1].getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tabs[1]);
+    await fireEvent.keyDown(tabs[1], { key: "End" });
+    await flush();
+    expect(document.activeElement).toBe(tabs.at(-1));
+    await fireEvent.keyDown(tabs.at(-1)!, { key: "Home" });
+    await flush();
+    expect(document.activeElement).toBe(tabs[0]);
+    // Down (or Enter) goes on to the content
+    await fireEvent.keyDown(tabs[0], { key: "ArrowDown" });
+    const next = document.activeElement!;
+    expect(next.closest("[role=tablist]")).toBeNull();
+    expect(dialog().contains(next)).toBe(true);
+    expect(tabs[0].compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("partial failure: successful ones are not resent; the error shows in the row and a toast", async () => {
@@ -237,6 +249,16 @@ describe("SshConfigImport", () => {
     expect(toastList().at(-1)).toEqual(["success", "1 session imported"]);
     expect(onImported).toHaveBeenCalledTimes(2);
     expect(dialog().open).toBe(false);
+  });
+
+  it("a row that failed behind the filter is shown", async () => {
+    await setup({ profiles_import: (a) => (a.items as Item[]).map((x) => (x.profile.name === "db" ? { Err: "Bad host" } : { Ok: "new" })) });
+    await fireEvent.input(screen.getByRole("textbox", { name: "db username" }), { target: { value: "admin" } });
+    await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "web" } });
+    expect(screen.queryByRole("checkbox", { name: "Import db" })).toBeNull();
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(within(rowOf("db")).getByText("Bad host")).toBeTruthy();
   });
 
   it("does not call onImported when all fail", async () => {
@@ -557,6 +579,33 @@ describe("SshConfigImport", () => {
       // Undecryptable passwords do not block the import; only an info toast is shown
       expect(toastList()).toEqual([["info", expect.stringMatching(/No passwords could be decrypted/)]]);
       expect(importBtn().disabled).toBe(false);
+    });
+
+    it("Decrypt and Enter keep the default user, the ticks and the startup command choice", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const list = [
+        { ...mobaHost, name: "a", username: null, startupCommand: "sudo -i" },
+        { ...mobaHost, name: "b", host: "203.0.113.21", username: null },
+      ];
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: list.map((h) => ({ ...h })), skipped: [] }) });
+      await fireEvent.click(mobaTab());
+      await flush();
+      const user = () => screen.getByRole("textbox", { name: "a username" }) as HTMLInputElement;
+      const defaultUser = () => screen.getByLabelText("Default username") as HTMLInputElement;
+      await fireEvent.input(defaultUser(), { target: { value: "deploy" } });
+      await fireEvent.click(box("b"));
+      const commands = () => screen.getByRole("checkbox", { name: /Import startup commands/ }) as HTMLInputElement;
+      await fireEvent.click(commands());
+      const again = [
+        () => fireEvent.click(within(dialog()).getByRole("button", { name: "Decrypt" })),
+        () => fireEvent.keyDown(screen.getByLabelText("MobaXterm master password (optional)"), { key: "Enter" }),
+      ];
+      for (const [i, load] of again.entries()) {
+        await load();
+        await flush();
+        expect(m.argsOf("import_mobaxterm")).toHaveLength(i + 2);
+        expect([defaultUser().value, user().value, box("a").checked, box("b").checked, commands().checked]).toEqual(["deploy", "deploy", true, false, true]);
+      }
     });
 
     it("does not read automatically outside Windows", async () => {

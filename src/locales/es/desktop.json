@@ -51,6 +51,14 @@
   "desktop.keyPrintScreen": "Imprimir pantalla",
   "desktop.typeClipboard": "Escribir portapapeles (pulsaciones)",
   "desktop.clipboardTyped": "Portapapeles escrito en el equipo remoto",
+  "desktop.clipboardEmpty": "El portapapeles no tiene texto que escribir.",
+  "desktop.typeLines": "Cada salto de línea se escribe como Intro: un símbolo del sistema remoto ejecuta las líneas una a una.",
+  "desktop.typeStopped": "La escritura se detuvo antes del final: se dejó la pestaña o cambió la conexión.",
+  "desktop.typeSkipped": {
+    "one": "Portapapeles escrito; se omitió {count} carácter sin tecla.",
+    "many": "Portapapeles escrito; se omitieron {count} caracteres sin tecla.",
+    "other": "Portapapeles escrito; se omitieron {count} caracteres sin tecla."
+  },
   "desktop.clipboardSync": "Sincronización del portapapeles",
   "desktop.clipboardSyncOn": "Sincronización del portapapeles activada",
   "desktop.clipboardSyncOff": "Sincronización del portapapeles pausada",
@@ -118,5 +126,6 @@
   "desktop.lockRequested": "Solicitud de bloqueo enviada",
   "desktop.clipboardTextOnly": "En el equipo remoto solo se puede pegar texto. Las imágenes y los archivos copiados aquí no se envían.",
   "desktop.resizeUnsupported": "Este servidor no puede cambiar el tamaño del escritorio durante una sesión.",
-  "desktop.clipboardUnsupported": "Esta sesión no tiene portapapeles compartido."
+  "desktop.clipboardUnsupported": "Esta sesión no tiene portapapeles compartido.",
+  "desktop.sendCtrlAltDel": "Enviar Ctrl+Alt+Supr"
 }

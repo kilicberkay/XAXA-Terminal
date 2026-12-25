@@ -458,6 +458,10 @@ describe("ServerStats", () => {
     await fireEvent.keyDown(tabs[0], { key: "Home" });
     await step();
     expect(document.activeElement).toBe(tabs[0]);
+    await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    await step();
+    await fireEvent.keyDown(tabs[1], { key: "Enter" });
+    expect(within(pop).getByRole("tabpanel", { name: "Containers" }).contains(document.activeElement)).toBe(true);
     unmount();
     clearMocks();
 

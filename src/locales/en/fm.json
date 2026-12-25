@@ -206,12 +206,12 @@
   "fm.copyDifferencesTitle": "Copies the items that are missing, newer or different on the other side, from the pane you used last",
   "fm.noDifferences": "Nothing to copy: no missing, newer or different items on this side.",
   "fm.bookmarkExists": "These folders are already bookmarked.",
-  "fm.bookmarkAddTitle": "Bookmark the current folders (Ctrl+D)",
+  "fm.bookmarkAddTitle": "Bookmark the current folders ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "Open this bookmark",
   "fm.bookmarkUp": "Move {name} up",
   "fm.bookmarkDown": "Move {name} down",
   "fm.bookmarkRemoveNamed": "Remove bookmark {name}",
-  "fm.bookmarksEmpty": "No bookmarks yet. Press Ctrl+D to bookmark the current folders.",
+  "fm.bookmarksEmpty": "No bookmarks yet. Press {key:Ctrl+D} to bookmark the current folders.",
   "fm.bookmarkName": "Name (optional)",
   "fm.bookmarkNameHelp": "Without a name, the bookmark shows its folders.",
   "fm.bookmarkSave": "Save bookmark",
@@ -248,5 +248,15 @@
   "fm.mirrorBadName": "this name can't be synced",
   "fm.mirrorOverwriteNewer": "Also overwrite files that are newer at the destination ({count})",
   "fm.mirrorDatesNotKept": "This server stores the time of the upload, not the file's own date: uploaded files count as newer there and are skipped until you change them here.",
-  "fm.mirrorBadNames": "Some names can't be used on the other side. Rename those items or add them to “{exclude}”."
+  "fm.mirrorBadNames": "Some names can't be used on the other side. Rename those items or add them to “{exclude}”.",
+  "fm.moveSourceReconnected": "“{name}” was transferred but not removed from the server: the connection was replaced during the transfer.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} sources were transferred but not removed from the server: the connection was replaced during the transfer."
+  },
+  "fm.pasteOtherConnection": "These items can only be pasted on the connection they were copied from.",
+  "fm.stoppedEarly": "The file panel closed before everything was done. Items not processed: {count}.",
+  "fm.dropBehindDialog": "The dropped files were ignored because a dialog is open. Close it and drop them again.",
+  "fm.focusList": "Go to the file list / other side",
+  "fm.copyOther": "Copy to the other side",
+  "fm.moveOther": "Move to the other side"
 }

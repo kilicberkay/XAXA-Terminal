@@ -52,4 +52,4 @@ Open **Sidebar → Import** to import from:
 
 - [Supported Protocols](PROTOCOLS.md) — Configure ProxyJump, SFTP/SCP, FTP/FTPS, S3, WebDAV, VNC, RDP, Serial, or Telnet.
 - [Session & Workspace Management](SESSION_MANAGEMENT.md) — Organize folders, group defaults, identities, split layouts, multi-exec, and port forwarding.
-- [Keyboard Shortcuts](KEYBOARD_SHORTCUTS.md) — Learn or customize all 29 rebindable shortcuts.
+- [Keyboard Shortcuts](KEYBOARD_SHORTCUTS.md) — Learn or customize all 33 rebindable shortcuts.

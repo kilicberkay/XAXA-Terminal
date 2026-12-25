@@ -8,6 +8,12 @@
   const prefs = $state({ showHidden: readStore(HIDDEN_KEY) === "1" });
   /** Ctrl+C / Ctrl+X: shared, so Ctrl+V in the other pane of the same file manager transfers the items */
   const shared = $state<{ clip: { op: "cut" | "copy"; items: import("../../lib/api").FileEntry[]; dir: string; pane: string; side: "local" | "remote"; conn: string } | null }>({ clip: null });
+  /** A move of the cut items has started: they are not on offer for another paste. Until then a cancelled move keeps them */
+  export function endCut(items: object): void {
+    if (shared.clip?.op === "cut" && shared.clip.items === items) shared.clip = null;
+  }
+  /** Whether the panes list hidden files */
+  export const showsHidden = (): boolean => prefs.showHidden;
   /** Resizable column widths (px), stored per side */
   type ColKey = "ext" | "size" | "mtime" | "perms" | "owner";
   const COL_DEFAULTS: Record<ColKey, number> = { ext: 56, size: 80, mtime: 128, perms: 96, owner: 80 };
@@ -19,10 +25,11 @@
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
-  import { settings } from "../../lib/settings.svelte";
+  import { actionKeys } from "../../lib/leaderKeys";
+  import { keyHint, settings } from "../../lib/settings.svelte";
   import { beginOp, endOp, opDone } from "../../lib/ops.svelte";
   import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
-  import { compareChecksum, enqueue, TRANSFER_END, transfers, type TransferEnd } from "../../lib/transfers.svelte";
+  import { compareChecksum, currentConn, enqueue, TRANSFER_END, transfers, type TransferEnd } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DragChip from "../DragChip.svelte";
@@ -351,7 +358,7 @@
     }
   }
 
-  function toggleShowHidden() {
+  export function toggleShowHidden() {
     prefs.showHidden = !prefs.showHidden;
     writeStore(HIDDEN_KEY, prefs.showHidden ? "1" : "0");
   }
@@ -613,6 +620,15 @@
   }
 
   /** Focuses the list; the cursor goes to the first row if it had none */
+  /** Renames the selected item, if it is one */
+  export function rename() {
+    if (selection.length === 1) startRename(selection[0]);
+  }
+
+  export function newFolder() {
+    if (path) openPrompt("mkdir");
+  }
+
   export function focusList() {
     if (cursor < 0 && view.length) cursor = 0;
     table?.focus();
@@ -750,7 +766,9 @@
     try {
       await api.sshRemoteArchive(connId, dir, sel.map((x) => x.name), name);
       toast(t("fm.compressed", { name }), "success");
-      if (path === dir) await navigate(dir, { focus: name, quiet: true });
+      // Compressing takes a while: a folder being opened or another selection made meanwhile is the user's
+      const untouched = !opening && selection.length === sel.length && sel.every((x) => selected.has(rowKey(x)));
+      if (path === dir) await (untouched ? navigate(dir, { focus: name, quiet: true }) : refresh());
     } catch (err) {
       toast(errorText(err), "error");
     } finally {
@@ -946,17 +964,14 @@
     } else if (mod && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === "x" || e.key.toLowerCase() === "c")) {
       if (!selection.length) return;
       e.preventDefault();
-      const op = e.key.toLowerCase() === "x" ? "cut" : "copy";
-      shared.clip = { op, items: [...selection], dir: path, pane: uid, side, conn: connId };
-      // Protocols without server-side copy can only be pasted into the other pane
-      if (op === "copy" && remote && !caps.canServerCopy) toast(t("fm.ftpCopyUnsupported"));
+      clip(e.key.toLowerCase() === "x" ? "cut" : "copy");
     } else if (!mod && !e.altKey && (e.code === "Space" || e.key === " ") && !typeAhead) {
       // During type-ahead a space is part of the name ("my file")
       e.preventDefault();
       if (view[cursor]) void quickLook(view[cursor]);
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
       e.preventDefault();
-      void paste();
+      if (!e.repeat) void paste();
     } else if ((mod && e.key.toLowerCase() === "f") || (!mod && !e.altKey && e.key === "/")) {
       e.preventDefault();
       focusFilter();
@@ -980,6 +995,12 @@
         selectOnly(hit);
       }
     }
+  }
+
+  function clip(op: "cut" | "copy") {
+    shared.clip = { op, items: [...selection], dir: path, pane: uid, side, conn: connId };
+    // Protocols without server-side copy can only be pasted into the other pane
+    if (op === "copy" && remote && !caps.canServerCopy) toast(t("fm.ftpCopyUnsupported"));
   }
 
   // --- Context menu ---
@@ -1007,6 +1028,8 @@
     const sel = selection;
     const one = sel.length === 1 ? sel[0] : null;
     const items: MenuItem[] = [];
+    if (one && one.kind !== "dir")
+      items.push({ label: t("fmMenu.preview"), icon: imageMime(one.name) ? "image" : "eye", keys: "Space", run: () => void quickLook(one) });
     if (remote) {
       if (caps.canSymlink && one?.kind === "symlink")
         items.push({
@@ -1019,8 +1042,6 @@
               .catch((e) => toast(errorText(e), "error"));
           },
         });
-      if (caps.canReadBytes && one && one.kind !== "dir" && imageMime(one.name))
-        items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
         if (caps.canExternalEdit) {
@@ -1032,7 +1053,7 @@
         items.push({ label: t("fm.checksum"), icon: "check", run: () => void compareChecksum(isFtp ? "ftp" : "sftp", connId, one.path) });
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
-      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", keys: "F6", run: () => ontransfer(sel) });
       if (ondownloadto && sel.length) {
         items.push({ label: t("dnd.toDesktop"), icon: "download", run: () => ondownloadto(sel, true) });
         items.push({ label: t("dnd.toFolder"), icon: "download", run: () => ondownloadto(sel, false) });
@@ -1041,7 +1062,7 @@
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
-      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
+      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", keys: "F2", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
       if (caps.canCompress && sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
       if (caps.canCompress && one?.kind === "file" && ARCHIVE_RE.test(one.name))
@@ -1057,13 +1078,13 @@
         // On FTP, permissions are offered only for Unix-style listings (when readable); without SITE CHMOD the server error is shown clearly
         const chmod = caps.canChmod && (protocol === "sftp" || sel.every((e) => e.perms !== null));
         if (chmod) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
-        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !chmod, danger: true, run: () => askDelete(sel) });
+        items.push({ label: t("fmMenu.delete"), icon: "trash", keys: "Delete", sep: !chmod, danger: true, run: () => askDelete(sel) });
       }
     } else {
       if (one?.kind === "file") items.push({ label: t("fmMenu.edit"), icon: "edit", run: () =>
         api.externalEditLocal(one.path, settings.externalEditor || null).catch((e) => toast(errorText(e), "error")) });
-      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
-      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", keys: "F6", run: () => ontransfer(sel) });
+      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", keys: "F2", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
       if (path && sel.length <= 1)
         items.push({
@@ -1071,9 +1092,15 @@
           icon: "folder",
           run: () => api.fsReveal(one?.path ?? path).catch((e) => toast(errorText(e), "error")),
         });
-      if (sel.length) items.push({ label: t("fmMenu.delete"), icon: "trash", sep: true, danger: true, run: () => askDelete(sel) });
+      if (sel.length) items.push({ label: t("fmMenu.delete"), icon: "trash", keys: "Delete", sep: true, danger: true, run: () => askDelete(sel) });
     }
     if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
+    if (sel.length)
+      items.push(
+        { label: t("termMenu.copy"), icon: "copy", sep: true, keys: "Ctrl+C", run: () => clip("copy") },
+        { label: t("fmMenu.cut"), icon: "scissors", keys: "Ctrl+X", run: () => clip("cut") },
+      );
+    if (shared.clip && path) items.push({ label: t("termMenu.paste"), icon: "clipboard", sep: !sel.length, keys: "Ctrl+V", run: () => void paste() });
     items.push({
       label: t("fmMenu.copyPath"),
       icon: "copy",
@@ -1086,11 +1113,11 @@
       items.push({ label: t("fm.renamePreview"), icon: "pencil", run: () => previewNames(sel) });
     if (path) {
       items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
-      items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+      items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", keys: "F7", run: () => openPrompt("mkdir") });
     }
-    items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
+    items.push({ label: t("fmMenu.refresh"), icon: "refresh", keys: "F5", run: refresh });
     if (!sel.length) {
-      items.push({ label: t("fm.selectPattern"), icon: "check", sep: true, run: () => openPrompt("select") });
+      items.push({ label: t("fm.selectPattern"), icon: "check", sep: true, keys: "Num+", run: () => openPrompt("select") });
       if (!compact) items.push({ label: t(showExt ? "fm.hideExtColumn" : "fm.showExtColumn"), icon: "sort-az", run: toggleExt });
     }
     menu = { x, y, items };
@@ -1106,7 +1133,7 @@
     const items: MenuItem[] = [];
     if (remote && caps.canRemoteFind) items.push({ label: t("fm.remoteFind"), icon: "search", run: openFind });
     items.push({ label: t("fm.newFile"), icon: "file", sep: items.length > 0, run: () => openPrompt("mkfile") });
-    items.push({ label: t("fm.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+    items.push({ label: t("fm.newFolder"), icon: "folder-plus", keys: "F7", run: () => openPrompt("mkdir") });
     if (selection.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(selection) });
     if (onupload) {
       items.push({ label: t("fm.uploadFile"), icon: "upload", run: () => onupload(false) });
@@ -1311,22 +1338,20 @@
     return n;
   }
 
+  /** Cut items on their way: pasted again before their move started, they would be moved twice */
+  let moving: object | null = null;
   async function paste() {
     const c = shared.clip;
     const dir = path;
     if (!c || !dir) return;
+    // Remote paths mean nothing on another connection; a reconnect only gave this one a new id
+    if ((remote || c.side !== side) && currentConn(c.conn) !== connId) return toast(t("fm.pasteOtherConnection"));
     // Copied in the other pane of this file manager: a transfer to this side
-    if (c.side !== side) {
-      if (c.conn !== connId || !onpastefrom) return;
-      if (c.op === "cut") shared.clip = null;
-      return onpastefrom(c.items, c.op === "cut");
-    }
-    // The same side of another connection's file manager: those remote paths mean nothing here
-    if (remote && c.conn !== connId) return;
+    if (c.side !== side) return onpastefrom?.(c.items, c.op === "cut");
     if (c.op === "cut") {
-      if (dir === c.dir) return;
-      shared.clip = null;
-      return moveInto(c.items, dir);
+      if (dir === c.dir || moving === c.items) return;
+      moving = c.items;
+      return moveInto(c.items, dir).finally(() => (moving = null));
     }
     if (remote && !caps.canServerCopy) return toast(t("fm.ftpCopyUnsupported"));
     return copyInto(c.items, dir, c.dir === dir);
@@ -1344,8 +1369,10 @@
     const isTaken = { has: (n: string) => taken.has(fold(n)) };
     // The rule of the target's side: a local copy follows downloads, a copy on the server follows uploads
     const rule = remote ? settings.overwriteUpload : settings.overwriteDownload;
-    let all: Exclude<OverwritePolicy, "ask"> | null = rule === "ask" ? null : rule;
+    // Resuming has no meaning for a move or copy here: that rule asks
+    let all: Exclude<OverwritePolicy, "ask"> | null = rule === "ask" || rule === "resume" ? null : rule;
     const out: Planned[] = [];
+    let skipped = 0;
     for (const [i, it] of items.entries()) {
       const dst = byName.get(fold(it.name));
       if (!dst) {
@@ -1365,9 +1392,11 @@
         policy = r.policy;
         if (r.all) all = r.policy;
       }
-      // Resuming has no meaning for a move or copy here
       const d: Decision = policy === "resume" ? { action: "skip" } : decide(policy, it, dst, isTaken);
-      if (d.action === "skip") continue;
+      if (d.action === "skip") {
+        skipped++;
+        continue;
+      }
       if (fold(d.name) !== fold(it.name)) {
         taken.add(fold(d.name));
         out.push({ it, name: d.name, replace: null });
@@ -1375,6 +1404,7 @@
         failed.push(t("dnd.moveExists", { name: it.name }));
       } else out.push({ it, name: d.name, replace: dst });
     }
+    if (skipped) toast(t("fmTransfers.skipped", { count: skipped }), "info");
     return out;
   }
 
@@ -1385,23 +1415,26 @@
    * put can fail (other file system, full disk), and through a link or another spelling of the folder `old` can be
    * the very file that is moved. */
   async function replaceFile(dir: string, old: FileEntry, put: () => Promise<void>) {
+    // The connection of the start: the pane may go away in between, and its props then name the next one
+    const fs = rfs;
+    const rename = (from: string, to: string) => (remote ? fs.rename(from, to, false) : api.fsRename(from, to));
     // Cut by code points: 50 of them stay below the 255 bytes a file name may have
     const aside = joinPath(dir, `.${[...old.name].slice(0, 50).join("")}.xaxa-${crypto.randomUUID().slice(0, 8)}.bak`);
     const kept = () => toast(t("fm.oldKept", { name: old.name, path: aside }), "error");
-    await renameOne(old.path, aside, false);
+    await rename(old.path, aside);
     try {
       await put();
     } catch (e) {
       try {
         // A failed put may still have delivered the new file (lost reply), and some servers rename over existing files
-        if ((await list(dir)).some((en) => en.name === old.name)) throw e;
-        await renameOne(aside, old.path, false);
+        if ((await (remote ? fs.list(dir) : api.fsList(dir))).some((en) => en.name === old.name)) throw e;
+        await rename(aside, old.path);
       } catch {
         kept();
       }
       throw e;
     }
-    await (remote ? rfs.remove(aside, false) : api.fsRemove(aside, false)).catch(kept);
+    await (remote ? fs.remove(aside, false) : api.fsRemove(aside, false)).catch(kept);
   }
 
   /** Copies items into dir on this side; a copy into its own folder gets a free name, other conflicts are asked */
@@ -1414,7 +1447,8 @@
       // Even for the shown folder: a stale listing would let a server-side copy replace a file made since
       existing = await list(dir);
     } catch (e) {
-      if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
+      if (destroyed) stoppedEarly(items.length);
+      else toast(`${dir}: ${errorText(e)}`, "error");
       return;
     }
     let plan: Planned[];
@@ -1427,11 +1461,13 @@
         return { it, name, replace: null };
       });
     } else plan = await planNames(items, existing, fold, failed);
+    if (destroyed) return stoppedEarly(items.length);
     opStarted("copy", plan.length);
     let copied = 0;
     for (const [i, { it, name, replace }] of plan.entries()) {
       if (destroyed || ops.copy.cancelled) {
         opFinished("copy", plan.length - i);
+        if (!ops.copy.cancelled) stoppedEarly(plan.length - i);
         break;
       }
       const to = joinPath(dir, name);
@@ -1457,11 +1493,10 @@
         opFinished("copy", 1);
       }
     }
-    if (destroyed) return;
     toastFailures(failed, items.length);
     // Server-side copies report in the transfer list; a single local item shows in the refreshed list
     if (!failed.length && copied > 1) toast(t("fm.copiedCount", { count: copied }), "success");
-    if (!remote && path === dir) refresh();
+    if (!remote && !destroyed && path === dir) refresh();
   }
 
   let moveItems: FileEntry[] = [];
@@ -1560,10 +1595,14 @@
   /** Works through the items until Stop; on servers that answer several requests at once, files that need no order go
    * 8 at a time before the others, which go one by one */
   async function eachItem<T>(kind: OpKind, items: T[], free: (item: T) => boolean, work: (item: T) => Promise<void>): Promise<void> {
+    let left = 0;
     async function run(queue: T[]) {
       for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
-        if (destroyed || ops[kind].cancelled) opFinished(kind, queue.splice(0).length + 1);
-        else await work(item);
+        if (destroyed || ops[kind].cancelled) {
+          const count = queue.splice(0).length + 1;
+          if (!ops[kind].cancelled) left += count;
+          opFinished(kind, count);
+        } else await work(item);
       }
     }
     const apart = (item: T) => remote && protocol !== "ftp" && free(item);
@@ -1571,7 +1610,10 @@
     const rest = items.filter((item) => !apart(item));
     await Promise.all(Array.from({ length: 8 }, () => run(together)));
     await run(rest);
+    if (left) stoppedEarly(left);
   }
+  /** The pane went away (closed, switched, disconnected) before these items were worked on */
+  const stoppedEarly = (count: number) => toast(t("fm.stoppedEarly", { count }), "error");
   function stopOp(kind: OpKind) {
     ops[kind].cancelled = true;
     const id = ops[kind].running;
@@ -1601,7 +1643,8 @@
         // An item that cannot be moved stays in place; permanent delete happens only after a separate confirmation
         const left = await api.fsList(targetDir).then((l) => new Set(l.map((en) => en.path)), () => null);
         const failed = targets.filter((en) => !left || left.has(en.path));
-        if (failed.length && !destroyed) {
+        // A delete asked about meanwhile keeps its dialog: these are still in the list to delete again
+        if (failed.length && !destroyed && !deleteOpen) {
           deleteTargets = failed;
           deletePermanent = trashFailed = true;
           deleteOpen = true;
@@ -1839,12 +1882,14 @@
     try {
       existing = await list(dir);
     } catch (e) {
-      if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
+      if (destroyed) stoppedEarly(items.length);
+      else toast(`${dir}: ${errorText(e)}`, "error");
       return;
     }
-    if (destroyed) return;
     const failed: string[] = [];
     const plan = await planNames(items, existing, fold, failed);
+    if (destroyed) return stoppedEarly(items.length);
+    if (plan.length) endCut(items);
     opStarted("move", plan.length);
     let moved = 0;
     await eachItem("move", plan, ({ it, replace }) => it.kind !== "dir" && !replace, async ({ it, name, replace }) => {
@@ -1866,8 +1911,8 @@
         opFinished("move", 1);
       }
     });
-    if (destroyed) return;
     toastFailures(failed, items.length);
+    if (destroyed) return;
     if (moved) announce = t("fm.movedCount", { count: moved, dir });
     refresh();
   }
@@ -1987,7 +2032,7 @@
           type="button"
           class="h-full min-w-4 flex-1 cursor-text focus-visible:-outline-offset-2"
           aria-label={t("fm.editPath")}
-          title={t("fm.editPath")}
+          title={keyHint(t("fm.editPath"), "Ctrl+L")}
           onclick={startEditPath}
         ></button>
       </nav>
@@ -2097,7 +2142,7 @@
         bind:this={filterInputEl}
         class="field field-sm ps-6 pe-6"
         placeholder={t("fm.filter")}
-        title={t("fm.filterGlobHint")}
+        title={keyHint(t("fm.filterGlobHint"), "Ctrl+F")}
         aria-label={t("fm.filterLabel")}
         bind:value={filter}
         onkeydown={(e) => void onFilterKeydown(e)}
@@ -2122,7 +2167,7 @@
       class="btn-icon"
       aria-label={t("fm.showHidden")}
       aria-pressed={showHidden}
-      title={t("fm.hiddenFiles")}
+      title={keyHint(t("fm.hiddenFiles"), actionKeys("hiddenFiles"))}
       onclick={toggleShowHidden}
     >
       <Icon name={showHidden ? "eye" : "eye-off"} />

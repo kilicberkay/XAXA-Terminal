@@ -61,6 +61,7 @@
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
   import {
+    folderHead,
     paneHead,
     groupProjects,
     missingFolders,
@@ -93,8 +94,10 @@
     type PinnedProject,
   } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
+  import { actionKeys, viewAction } from "../lib/leaderKeys";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { runAction } from "./actions";
   import ContextMenu, { closedByPress, type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
@@ -521,6 +524,7 @@
   const closeItem = (tab: Tab, pane: Pane): MenuItem => ({
     label: t("sidebar.closeTerminal"),
     icon: "x",
+    keys: "Delete",
     danger: true,
     sep: true,
     run: () => void closeRow(tab, pane),
@@ -543,7 +547,7 @@
     return [
       ...(g.cwd
         ? [
-            { label: t("sidebar.newTerminalIn", { name: g.name }), icon: "plus", hint: keyLabel(NEW_TERMINAL_KEY), run: () => newTerminal(g) } satisfies MenuItem,
+            { label: t("sidebar.newTerminalIn", { name: g.name }), icon: "plus", keys: NEW_TERMINAL_KEY, run: () => newTerminal(g) } satisfies MenuItem,
             { label: t("sidebar.newTabHere"), icon: "terminal", run: () => openLocalIn(g.shell ?? null, g.cwd!, false) } satisfies MenuItem,
             { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
             { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
@@ -710,6 +714,22 @@
     }
   }
 
+  /** The filter chips: one row that the arrows walk, Home and End jump, Down goes into the list */
+  function chipKey(e: KeyboardEvent & { currentTarget: HTMLElement }): void {
+    const chips = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+    const i = chips.indexOf(document.activeElement as HTMLElement);
+    const step = (e.key === "ArrowRight") !== isRtl() ? 1 : -1;
+    const next =
+      e.key === "Home" ? chips[0]
+      : e.key === "End" ? chips.at(-1)
+      : e.key === "ArrowLeft" || e.key === "ArrowRight" ? chips[(i + step + chips.length) % chips.length]
+      : e.key === "ArrowDown" ? nav?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]")
+      : null;
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+  }
+
   function openMenu(items: MenuItem[], x: number, y: number, trigger: HTMLElement | null = null): void {
     menu = { x, y, trigger, items };
   }
@@ -731,8 +751,18 @@
     return true;
   }
 
+  /** The key menu's git letters on a focused row: they are about its project (actions.ts reads the focus) */
+  const GIT_KEYS = "G C P Shift+P F A N B W R";
+  function gitKey(e: KeyboardEvent, branch: string | null | undefined): boolean {
+    const id = branch && e.target === e.currentTarget && viewAction(e, "G");
+    if (!id) return false;
+    e.preventDefault();
+    runAction(id);
+    return true;
+  }
+
   function headerKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, expanded: boolean, expandable: boolean): void {
-    if (moveFocus(e)) return;
+    if (moveFocus(e) || gitKey(e, g.branch)) return;
     const back = isRtl() ? "ArrowRight" : "ArrowLeft";
     const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -761,7 +791,7 @@
   }
 
   function rowKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, tab: Tab, pane: Pane): void {
-    if (moveFocus(e)) return;
+    if (moveFocus(e) || gitKey(e, g.branch)) return;
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       menuAt(tabMenu(g, tab, pane), e.currentTarget);
@@ -973,6 +1003,7 @@
           aria-expanded={expandable ? expanded : undefined}
           title={g.cwd ?? g.name}
           data-header={g.key}
+          aria-keyshortcuts={g.branch ? GIT_KEYS : undefined}
           onclick={() => show(g)}
           onmousedown={(e) => e.button === 1 && e.preventDefault()}
           onauxclick={(e) => e.button === 1 && sole && void closeRow(sole.tab, sole.pane)}
@@ -1082,7 +1113,7 @@
             type="button"
             dir="ltr"
             class="grid h-6 shrink-99999 auto-cols-max grid-flow-col grid-cols-[minmax(4ch,max-content)] items-center gap-0.5 rounded px-1 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
-            title={info.label}
+            title={keyHint(info.label, actionKeys("gitChanges"))}
             onclick={(e) => {
               e.stopPropagation();
               openChanges();
@@ -1406,9 +1437,13 @@
       title={entry.path}
       data-inactive-project={projectKey(entry.path, distro)}
       data-project-kind={kind}
+      onfocus={() => !distro && !missing && void folderHead(entry.path, distro)}
       onclick={() => openInactiveProject(entry)}
       onkeydown={(e) => {
         if (moveFocus(e)) return;
+        // A stopped WSL distro is not started to find out whether this is a repository
+        const head = distro || missing ? null : folderHead(entry.path, distro);
+        if (gitKey(e, head?.branch ?? head?.sha)) return;
         if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
           e.preventDefault();
           menuAt(inactiveProjectMenu(entry, kind), e.currentTarget);
@@ -1517,7 +1552,7 @@
       </button>
     </div>
     {#if visibleFilterChips.length > 0}
-      <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
+      <div class="mt-1.5 flex flex-wrap items-center gap-1" role="toolbar" tabindex="-1" aria-label={t("sidebar.filterStatus")} onkeydown={chipKey}>
         {#each visibleFilterChips as chip (chip.state)}
           {@const active = statusFilter === chip.state}
           {@const n = agentTotals[chip.state]}

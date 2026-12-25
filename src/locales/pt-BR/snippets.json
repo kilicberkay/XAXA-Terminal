@@ -1,5 +1,7 @@
 {
   "snippets.compose": "Rascunho",
+  "snippets.targetGone": "Não enviado: o terminal de destino foi fechado.",
+  "snippets.textDropped": "O comando que você estava escrevendo foi descartado quando o app foi bloqueado.",
   "snippets.targets": "Painel ativo de cada aba",
   "snippets.sendDraft": "Enviar ({count})",
   "snippets.new": "Novo comando",

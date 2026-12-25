@@ -1,5 +1,5 @@
 import { detectLocale, LOCALES, RTL, type Locale } from "./locales";
-import { settings } from "./settings.svelte";
+import { keyLabel, settings } from "./settings.svelte";
 
 /** Plural forms are picked by Intl.PluralRules categories; "other" is required. */
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
@@ -88,9 +88,9 @@ export const has = (key: string): boolean => lookup(key) !== undefined;
 
 function template(key: string, params?: Params): string | undefined {
   const v = lookup(key);
-  if (typeof v !== "object") return v;
-  const n = Number(params?.count ?? 0);
-  return v[getPluralRules(locale()).select(n)] ?? v.other;
+  const text = typeof v !== "object" ? v : (v[getPluralRules(locale()).select(Number(params?.count ?? 0))] ?? v.other);
+  // {key:Ctrl+D}: a fixed shortcut, written the way this system does (⌘D). Shortcuts the user can change go through keyHint.
+  return text?.replace(/\{key:([^}]+)\}/g, (_, combo: string) => keyLabel(combo));
 }
 
 function interpolate(text: string, params: Params): string {

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
+  import { keyHint } from "../lib/settings.svelte";
+  import DiscardNotice from "./DiscardNotice.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -28,6 +30,9 @@
   let open = $state(true);
   let tool: Tool = $state("arrow");
   let ops: AnnotationOp[] = $state([]);
+  /** The annotations last saved or copied */
+  let kept: AnnotationOp[] = $state.raw([]);
+  let confirmDiscard = $state(false);
   let draft: AnnotationOp | null = $state(null);
   let canvas: HTMLCanvasElement | undefined = $state();
   let baseImage: HTMLImageElement | null = $state(null);
@@ -239,23 +244,50 @@
     return canvas.toDataURL("image/png");
   }
 
+  // Another annotation after the warning re-arms it
+  $effect(() => {
+    void ops;
+    confirmDiscard = false;
+  });
+
+  function beforeClose(): boolean {
+    if (!ops.length || ops === kept || confirmDiscard) return true;
+    confirmDiscard = true;
+    return false;
+  }
+
   function handleCopy(): void {
+    kept = ops;
     oncopy(exportPng());
   }
 
   function handleSave(): void {
+    kept = ops;
     onsave(exportPng());
   }
 
   function handleClose(): void {
+    if (!beforeClose()) return;
     open = false;
     onclose();
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<!-- The second half of a double click on X is not an answer to the question the first half asked -->
+<svelte:window onkeydown={handleKeydown} onclickcapture={(e) => confirmDiscard && e.detail > 1 && e.stopImmediatePropagation()} />
 
-<Modal bind:open title={t("desktop.annotateScreenshot")} width="max-w-4xl" flush onclose={onclose}>
+<Modal bind:open title={t("desktop.annotateScreenshot")} width="max-w-4xl" flush onBeforeClose={beforeClose} onclose={onclose}>
+  {#if confirmDiscard}
+    <div class="px-4 pt-3">
+      <DiscardNotice
+        onkeep={() => (confirmDiscard = false)}
+        ondiscard={() => {
+          open = false;
+          onclose();
+        }}
+      />
+    </div>
+  {/if}
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-page/50 px-4 py-2">
       <div class="flex items-center gap-1" role="toolbar" aria-label={t("desktop.annotateScreenshot")}>
@@ -279,7 +311,7 @@
         class="btn btn-ghost btn-sm"
         disabled={ops.length === 0}
         onclick={undo}
-        title="{t('desktop.annotateUndo')} (Ctrl+Z)"
+        title={keyHint(t("desktop.annotateUndo"), "Ctrl+Z")}
       >
         <Icon name="arrow-left" size={14} class="rtl:-scale-x-100" />
         <span>{t("desktop.annotateUndo")}</span>

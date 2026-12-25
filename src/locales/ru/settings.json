@@ -104,7 +104,7 @@
   "settings.startMinimized": "Запускать свёрнутым в трей",
   "settings.startMinimizedHelp": "Скрывать окно в системном трее при автозапуске.",
   "settings.confirmCloseTab": "Подтверждать закрытие активных вкладок",
-  "settings.confirmCloseTabHelp": "Запрашивать подтверждение при закрытии вкладки с активной сессией.",
+  "settings.confirmCloseTabHelp": "Запрашивать подтверждение при закрытии вкладки с активной сессией, в том числе удалённого рабочего стола.",
   "settings.notifications": "Уведомления рабочего стола",
   "settings.notifyDisconnect": "Разрыв соединения",
   "settings.notifyDisconnectHelp": "Уведомлять при обрыве соединения в фоновом режиме.",
@@ -259,5 +259,9 @@
   "settings.desktopIdleActionHelp": "Выберите время бездействия. Блокировка экрана доступна в интерактивном RDP; сеансы VNC и только для просмотра отключаются.",
   "settings.desktopGpuVideoUnavailable": "Декодирование видео на GPU требует FreeRDP 3. В этой установке используется IronRDP.",
   "settings.displaySession": "Графическая сессия: {session}",
-  "settings.click": "Клик"
+  "settings.click": "Клик",
+  "settings.shortcutLeader": "Меню клавиш",
+  "settings.shortcutGitChanges": "Изменения Git",
+  "settings.shortcutTabLeft": "Вкладка слева",
+  "settings.shortcutTabRight": "Вкладка справа"
 }

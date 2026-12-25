@@ -110,10 +110,17 @@
     "other": "Обновлено {count} сеанса"
   },
   "sidebar.updatedPartial": "Обновлено {done} из {count}: {error}",
+  "sidebar.deletedPartial": "Удалено {done} из {count}. {error}",
   "sidebar.copied": "Скопировано в буфер обмена",
   "sidebar.openAll": "Открыть все",
   "sidebar.openEachTab": "Каждый в новой вкладке",
   "sidebar.openTiled": "Плиткой в одной вкладке (мультивыполнение)",
+  "sidebar.tiledLeftOut": {
+    "one": "{count} сессия не открыта во вкладке с плиткой: {names}. Во вкладке помещается до 9 терминалов SSH или Telnet.",
+    "few": "{count} сессии не открыты во вкладке с плиткой: {names}. Во вкладке помещается до 9 терминалов SSH или Telnet.",
+    "many": "{count} сессий не открыто во вкладке с плиткой: {names}. Во вкладке помещается до 9 терминалов SSH или Telnet.",
+    "other": "{count} сессии не открыто во вкладке с плиткой: {names}. Во вкладке помещается до 9 терминалов SSH или Telnet."
+  },
   "sidebar.bulkEdit": "Изменить поля…",
   "sidebar.bulkEditTitle": {
     "one": "Изменить {count} сеанс",
@@ -131,6 +138,13 @@
   "sidebar.copySshCommand": "Копировать команду ssh",
   "sidebar.copyHost": "Копировать хост",
   "sidebar.connectAll": "Подключить все",
+  "sidebar.openManyTitle": {
+    "one": "Открыть {count} сессию?",
+    "few": "Открыть {count} сессии?",
+    "many": "Открыть {count} сессий?",
+    "other": "Открыть {count} сессии?"
+  },
+  "sidebar.openManyBody": "Каждая откроется в своей вкладке, и вход во все начнётся одновременно.",
   "sidebar.selectAll": "Выбрать все",
   "sidebar.colorAll": "Цвет для всех",
   "sidebar.newSessionInGroup": "Новый сеанс в этой группе",

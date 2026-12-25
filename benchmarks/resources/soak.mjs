@@ -595,7 +595,7 @@ const tabsLocator = () => By.css("header [data-tab]");
 async function profileMenu(name, item) {
   await click(driver, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
   await click(driver, label(`More actions: ${name}`));
-  await click(driver, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+  await click(driver, h.menuItem(item));
 }
 async function closeAllTabs() {
   for (let guard = 0; guard < 20; guard++) {

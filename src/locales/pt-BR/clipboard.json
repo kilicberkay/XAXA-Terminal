@@ -33,6 +33,7 @@
   "clipboard.pinned": "Fixada",
   "clipboard.delete": "Excluir",
   "clipboard.deleteFor": "Excluir: {text}",
+  "clipboard.deleted": "Excluído: {text}",
   "clipboard.expand": "Mostrar texto completo",
   "clipboard.collapse": "Ocultar texto completo",
   "clipboard.expandFor": "Mostrar texto completo: {text}"

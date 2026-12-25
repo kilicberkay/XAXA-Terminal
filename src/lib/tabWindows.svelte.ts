@@ -130,23 +130,28 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
   movingTabs.set(tab.id, tab);
   try {
     let target = to;
+    let opened: string | undefined;
     if (!target) {
       // Labels are used again: one that announced itself to another window's move is not this new window
       if (movingTabs.size === 1) readyLabels.clear();
-      const opened = await api.tabWindowOpen(settings.contentProtection);
-      if (!readyLabels.has(opened))
-        await waitFor(`ready:${opened}`).catch((e: unknown) => {
+      const created = await api.tabWindowOpen(settings.contentProtection);
+      opened = created;
+      if (!readyLabels.has(created))
+        await waitFor(`ready:${created}`).catch((e: unknown) => {
           // Its page never loaded: a blank window does not stay behind
-          api.tabWindowClose(opened).catch(() => {});
+          api.tabWindowClose(created).catch(() => {});
           throw e;
         });
-      readyLabels.delete(opened);
-      target = opened;
+      readyLabels.delete(created);
+      target = created;
     }
     // The tab may have closed or started connecting while the window opened
-    if (!app.tabs.includes(tab)) return;
-    const again = moveBlocker(tab);
-    if (again) return toast(tr(again), "error");
+    const gone = !app.tabs.includes(tab);
+    const again = gone ? null : moveBlocker(tab);
+    if (gone || again) {
+      if (opened) api.tabWindowClose(opened).catch(() => {});
+      return again ? toast(tr(again), "error") : undefined;
+    }
     const dest = target;
     const handed = new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {

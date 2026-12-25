@@ -13,7 +13,7 @@
   "terminal.closePane": "Cerrar panel",
   "terminal.searchPlaceholder": "Buscar",
   "terminal.search": "Buscar en el terminal",
-  "terminal.searchTitle": "Buscar (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Buscar ({key:Ctrl+Shift+F})",
   "terminal.searchError": "error",
   "terminal.caseSensitive": "Distinguir mayúsculas",
   "terminal.caseSensitiveShort": "Mayús.",
@@ -21,7 +21,7 @@
   "terminal.regex": "Expresión regular",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Coincidencia anterior",
-  "terminal.prevMatchTitle": "Anterior (Shift+Enter)",
+  "terminal.prevMatchTitle": "Anterior ({key:Shift+Enter})",
   "terminal.nextMatch": "Coincidencia siguiente",
   "terminal.nextMatchTitle": "Siguiente (Enter)",
   "terminal.closeSearch": "Cerrar búsqueda",
@@ -117,6 +117,7 @@
     "many": "La multiejecución está activa: este comando sudo / rm -rf irá a {count} de terminales.",
     "other": "La multiejecución está activa: este comando sudo / rm -rf irá a {count} terminales."
   },
+  "terminal.riskyProdBody": "Es una sesión de producción (rojo): los comandos se ejecutan en ella.",
   "terminal.pasteOneLineNote": "Sin saltos de línea, las líneas se unen con espacios en un solo comando; nada se ejecuta hasta que pulse Intro.",
   "terminal.commandDoneMany": {
     "other": "Comando finalizado en {count} pestañas"
@@ -141,5 +142,6 @@
   "terminal.agentErrorMany": {
     "other": "Agentes con error: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Igualar los paneles"
 }

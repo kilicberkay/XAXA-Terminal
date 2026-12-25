@@ -77,7 +77,8 @@ function hasBalancedBraces(text: string): boolean {
 function hasOnlyValidBraceTokens(text: string): boolean {
   const cleaned = stripEscapedDoubleBraces(text);
   const braceMatches = cleaned.match(/\{[^}]*\}/g) ?? [];
-  return braceMatches.every((token) => /^\{\w+\}$/.test(token));
+  // {name} is a parameter, {key:Ctrl+D} a fixed shortcut (i18n template())
+  return braceMatches.every((token) => /^\{(\w+|key:((Ctrl|Alt|Shift)\+)+\p{L}+)\}$/u.test(token));
 }
 
 function extractRichTags(text: string): string[] {

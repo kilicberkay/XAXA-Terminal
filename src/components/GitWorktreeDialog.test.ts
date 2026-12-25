@@ -58,6 +58,26 @@ describe("GitWorktreeDialog", () => {
     expect(app.tabs.at(-1)?.panes[0].localCwd).toBe("/r-worktrees/feat-x");
   });
 
+  it("cannot be closed while git works; a failure is shown in it", async () => {
+    let fail!: (e: string) => void;
+    mockApi({ git_worktrees: () => [], git_worktree_add: () => new Promise((_, reject) => (fail = reject)) });
+    const onclose = vi.fn();
+    render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose });
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    expect(cancel.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onclose).not.toHaveBeenCalled();
+    fail("err.git.branchName");
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("Invalid branch name");
+    expect(cancel.disabled).toBe(false);
+    await fireEvent.click(cancel);
+    expect(onclose).toHaveBeenCalledOnce();
+  });
+
   it("an empty base starts from HEAD", async () => {
     const ipc = mockApi({ git_worktrees: () => [], git_worktree_add: () => "/r-worktrees/x" });
     render(GitWorktreeDialog, { root: "/r", distro: "Ubuntu", shell: "wsl:Ubuntu", name: "r", base: "1a2b3c4", onclose: () => {} });

@@ -1,7 +1,10 @@
 <script lang="ts" module>
   import type { MenuItem } from "./ContextMenu.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { folderHead, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
+  import { actionKeys, type ActionId } from "../lib/leaderKeys";
+  import { api } from "../lib/api";
+  import { folderHead, forceRefreshRepo, projectKey, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
+  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
 
   export interface ChangesTarget {
     root: string;
@@ -22,15 +25,22 @@
     branch: string;
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
     review?: { base: string | null; paths: string[] } | null;
+    /** Where the changes dialog starts, when not in the file list */
+    start?: ActionId;
   }
-  const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
+  const shown = $state<{ kind: "changes" | "branch" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
   let nextHostId = 1;
   const hostState = $state<{ active: number }>({ active: 0 });
   const mountedHosts: number[] = [];
 
   /** Opens the read-only git changes dialog for a repository */
-  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
-    Object.assign(shown, { kind: "changes", repo });
+  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }, start?: ActionId): void {
+    Object.assign(shown, { kind: "changes", repo: { ...repo, start } });
+  }
+
+  /** Opens the new branch dialog for a repository */
+  export function openGitBranch(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "branch", repo });
   }
 
   /** Opens the new worktree dialog for a repository */
@@ -59,18 +69,42 @@
     });
   }
 
+  const syncing = new Set<string>();
+
+  /** Fetch, pull or push without the Git changes dialog; one at a time per repository */
+  export async function syncRepo(repo: { root: string; distro: string | null; name: string }, op: "fetch" | "pull" | "push"): Promise<void> {
+    const key = projectKey(repo.root, repo.distro);
+    if (syncing.has(key)) return;
+    syncing.add(key);
+    toast(`${repo.name}: ${t(`git.${op}`)}…`, "info", 0);
+    const running = toasts.at(-1)?.id;
+    try {
+      await api.gitSync(repo.root, repo.distro, op);
+      toast(`${repo.name}: ${t(`git.syncDone.${op}`)}`, "success");
+    } catch (e) {
+      toast(`${repo.name}: ${errorText(e)}`, "error");
+    } finally {
+      syncing.delete(key);
+      if (running !== undefined) dismiss(running);
+      forceRefreshRepo(repo.root, repo.distro);
+    }
+  }
+
   /** The git items of a project's menu; none outside a repository */
   export function gitMenu(g: Project): MenuItem[] {
     if (!g.branch || !g.cwd) return [];
     const repo: Repo = { root: g.cwd, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null, name: g.name, branch: g.branch };
-    const show = (kind: "changes" | "worktree" | "remove") => () => Object.assign(shown, { kind, repo });
+    const show = (kind: "changes" | "branch" | "worktree" | "remove") => () => Object.assign(shown, { kind, repo });
     const c = repoChanges(repo.root, repo.distro);
     const head = folderHead(repo.root, repo.distro);
     const isWorktree = !!(c?.worktree || g.worktreeOf || head?.worktreeOf);
     const dirty = !!c && c.files + c.untracked > 0;
     return [
-      { label: t("git.showChanges"), icon: "code", sep: true, run: show("changes") },
-      { label: t("git.newWorktree"), icon: "git-branch", run: show("worktree") },
+      { label: t("git.showChanges"), icon: "code", sep: true, keys: actionKeys("gitChanges"), run: show("changes") },
+      { label: t("git.pull"), icon: "arrow-down", keys: actionKeys("gitPull"), run: () => void syncRepo(repo, "pull") },
+      { label: t("git.push"), icon: "arrow-up", keys: actionKeys("gitPush"), run: () => void syncRepo(repo, "push") },
+      { label: t("git.branchName"), icon: "git-branch", keys: actionKeys("newBranch"), run: show("branch") },
+      { label: t("git.newWorktree"), icon: "git-branch", keys: actionKeys("newWorktree"), run: show("worktree") },
       // Show even while git_change_summary is pending/failed by falling back to head.worktreeOf
       ...(isWorktree
         ? [
@@ -90,12 +124,11 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api } from "../lib/api";
   import { app, closePane, otherWindows, paneLabel } from "../lib/app.svelte";
   import { removeRecentProject } from "../lib/projectPins.svelte";
-  import { forgetRepoCache, projectKey, worktreePanes, type ProjectRow } from "../lib/projects.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { forgetRepoCache, worktreePanes, type ProjectRow } from "../lib/projects.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import GitBranchDialog from "./GitBranchDialog.svelte";
   import GitChangesDialog from "./GitChangesDialog.svelte";
   import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
 
@@ -146,7 +179,8 @@
       toast(t("git.removed"), "success");
       if (branchError) toast(t("git.branchKept", { error: errorText(branchError) }), "error");
     } catch (e) {
-      toast(errorText(e), "error");
+      const params = { name: repo.name, error: errorText(e) };
+      toast(t(openPanes.length ? "git.removeFailedClosed" : "git.removeFailed", params), "error");
     }
   }
 </script>
@@ -159,11 +193,15 @@
         root={repo.root}
         distro={repo.distro}
         name={repo.name}
+        shell={repo.shell}
+        start={repo.start}
         agentPane={repo.agentPane ?? null}
         review={repo.review ?? null}
         onclose={close}
       />
     {/key}
+  {:else if shown.kind === "branch"}
+    <GitBranchDialog root={repo.root} distro={repo.distro} name={repo.name} base={repo.branch} onclose={close} />
   {:else if shown.kind === "worktree"}
     {#key `${repo.root}\n${repo.distro ?? ""}`}
       <GitWorktreeDialog root={repo.root} distro={repo.distro} shell={repo.shell} name={repo.name} base={repo.branch} onclose={close} />

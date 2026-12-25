@@ -46,12 +46,96 @@ async function ask(p: Prompt) {
 const btn = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const dialog = () => document.querySelector("dialog");
 
+/** Answers right after the previous one are ignored (see "an answer counts only for the prompt it began on") */
+const nextAnswer = () => new Promise((r) => setTimeout(r, 420));
+
 beforeEach(() => {
   app.vault = "unlocked";
   app.profiles = [];
   prompt.current = null;
 });
 afterEach(() => clearMocks());
+
+describe("ConnectDialogs — an answer counts only for the prompt it began on", () => {
+  const key = (target: string): Prompt => ({ type: "hostKeyUnknown", info: hostKey, hop: "target", target, viaJump: false });
+  /** Answers move on to the next prompt at once, like the queue does */
+  function queue(...prompts: Prompt[]) {
+    const answers = prompts.map(() => vi.fn());
+    const show = (i: number): void => {
+      prompt.current = i < prompts.length ? { ...prompts[i], resolve: (v: unknown) => (answers[i](v), show(i + 1)) } : null;
+    };
+    show(0);
+    return answers;
+  }
+  let now = 0;
+  beforeEach(() => {
+    now = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a double click on Trust does not trust the next server's key; a later click does", async () => {
+    render(ConnectDialogs);
+    const [a, b] = queue(key("root@a"), key("root@b"));
+    await tick();
+    await fireEvent.click(btn("Trust and connect"), { detail: 1 });
+    expect(a).toHaveBeenCalledExactlyOnceWith(true);
+    now += 150;
+    await fireEvent.click(btn("Trust and connect"), { detail: 2 });
+    expect(b).not.toHaveBeenCalled();
+    // A slow double click (Windows allows 500 ms)
+    now += 300;
+    await fireEvent.click(btn("Trust and connect"), { detail: 2 });
+    expect(b).not.toHaveBeenCalled();
+    await fireEvent.click(btn("Trust and connect"), { detail: 1 });
+    expect(b).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("also when the next prompt comes a moment after the answer", async () => {
+    render(ConnectDialogs);
+    const [a] = queue(key("root@a"));
+    await tick();
+    await fireEvent.click(btn("Trust and connect"));
+    expect(a).toHaveBeenCalledOnce();
+    await tick();
+    now += 300;
+    const [b] = queue(key("root@a"));
+    await tick();
+    now += 200;
+    await fireEvent.click(btn("Trust and connect"));
+    expect(b).not.toHaveBeenCalled();
+    now += 200;
+    await fireEvent.click(btn("Trust and connect"));
+    expect(b).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("a second or held Enter, Esc or submit does nothing to the next prompt; typed text stays", async () => {
+    render(ConnectDialogs);
+    const secret: Prompt = { type: "secret", kind: "password", hop: "target", target: "root@b", error: null, canSave: true };
+    const [a, b] = queue(key("root@a"), secret);
+    await tick();
+    /** false: the browser would not act on the key */
+    const press = (k: string, repeat = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k, repeat });
+    expect(await press("Enter")).toBe(true);
+    await fireEvent.click(btn("Trust and connect"));
+    expect(a).toHaveBeenCalledOnce();
+    now += 100;
+    const field = screen.getByLabelText("Password", { selector: "input" }) as HTMLInputElement;
+    expect(await fireEvent.keyDown(field, { key: "p" })).toBe(true);
+    await fireEvent.input(field, { target: { value: "pw" } });
+    expect(await press("Enter")).toBe(false);
+    expect(await press("Escape")).toBe(false);
+    await fireEvent.submit(document.getElementById("secret-form")!);
+    // Still held after the guard: it did not begin on this prompt
+    now += 1000;
+    expect(await press("Enter", true)).toBe(false);
+    expect(b).not.toHaveBeenCalled();
+    expect(field.value).toBe("pw");
+    expect(await press("Enter")).toBe(true);
+    await fireEvent.submit(document.getElementById("secret-form")!);
+    expect(b).toHaveBeenCalledExactlyOnceWith({ secret: "pw", save: false });
+  });
+});
 
 describe("ConnectDialogs — host key", () => {
   it("renders nothing without a prompt", () => {
@@ -106,6 +190,7 @@ describe("ConnectDialogs — host key", () => {
     await fireEvent.click(btn("Trust and connect"));
     await flush();
     expect(dialog()?.textContent).toContain("This key belongs to the destination server root@srv, reached through the jump host.");
+    await nextAnswer();
     await fireEvent.click(btn("Cancel"));
     expect(await result).toBeNull();
     expect(api.argsOf("ssh_trust_host_key")).toHaveLength(1);
@@ -311,6 +396,14 @@ describe("ConnectDialogs — password prompt", () => {
     expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(false);
   });
 
+  it("asked again after a wrong password: Save to vault keeps its tick, the next server starts without", async () => {
+    render(ConnectDialogs);
+    await ask(secretPrompt({ error: "Wrong password", save: true }));
+    expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(true);
+    await ask(secretPrompt({ target: "alice@192.0.2.20" }));
+    expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it("locking the vault hides the prompt and clears the typed password; unlocking shows it again", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
@@ -442,6 +535,7 @@ describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
     await flush();
     expect((screen.getByLabelText("Code:") as HTMLInputElement).value).toBe("");
     await fireEvent.input(screen.getByLabelText("Code:"), { target: { value: "999" } });
+    await nextAnswer();
     await fireEvent.submit(document.getElementById("interactive-form")!);
     expect(await result).toBe("c5");
     expect(api.argsOf("ssh_auth_respond")).toEqual([
@@ -483,6 +577,19 @@ describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
     await fireEvent.submit(document.getElementById("interactive-form")!);
     expect(await result).toBe("c6");
     expect(api.argsOf("ssh_auth_respond")).toEqual([{ pendingId: "pend-42", responses: ["287082", "", ""] }]);
+  });
+
+  it("a one-time code that comes late does not go into the next server's prompt", async () => {
+    let code!: (v: unknown) => void;
+    mockApi({ totp_code: () => new Promise((r) => (code = r)) });
+    render(ConnectDialogs);
+    const p: Prompt = { type: "interactive", hop: "target", target: "root@a", name: "", instructions: "", prompts: [{ text: "Code:", echo: true }], totpProfileId: "p1" };
+    await ask(p);
+    await fireEvent.click(btn("Fill TOTP code"));
+    await ask({ ...p, target: "root@b" });
+    code({ code: "287082", remainingSecs: 9 });
+    await flush();
+    expect((screen.getByLabelText("Code:") as HTMLInputElement).value).toBe("");
   });
 
   it("the title names the host for a jump host", async () => {

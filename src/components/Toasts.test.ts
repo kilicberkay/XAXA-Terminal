@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { tick } from "svelte";
+import { createRawSnippet, tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import source from "./Toasts.svelte?raw";
 import { toast, toasts } from "../lib/toast.svelte";
 import Toasts from "./Toasts.svelte";
-import { expectAccessibleNames } from "./test-utils";
+import Modal from "./Modal.svelte";
+import { expectAccessibleNames, flush } from "./test-utils";
 
 const region = () => document.querySelector<HTMLElement>('[popover="manual"]')!;
 const items = () => [...region().querySelectorAll(".toast")] as HTMLElement[];
@@ -57,6 +58,31 @@ describe("Toasts", () => {
     await tick();
     expect(region().querySelector("img")).toBeNull();
     expect(screen.getByText(`<img src=x onerror="alert(1)">`)).toBeTruthy();
+  });
+
+  it("inside the open dialog its buttons work and the dialog stays; the toast outlives the dialog", async () => {
+    vi.useRealTimers();
+    render(Toasts);
+    const undo = vi.fn();
+    toast("Deleted", "info", 0, { label: "Undo", run: undo });
+    await tick();
+    const onclose = vi.fn();
+    const modal = render(Modal, { open: true, title: "Compose", onclose, children: createRawSnippet(() => ({ render: () => "<input>" })) });
+    await flush();
+    const dialog = screen.getByRole("dialog", { name: "Compose" });
+    expect(dialog.contains(region())).toBe(true);
+    const button = screen.getByRole("button", { name: "Undo" });
+    await fireEvent.pointerDown(button);
+    await fireEvent.click(button);
+    expect(undo).toHaveBeenCalledOnce();
+    expect(onclose).not.toHaveBeenCalled();
+
+    toast("Saved", "success", 0);
+    await flush();
+    modal.unmount();
+    await flush();
+    expect(region().isConnected).toBe(true);
+    expect(texts()).toEqual(["Saved"]);
   });
 
   it("the close button removes only that toast", async () => {
@@ -164,8 +190,10 @@ describe("Toasts", () => {
     document.body.append(dialog);
     toast("Above the dialog");
     await tick();
+    // Moved into the dialog, then raised for the new toast
+    expect(dialog.contains(el)).toBe(true);
     expect(hideSpy).toHaveBeenCalledTimes(1);
-    expect(showSpy).toHaveBeenCalledTimes(2);
+    expect(showSpy).toHaveBeenCalledTimes(3);
     dialog.remove();
   });
 

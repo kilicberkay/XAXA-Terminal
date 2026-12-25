@@ -24,7 +24,8 @@ vi.hoisted(() => {
 import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { resetHeads, type Project } from "../lib/projects.svelte";
 import { getRecipe, resetProjectRecipes, saveRecipe } from "../lib/projectRecipes.svelte";
-import ProjectRecipeDialogs, { closeRecipeDialogs, openSaveRecipeDialog, requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
+import { toasts } from "../lib/toast.svelte";
+import ProjectRecipeDialogs, { closeRecipeDialogs, openSaveRecipeDialog, recipeMenu, requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
 
 let seq = 0;
 const makePane = (o: Partial<Pane> = {}): Pane => ({
@@ -101,6 +102,24 @@ describe("ProjectRecipeDialogs", () => {
     expect(saved?.name).toBe("App Dev");
     expect(saved?.layout).toEqual({ cols: 2, rows: 1 });
     expect(saved?.panes.map((p) => p.command)).toEqual(["claude", "npm run dev"]);
+  });
+
+  it("deleting or replacing a recipe can be undone", async () => {
+    render(ProjectRecipeDialogs);
+    const g: Project = { key: "\n/w/undo", name: "undo", cwd: "/w/undo", shell: null, rows: [] };
+    saveRecipe({ projectKey: "", path: "/w/undo", name: "first", layout: { cols: 1, rows: 1 }, panes: [{ command: "npm test" }], savedAt: 1 });
+    recipeMenu(g).find((i) => i.label === "Delete recipe")!.run!();
+    expect(getRecipe("/w/undo")).toBeUndefined();
+    toasts.at(-1)!.action!.run();
+    expect(getRecipe("/w/undo")).toMatchObject({ name: "first", panes: [{ command: "npm test" }] });
+
+    openSaveRecipeDialog(g);
+    await fireEvent.input(await screen.findByLabelText("Recipe name"), { target: { value: "second" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(getRecipe("/w/undo")?.name).toBe("second");
+    toasts.at(-1)!.action!.run();
+    expect(getRecipe("/w/undo")).toMatchObject({ name: "first", panes: [{ command: "npm test" }] });
+    toasts.length = 0;
   });
 
   it("restores a layout-only recipe (no commands) immediately without confirmation dialog", () => {

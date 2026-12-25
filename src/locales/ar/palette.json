@@ -3,6 +3,7 @@
   "palette.placeholder": "اكتب أمراً أو جلسة أو تبويباً أو مقتطفاً…",
   "palette.results": "الأوامر",
   "palette.noResults": "لا توجد أوامر مطابقة",
+  "palette.notHere": "{name}: غير متاح هنا",
   "palette.tabs": "التبويبات المفتوحة",
   "palette.activeTab": "نشط",
   "palette.profiles": "الجلسات",
@@ -31,6 +32,23 @@
   "palette.saveWorkspace": "حفظ مساحة العمل",
   "palette.workspaceDefault": "مساحة العمل {n}",
   "palette.workspaceSaved": "حُفظت مساحة العمل: {name} ({tabs})",
+  "palette.workspaceEmpty": "لا شيء لحفظه: لا تملك الاتصالات السريعة جلسة محفوظة لإعادة فتحها.",
+  "palette.workspaceSkipped": {
+    "zero": "لا تشمل {count} اتصال سريع.",
+    "one": "لا تشمل اتصالًا سريعًا واحدًا ({count}).",
+    "two": "لا تشمل اتصالين سريعين ({count}).",
+    "few": "لا تشمل {count} اتصالات سريعة.",
+    "many": "لا تشمل {count} اتصالًا سريعًا.",
+    "other": "لا تشمل {count} اتصال سريع."
+  },
+  "palette.workspaceMissing": {
+    "zero": "{name}: لم تُفتح {count} علامة تبويب (جلسات محذوفة أو خزنة مقفلة).",
+    "one": "{name}: لم تُفتح علامة تبويب واحدة ({count}) (جلسة محذوفة أو خزنة مقفلة).",
+    "two": "{name}: لم تُفتح علامتا تبويب ({count}) (جلسات محذوفة أو خزنة مقفلة).",
+    "few": "{name}: لم تُفتح {count} علامات تبويب (جلسات محذوفة أو خزنة مقفلة).",
+    "many": "{name}: لم تُفتح {count} علامة تبويب (جلسات محذوفة أو خزنة مقفلة).",
+    "other": "{name}: لم تُفتح {count} علامة تبويب (جلسات محذوفة أو خزنة مقفلة)."
+  },
   "palette.workspaceDropped": "أُزيلت أقدم مساحة عمل، {name}، للبقاء ضمن الحد.",
   "palette.workspaceDeleted": "حُذفت مساحة العمل: {name}",
   "palette.workspaceTabs": {
@@ -50,5 +68,11 @@
   "palette.projectGitChanges": "{name}: عرض تغييرات git",
   "palette.projectNewWorktree": "{name}: worktree جديد",
   "palette.projectRestoreRecipe": "{name}: استعادة الوصفة",
-  "palette.openFolder": "فتح مجلد كمشروع…"
+  "palette.openFolder": "فتح مجلد كمشروع…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "التبويبات",
+  "palette.groupPanes": "الأجزاء",
+  "palette.groupPanels": "اللوحات الجانبية",
+  "palette.groupFiles": "الملفات",
+  "palette.toastAction": "إجراء آخر رسالة (تراجع…)"
 }

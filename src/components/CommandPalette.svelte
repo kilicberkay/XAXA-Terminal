@@ -1,89 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import {
-    activeTab,
-    app,
-    broadcastAll,
-    broadcastNone,
-    closedTabCount,
-    requestCloseUnpinned,
-    closeTab,
-    confirmCloseTabs,
-    hideProjectSpace,
-    inProjects,
-    cycleTab,
-    deleteWorkspace,
-    duplicateTab,
-    focusNextAgent,
-    hasTerminal,
-    focusedPane,
-    LAYOUTS,
-    canJumpBack,
-    jumpBack,
-    jumpToPane,
-    showProjects,
-    lockVault,
-    moveActiveTab,
-    openForwards,
-    openLocal,
-    openProfile,
-    openSearch,
-    openTerminalIn,
-    openWorkspace,
-    otherWaiting,
-    otherWindows,
-    paneActions,
-    profileTarget,
-    quickConnect,
-    reconnectState,
-    reconnectTab,
-    reopenClosedTab,
-    requestClosePane,
-    runSnippet,
-    saveWorkspace,
-    setLayout,
-    setMultiExec,
-    splitPane,
-    tabProfile,
-    toggleRecording,
-    toggleSidePanel,
-    toggleZoom,
-    workspaces,
-    type Tab,
-  } from "../lib/app.svelte";
-  import { version } from "../../package.json";
-  import { countAgents } from "../lib/agentStatus";
-  import { api } from "../lib/api";
+  import { app, quickConnect } from "../lib/app.svelte";
   import { resolveProfile } from "../lib/credentials.svelte";
-  import { openDrawer } from "../lib/drawer.svelte";
-  import { getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
-  import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
-  import { bugReportUrl } from "../lib/updates.svelte";
-  import { moveTabToWindow } from "../lib/tabWindows.svelte";
-  import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import { fold } from "../lib/fold";
-  import { rankSnippetsForProfile } from "../lib/snippets";
   import { t } from "../lib/i18n.svelte";
-  import {
-    FIXED_KEYS,
-    keyLabel,
-    settings,
-    shortcut,
-    SHORTCUT_IDS,
-    SHORTCUT_LABELS,
-    toggleTheme,
-    ui,
-    zoomFont,
-    type ShortcutId,
-  } from "../lib/settings.svelte";
-  import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
-  import { folderHead, groupProjects, projectKey, projectTab, shellDistro, tabDisplayTitle, type Project } from "../lib/projects.svelte";
-  import { openSavedProject, pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
-  import { getRecipe } from "../lib/projectRecipes.svelte";
-  import { openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
-  import { requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
-  import Icon, { type IconName } from "./Icon.svelte";
-  import { layoutLabel } from "./LayoutPicker.svelte";
+  import { actionKeys, actionLabel, LEADER_GROUPS, LEADER_KEYS, leaderSequence, type ActionId } from "../lib/leaderKeys";
+  import { getProtocolMeta, parseQuickConnectUri } from "../lib/protocols";
+  import { FIXED_KEYS, keyLabel, shortcut, SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId } from "../lib/settings.svelte";
+  import { commandItems, runAction, type ActionItem } from "./actions";
+  import Icon from "./Icon.svelte";
 
   let {
     open = $bindable(false),
@@ -97,19 +22,8 @@
     onshortcut?: (id: ShortcutId) => void;
   } = $props();
 
-  type Category = "tab" | "project" | "profile" | "snippet" | "action" | "shortcut";
-
-  interface PaletteItem {
-    id: string;
-    category: Category;
-    categoryLabel: string;
-    label: string;
-    detail?: string;
-    icon: IconName;
-    shortcut?: string;
-    confirmMultiExec?: boolean;
-    run: (shift: boolean) => void;
-  }
+  /** keys: the key menu's keys, shown beside the shortcut in the shortcut list */
+  type PaletteItem = ActionItem & { keys?: string };
 
   let query = $state("");
   let selected = $state(0);
@@ -117,7 +31,7 @@
   let dialogEl = $state<HTMLDialogElement>();
   let inputEl = $state<HTMLInputElement>();
   let listEl = $state<HTMLDivElement>();
-  let prevFocus: Element | null = null;
+  let prevFocus = $state.raw<Element | null>(null);
 
   /** A whole IPv4 or IPv6 address: nothing is left to type, unlike a host name that may be a search prefix */
   function fullAddress(host: string): boolean {
@@ -147,18 +61,33 @@
     return qi === q.length ? score : -1;
   }
 
+  /** Marks the borders between the caps of a sequence */
+  const SEQUENCE = "\u0000";
+  const sequence = (keys: string): string => keyLabel(keys).replaceAll(" ", SEQUENCE);
+
+  /** What an item shows at its end: its shortcut (as text) and, in the shortcut list, its keys in the key menu too */
+  function shownKeys(item: PaletteItem): string[] {
+    if (mode === "shortcuts") return [item.shortcut ?? "", sequence(item.keys ?? "")].filter(Boolean);
+    if (item.shortcut) return [item.category === "profile" ? item.shortcut : keyLabel(item.shortcut)];
+    const keys = item.action && actionKeys(item.action);
+    return keys ? [sequence(keys)] : [];
+  }
+
   const fixedKeys = (combos: string[]): string => combos.map(keyLabel).join(" / ");
 
   /** Cheat sheet: every app shortcut with its current keys, then the fixed ones; Enter runs the action */
   function shortcutItems(): PaletteItem[] {
     const categoryLabel = t("palette.shortcuts");
-    const item = (id: string, label: string, keys: string, run: () => void = () => {}): PaletteItem => ({
+    const leader = shortcut("leader");
+    const item = (id: string, label: string, keys: string, run: () => void = () => {}, sequence = "", detail?: string): PaletteItem => ({
       id: `shortcut:${id}`,
       category: "shortcut",
       categoryLabel,
       label,
+      detail,
       icon: "zap",
       shortcut: keys,
+      keys: sequence,
       run,
     });
     return [
@@ -171,784 +100,28 @@
           () => {
             if (id !== "palette" && id !== "shortcutList") onshortcut?.(id);
           },
+          leaderSequence(id),
         ),
       ),
+      // Actions with keys in the key menu only; the group tells which "Pause all" it is
+      ...(Object.entries(LEADER_KEYS) as [ActionId, string][])
+        .filter(([id]) => !(id in SHORTCUT_LABELS) && id !== "find")
+        .map(([id, keys]) => item(id, actionLabel(id), "", () => void runAction(id), leaderSequence(id), t(LEADER_GROUPS[keys[0]]))),
       // Ranges: the first combo of each kind with its last digit / every arrow
-      item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9")),
+      item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9"), undefined, leader && `${leader} 1…9`),
       item("switch-pinned-project", t("settings.shortcutSwitchPinnedProject"), keyLabel(FIXED_KEYS.pinnedProject[0]).replace("1", "1…9")),
-      item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("ArrowUp", "←↑→↓")),
+      item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("↑", "←↑→↓"), undefined, leader && `${leader} W ←↑→↓`),
+      item("resize-pane", t("terminal.paneDivider"), "", undefined, leader && `${leader} W Shift+←↑→↓`),
       item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
-      item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search)),
+      item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search), undefined, leaderSequence("find")),
       item("fm-switch", t("settings.shortcutFmSwitchPane"), "Tab"),
+      item("git-stage", t("git.stage"), "Space", undefined, "", t("palette.groupGit")),
+      item("git-discard", t("git.discard"), "D", undefined, "", t("palette.groupGit")),
+      item("git-filter", t("git.filterFiles"), "/", undefined, "", t("palette.groupGit")),
     ];
   }
 
-  const allItems = $derived.by<PaletteItem[]>(() => {
-    if (!open) return [];
-    if (mode === "shortcuts") return shortcutItems();
-    const items: PaletteItem[] = [];
-
-    const tabCat = t("palette.tabs");
-    for (const id of app.order) {
-      const tab = app.tabs.find((x) => x.id === id);
-      if (!tab) continue;
-      items.push({
-        id: `tab:${tab.id}`,
-        category: "tab",
-        categoryLabel: tabCat,
-        label: tabDisplayTitle(tab),
-        detail: tab.id === app.activeId ? t("palette.activeTab") : undefined,
-        icon: tabKindIcon(tab.kind),
-        run: () => {
-          app.activeId = tab.id;
-        },
-      });
-    }
-
-    const projectCat = t("palette.projects");
-    const orderedTabs = app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x);
-    const { projects: openProjects } = groupProjects(orderedTabs);
-    const seenProjectKeys = new Set<string>();
-    const projectEntries: {
-      key: string;
-      name: string;
-      path: string;
-      distro: string | null;
-      shell: string | null;
-      branch?: string;
-      openProject?: Project;
-    }[] = [];
-    for (const p of openProjects) {
-      if (!p.cwd) continue;
-      seenProjectKeys.add(p.key);
-      const distro = shellDistro(p.shell ?? null);
-      projectEntries.push({
-        key: p.key,
-        name: p.name,
-        path: p.cwd,
-        distro,
-        shell: p.shell ?? null,
-        branch: p.branch,
-        openProject: p,
-      });
-    }
-    for (const pin of pinnedProjects()) {
-      const distro = pin.distro ?? shellDistro(pin.shell ?? null);
-      const k = projectKey(pin.path, distro);
-      if (seenProjectKeys.has(k)) continue;
-      seenProjectKeys.add(k);
-      // Avoid calling folderHead on inactive WSL projects (touching \\wsl.localhost wakes stopped WSL VMs)
-      const head = distro ? null : folderHead(pin.path, distro);
-      projectEntries.push({
-        key: k,
-        name: pin.name,
-        path: pin.path,
-        distro,
-        shell: pin.shell ?? (distro ? `wsl:${distro}` : null),
-        branch: head?.branch ?? head?.sha ?? undefined,
-      });
-    }
-    // Recent ones without their branch: reading HEAD of every recent folder is not worth it here
-    for (const r of recentProjects()) {
-      const distro = r.distro ?? shellDistro(r.shell ?? null);
-      const k = projectKey(r.path, distro);
-      if (seenProjectKeys.has(k)) continue;
-      seenProjectKeys.add(k);
-      projectEntries.push({ key: k, name: r.name, path: r.path, distro, shell: r.shell ?? (distro ? `wsl:${distro}` : null) });
-    }
-    for (const p of projectEntries) {
-      const pinIdx = pinnedIndex(p.path, p.distro);
-      const pTab = p.openProject ? projectTab(p.openProject) : undefined;
-      const startIn = (command?: string) =>
-        p.openProject ? openTerminalIn(pTab, p.shell, p.path, { command }) : openSavedProject(p.path, p.shell, { command });
-      items.push(
-        {
-          id: `project:show:${p.key}`,
-          category: "project",
-          categoryLabel: projectCat,
-          label: t("palette.projectShow", { name: p.name }),
-          detail: p.path,
-          icon: "folder",
-          shortcut: pinIdx >= 0 && pinIdx < 9 ? `Alt+${pinIdx + 1}` : undefined,
-          run: () => {
-            if (p.openProject && p.openProject.rows.length > 0) {
-              const targetTab = pTab ?? p.openProject.rows[0].tab;
-              const rows = p.openProject.rows.filter((r) => r.tab === targetTab);
-              jumpToPane(targetTab, (rows.find((r) => r.pane.id === targetTab.focusedPane) ?? rows[0]).pane, false);
-            } else {
-              const winLabel = [...otherWindows].find(([, w]) => w.projects?.some((wp) => wp.key === p.key))?.[0];
-              if (winLabel) api.tabWindowFocus(winLabel).catch((e: unknown) => toast(errorText(e), "error"));
-              else openSavedProject(p.path, p.shell, { show: true });
-            }
-          },
-        },
-        {
-          id: `project:new-terminal:${p.key}`,
-          category: "project",
-          categoryLabel: projectCat,
-          label: t("palette.projectNewTerminal", { name: p.name }),
-          detail: p.path,
-          icon: "terminal",
-          run: () => startIn(),
-        },
-        {
-          id: `project:claude:${p.key}`,
-          category: "project",
-          categoryLabel: projectCat,
-          label: t("palette.projectStartClaude", { name: p.name }),
-          detail: p.path,
-          icon: "zap",
-          run: () => startIn("claude"),
-        },
-        {
-          id: `project:codex:${p.key}`,
-          category: "project",
-          categoryLabel: projectCat,
-          label: t("palette.projectStartCodex", { name: p.name }),
-          detail: p.path,
-          icon: "zap",
-          run: () => startIn("codex"),
-        },
-      );
-      if (p.branch) {
-        const repo = { root: p.path, distro: p.distro, shell: p.shell, name: p.name, branch: p.branch };
-        items.push(
-          {
-            id: `project:git-changes:${p.key}`,
-            category: "project",
-            categoryLabel: projectCat,
-            label: t("palette.projectGitChanges", { name: p.name }),
-            detail: p.branch,
-            icon: "code",
-            run: () => openGitChanges(repo),
-          },
-          {
-            id: `project:git-worktree:${p.key}`,
-            category: "project",
-            categoryLabel: projectCat,
-            label: t("palette.projectNewWorktree", { name: p.name }),
-            detail: p.branch,
-            icon: "git-branch",
-            run: () => openGitWorktree(repo),
-          },
-        );
-      }
-      const recipe = getRecipe(p.path, p.distro);
-      if (recipe) {
-        items.push({
-          id: `project:restore-recipe:${p.key}`,
-          category: "project",
-          categoryLabel: projectCat,
-          label: t("palette.projectRestoreRecipe", { name: p.name }),
-          detail: recipe.name,
-          icon: "play",
-          run: () => requestRestoreRecipe(recipe),
-        });
-      }
-    }
-
-    const profileCat = t("palette.profiles");
-    for (const p of app.profiles) {
-      const meta = getProtocolMeta(p.protocol);
-      items.push({
-        id: `profile:${p.id}`,
-        category: "profile",
-        categoryLabel: profileCat,
-        label: p.name,
-        detail: profileTarget(p),
-        icon: meta.icon,
-        shortcut: meta.canSftp ? t("palette.shiftSftp") : undefined,
-        run: (shift) => {
-          void openProfile(p, meta.canSftp && shift ? "sftp" : "ssh");
-        },
-      });
-    }
-
-    const snippetCat = t("palette.snippets");
-    const curTab = activeTab();
-    const rankedSnippets = rankSnippetsForProfile(app.snippets, curTab ? tabProfile(curTab) : null);
-    for (const s of rankedSnippets) {
-      const needsConfirm = app.multiExec && (s.execute || s.command.includes("\n"));
-      items.push({
-        id: `snippet:${s.id}`,
-        category: "snippet",
-        categoryLabel: snippetCat,
-        label: s.name,
-        detail: s.command,
-        icon: "zap",
-        confirmMultiExec: needsConfirm,
-        run: () => void runSnippet(s.command, s.execute, s.name).then(() => app.focusSeq++),
-      });
-    }
-
-    const actionCat = t("palette.actions");
-    for (const ws of workspaces) {
-      items.push({
-        id: `workspace:${ws.id}`,
-        category: "action",
-        categoryLabel: actionCat,
-        label: ws.name,
-        detail: t("palette.workspaceTabs", { count: ws.session.tabs.length }),
-        icon: "split-h",
-        shortcut: "Shift+Enter: ✕",
-        run: (shift) => {
-          if (!shift) return void openWorkspace(ws.id);
-          const undo = deleteWorkspace(ws.id);
-          if (undo) toast(t("palette.workspaceDeleted", { name: ws.name }), "info", UNDO_MS, { label: t("common.undo"), run: undo });
-        },
-      });
-    }
-    if (app.tabs.length > 0 && !tabWindow) {
-      items.push({
-        id: "action:save-workspace",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.saveWorkspace"),
-        detail: activeTab()?.title ?? undefined,
-        icon: "split-h",
-        run: () => {
-          const saved = saveWorkspace(activeTab()?.title || t("palette.workspaceDefault", { n: workspaces.length + 1 }));
-          if (!saved) return;
-          const { ws, dropped, undo } = saved;
-          const msg = t("palette.workspaceSaved", { name: ws.name, tabs: t("palette.workspaceTabs", { count: ws.session.tabs.length }) });
-          // Dropping the oldest workspace at the limit is said, with Undo
-          if (dropped) toast(`${msg} ${t("palette.workspaceDropped", { name: dropped.name })}`, "info", UNDO_MS, { label: t("common.undo"), run: undo });
-          else toast(msg, "success", 2000);
-        },
-      });
-    }
-    items.push(
-      {
-        id: "action:new-local",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabs.newLocal"),
-        icon: "terminal",
-        shortcut: shortcut("newTab"),
-        run: () => openLocal(null),
-      },
-      {
-        id: "action:open-folder",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.openFolder"),
-        icon: "folder-plus",
-        run: () => void pickAndOpenProjectFolder(t("sidebar.openFolder")),
-      },
-      {
-        id: "action:new-profile",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("sidebar.newSession"),
-        icon: "plus",
-        run: () => {
-          app.editor = { profile: null };
-        },
-      },
-      {
-        id: "action:forwards",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabs.forwards"),
-        icon: "network",
-        run: () => openForwards(),
-      },
-      {
-        id: "action:multi-exec",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.toggleMultiExec"),
-        detail: app.multiExec ? t("palette.on") : t("palette.off"),
-        icon: "broadcast",
-        run: () => setMultiExec(!app.multiExec),
-      },
-      {
-        id: "action:keyword-highlight",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.toggleKeywordHighlight"),
-        detail: settings.keywordHighlight ? t("palette.on") : t("palette.off"),
-        icon: "eye",
-        run: () => (settings.keywordHighlight = !settings.keywordHighlight),
-      },
-      {
-        id: "action:theme",
-        category: "action",
-        categoryLabel: actionCat,
-        label: ui.dark ? t("status.switchLight") : t("status.switchDark"),
-        icon: ui.dark ? "sun" : "moon",
-        run: () => toggleTheme(),
-      },
-      {
-        id: "action:settings",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.settings"),
-        icon: "settings",
-        shortcut: shortcut("settings"),
-        run: () => {
-          app.settingsOpen = true;
-        },
-      },
-      {
-        id: "action:import-ssh",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("sidebar.importSshConfig"),
-        icon: "import",
-        run: () => {
-          app.sshImportOpen = true;
-        },
-      },
-      {
-        id: "action:known-hosts",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("security.khTitle"),
-        icon: "shield",
-        run: () => {
-          app.knownHostsOpen = true;
-        },
-      },
-      {
-        id: "action:lock",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.lockVault"),
-        icon: "lock",
-        shortcut: shortcut("lock"),
-        run: () => lockVault(),
-      },
-      {
-        id: "action:shortcuts",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.showShortcuts"),
-        icon: "zap",
-        shortcut: shortcut("shortcutList"),
-        run: () => {},
-      },
-      {
-        id: "action:snippets",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.snippets"),
-        icon: "code",
-        run: () => openDrawer("snippets"),
-      },
-      {
-        id: "action:history",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.history"),
-        icon: "clock",
-        run: () => openDrawer("history"),
-      },
-      {
-        id: "action:clipboard",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.clipboard"),
-        icon: "clipboard",
-        shortcut: shortcut("clipboardHistory"),
-        run: () => openDrawer("clipboard"),
-      },
-      {
-        id: "action:transfers",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.transfers"),
-        icon: "upload",
-        run: () => openDrawer("transfers"),
-      },
-      {
-        id: "action:connections",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.openConnections"),
-        icon: "plug",
-        run: () => openDrawer("connections"),
-      },
-      {
-        id: "action:toggle-sidebar",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabs.toggleSidebar"),
-        icon: "panel-left",
-        shortcut: keyLabel(shortcut("toggleSidebar")),
-        run: () => (app.sidebarOpen = !app.sidebarOpen),
-      },
-      {
-        id: "action:show-projects",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("settings.shortcutShowProjects"),
-        icon: "folder",
-        shortcut: keyLabel(shortcut("showProjects")),
-        run: showProjects,
-      },
-      {
-        id: "action:report-bug",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.reportBug"),
-        icon: "bug",
-        run: () => void api.openExternalUrl(bugReportUrl(version)).catch((e) => toast(errorText(e), "error")),
-      },
-      {
-        id: "action:copy-on-select",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.toggleCopyOnSelect"),
-        detail: settings.copyOnSelect ? t("palette.on") : t("palette.off"),
-        icon: "copy",
-        run: () => (settings.copyOnSelect = !settings.copyOnSelect),
-      },
-      {
-        id: "action:broadcast-all",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.broadcastAll"),
-        icon: "broadcast",
-        run: () => broadcastAll(),
-      },
-      {
-        id: "action:broadcast-tab",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.broadcastTab"),
-        icon: "broadcast",
-        run: () => setMultiExec(true),
-      },
-    );
-    if (app.multiExec)
-      items.push({
-        id: "action:broadcast-none",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.broadcastNone"),
-        icon: "broadcast",
-        run: () => broadcastNone(),
-      });
-    const agents = countAgents(app.tabs);
-    if (agents.blocked + otherWaiting())
-      items.push({
-        id: "action:next-waiting-agent",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("settings.shortcutNextWaitingAgent"),
-        icon: "arrow-right",
-        shortcut: shortcut("nextWaitingAgent"),
-        run: () => focusNextAgent("blocked"),
-      });
-    if (agents.error)
-      items.push({
-        id: "action:next-agent-error",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("status.nextError"),
-        icon: "alert",
-        run: () => focusNextAgent("error"),
-      });
-    if (canJumpBack())
-      items.push({
-        id: "action:agent-jump-back",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("settings.shortcutAgentJumpBack"),
-        icon: "arrow-left",
-        shortcut: shortcut("agentJumpBack"),
-        run: () => jumpBack(),
-      });
-    if (closedTabCount())
-      items.push({
-        id: "action:reopen-tab",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.reopenTab"),
-        icon: "refresh",
-        shortcut: shortcut("reopenTab"),
-        run: () => reopenClosedTab(),
-      });
-    if (app.order.length > 1)
-      items.push(
-        {
-          id: "action:next-tab",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutNextTab"),
-          icon: "arrow-right",
-          shortcut: shortcut("nextTab"),
-          run: () => cycleTab(1),
-        },
-        {
-          id: "action:prev-tab",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutPrevTab"),
-          icon: "arrow-left",
-          shortcut: shortcut("prevTab"),
-          run: () => cycleTab(-1),
-        },
-        {
-          id: "action:move-tab-left",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutMoveTabLeft"),
-          icon: "arrow-left",
-          shortcut: shortcut("moveTabLeft"),
-          run: () => moveActiveTab(-1),
-        },
-        {
-          id: "action:move-tab-right",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutMoveTabRight"),
-          icon: "arrow-right",
-          shortcut: shortcut("moveTabRight"),
-          run: () => moveActiveTab(1),
-        },
-      );
-
-    const connsWith = (...statuses: TransferStatus[]) =>
-      new Set(transfers.filter((x) => statuses.includes(x.status)).map((x) => x.connId));
-    const failedConns = connsWith("error");
-    if (failedConns.size)
-      items.push({
-        id: "action:retry-transfers",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.retryFailedTransfers"),
-        icon: "refresh",
-        run: () => failedConns.forEach((c) => retryFailed(c)),
-      });
-    const finishedConns = connsWith("done", "error", "cancelled");
-    if (finishedConns.size)
-      items.push({
-        id: "action:clear-transfers",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("palette.clearFinishedTransfers"),
-        icon: "trash",
-        run: () => finishedConns.forEach((c) => clearFinished(c)),
-      });
-
-    const cur = activeTab();
-    if (cur && (cur.kind === "local" || cur.kind === "ssh")) {
-      items.push(
-        {
-          id: "action:split-pane",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutSplitPane"),
-          icon: "split-h",
-          shortcut: shortcut("splitPane"),
-          run: () => splitPane(cur, "row"),
-        },
-        {
-          id: "action:split-down",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutSplitDown"),
-          icon: "split-v",
-          shortcut: shortcut("splitDown"),
-          run: () => splitPane(cur, "col"),
-        },
-        {
-          id: "action:zoom-pane",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("settings.shortcutZoomPane"),
-          icon: "maximize",
-          shortcut: shortcut("zoomPane"),
-          run: () => toggleZoom(cur),
-        },
-        ...LAYOUTS.map(
-          (l): PaletteItem => ({
-            id: `action:layout-${l.cols}x${l.rows}${l.main ? "m" : ""}`,
-            category: "action",
-            categoryLabel: actionCat,
-            label: t("palette.layout", { name: layoutLabel(l) }),
-            icon: "layout-grid",
-            run: () => setLayout(cur, l),
-          }),
-        ),
-      );
-    }
-    const pane = cur ? focusedPane(cur) : undefined;
-    if (cur && pane && paneActions.get(pane.id)?.hasCommands()) {
-      items.push(
-        {
-          id: "action:prevCommand",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("terminal.prevCommand"),
-          icon: "chevron-up",
-          shortcut: keyLabel(shortcut("prevCommand")),
-          run: () => paneActions.get(pane.id)?.jumpCommand(-1),
-        },
-        {
-          id: "action:nextCommand",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("terminal.nextCommand"),
-          icon: "chevron-down",
-          shortcut: keyLabel(shortcut("nextCommand")),
-          run: () => paneActions.get(pane.id)?.jumpCommand(1),
-        },
-        {
-          id: "action:copyLastOutput",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("terminal.copyLastOutput"),
-          icon: "copy",
-          run: () => paneActions.get(pane.id)?.copyLastOutput(),
-        },
-      );
-    }
-    if (cur && pane) {
-      items.push(
-        {
-          id: "action:find",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("terminal.search"),
-          icon: "search",
-          shortcut: keyLabel(FIXED_KEYS.search[0]),
-          run: () => openSearch(pane),
-        },
-        {
-          id: "action:clear",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("palette.clearTerminal"),
-          icon: "trash",
-          run: () => paneActions.get(pane.id)?.clear(),
-        },
-        {
-          id: "action:reset",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("termMenu.reset"),
-          icon: "refresh",
-          run: () => paneActions.get(pane.id)?.reset(),
-        },
-      );
-      if (pane.logging || (pane.termId && !pane.connecting && !pane.exited))
-        items.push({
-          id: "action:recording",
-          category: "action",
-          categoryLabel: actionCat,
-          label: pane.logging ? t("terminal.stopRecordingShort") : t("palette.startRecording"),
-          icon: pane.logging ? "stop" : "record",
-          shortcut: shortcut("toggleRecording"),
-          run: () => toggleRecording(cur, pane),
-        });
-      if (cur.panes.length > 1)
-        items.push({
-          id: "action:close-pane",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("terminal.closePane"),
-          icon: "x",
-          shortcut: shortcut("closePane"),
-          run: () => void requestClosePane(cur, pane.id),
-        });
-    }
-    const reconnect = cur ? reconnectState(cur) : null;
-    if (cur && reconnect) {
-      const terminalOnly = cur.kind === "local" || cur.kind === "telnet" || cur.kind === "serial";
-      items.push({
-        id: "action:reconnect",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t(terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect"),
-        icon: "refresh",
-        run: () => reconnectTab(cur),
-      });
-    }
-    const fontItem = (id: ShortcutId, delta: number): PaletteItem => ({
-      id: `action:${id}`,
-      category: "action",
-      categoryLabel: actionCat,
-      label: t(SHORTCUT_LABELS[id]),
-      icon: "terminal",
-      shortcut: shortcut(id),
-      run: () => zoomFont(delta),
-    });
-    items.push(fontItem("fontBigger", 1), fontItem("fontSmaller", -1), fontItem("fontReset", 0));
-    if (cur && cur.kind === "ssh") {
-      items.push({
-        id: "action:toggle-files",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("settings.shortcutTogglePanels"),
-        icon: "folder",
-        shortcut: shortcut("togglePanels"),
-        run: () => toggleSidePanel(cur),
-      });
-    }
-    if (cur && cur.kind !== "forwards" && cur.kind !== "serial") {
-      items.push({
-        id: "action:dup-tab",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabMenu.duplicate"),
-        icon: "copy",
-        run: () => duplicateTab(cur),
-      });
-    }
-    if (cur && hasTerminal(cur.kind) && (!tabWindow || app.order.length > 1))
-      items.push({
-        id: "action:move-tab-window",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabMenu.moveToWindow"),
-        icon: "maximize",
-        run: () => void moveTabToWindow(cur),
-      });
-    if (cur && tabWindow && hasTerminal(cur.kind))
-      items.push({
-        id: "action:move-tab-main",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabMenu.moveToMain"),
-        icon: "monitor",
-        run: () => void moveTabToWindow(cur, MAIN_WINDOW),
-      });
-    if (cur) {
-      items.push({
-        id: "action:rename-tab",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabMenu.rename"),
-        icon: "pencil",
-        shortcut: shortcut("renameTab"),
-        run: () => (app.renameId = cur.id),
-      });
-      items.push({
-        id: "action:close-tab",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("tabMenu.close"),
-        icon: "x",
-        shortcut: shortcut("closeTab"),
-        run: () => inProjects(cur) ? hideProjectSpace() : void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
-      });
-      const others = app.tabs.filter((x) => x.id !== cur.id && !x.pinned && !inProjects(x)); // pinned tabs stay open, as in closeOtherTabs
-      if (others.length)
-        items.push({
-          id: "action:close-others",
-          category: "action",
-          categoryLabel: actionCat,
-          label: t("tabMenu.closeOthers"),
-          icon: "x",
-          run: () => void requestCloseUnpinned(others),
-        });
-    }
-
-    return items;
-  });
+  const allItems = $derived(!open ? [] : mode === "shortcuts" ? shortcutItems() : commandItems(prevFocus));
 
   const filtered = $derived.by(() => {
     const q = query.trim();
@@ -1133,7 +306,7 @@
     close();
   }}
   onclose={() => {
-    if (open) close();
+    if (open && !dialogEl?.open) close();
   }}
   onmousedown={(e) => {
     if (e.target === e.currentTarget) close();
@@ -1208,13 +381,14 @@
                 {item.categoryLabel}
               </span>
             {/if}
-            {#if item.shortcut}
-              <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
-                {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
-                  ? item.shortcut
-                  : keyLabel(item.shortcut)}
-              </kbd>
-            {/if}
+            {#each shownKeys(item) as keys, k (k)}
+              <span class="flex shrink-0 items-center gap-0.5" dir="ltr">
+                <!-- Keys pressed one after the other are separate caps -->
+                {#each keys.split(SEQUENCE) as cap, c (c)}
+                  <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">{cap}</kbd>
+                {/each}
+              </span>
+            {/each}
           </div>
         {/each}
       </div>

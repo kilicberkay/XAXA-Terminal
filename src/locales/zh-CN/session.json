@@ -13,6 +13,7 @@
   "session.unsafeFolder": "此文件夹名称无法发送到终端",
   "session.openTerminalFirst": "请先打开一个终端",
   "session.connectionLost": "{label}：连接已断开",
+  "session.lockedWhileConnecting": "连接就绪之前保管库已锁定",
   "session.connectionLostReason": "{label}：连接已断开（{reason}）",
   "session.terminalNotOpen": "终端未打开",
   "session.saveLogTitle": "保存会话",

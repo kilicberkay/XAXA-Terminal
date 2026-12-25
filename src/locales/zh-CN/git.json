@@ -21,6 +21,7 @@
   "git.newWorktree": "新建工作树…",
   "git.newWorktreeTitle": "新建工作树",
   "git.branchName": "新分支",
+  "git.branchField": "分支名称",
   "git.base": "起点",
   "git.worktreeWhere": "将在仓库旁的 {folder} 文件夹中创建，并在新标签页中打开。",
   "git.worktrees": "现有工作树",
@@ -31,6 +32,8 @@
   "git.removeBody": "将删除文件夹 {name} 及其中被忽略的文件（构建产物、依赖）。分支会保留。如有未提交的更改，git 会拒绝。",
   "git.remove": "移除",
   "git.removed": "已移除工作树",
+  "git.removeFailed": "未能移除“{name}”：{error}",
+  "git.removeFailedClosed": "未能移除“{name}”，但其终端已关闭：{error}",
   "git.removeDirty": "{name} 有未提交的更改：请先提交或丢弃。未关闭任何终端。",
   "git.branchKept": "已保留分支：{error}",
   "git.closeAndRemove": "关闭终端并移除",
@@ -77,5 +80,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "自定义",
-  "git.customCommand": "命令"
+  "git.customCommand": "命令",
+  "git.branchCreated": "{name}：现已切换到新分支 {branch}",
+  "git.commit": "提交"
 }

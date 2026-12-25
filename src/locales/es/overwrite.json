@@ -18,5 +18,6 @@
     "many": "Aplicar a los {count} de conflictos restantes de esta transferencia",
     "other": "Aplicar a los {count} conflictos restantes de esta transferencia"
   },
-  "overwrite.closeSkipsAll": "Cerrar este cuadro omite este elemento y todos los conflictos restantes."
+  "overwrite.closeSkipsAll": "Cerrar este cuadro omite este elemento y todos los conflictos restantes.",
+  "overwrite.queued": "Ya está en la cola de transferencias"
 }

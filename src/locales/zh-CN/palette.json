@@ -3,6 +3,7 @@
   "palette.placeholder": "输入命令、会话、标签页或代码片段…",
   "palette.results": "命令",
   "palette.noResults": "没有匹配的命令",
+  "palette.notHere": "{name}：此处不可用",
   "palette.tabs": "打开的标签页",
   "palette.activeTab": "当前",
   "palette.profiles": "会话",
@@ -31,6 +32,13 @@
   "palette.saveWorkspace": "保存工作区",
   "palette.workspaceDefault": "工作区 {n}",
   "palette.workspaceSaved": "已保存工作区：{name}（{tabs}）",
+  "palette.workspaceEmpty": "没有可保存的内容：快速连接没有可重新打开的已保存会话。",
+  "palette.workspaceSkipped": {
+    "other": "其中不含 {count} 个快速连接。"
+  },
+  "palette.workspaceMissing": {
+    "other": "{name}：{count} 个标签页未打开（会话已删除或保管库已锁定）。"
+  },
   "palette.workspaceDropped": "已达上限，最早的工作区 {name} 已被移除。",
   "palette.workspaceDeleted": "已删除工作区：{name}",
   "palette.workspaceTabs": {
@@ -45,5 +53,11 @@
   "palette.projectGitChanges": "{name}：查看 git 更改",
   "palette.projectNewWorktree": "{name}：新建 worktree",
   "palette.projectRestoreRecipe": "{name}：恢复方案",
-  "palette.openFolder": "将文件夹作为项目打开…"
+  "palette.openFolder": "将文件夹作为项目打开…",
+  "palette.groupGit": "Git",
+  "palette.groupTabs": "标签页",
+  "palette.groupPanes": "窗格",
+  "palette.groupPanels": "侧边面板",
+  "palette.groupFiles": "文件",
+  "palette.toastAction": "上一条消息的操作（撤销…）"
 }

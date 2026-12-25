@@ -145,21 +145,23 @@
   import { desktopDir } from "@tauri-apps/api/path";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { api, onDragOutEnd, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, fmtNumber, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
-  import { settings } from "../lib/settings.svelte";
+  import { actionKeys, actionLabel, type ActionId } from "../lib/leaderKeys";
+  import { keyHint, settings } from "../lib/settings.svelte";
 
   import { errorText, failuresText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { cancelTransfer, enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
-  import FilePane from "./fm/FilePane.svelte";
+  import FilePane, { endCut, showsHidden } from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, formatSize, parentPath, relativeParts } from "./fm/util";
-  import Icon from "./Icon.svelte";
+  import { addViewItems, viewItem, type ActionItem } from "./actions";
+  import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import { movedFiles, snapshot, type Snapshot } from "./fm/moveSource";
@@ -202,6 +204,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   const isFtp = $derived(protocol === "ftp");
   const caps = $derived(fileCapabilities(protocol));
   const rfs = $derived(remoteFs(protocol, connId));
+  // This panel's connection. Once the panel is gone the props already name the next one, and a move that is still
+  // running must not delete its sources there
+  const own = untrack(() => ({ connId, protocol, rfs }));
 
   let localPane: ReturnType<typeof FilePane> | undefined = $state();
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
@@ -229,6 +234,32 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
     pane?.focusFilter();
   }
+  /** The file commands of the palette and the key menu, for the pane focused last; only of the file manager in view */
+  function fileItems(): ActionItem[] {
+    const tab = root?.closest<HTMLElement>("[data-tab-panel]")?.dataset.tabPanel;
+    if (!root || (tab && tab !== app.activeId)) return [];
+    const dual = layout === "dual";
+    const local = dual && activeSide === "local";
+    const pane = local ? localPane : remotePane;
+    const selection = pane?.getSelected() ?? [];
+    const item = (action: ActionId, icon: IconName, run: () => void): ActionItem =>
+      viewItem(t("palette.groupFiles"), icon, actionLabel(action), run, action);
+    const send = (move: boolean) => () => requestTransfer(local ? "upload" : "download", selection, move);
+    return [
+      item("fileFocus", "folder", () => {
+        const inside = (local ? localBox : remoteBox)?.contains(document.activeElement);
+        (dual && inside ? (local ? remotePane : localPane) : pane)?.focusList();
+      }),
+      ...(selection.length ? [item("fileCopy", local ? "upload" : "download", send(false)), item("fileMove", "folder", send(true))] : []),
+      item("newFolder", "folder-plus", () => pane?.newFolder()),
+      ...(selection.length === 1 ? [item("fileRename", "pencil", () => pane?.rename())] : []),
+      item("hiddenFiles", "eye", () => pane?.toggleShowHidden()),
+      ...(dual ? [item("fileCompare", "check", () => (comparing = !comparing))] : []),
+      item("fileFilter", "search", () => pane?.focusFilter()),
+    ];
+  }
+  onMount(() => addViewItems(fileItems));
+
   /** OS drag over a pane: the side and the folder a drop would go to */
   let osDrop = $state<{ side: "local" | "remote"; dir: string; row: boolean } | null>(null);
 
@@ -403,7 +434,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     confirmOpen = true;
   }
 
-  async function requestOsUpload(paths: string[], targetDir = remotePath) {
+  function requestOsUpload(paths: string[], targetDir = remotePath) {
     if (!paths.length) return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     const raw = paths.map((path) => ({ path, name: baseName(path) }));
@@ -411,18 +442,21 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       void transfer("upload", raw, targetDir);
       return;
     }
-    const entries = await withLocalMeta(raw);
-    if (destroyed) return;
     const parents = [...new Set(paths.map((p) => parentPath(p)).filter((d): d is string => d !== null))];
     confirm = {
       direction: "upload",
-      entries,
+      entries: raw,
       sourceDir: parents.length === 1 ? parents[0] : null,
       targetDir,
       dontAsk: false,
       move: false,
     };
     confirmOpen = true;
+    // The question is shown at once; a slow folder fills in the sizes later
+    const shown = confirm;
+    void withLocalMeta(raw).then((entries) => {
+      shown.entries = entries;
+    });
   }
 
   /** OS drop on the local pane: copies into the folder, conflicts asked like a paste */
@@ -460,6 +494,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     all: boolean;
     /** A move or copy within one side: there is no partial file to resume */
     noResume: boolean;
+    /** The name belongs to a transfer that is still in the queue: nothing is known about the target yet */
+    queued: boolean;
     resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void;
   };
   let ow = $state<Ask | null>(null);
@@ -467,18 +503,30 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   // One question at a time: a pane's move may ask while a transfer is asking
   let asking: Promise<unknown> = Promise.resolve();
 
-  function askOverwrite(src: Source, dst: FileEntry, remaining: number, noResume = false) {
+  function askOverwrite(src: Source, dst: FileEntry, remaining: number, { noResume = false, queued = false } = {}) {
     const next = asking.then(
       () =>
         new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
           if (destroyed) return resolve({ policy: "skip", all: true });
-          ow = { src, dst, remaining, all: false, noResume, resolve };
-          owOpen = true;
+          ow = { src, dst, remaining, all: false, noResume, queued, resolve };
         }),
     );
     asking = next;
     return next;
   }
+
+  // Shown only while this tab is visible: over another tab it would take the keys typed there
+  let owText: HTMLElement | undefined = $state();
+  $effect(() => {
+    void app.activeId;
+    void app.vault;
+    if (!ow || root?.closest("[inert]")) return;
+    owOpen = true;
+    // Not on a button or the checkbox: an Enter or Space already on its way must not answer
+    void tick().then(() => owText?.focus());
+  });
+  /** A move or copy within one side never merges folders */
+  const owNoMerge = $derived(!!ow?.noResume && (ow.src.kind === "dir" || ow.dst.kind === "dir"));
 
   /** Comparison hints for one side of a conflict; the newer badge follows the "If newer" rule (strictly later) */
   function hints(a: Source, b: Source): string[] {
@@ -530,19 +578,26 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   let preparing = $state("");
   const PREPARING_AFTER_MS = 400;
 
-  function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false, move = false) {
+  const namesOf = (list: Source[]) => (list.length > 1 ? `${list[0].name} +${fmtNumber(list.length - 1)}` : list[0].name);
+
+  type Batch = { items: Source[]; next: number; skipped: number };
+
+  /** outside: dropped on another window, which is in front of this one */
+  function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false, move = false, outside = false) {
     pending = pending.then(async () => {
       if (!sources.length) return;
-      const what = sources.length > 1 ? `${sources[0].name} +${fmtNumber(sources.length - 1)}` : sources[0].name;
-      const shown = setTimeout(() => (preparing = what), PREPARING_AFTER_MS);
+      const shown = setTimeout(() => (preparing = namesOf(sources)), PREPARING_AFTER_MS);
+      /** From `next` on nothing was queued or answered yet */
+      const batch: Batch = { items: sources, next: 0, skipped: 0 };
       try {
-        await prepareTransfer(direction, sources, targetDir, held, move);
+        await prepareTransfer(direction, sources, targetDir, held, move, outside, batch);
       } catch (e) {
-        if (e === GONE) toast(t("fm.transferDropped", { name: what }), "error");
+        if (e === GONE) toast(t("fm.transferDropped", { name: namesOf(batch.items.slice(batch.next)) }), "error");
         else if (!destroyed) toast(errorText(e), "error");
       } finally {
         clearTimeout(shown);
         preparing = "";
+        if (batch.skipped) toast(t("fmTransfers.skipped", { count: batch.skipped }), "info");
       }
     });
     return pending;
@@ -556,8 +611,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     return found.length === 1 && found[0].path === dir;
   }
 
-  async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
+  async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move: boolean, outside: boolean, batch: Batch) {
     if (destroyed) throw GONE;
+    const picked = sources;
     if (!caps.canServerCopy && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
@@ -614,12 +670,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     // An "apply to all" answer in this batch also answers the items that must always be asked about
     let answeredAll = false;
     const conflicts = (name: string) => reserved.has(fold(name)) || existing.has(fold(name));
-    // Items the conflict rule skipped are reported on the batch's first job (a batch with no job reports nothing)
-    let skipped = 0;
+    // Items the conflict rule skipped are also counted on the batch's first job
     let batchJob: Transfer | undefined;
     // Before the jobs start: a moved file is deleted only if it is still the same afterwards
     const files = move ? await fileStates(direction, sources.filter((s) => s.kind !== "dir").map((s) => s.path)).catch(() => null) : null;
+    batch.items = sources;
     for (const [i, s] of sources.entries()) {
+      batch.next = i;
       if (destroyed) throw GONE;
       // The server-provided name is appended to the local path: names like "../" are rejected
       if (!isSafeName(s.name)) {
@@ -637,8 +694,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         if (policy === null) {
           const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
           // Dropped outside: the target's window is in front and would hide the question
-          if (draggingOut) await api.tabWindowFocus(windowLabel()).catch(() => {});
-          const r = await askOverwrite(s, dst, remaining);
+          if (outside) await api.tabWindowFocus(windowLabel()).catch(() => {});
+          const r = await askOverwrite(s, dst, remaining, { queued: reserved.has(fold(s.name)) });
           policy = r.policy;
           if (r.all) {
             all = r.policy;
@@ -652,8 +709,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       }
       if (destroyed) throw GONE;
       if (d.action === "skip") {
-        skipped++;
-        if (batchJob) batchJob.skippedByPolicy = skipped;
+        batch.skipped++;
+        // Added up: a folder job counts the files it left out here as well
+        if (batchJob) batchJob.skippedByPolicy = (batchJob.skippedByPolicy ?? 0) + 1;
         continue;
       }
       // Before the job starts: only what was there now may be deleted once it is done
@@ -679,11 +737,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           ...((protocol === "webdav" || protocol === "s3") && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.name] : "" }),
           protocol,
           policy: isFtp ? inner ?? "overwrite" : inner,
-          ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
+          ...(batch.skipped > 0 && !batchJob && { skippedByPolicy: batch.skipped }),
         },
         () => {
           // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files or split retries is kept
-          if (move && job.status === "done" && !job.retried && before !== null) {
+          if (move && job.status === "done" && direction === "download" && job.connId !== own.connId) {
+            // Finished over a new connection after a reconnect: this one is gone, and another may be another server
+            if (!keptShown) sourceKept(moveBurstNow(), s.name, true);
+            keptShown = true;
+          } else if (move && job.status === "done" && !job.retried && before !== null) {
             if (typeof before !== "string") void removeSource(direction, s, before);
             else {
               movedFilesLeft.push({ direction, s, before });
@@ -691,7 +753,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
             }
           }
           // Skipped or failed entries (links, special files, no access): the source stays, said once
-          else if (move && (job.status === "error" ? job.retryAt === null : job.status === "done" && whole && before === null) && !keptShown) {
+          else if (move && (job.status === "error" ? job.retryAt === null : job.status === "done" && before === null) && !keptShown) {
             keptShown = true;
             sourceKept(moveBurstNow(), s.name);
           }
@@ -699,13 +761,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         held,
       );
       batchJob ??= job;
+      if (move) endCut(picked);
     }
-    if (skipped > 0 && !batchJob && !held) toast(t("fmTransfers.skipped", { count: skipped }), "info");
   }
 
   /** A move's jobs end one by one: their source results within this window share one toast per kind */
   const MOVE_BURST_MS = 3_000;
-  type MoveBurst = { until: number; tried: number; failed: string[]; kept: string[]; shown: Partial<Record<"error" | "info", string>> };
+  type MoveBurst = { until: number; tried: number; failed: string[]; kept: string[]; reconnected?: boolean; shown: Partial<Record<"error" | "info", string>> };
   let moveBurst: MoveBurst = { until: 0, tried: 0, failed: [], kept: [], shown: {} };
   function moveBurstNow(): MoveBurst {
     const now = Date.now();
@@ -721,18 +783,20 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     else toast(text, kind);
   }
 
-  function sourceKept(b: MoveBurst, name: string) {
+  function sourceKept(b: MoveBurst, name: string, reconnected = false) {
     b.kept.push(name);
-    showMoveBurst(b, "info", b.kept.length === 1 ? t("fm.moveSourceKept", { name }) : t("fm.moveSourceKeptMany", { count: b.kept.length }));
+    b.reconnected ||= reconnected;
+    const key = b.reconnected ? "fm.moveSourceReconnected" : "fm.moveSourceKept";
+    showMoveBurst(b, "info", b.kept.length === 1 ? t(key, { name }) : t(`${key}Many`, { count: b.kept.length }));
   }
 
   /** Size and date of files as they are now, by path; one that does not exist is left out */
   async function fileStates(direction: TransferDirection, paths: string[]): Promise<Map<string, string>> {
     const states = new Map<string, string>();
     const add = (path: string, e: FileEntry) => states.set(path, `${e.kind}|${e.size}|${e.mtime}`);
-    if (direction === "download" && protocol === "sftp") {
+    if (direction === "download" && own.protocol === "sftp") {
       for (let i = 0; i < paths.length; i += 100)
-        for (const e of await api.sftpStat(connId, paths.slice(i, i + 100), true)) add(e.path, e);
+        for (const e of await api.sftpStat(own.connId, paths.slice(i, i + 100), true)) add(e.path, e);
       return states;
     }
     // The other protocols and the local side tell it only by listing the folder
@@ -741,7 +805,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       const dir = parentPath(path) ?? path;
       let entries = folders.get(dir);
       if (!entries) {
-        const list = direction === "upload" ? await api.fsList(dir) : await rfs.list(dir);
+        const list = direction === "upload" ? await api.fsList(dir) : await own.rfs.list(dir);
         folders.set(dir, (entries = new Map(list.filter((e) => e.kind !== "dir").map((e) => [e.name, e]))));
       }
       const e = entries.get(baseName(path));
@@ -766,7 +830,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         // Already gone: nothing is left to delete
         if (now && !now.has(s.path)) return;
         if (now?.get(s.path) === before) await removeSource(direction, s);
-        else if (!destroyed) sourceKept(moveBurstNow(), s.name);
+        else sourceKept(moveBurstNow(), s.name);
       }));
     }
     removingMoved = false;
@@ -782,19 +846,17 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     try {
       if (before) {
         const upload = direction === "upload";
-        const now = await snapshot(s.path, upload ? (path) => api.fsList(path, true) : (path) => rfs.list(path));
+        const now = await snapshot(s.path, upload ? (path) => api.fsList(path, true) : (path) => own.rfs.list(path));
         const files = movedFiles(before, now);
         const gone = upload ? await api.fsRemoveMoved(s.path, files, before.dirs)
-          : isFtp ? await api.ftpRemoveMoved(connId, s.path, files, before.dirs)
-          : await api.sftpRemoveMoved(connId, s.path, files, before.dirs);
-        if (!gone && !destroyed) sourceKept(b, s.name);
+          : own.protocol === "ftp" ? await api.ftpRemoveMoved(own.connId, s.path, files, before.dirs)
+          : await api.sftpRemoveMoved(own.connId, s.path, files, before.dirs);
+        if (!gone) sourceKept(b, s.name);
       } else if (direction === "upload") await api.fsRemove(s.path, false);
-      else await rfs.remove(s.path, false);
+      else await own.rfs.remove(s.path, false);
     } catch (e) {
-      if (!destroyed) {
-        b.failed.push(`${s.name}: ${errorText(e)}`);
-        showMoveBurst(b, "error", failuresText(b.failed, b.tried));
-      }
+      b.failed.push(`${s.name}: ${errorText(e)}`);
+      showMoveBurst(b, "error", failuresText(b.failed, b.tried));
     }
     if (!destroyed) (direction === "upload" ? localPane : remotePane)?.refreshAfterTransfer();
   }
@@ -893,7 +955,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     try {
       const drop = await api.dragOutStart(id, entries.map(({ name }) => name));
       if (drop.status !== "fetching") dropped.delete(id);
-      if (drop.status === "dropped") await transfer("download", entries, drop.dir);
+      // Not awaited: the next drag need not wait for this one's questions
+      if (drop.status === "dropped") void transfer("download", entries, drop.dir, false, false, true);
     } catch (e) {
       dropped.delete(id);
       toast(errorText(e), "error");
@@ -911,7 +974,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     draggingOut = true;
     try {
       const drop = await api.dragOutDirect();
-      if (drop.status === "dropped") await transfer("download", entries, drop.dir);
+      if (drop.status === "dropped") void transfer("download", entries, drop.dir, false, false, true);
       else if (drop.status === "unsupported") {
         directDrag = false;
         if (!signal.aborted) void prepareDesktop(entries, signal);
@@ -1085,12 +1148,14 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   }
 
   async function pickUpload(directory: boolean) {
+    // The folder shown now: the pane may follow the terminal elsewhere while the picker is open
+    const dir = remotePath;
     try {
       const picked = directory
         ? await openDialog({ directory: true, title: t("fm.pickUploadDir") })
         : await openDialog({ multiple: true, title: t("fm.pickUploadFiles") });
       const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
-      await upload(paths.map((p) => ({ path: p, name: baseName(p) })));
+      await transfer("upload", paths.map((p) => ({ path: p, name: baseName(p) })), dir);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -1101,10 +1166,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   }
 
   /** Where an OS drop at this point goes: the pane under it, and the folder row under it (else the pane's folder) */
-  function osDropAt(position?: Parameters<typeof dropPoint>[0]): { side: "local" | "remote"; dir: string; row: boolean } | null {
+  function osDropAt(position?: Parameters<typeof dropPoint>[0], behindDialog = false): { side: "local" | "remote"; dir: string; row: boolean } | null {
     if (!position) return null;
     // A drop behind an open modal (settings, overwrite question…) is not meant for the panel
-    if (document.querySelector("dialog[open]")) return null;
+    if (!behindDialog && document.querySelector("dialog[open]")) return null;
     const { x, y } = dropPoint(position);
     for (const [side, box, dir] of [["remote", remoteBox, remotePath], ["local", layout === "dual" ? localBox : undefined, localPath]] as const) {
       if (!box || !dir || getComputedStyle(box).visibility === "hidden") continue;
@@ -1139,6 +1204,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           const target = osDropAt(p.position);
           if (target?.side === "remote") void requestOsUpload(p.paths, target.dir);
           else if (target) void copyOsDrop(p.paths, target.dir);
+          else if (osDropAt(p.position, true)) toast(t("fm.dropBehindDialog"));
         }
       })
       .then(
@@ -1165,7 +1231,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     // Compared by size, a "different" file may be older than the target: that overwrite is always asked about
     const items = (fromLocal ? localEntries : remoteEntries).flatMap((e) => {
       const mark = diff?.get(e.name);
-      if (mark === undefined || mark === "older") return [];
+      // Only what the pane shows, like "Select differences"
+      if (mark === undefined || mark === "older" || (e.name.startsWith(".") && !showsHidden())) return [];
       const dst = targets.get(compareFold(e.name));
       const newerTarget = mark === "different" && dst?.mtime != null && e.mtime != null && dst.mtime - e.mtime > 2;
       return [newerTarget ? { ...e, askOverwrite: true } : e];
@@ -1246,26 +1313,29 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       }
       const destination = mirrorUpload ? remotePane : localPane;
       const refresh = () => { if (!destroyed) destination?.refreshAfterTransfer(); };
-      for (const row of remove ? extraRows : copyRows) {
-        if (destroyed || generation !== mirrorGeneration || !mirrorOpen) return;
-        if (remove) {
-          if (!canDelete) {
-            mirrorError = t("fm.mirrorChanged");
-            refresh();
-            return;
+      try {
+        for (const row of remove ? extraRows : copyRows) {
+          if (destroyed || generation !== mirrorGeneration || !mirrorOpen) return;
+          if (remove) {
+            if (!canDelete) {
+              mirrorError = t("fm.mirrorChanged");
+              return;
+            }
+            if (mirrorUpload) await rfs.remove(row.to, false);
+            else await api.fsRemove(row.to, false);
+          } else if (row.action === "mkdir") {
+            if (mirrorUpload) await rfs.mkdir(row.to);
+            else await api.fsMkdir(row.to);
+          } else {
+            enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
+              to: row.to, name: baseName(row.to), ...(row.src?.kind === "file" && { total: row.src.size }),
+              ...(mirrorUpload && (protocol === "webdav" || protocol === "s3") && { etag: row.etag }) }, refresh);
           }
-          if (mirrorUpload) await rfs.remove(row.to, false);
-          else await api.fsRemove(row.to, false);
-        } else if (row.action === "mkdir") {
-          if (mirrorUpload) await rfs.mkdir(row.to);
-          else await api.fsMkdir(row.to);
-        } else {
-          enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
-            to: row.to, name: baseName(row.to), ...(row.src?.kind === "file" && { total: row.src.size }),
-            ...(mirrorUpload && (protocol === "webdav" || protocol === "s3") && { etag: row.etag }) }, refresh);
         }
+      } finally {
+        // Also after a stop or an error: part of it may be done
+        refresh();
       }
-      refresh();
       mirrorOpen = false;
     } catch (e) {
       mirrorError = errorText(e);
@@ -1324,7 +1394,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 <div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
   {#if layout === "dual"}
     <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
-      <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
+      <button type="button" class="btn btn-xs" title={keyHint(t("fm.compare"), actionKeys("fileCompare"))} aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
       {#if comparing}
@@ -1367,7 +1437,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           onsend={(entries, move) => requestTransfer("upload", entries, move)}
           onswitch={() => remotePane?.focusList()}
           onpastefrom={(entries, move) => requestTransfer("download", entries, move)}
-          onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, true)}
+          onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, { noResume: true })}
           osdropdir={osDrop?.side === "local" && osDrop.row ? osDrop.dir : null} />
         {#if osDrop?.side === "local"}
           {@render dropOverlay("fm.dropToCopyInto", osDrop)}
@@ -1378,7 +1448,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           type="button"
           class="btn relative size-8 p-0"
           aria-label={t("fm.upload")}
-          title={t("fm.uploadSelectionTitle")}
+          title={keyHint(t("fm.uploadSelectionTitle"), "F6")}
           disabled={localSelectedCount === 0}
           onclick={() => requestTransfer("upload")}
         >
@@ -1394,7 +1464,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
           type="button"
           class="btn relative size-8 p-0"
           aria-label={t("fm.download")}
-          title={t("fm.downloadSelectionTitle")}
+          title={keyHint(t("fm.downloadSelectionTitle"), "F6")}
           disabled={remoteSelectedCount === 0}
           onclick={() => requestTransfer("download")}
         >
@@ -1432,7 +1502,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
         onsend={(entries, move) => requestTransfer("download", entries, move)}
         onpastefrom={layout === "dual" ? (entries, move) => requestTransfer("upload", entries, move) : undefined}
         pathActions={bookmarkActions}
-        onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, true)}
+        onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, { noResume: true })}
         osdropdir={osDrop?.side === "remote" && osDrop.row ? osDrop.dir : null}
       />
       {#if osDrop?.side === "remote"}
@@ -1527,7 +1597,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
   {#snippet footer()}
     <button type="button" class="btn" onclick={closeConfirm}>{t("common.cancel")}</button>
     {#if confirm}
-      <button type="button" class="btn btn-primary" onclick={submitConfirm}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button type="button" class="btn btn-primary" autofocus onclick={submitConfirm}>
         <Icon name={confirm.direction === "upload" ? "upload" : "download"} size={14} />
         {t(confirm.direction === "upload" ? "fm.uploadCount" : "fm.downloadCount", { count: confirm.entries.length })}
       </button>
@@ -1549,27 +1620,29 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
     {#snippet badges(a: Source, b: Source)}
       {#each hints(a, b) as hint}<span class="badge ms-1.5 align-middle">{hint}</span>{/each}
     {/snippet}
-    <p class="mb-3 text-fg-2">
+    <p bind:this={owText} tabindex="-1" class="mb-3 text-fg-2 outline-none">
       <Rich key="fm.overwriteText" params={{ name: ow.src.name }} tagClass="font-mono font-medium break-all text-fg-strong" dir="auto" />
     </p>
     <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
       <dt class="text-muted">{t("overwrite.source")}</dt>
       <dd class="tabular-nums" dir="auto">{@render info(ow.src)}{@render badges(ow.src, ow.dst)}</dd>
       <dt class="text-muted">{t("overwrite.target")}</dt>
-      <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}{@render badges(ow.dst, ow.src)}</dd>
+      <dd class="tabular-nums" dir="auto">{#if ow.queued}{t("overwrite.queued")}{:else}{@render info(ow.dst)}{@render badges(ow.dst, ow.src)}{/if}</dd>
+      <dd class="col-start-2 break-all font-mono text-fg-strong" dir="ltr">{ow.dst.path}</dd>
     </dl>
-    {#if ow.src.kind === "dir" && ow.dst.kind === "dir"}
+    {#if ow.src.kind === "dir" && ow.dst.kind === "dir" && !owNoMerge}
       <p class="help mb-2">{t("overwrite.folderMerge")}</p>
     {/if}
-    <label class="check">
-      <input type="checkbox" bind:checked={ow.all} />
-      {ow.remaining > 0 ? t("overwrite.applyRemaining", { count: ow.remaining }) : t("fm.overwriteApplyAll")}
-    </label>
-    {#if ow.remaining > 0}<p class="help mt-1">{t("overwrite.closeSkipsAll")}</p>{/if}
+    {#if ow.remaining > 0}
+      <label class="check">
+        <input type="checkbox" bind:checked={ow.all} />
+        {t("overwrite.applyRemaining", { count: ow.remaining })}
+      </label>
+      <p class="help mt-1">{t("overwrite.closeSkipsAll")}</p>
+    {/if}
   {/if}
   {#snippet footer()}
-    <!-- svelte-ignore a11y_autofocus -->
-    <button type="button" class="btn" autofocus onclick={() => answer("skip")}>{t("fm.skip")}</button>
+    <button type="button" class="btn" onclick={() => answer("skip")}>{t("fm.skip")}</button>
     <button type="button" class="btn" onclick={() => answer("rename")}>{t("overwrite.rename")}</button>
     <!-- FTP cannot check that a smaller target is the source's beginning: it continues only parts it kept itself (pause/retry) -->
     <button
@@ -1579,10 +1652,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >
-    <button type="button" class="btn" onclick={() => answer("newer")}>{t("overwrite.newer")}</button>
-    <button type="button" class="btn" onclick={() => answer("size")}>{t("overwrite.size")}</button>
-    <button type="button" class="btn" onclick={() => answer("sizeOrNewer")}>{t("overwrite.sizeOrNewer")}</button>
-    <button type="button" class="btn btn-danger" onclick={() => answer("overwrite")}>{t("fm.overwrite")}</button>
+    <button type="button" class="btn" disabled={owNoMerge} onclick={() => answer("newer")}>{t("overwrite.newer")}</button>
+    <button type="button" class="btn" disabled={owNoMerge} onclick={() => answer("size")}>{t("overwrite.size")}</button>
+    <button type="button" class="btn" disabled={owNoMerge} onclick={() => answer("sizeOrNewer")}>{t("overwrite.sizeOrNewer")}</button>
+    <button type="button" class="btn btn-danger" disabled={owNoMerge} onclick={() => answer("overwrite")}>{t("fm.overwrite")}</button>
   {/snippet}
 </Modal>
 

@@ -8,6 +8,8 @@ import mainCapability from "../../src-tauri/capabilities/default.json";
 // showModal/close, the `open` property, Esc → cancel → close while modal.
 // Focus trapping and focus restoration belong to the browser, so they are not emulated here.
 const proto = HTMLDialogElement.prototype as HTMLDialogElement & { __modal?: boolean };
+// Captured before a test installs fake timers
+const queueTask = globalThis.setTimeout;
 if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
   Object.defineProperty(proto, "open", {
     configurable: true,
@@ -30,7 +32,8 @@ if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
     if (rv !== undefined) this.returnValue = rv;
     this.removeAttribute("open");
     this.__modal = false;
-    this.dispatchEvent(new Event("close"));
+    // Browsers queue the event as a task: the dialog may already be open again when it arrives
+    queueTask(() => this.dispatchEvent(new Event("close")));
   };
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;

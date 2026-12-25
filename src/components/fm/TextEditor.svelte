@@ -5,7 +5,7 @@
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { endFileEdit, recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import { recordClip } from "../../lib/clipboard.svelte";
   import Icon from "../Icon.svelte";
   import { checksBaseline, fileCapabilities, isUnreadable, readCurrent, remoteFs, type FileProtocol } from "./capabilities";
@@ -434,8 +434,8 @@
   }
 
   async function saveAndSwitch() {
-    if (await save()) handleOpenExternal();
-    // Not saved (conflict, sudo prompt, error): that banner takes over, the editor stays
+    if ((await save()) && !dirty) handleOpenExternal();
+    // Not saved (conflict, sudo prompt, error) or typed on meanwhile: the editor stays
     else confirmSwitch = false;
   }
 
@@ -486,10 +486,12 @@
     } else if ((e.ctrlKey || e.metaKey) && (e.code === "KeyF" || (!e.code && e.key.toLowerCase() === "f"))) {
       e.preventDefault();
       openFind();
-    } else if (e.key === "Escape" && findOpen) {
+    } else if (e.key === "Escape") {
+      // Taken here, not in oncancel: Chromium lets a page refuse only one Esc, the next one closes the dialog
       e.preventDefault();
       e.stopPropagation();
-      closeFind();
+      if (findOpen) closeFind();
+      else requestClose();
     }
   }
 
@@ -544,7 +546,14 @@
     if (findOpen) closeFind();
     else requestClose();
   }}
-  onclose={() => (open = false)}
+  onclose={() => {
+    if (!open || !dialog || dialog.open) return;
+    if (!dirty) return void (open = false);
+    // The browser closed it (an Esc that never reached onkeydown): unsaved text is asked about first
+    dialog.showModal();
+    textarea?.focus();
+    requestClose();
+  }}
   {onkeydown}
 >
   <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-4 pe-2">
@@ -577,6 +586,7 @@
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="min-w-48 flex-1">{t("fmEditor.conflict")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-sm" onclick={() => void copyText(text, t("fmEditor.reviewCopied"), "editor", path)}>{t("fmEditor.copyMine")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
     </div>
@@ -625,7 +635,7 @@
       <span class="min-w-48 flex-1">{t("fmEditor.unsavedChanges")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
-      <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && !dirty && (open = false)}>{t("fmEditor.saveAndClose")}</button>
     </div>
   {/if}
 

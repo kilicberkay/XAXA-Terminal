@@ -7,6 +7,8 @@ import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { pauseTransfer, retryFailedItems, transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
+import type { ActionId } from "../lib/leaderKeys";
+import { commandItems, runAction } from "./actions";
 import FileManager, { mirrorPlan } from "./FileManager.svelte";
 import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -336,6 +338,18 @@ describe("FileManager: dual panel", () => {
       expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "main" }]);
       expect(ipc.called("sftp_download")).toBe(false);
       expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it("KDE: another drag can start while an earlier drop is still being asked about", async () => {
+      local["/home/me/Desktop"] = [ent("/home/me/Desktop/b.txt")];
+      const ipc = await dragOut(() => ({ status: "dropped", dir: "/home/me/Desktop" }));
+      expect(screen.getByRole("dialog", { name: "File already exists" })).toBeTruthy();
+      const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+      await fireEvent.pointerUp(document.body, { ...mouse, buttons: 0 });
+      await fireEvent.pointerDown(rowIn("Remote", "d.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+      await flush();
+      expect(ipc.argsOf("drag_out_direct")).toHaveLength(2);
     });
 
     it("KDE: a cancelled drag downloads nothing", async () => {
@@ -681,9 +695,26 @@ describe("FileManager: dual panel", () => {
       await flush();
       expect(screen.queryByRole("dialog", { name: "Confirm upload" })).toBeNull();
       expect(ipc.called("sftp_upload")).toBe(false);
+      expect(toasts.map((x) => x.message)).toEqual(["The dropped files were ignored because a dialog is open. Close it and drop them again."]);
     } finally {
       modal.remove();
     }
+  });
+
+  it("the upload question for an OS drop opens before a slow folder has told the sizes", async () => {
+    osDrop.tauri = true;
+    let answer!: (l: FileEntry[]) => void;
+    await setup({}, { fs_list: (a) => (a.path === "/net" ? new Promise<FileEntry[]>((r) => (answer = r)) : structuredClone(local[String(a.path)])) });
+    const box = pane("Remote").parentElement!;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300 } as DOMRect);
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/net/big.iso"], position: { x: 200, y: 100 } } });
+    await flush();
+    const dlg = screen.getByRole("dialog", { name: "Confirm upload" });
+    expect(within(dlg).getByRole("button", { name: "Upload 1 item" }).hasAttribute("autofocus")).toBe(true);
+    expect(dlg.textContent).not.toContain("2 KB");
+    answer([{ ...ent("/net/big.iso"), size: 2048 }]);
+    await flush();
+    expect(dlg.textContent).toMatch(/2(\.0)? K/);
   });
 
   it("dropping from different OS folders shows 'Local system' as the source", async () => {
@@ -870,14 +901,28 @@ describe("FileManager: overwrite prompt", () => {
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/proj"]);
   });
 
+  it("three conflicts: each one is asked about, and each Overwrite sends its own file", async () => {
+    remote["/srv"].push(ent("/srv/d.txt"));
+    local["/home/me"].push(ent("/home/me/d.txt"));
+    const { ipc } = await setup();
+    await dragTo("Local", ["a.txt", "c.txt", "d.txt"], "Remote");
+    for (const name of ["a.txt", "c.txt", "d.txt"]) {
+      expect(ow().textContent).toContain(`${name} already exists`);
+      await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+      await flush();
+    }
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt", "/srv/c.txt", "/srv/d.txt"]);
+  });
+
   it("without the checkbox the second conflict is asked too", async () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");
     await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     await flush();
     expect(ow().textContent).toContain("c.txt");
-    // The last conflict of the batch: no count, and closing skips only this one
-    expect(screen.getByRole("checkbox", { name: "Apply to remaining conflicts" })).toBeTruthy();
+    // The last conflict of the batch: nothing remains to apply the answer to, and closing skips only this one
+    expect(within(ow()).queryByRole("checkbox")).toBeNull();
     expect(ow().textContent).not.toContain("Closing this dialog");
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
@@ -934,14 +979,64 @@ describe("FileManager: overwrite prompt", () => {
     expect(ow().textContent).not.toContain("Folders are merged");
   });
 
-  it("Skip gets the initial focus; Overwrite is the last, destructive button", async () => {
+  it("no button gets the initial focus, so a stray Enter answers nothing; Overwrite is the last, destructive button", async () => {
     await setup();
     await dragTo("Local", ["a.txt"], "Remote");
     const buttons = within(ow()).getAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Close");
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Skip", "Rename", "Resume", "If newer", "If size differs", "If size differs or newer", "Overwrite"]);
-    expect(buttons[0].hasAttribute("autofocus")).toBe(true);
-    expect(buttons.filter((b) => b.hasAttribute("autofocus"))).toHaveLength(1);
+    expect(buttons.filter((b) => b.hasAttribute("autofocus"))).toEqual([]);
+    expect(document.activeElement?.textContent).toContain("a.txt already exists");
+    expect(ow().textContent).toContain("/srv/a.txt");
     expect(buttons.at(-1)!.classList.contains("btn-danger")).toBe(true);
+  });
+
+  it("the question waits until its tab is visible", async () => {
+    const { container } = await setup();
+    container.inert = true;
+    container.setAttribute("inert", "");
+    await dragTo("Local", ["a.txt"], "Remote");
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    container.removeAttribute("inert");
+    const before = app.activeId;
+    app.activeId = "other";
+    await flush();
+    expect(ow().textContent).toContain("a.txt already exists");
+    app.activeId = before;
+  });
+
+  it("a name that is still being transferred is shown as queued, not as an empty file", async () => {
+    remote["/srv"] = [];
+    await setup({}, { sftp_upload: () => new Promise(() => {}) });
+    await dragTo("Local", ["a.txt"], "Remote");
+    await dragTo("Local", ["a.txt"], "Remote");
+    expect(ow().textContent).toContain("Already in the transfer queue");
+    expect(ow().textContent).not.toContain("0 B");
+  });
+
+  it("a folder moved within a side can only be skipped or renamed: folders are not merged there", async () => {
+    settings.overwriteDownload = "ask";
+    local["/home/me"].push(ent("/home/me/in", "dir"));
+    local["/home/me/in"] = [ent("/home/me/in/proj", "dir")];
+    await setup();
+    await fireEvent.click(rowIn("Local", "proj"));
+    await fireEvent.keyDown(gridOf("Local"), { key: "x", ctrlKey: true });
+    await goTo("Local", "/home/me/in");
+    await fireEvent.keyDown(gridOf("Local"), { key: "v", ctrlKey: true });
+    await flush();
+    expect(ow().textContent).not.toContain("Folders are merged");
+    const usable = within(ow()).getAllByRole("button").filter((b) => !(b as HTMLButtonElement).disabled);
+    expect(usable.map((b) => b.textContent?.trim() || b.getAttribute("aria-label"))).toEqual(["Close", "Skip", "Rename"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  });
+
+  it("only the items not queued yet are reported when the panel goes away at a question", async () => {
+    const { unmount } = await setup();
+    await dragTo("Local", ["a.txt", "c.txt"], "Remote");
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    await flush();
+    unmount();
+    await flush();
+    expect(toasts.map((x) => x.message)).toEqual([expect.stringMatching(/^c\.txt was not transferred/)]);
   });
 
   it("closing with Esc counts as skip", async () => {
@@ -1021,6 +1116,8 @@ describe("FileManager: overwrite rule and dialog options", () => {
     // c.txt (older, skipped) comes first: the count goes with the enqueue
     await uploadSel(["c.txt", "a.txt"]);
     expect(transfers.map((x) => [x.name, x.skippedByPolicy])).toEqual([["a.txt", 1]]);
+    // Said at once as well: the job may fail or be removed before its row shows it
+    expect(toasts.map((x) => x.message)).toEqual(["1 skipped"]);
     transfers.splice(0);
     // a.txt is queued first: the later skip updates it
     await uploadSel(["a.txt", "c.txt"]);
@@ -1033,6 +1130,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
     await uploadSel(["a.txt"]);
     expect(transfers).toEqual([]);
     expect(ipc.called("sftp_upload")).toBe(false);
+    expect(toasts.map((x) => x.message)).toEqual(["1 skipped"]);
   });
 
   it("default rule 'rename': uploads under a new name", async () => {
@@ -1150,6 +1248,18 @@ describe("FileManager: single panel", () => {
       { connId: "c1", localPath: "C:\\y\\f.txt", remotePath: "/srv/f.txt" },
       { connId: "c1", localPath: "/x/proj/", remotePath: "/srv/proj" },
     ]);
+  });
+
+  it("Upload files goes into the folder shown when the picker opened", async () => {
+    remote["/other"] = [];
+    const { ipc } = await setup({ layout: "single" });
+    let pick!: (paths: string[]) => void;
+    dialogOpen.mockReturnValueOnce(new Promise((r) => (pick = r)));
+    await fireEvent.click(screen.getByRole("button", { name: "Upload files" }));
+    await goTo("Remote", "/other");
+    pick(["/x/e.txt"]);
+    await flush();
+    expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/e.txt"]);
   });
 
   it("no upload when file selection is cancelled or fails", async () => {
@@ -1362,6 +1472,35 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
   });
 
+  it("its commands act on the pane focused last and are listed only while the file manager is in view", async () => {
+    const { container, ipc } = await setup();
+    const has = (id: ActionId) => commandItems().some((i) => i.action === id);
+    const run = async (id: ActionId) => {
+      runAction(id);
+      await flush();
+    };
+    expect(has("newFolder")).toBe(true);
+    expect(has("fileCopy")).toBe(false);
+    await fireEvent.focusIn(gridOf("Local"));
+    await fireEvent.click(rowIn("Local", "a.txt"));
+    await run("fileFocus");
+    expect(document.activeElement).toBe(gridOf("Local"));
+    await run("fileCopy");
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm upload" })).getByRole("button", { name: uploadCount(1) }));
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toHaveLength(1);
+    // Already in the list: the other side
+    gridOf("Local").focus();
+    await run("fileFocus");
+    expect(document.activeElement).toBe(gridOf("Remote"));
+    await run("newFolder");
+    expect(screen.getByRole("dialog", { name: "New folder" })).toBeTruthy();
+    container.dataset.tabPanel = "t1";
+    app.activeId = "t2";
+    expect(has("newFolder")).toBe(false);
+    app.activeId = null;
+  });
+
   it("dual-panel arrow buttons are disabled without a selection and show a count badge with one", async () => {
     await setup();
     const upBtn = screen.getByRole("button", { name: "Upload" }) as HTMLButtonElement;
@@ -1515,6 +1654,82 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect(ipc.called("sftp_remove")).toBe(false);
   });
 
+  it("a move that finished over a new connection after a reconnect keeps its source and says so", async () => {
+    settings.confirmTransfer = false;
+    let finish!: () => void;
+    const { ipc, unmount } = await setup({}, { sftp_download: () => new Promise<void>((r) => (finish = r)), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    unmount();
+    transfers[0].connId = "c2";
+    finish();
+    await flush();
+    expect(ipc.called("sftp_remove")).toBe(false);
+    expect(toasts.map((x) => x.message)).toEqual(["“b.txt” was transferred but not removed from the server: the connection was replaced during the transfer."]);
+  });
+
+  it("a move that ends after the panel switched to another server deletes on its own connection only", async () => {
+    settings.confirmTransfer = false;
+    let finish!: () => void;
+    const { ipc, rerender } = await setup({}, { sftp_download: () => new Promise<void>((r) => (finish = r)), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    await rerender({ connId: "c2" });
+    finish();
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/srv/b.txt", recursive: false }]);
+  });
+
+  it("a cut stays on offer when its transfer is cancelled, and ends once the move starts", async () => {
+    const { ipc } = await setup({}, { sftp_remove: () => {} });
+    const paste = () => fireEvent.keyDown(gridOf("Local"), { key: "v", ctrlKey: true });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "x", ctrlKey: true });
+    await paste();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm download" })).getByRole("button", { name: "Cancel" }));
+    await paste();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm download" })).getByRole("button", { name: "Download 1 item" }));
+    await flush();
+    expect(xfer(ipc, "sftp_download")).toHaveLength(1);
+    await paste();
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "Confirm download" })).toBeNull();
+  });
+
+  it("Copy differences leaves out hidden files the panes do not show", async () => {
+    localStorage.removeItem("xaxa.fm.showHidden");
+    settings.confirmTransfer = false;
+    local["/home/me"].push(ent("/home/me/.env"));
+    const { ipc } = await setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.focusIn(gridOf("Local"));
+    await fireEvent.click(screen.getByRole("button", { name: "Copy differences to remote" }));
+    await flush();
+    expect(ipc.argsOf("sftp_upload").map((a) => a.localPath)).not.toContain("/home/me/.env");
+    expect(ipc.argsOf("sftp_upload").map((a) => a.localPath)).toContain("/home/me/a.txt");
+  });
+
+  it("a mirror that fails halfway refreshes the pane it changed", async () => {
+    local["/home/me"] = [];
+    let removed = 0;
+    const { ipc } = await setup({}, { sftp_remove: () => (removed++ ? Promise.reject("busy") : undefined) });
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Sync preview" }));
+    await flush();
+    const mirror = screen.getByRole("dialog", { name: "Sync preview" });
+    await fireEvent.click(within(mirror).getByRole("button", { name: "Copy differences to remote" }));
+    await flush();
+    await fireEvent.click(within(mirror).getByRole("checkbox", { name: /Delete extra items at destination/ }));
+    await fireEvent.click(within(mirror).getByRole("button", { name: "Delete permanently (2)" }));
+    await flush();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm deletion" })).getByRole("button", { name: "Delete permanently" }));
+    await flush();
+    expect(within(mirror).getByRole("alert").textContent).toBe("busy");
+    expect(ipc.calls.map((c) => c.cmd).lastIndexOf("sftp_list") > ipc.calls.map((c) => c.cmd).lastIndexOf("sftp_remove")).toBe(true);
+  });
+
   it("moved sources that cannot be removed share one toast", async () => {
     settings.confirmTransfer = false;
     const { ipc } = await setup({}, { sftp_remove: () => Promise.reject("busy") });
@@ -1647,7 +1862,7 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
       expect(ipc.argsOf("fs_remove_moved")).toEqual(rule === "overwrite"
         ? [{ path: "/home/me/proj", files: ["/home/me/proj/kept.txt", "/home/me/proj/sub/deep.txt"], dirs: ["/home/me/proj", "/home/me/proj/sub"] }]
         : []);
-      if (rule === "overwrite") expect(toasts.at(-1)?.message).toContain("“proj” was not removed");
+      expect(toasts.at(-1)?.message).toContain("“proj” was not removed");
     },
   );
 

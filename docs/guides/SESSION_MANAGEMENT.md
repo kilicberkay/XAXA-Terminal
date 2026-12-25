@@ -12,6 +12,7 @@ XAXA Terminal organizes both remote infrastructure connections and local project
 
 - **9 Grid Layouts**: `1×1`, `2×1`, `1×2`, `3×1`, `2×2`, `2×2 main`, `2×3 main`, `3×2`, `3×3`. Panes inside a single tab can freely mix local shells and different SSH hosts.
 - **Tab Management**: Pin/unpin tabs (pinned tabs survive *Close others*, *Close to the right*, and *Close all*), color tags, inline rename (`Ctrl+Shift+F2`), drag-reorder, reopen last closed tab (`Ctrl+Shift+Y`), save/restore named workspaces, and drag a tab out to detach it into its own live `tab-N` window without dropping the PTY, SSH, or RDP/VNC stream.
+- **Walking Through Tabs**: `Ctrl+Shift+Left` / `Ctrl+Shift+Right` go to the tab on the left or right, also from a terminal. In the key menu, `T` and then the arrows do the same until `Enter` or `Esc`.
 - **Session Restore**: Reopens open tabs and (optionally) locally encrypted terminal scrollback on startup. Local panes reopen in their last working directory (including WSL distros).
 
 ## Multi-Exec with Production Guardrails
@@ -26,7 +27,7 @@ Broadcast keystrokes from one input to all joined panes in a split tab:
 Switch the sidebar to **Projects** to group local terminal panes by git repository root (or plain folder), including WSL repositories:
 
 - **Inline Git Header**: Displays branch, detached SHA, ahead/behind counts, uncommitted diff counts (`+insertions -deletions`), merge/rebase/cherry-pick state, linked worktrees, and local listening TCP port badges (Linux).
-- **Interactive Git Dialog**: Filter changed files, inspect Unified (Wrap on by default) or Split diffs, stage/unstage, discard with confirmation, commit, fetch/pull/push, switch branches, and create/remove/prune linked worktrees.
+- **Interactive Git Dialog** (`Ctrl+Shift+G`): Filter changed files, inspect Unified (Wrap on by default) or Split diffs, stage/unstage, discard with confirmation, commit, fetch/pull/push, create and switch branches, and create/remove/prune linked worktrees. Every action has a key, shown on its button or in its tooltip; the same letters work on a focused project in the sidebar.
 - **Pinned Projects & Recipes**: Pin up to 9 repositories to `Alt+1`–`Alt+9`, and save multi-pane **Workspace Recipes** (layout, working directories, shells, and optional per-pane startup commands with explicit confirmation).
 - **CLI Coding Agent Tracking (OSC 7501 + OSC 133)**: XAXA Terminal does **not** embed an LLM or cloud AI chat. Instead, it tracks local CLI agents running inside your terminal panes — **Claude Code**, **Codex**, **Antigravity**, **Gemini CLI**, **Aider**, **OpenCode**, **Cursor Agent**, **Amp**, and **Goose** — displaying `waiting` (permission/question/auth), `working`, `done`, `error`, and `idle` states on tabs, sidebar rows, and the status bar.
   - Press `Ctrl+Shift+A` to jump to the next waiting agent (even across detached XAXA windows) and `Ctrl+Shift+Backspace` to jump back.
@@ -44,6 +45,7 @@ Open the **Port Forwarding** view to manage tunnels on active SSH connections:
 
 ## Productivity Drawers
 
+- **Key Menu** (`Ctrl+Shift+K`): Shows the next key for every action that works right now ([all keys](KEYBOARD_SHORTCUTS.md#key-menu)).
 - **Command Palette** (`Ctrl+K` / `Ctrl+Shift+P`): Fuzzy search across open tabs, projects, saved profiles, snippets, actions, and shortcuts — or run quick-connect URIs directly.
 - **Snippets**: Vault-encrypted command templates with `{{variable}}` prompts, ranked by profile tags, runnable in one click or broadcast to tagged tabs.
 - **Clipboard History** (`Ctrl+Alt+Shift+V`): Device-local encrypted history of copies/pastes inside XAXA with search, pin, and save-as-snippet; filters out passwords, private keys, JWTs, tokens, password prompts, and concealed clipboard markers; auto-clears copied TOTP codes after 30 s.

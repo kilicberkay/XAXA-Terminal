@@ -17,5 +17,6 @@
   "tabMenu.notify": "M’avertir",
   "tabMenu.notifyActivity": "À chaque nouvelle sortie",
   "tabMenu.notifySilence": "Quand la sortie s’arrête (30 s)",
-  "tabMenu.notifyCommand": "Quand la commande se termine"
+  "tabMenu.notifyCommand": "Quand la commande se termine",
+  "tabMenu.open": "Menu de l’onglet"
 }

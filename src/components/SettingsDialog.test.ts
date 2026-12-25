@@ -244,7 +244,7 @@ describe("SettingsDialog", () => {
     await openCat("Terminal");
     await fireEvent.input(num("Font size"), { target: { value: "18" } });
     await fireEvent.keyDown(document.body, { key: "Escape" });
-    await tick();
+    await flush();
     expect(app.settingsOpen).toBe(false);
     expect(settings.fontSize).toBe(18);
   });
@@ -781,6 +781,41 @@ describe("SettingsDialog", () => {
     toasts.splice(0);
   });
 
+  it("Undo of Reset all leaves shortcuts that were set meanwhile alone", async () => {
+    settings.shortcuts = { newTab: "Ctrl+Shift+N", lock: "", closeTab: "Ctrl+Alt+Shift+U" };
+    toasts.splice(0);
+    render(SettingsDialog);
+    await openCat("Shortcuts");
+    await fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
+    settings.shortcuts.newTab = "Ctrl+Alt+Shift+U";
+    toasts.at(-1)!.action!.run();
+    expect(settings.shortcuts).toEqual({ newTab: "Ctrl+Alt+Shift+U", lock: "" });
+    settings.shortcuts = {};
+    toasts.splice(0);
+  });
+
+  it("nothing opens on top of the lock screen when the vault locks during a file picker or an update check", async () => {
+    app.vault = "unlocked";
+    settings.checkUpdates = true;
+    mockApi({ fs_read_text: () => '{"settings": {"fontSize": 21}}' });
+    let picked!: (p: string) => void;
+    vi.mocked(openFile).mockReturnValueOnce(new Promise<string>((r) => (picked = r)) as never);
+    let found!: (u: Update) => void;
+    vi.mocked(check).mockReturnValueOnce(new Promise<Update>((r) => (found = r)));
+    render(SettingsDialog);
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
+    await openCat("Backup & Restore");
+    await fireEvent.click(btn("Import settings"));
+    app.vault = "locked";
+    picked("/home/u/xaxa-settings.json");
+    found({ version: "99.0.0", currentVersion: "1.0.0" } as Update);
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "Import settings" })).toBeNull();
+    expect(updates.dialogOpen).toBe(false);
+    app.vault = "unlocked";
+  });
+
   it("categories are tabs: one tab stop, arrows/Home/End move and open, the panel is labelled by the tab", async () => {
     render(SettingsDialog);
     const tabs = within(screen.getByRole("tablist", { name: "Settings" })).getAllByRole("tab");
@@ -805,6 +840,8 @@ describe("SettingsDialog", () => {
     await fireEvent.keyDown(tabs.at(-1)!, { key: "Home" });
     await tick();
     expect(document.activeElement).toBe(tabs[0]);
+    await fireEvent.keyDown(tabs[0], { key: "Enter" });
+    expect(screen.getByRole("tabpanel").contains(document.activeElement)).toBe(true);
   });
 
   it("in a narrow window the tabs are horizontal and follow Left/Right", async () => {

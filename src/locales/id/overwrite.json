@@ -16,5 +16,6 @@
   "overwrite.applyRemaining": {
     "other": "Terapkan ke {count} konflik tersisa dalam transfer ini"
   },
-  "overwrite.closeSkipsAll": "Menutup dialog ini melewati item ini dan semua konflik yang tersisa."
+  "overwrite.closeSkipsAll": "Menutup dialog ini melewati item ini dan semua konflik yang tersisa.",
+  "overwrite.queued": "Sudah ada di antrean transfer"
 }

@@ -13,7 +13,7 @@
   "terminal.closePane": "Bölmeyi kapat",
   "terminal.searchPlaceholder": "Ara",
   "terminal.search": "Terminalde ara",
-  "terminal.searchTitle": "Ara (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Ara ({key:Ctrl+Shift+F})",
   "terminal.searchError": "hata",
   "terminal.caseSensitive": "Büyük/küçük harf duyarlı",
   "terminal.caseSensitiveShort": "Büyük/küçük harf",
@@ -21,7 +21,7 @@
   "terminal.regex": "Düzenli ifade",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Önceki eşleşme",
-  "terminal.prevMatchTitle": "Önceki (Shift+Enter)",
+  "terminal.prevMatchTitle": "Önceki ({key:Shift+Enter})",
   "terminal.nextMatch": "Sonraki eşleşme",
   "terminal.nextMatchTitle": "Sonraki (Enter)",
   "terminal.closeSearch": "Aramayı kapat",
@@ -113,6 +113,7 @@
   "terminal.riskyPasteBody": {
     "other": "Çoklu komut açık: bu sudo / rm -rf komutu {count} terminale gidecek."
   },
+  "terminal.riskyProdBody": "Bu bir üretim oturumu (kırmızı): komutlar onun üzerinde çalışır.",
   "terminal.pasteOneLineNote": "Satır sonları olmadan satırlar boşlukla birleştirilip tek komut olur; Enter'a basana kadar hiçbir şey çalışmaz.",
   "terminal.commandDoneMany": {
     "other": "{count} sekmede komut tamamlandı"
@@ -137,5 +138,6 @@
   "terminal.agentErrorMany": {
     "other": "Hatalı ajan sayısı: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Bölmeleri eşitle"
 }

@@ -8,6 +8,10 @@ export const NAME_MAX = 60;
 /** Never typed into a terminal from the compose field: a tab starts completion there, others are keys of their own */
 export const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 
+// shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
+export const RISKY_COMMAND =
+  /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*|reboot|shutdown|poweroff|mkfs(\.\w+)?|dd\s+if=|drop\s+(table|database)|truncate\s+table)(\s|$)/i;
+
 /** Translation key of the form error (shown via `t(key, { max: NAME_MAX })`); null if valid. Translation happens in the caller to keep the module pure. */
 export function snippetError(name: string, command: string): string | null {
   const n = name.trim();

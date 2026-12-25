@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
+import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectAccessibleNames } from "../test-utils";
 import DiffView from "./DiffView.svelte";
@@ -215,5 +216,23 @@ describe("DiffView", () => {
     const region = screen.getByRole("region", { name: "Server version / Local draft" });
     expect(region.querySelector(".whitespace-pre-wrap")).not.toBeNull();
     expectAccessibleNames(document.body);
+  });
+
+  it("a long file shows its first lines at once and the rest in steps", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      render(DiffView, { before: "", after: text(1000), beforeLabel: "HEAD", afterLabel: "Working tree" });
+      const shown = () => screen.getByRole("group", { name: "HEAD → Working tree" }).children.length;
+      expect(shown()).toBe(200);
+      screen.getByText("Lines added: 1000, removed: 0");
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(20);
+        flushSync();
+      }
+      expect(shown()).toBe(1000);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

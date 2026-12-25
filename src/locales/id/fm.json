@@ -196,12 +196,12 @@
   "fm.copyDifferencesTitle": "Menyalin item yang tidak ada, lebih baru, atau berbeda di sisi lain, dari panel yang terakhir Anda gunakan",
   "fm.noDifferences": "Tidak ada yang perlu disalin: tidak ada item yang hilang, lebih baru, atau berbeda di sisi ini.",
   "fm.bookmarkExists": "Folder ini sudah ada di markah.",
-  "fm.bookmarkAddTitle": "Markahi folder saat ini (Ctrl+D)",
+  "fm.bookmarkAddTitle": "Markahi folder saat ini ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "Buka markah ini",
   "fm.bookmarkUp": "Pindahkan {name} ke atas",
   "fm.bookmarkDown": "Pindahkan {name} ke bawah",
   "fm.bookmarkRemoveNamed": "Hapus markah {name}",
-  "fm.bookmarksEmpty": "Belum ada markah. Tekan Ctrl+D untuk memarkahi folder saat ini.",
+  "fm.bookmarksEmpty": "Belum ada markah. Tekan {key:Ctrl+D} untuk memarkahi folder saat ini.",
   "fm.bookmarkName": "Nama (opsional)",
   "fm.bookmarkNameHelp": "Tanpa nama, markah menampilkan foldernya.",
   "fm.bookmarkSave": "Simpan markah",
@@ -235,5 +235,15 @@
   "fm.mirrorBadName": "nama ini tidak dapat disinkronkan",
   "fm.mirrorOverwriteNewer": "Timpa juga berkas yang lebih baru di tujuan ({count})",
   "fm.mirrorDatesNotKept": "Server ini menyimpan waktu unggah, bukan tanggal berkas: berkas yang diunggah dianggap lebih baru di sana dan dilewati sampai Anda mengubahnya di sini.",
-  "fm.mirrorBadNames": "Beberapa nama tidak dapat dipakai di sisi lain. Ganti nama item itu atau tambahkan ke “{exclude}”."
+  "fm.mirrorBadNames": "Beberapa nama tidak dapat dipakai di sisi lain. Ganti nama item itu atau tambahkan ke “{exclude}”.",
+  "fm.moveSourceReconnected": "“{name}” sudah ditransfer tetapi tidak dihapus dari server: koneksi berganti selama transfer.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} sumber sudah ditransfer tetapi tidak dihapus dari server: koneksi berganti selama transfer."
+  },
+  "fm.pasteOtherConnection": "Item ini hanya dapat ditempel di koneksi asal penyalinannya.",
+  "fm.stoppedEarly": "Panel berkas ditutup sebelum semuanya selesai. Item yang belum diproses: {count}.",
+  "fm.dropBehindDialog": "Berkas yang dilepas diabaikan karena ada dialog yang terbuka. Tutup dialog itu lalu lepaskan lagi.",
+  "fm.focusList": "Ke daftar berkas / sisi lain",
+  "fm.copyOther": "Salin ke sisi lain",
+  "fm.moveOther": "Pindahkan ke sisi lain"
 }

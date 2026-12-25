@@ -736,10 +736,15 @@ fn run_git(mut cmd: Command, timeout: Duration, max: u64) -> CmdResult<Ran> {
         buf
     });
     let deadline = Instant::now() + timeout;
+    // Most calls take a few milliseconds: short naps first
+    let mut nap = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(nap);
+                nap = (nap * 2).min(Duration::from_millis(10));
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -2630,7 +2635,13 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
                 "--no-autostash",
                 "--no-recurse-submodules",
             ],
-            "push" => &["push", "--no-recurse-submodules"],
+            // The first push of a new branch creates it on the remote (git 2.37 and newer; older ones refuse as before)
+            "push" => &[
+                "-c",
+                "push.autoSetupRemote=true",
+                "push",
+                "--no-recurse-submodules",
+            ],
             _ => return Err("err.git.output".into()),
         };
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
@@ -3533,6 +3544,23 @@ mod tests {
         git_sync(s(&work), None, "push".into()).await.unwrap();
         let h2 = git_head(s(&work), None, None).await.unwrap().unwrap();
         assert_eq!((h2.ahead, h2.behind), (Some(0), Some(0)));
+
+        // A branch made here has no upstream yet: its first push creates it on the remote and tracks it
+        git_checkout(s(&work), None, "feature/new".into(), Some(true))
+            .await
+            .unwrap();
+        let pushed = git_sync(s(&work), None, "push".into()).await;
+        if !git(&work, &["-c", "push.autoSetupRemote=true", "push"]) {
+            eprintln!("git older than 2.37: first push skipped");
+            return;
+        }
+        pushed.unwrap();
+        assert!(git(
+            &remote,
+            &["rev-parse", "--verify", "refs/heads/feature/new"]
+        ));
+        let h3 = git_head(s(&work), None, None).await.unwrap().unwrap();
+        assert_eq!((h3.ahead, h3.behind), (Some(0), Some(0)));
     }
 
     /// Runs git in `dir`; false if git is not usable.
@@ -5046,6 +5074,23 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             .unwrap();
         let branches = git_branches(s(&repo), None).await.unwrap();
         assert!(branches.iter().any(|b| b.name == "feat/test" && b.current));
+        // Never an option; an existing name is refused with git's own words
+        for option in ["-f", "--orphan", "--detach", "-"] {
+            for create in [true, false] {
+                assert_eq!(
+                    git_checkout(s(&repo), None, option.into(), Some(create)).await,
+                    Err("err.git.branchName".into()),
+                    "{option}"
+                );
+            }
+        }
+        let taken = git_checkout(s(&repo), None, "main".into(), Some(true))
+            .await
+            .unwrap_err();
+        assert!(
+            taken.contains("main") && taken.contains("exists"),
+            "{taken}"
+        );
         crate::types::api_ts::assert_matches(
             "GitBranch",
             &serde_json::to_value(&branches[0]).unwrap(),

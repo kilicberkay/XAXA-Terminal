@@ -196,12 +196,12 @@
   "fm.copyDifferencesTitle": "从您上次使用的窗格中复制另一侧缺失、较新或不同的项目",
   "fm.noDifferences": "无需复制：此侧没有缺失、较新或不同的项目。",
   "fm.bookmarkExists": "这些文件夹已添加书签。",
-  "fm.bookmarkAddTitle": "为当前文件夹添加书签 (Ctrl+D)",
+  "fm.bookmarkAddTitle": "为当前文件夹添加书签 ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "打开此书签",
   "fm.bookmarkUp": "上移 {name}",
   "fm.bookmarkDown": "下移 {name}",
   "fm.bookmarkRemoveNamed": "移除书签 {name}",
-  "fm.bookmarksEmpty": "暂无书签。按 Ctrl+D 为当前文件夹添加书签。",
+  "fm.bookmarksEmpty": "暂无书签。按 {key:Ctrl+D} 为当前文件夹添加书签。",
   "fm.bookmarkName": "名称（可选）",
   "fm.bookmarkNameHelp": "未命名时，书签显示其文件夹。",
   "fm.bookmarkSave": "保存书签",
@@ -235,5 +235,15 @@
   "fm.mirrorBadName": "此名称无法同步",
   "fm.mirrorOverwriteNewer": "同时覆盖目标位置较新的文件（{count}）",
   "fm.mirrorDatesNotKept": "此服务器保存的是上传时间而不是文件自身的日期：已上传的文件在那里视为较新，在此处更改之前会被跳过。",
-  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。"
+  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。",
+  "fm.moveSourceReconnected": "“{name}”已传输，但未从服务器删除：传输期间连接已更换。",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} 个源项目已传输，但未从服务器删除：传输期间连接已更换。"
+  },
+  "fm.pasteOtherConnection": "这些项目只能粘贴到复制它们时所用的连接。",
+  "fm.stoppedEarly": "文件面板在全部完成之前已关闭。未处理的项目：{count} 个。",
+  "fm.dropBehindDialog": "由于有对话框打开，已忽略拖放的文件。请关闭对话框后重新拖放。",
+  "fm.focusList": "转到文件列表 / 另一侧",
+  "fm.copyOther": "复制到另一侧",
+  "fm.moveOther": "移动到另一侧"
 }

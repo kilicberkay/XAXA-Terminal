@@ -6,9 +6,11 @@ import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { DesktopAudioPlayer } from "../lib/desktopAudio";
 import { api } from "../lib/api";
-import { app, attachDesktopFrameSink, handleDesktopClosed, openRdp, openVnc, setRdpCapabilities, type Tab } from "../lib/app.svelte";
+import { answer, app, attachDesktopFrameSink, handleDesktopClosed, openRdp, openVnc, prompt, setRdpCapabilities, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import { parseRdpFile } from "../lib/rdpFile";
+import { LEADER_KEYS } from "../lib/leaderKeys";
+import { commandItems, runAction } from "./actions";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi } from "./test-utils";
 
@@ -422,6 +424,28 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("plugin:window|set_fullscreen").at(-1)).toEqual({ label: "main", value: false }));
   });
 
+  it("its commands have keys; the tooltips say how to release a screen that keeps them", async () => {
+    const m = mockApi({ vnc_key: () => undefined, vnc_set_view_only: () => undefined, desktop_set_keyboard_grab: () => undefined });
+    const tab = makeVncTab();
+    const { container } = render(DesktopTab, { tab });
+    const ids = () => commandItems().map((i) => i.action).filter((a) => a && LEADER_KEYS[a]?.startsWith("D "));
+    const full = () => screen.getByRole("button", { name: "Toggle fullscreen" }).title;
+    expect(ids()).toEqual(["fullScreen", "viewOnly", "screenshot", "ctrlAltDel", "disconnectDesktop"]);
+    expect(full()).toMatch(/\(Ctrl\+Shift\+K D F\)$/);
+    container.querySelector<HTMLElement>("textarea[data-desktop-capture]")!.focus();
+    await flush();
+    expect(full()).toContain("Ctrl+Alt+Home");
+    runAction("ctrlAltDel");
+    await waitFor(() => expect(m.argsOf("vnc_key").length).toBeGreaterThan(0));
+    runAction("viewOnly");
+    await flush();
+    expect(ids()).not.toContain("ctrlAltDel");
+    expect(container.querySelector("[data-desktop-capture]")).toBeNull();
+    expect(container.querySelector("canvas[data-desktop-view-only]")).toBeTruthy();
+    app.activeId = "other";
+    expect(ids()).toEqual([]);
+  });
+
   it("sends Ctrl+Alt+Del from the special keys menu", async () => {
     const m = mockApi({ vnc_key: () => undefined });
     const tab = makeVncTab();
@@ -548,27 +572,35 @@ describe("DesktopTab", () => {
     expect(m.argsOf("rdp_disconnect")).toEqual([]);
   });
 
-  it.each(["Yes", "No"])("types no command before the Run dialog is confirmed (%s)", async answer => {
+  it.each([true, false])("types no command before the Run dialog is confirmed (%s); No closes the Run box", async yes => {
     const m = mockApi({
-      "plugin:dialog|message": () => answer,
       rdp_key: () => undefined,
       rdp_type_text: () => undefined,
     });
     render(DesktopTab, { tab: makeRdpTab() });
     await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open PowerShell" }));
-    await waitFor(() => expect(m.argsOf("plugin:dialog|message")).toHaveLength(1));
-    expect(m.argsOf("rdp_type_text")).toEqual(answer === "Yes" ? [{connId: "r1", text:"powershell\n"}] : []);
+    await waitFor(() => expect(prompt.current).toMatchObject({ type: "confirm", title: expect.stringContaining("Win") }));
+    const winR = m.argsOf("rdp_key").length;
+    expect(m.argsOf("rdp_type_text")).toEqual([]);
+    answer(prompt.current!, yes);
+    await flush();
+    expect(m.argsOf("rdp_type_text")).toEqual(yes ? [{connId: "r1", text:"powershell\n"}] : []);
+    expect(m.argsOf("rdp_key").slice(winR)).toEqual(
+      yes ? [] : [true, false].map((down) => ({ connId: "r1", scancode: 1, extended: false, down })),
+    );
   });
 
   it.each(["microphone", "printers", "smartcards"] as const)("switching to view only with a redirected device asks first and can be cancelled (%s)", async (device) => {
-    const m = mockApi({ "plugin:dialog|message": () => "No", rdp_set_view_only: () => undefined });
+    const m = mockApi({ rdp_set_view_only: () => undefined });
     const tab = makeRdpTab();
     tab.rdpReq![device] = true;
     render(DesktopTab, { tab });
     await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
     await fireEvent.click(screen.getByRole("menuitemradio", { name: "View only" }));
-    await waitFor(() => expect(m.argsOf("plugin:dialog|message")).toHaveLength(1));
+    await waitFor(() => expect(prompt.current?.type).toBe("confirm"));
+    answer(prompt.current!, false);
+    await flush();
     expect(m.argsOf("rdp_disconnect")).toEqual([]);
     expect(m.argsOf("rdp_set_view_only")).toEqual([{connId: "r1", viewOnly:false}]);
   });
@@ -2331,6 +2363,49 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
     await waitFor(() => expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: Array(16).fill(97) }]));
+    await flush();
+    expect(toasts.map((x) => x.message)).toEqual(["Typing stopped before the end: the tab was left or the connection changed."]);
+  });
+
+  it("Type clipboard: line breaks are sent only after a confirmation; an empty clipboard and left out characters are said", async () => {
+    let text = "ls\nrm x\n";
+    const m = mockApi({ desktop_clipboard_read: () => text, vnc_type_keys: () => undefined, vnc_set_view_only: () => undefined });
+    render(DesktopTab, { tab: makeVncTab() });
+    const typeIt = async () => {
+      await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
+      await flush();
+    };
+    await typeIt();
+    expect(prompt.current).toMatchObject({ type: "confirm", title: "Paste 2 lines?" });
+    answer(prompt.current!, false);
+    await flush();
+    expect(m.called("vnc_type_keys")).toBe(false);
+    text = "";
+    await typeIt();
+    expect(toasts.at(-1)?.message).toBe("The clipboard has no text to type.");
+    text = "a\u0001b";
+    await typeIt();
+    expect(prompt.current).toBeNull();
+    expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: [97, 98] }]);
+    expect(toasts.at(-1)?.message).toBe("Clipboard typed; 1 character has no key and was left out.");
+  });
+
+  it("takes the keyboard when it comes to the front by itself; a tab that never connected can be cancelled", async () => {
+    mockApi({ vnc_set_view_only: () => undefined });
+    const tab = makeVncTab();
+    const { container, unmount } = render(DesktopTab, { tab });
+    await flush();
+    app.focusSeq++;
+    await flush();
+    expect(container.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.matches("canvas, textarea")).toBe(true);
+    unmount();
+
+    const waiting = makeVncTab({ connId: null, connecting: true, vncMeta: null });
+    render(DesktopTab, { tab: waiting });
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(app.tabs.some((x) => x.id === waiting.id)).toBe(false);
   });
 
   it("normalizes CRLF in VNC typeClipboard to a single Enter keysym (0xff0d)", async () => {
@@ -2349,6 +2424,8 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
 
+    await waitFor(() => expect(prompt.current?.type).toBe("confirm"));
+    answer(prompt.current!, true);
     await waitFor(() => {
       expect(m.argsOf("vnc_type_keys")).toEqual([{ connId: "v1", keysyms: [0x61, 0xff0d, 0x62] }]);
     });

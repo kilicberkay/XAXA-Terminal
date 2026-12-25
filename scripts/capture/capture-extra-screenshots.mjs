@@ -351,7 +351,7 @@ async function saveShot(filename, { require = [], name = filename } = {}) {
 async function profileMenu(name, item) {
   await click(d, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
   await click(d, label(`More actions: ${name}`));
-  await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+  await click(d, h.menuItem(item));
 }
 const profileRow = (name) => By.xpath(`//nav[@aria-label="Session list"]//span[normalize-space()="${name}"]`);
 
@@ -721,7 +721,7 @@ async function main() {
     const nginxCell = await visible(d, remoteCell("nginx.conf"));
     await nginxCell.click();
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Edit with review"]'));
+    await click(d, h.menuItem("Edit with review"));
     await visible(d, text("Draft pending"), { timeout: 20_000 });
     await click(d, button("Review changes"));
     const reviewTitle = "Remote file changes";
@@ -832,7 +832,7 @@ async function main() {
     const cfgCell = await visible(d, remoteCell("nginx.conf"));
     await cfgCell.click();
     await d.actions().sendKeys(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    const copyPathItem = await visibleNow(By.xpath('//*[@role="menuitem"][normalize-space()="Copy path"]'));
+    const copyPathItem = await visibleNow(h.menuItem("Copy path"));
     if (copyPathItem) await copyPathItem.click();
     await sleep(2600); // flush clipboard writes
     const webRowBtn = await visible(
@@ -931,8 +931,8 @@ async function main() {
     }
     await visible(d, text("4 selected"), { timeout: 10_000 });
     await click(d, button("Actions…"));
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Open all"]'));
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Tiled in one tab (multi-exec)"]'));
+    await click(d, h.menuItem("Open all"));
+    await click(d, h.menuItem("Tiled in one tab (multi-exec)"));
     await waitFor(async () => {
       if (await handleConnectDialogs()) return false;
       return (await visibleScreens()).length === 4;

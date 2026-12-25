@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import * as h from "./helpers.mjs";
+import { gitKeys, overwriteEach, tabKeys } from "./keys.mjs";
 
 const { By, Key, button, click, field, label, text, type, visible, waitFor } = h;
 
@@ -50,7 +51,7 @@ async function closeAllTabs() {
 async function profileMenu(name, item) {
   await click(d, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
   await click(d, label(`More actions: ${name}`));
-  await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+  await click(d, h.menuItem(item));
 }
 
 const profileRow = (name) => By.xpath(`//nav[@aria-label="Session list"]//span[normalize-space()="${name}"]`);
@@ -119,6 +120,26 @@ async function remotePaneReady() {
   return pane;
 }
 
+const fileCell = (side, name) => By.css(`table[aria-label="${side} file list"] td[title="${name}"]`);
+
+async function dragFile(from, to, name) {
+  const source = await visible(d, fileCell(from, name));
+  const target = await visible(d, label(`${to} files`));
+  const point = (element, fromBottom) => d.executeScript(`
+    const { left, top, width, height } = arguments[0].getBoundingClientRect();
+    return { x: Math.round(left + width / 2), y: Math.round(top + (arguments[1] ? height - arguments[1] : height / 2)) };
+  `, element, fromBottom);
+  // Below the rows: a drop on a folder's row goes into that folder
+  await d.actions().move(await point(source, 0)).press().move(await point(target, 60)).release().perform();
+}
+
+async function localPath(path) {
+  const pane = await visible(d, label("Local files"));
+  await pane.findElement(label("Edit path")).click();
+  const input = await type(d, label("Local path"), path);
+  await input.sendKeys(Key.ENTER);
+}
+
 /** Creates a folder on the server, checks it appears in the remote listing, then deletes it through the UI */
 async function remoteFolderRoundTrip(name) {
   const pane = await remotePaneReady();
@@ -153,6 +174,7 @@ async function connectDesktop(password) {
   await waitFor(
     async () => {
       if (await visibleNow(canvasLocator)) return true;
+      await d.sleep(500); // the app ignores an answer given within 400 ms of the previous prompt's
       if (await visibleNow(By.css(changed))) {
         const checkbox = await d.findElement(By.css(`${changed} input[type="checkbox"]`));
         if (!(await checkbox.isSelected())) await checkbox.click();
@@ -394,13 +416,13 @@ describe("XAXA Terminal (real app)", () => {
     // Shift+F10 opens the tab context menu without WebKitWebDriver's contextClick modifier bug
     await focusActiveTab();
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Pin tab"]'));
+    await click(d, h.menuItem("Pin tab"));
     await waitFor(async () => (await tabIds())[0] === lastId, { message: "pinned tab moved to index 0" });
     assert.match(await tabText(lastId), /\(Pinned\)/);
 
     await focusActiveTab();
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Unpin tab"]'));
+    await click(d, h.menuItem("Unpin tab"));
     await waitFor(async () => !/\(Pinned\)/.test(await tabText(lastId)), { message: "tab unpinned" });
 
     // Close the active tab and reopen it via Ctrl+Shift+Y (default reopenTab shortcut)
@@ -410,6 +432,16 @@ describe("XAXA Terminal (real app)", () => {
     await h.ctrlShift(d, "y");
     await waitFor(async () => (await d.findElements(tabs)).length === 3, { message: "closed tab reopened" });
     assert.ok((await tabIds()).some((id) => !remainingIds.has(id)));
+  });
+
+  step("keyboard: the key menu and Ctrl+Shift+arrows walk the tabs", async () => {
+    await closeAllTabs();
+    await tabKeys(d);
+  });
+
+  step("keyboard: new branch and its first push", async (context) => {
+    await gitKeys(d, context);
+    await closeAllTabs();
   });
 
   step("restore tabs: 2 local tabs come back after a restart", async () => {
@@ -456,6 +488,7 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
       await click(d, button("Connect"));
     }
     await visible(d, By.css('dialog[aria-label="Unknown host key"]'), { timeout: 30_000 });
+    await d.sleep(500); // the app ignores an answer given within 400 ms of the previous prompt's
     await click(d, button("Trust and connect"));
     // printf: same output whatever the remote user's shell (sh, bash, fish); the input does not contain "ssh-42".
     // Input typed before the shell opens is lost (a remote server is slower than local docker): retype until output arrives
@@ -505,35 +538,17 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     });
     mkdirSync(downloadDir);
     writeFileSync(join(local, name), payload);
-    const fileCell = (side) => By.css(`table[aria-label="${side} file list"] td[title="${name}"]`);
-    const drag = async (from, to) => {
-      const source = await visible(d, fileCell(from));
-      const target = await visible(d, label(`${to} files`));
-      const point = (element, fromBottom) => d.executeScript(`
-        const { left, top, width, height } = arguments[0].getBoundingClientRect();
-        return { x: Math.round(left + width / 2), y: Math.round(top + (arguments[1] ? height - arguments[1] : height / 2)) };
-      `, element, fromBottom);
-      // Below the rows: a drop on a folder's row goes into that folder
-      await d.actions().move(await point(source, 0)).press().move(await point(target, 60)).release().perform();
-    };
-    const localPath = async (path) => {
-      const pane = await visible(d, label("Local files"));
-      await pane.findElement(label("Edit path")).click();
-      const input = await type(d, label("Local path"), path);
-      await input.sendKeys(Key.ENTER);
-    };
-
     await click(d, label("Show local panel"));
     await localPath(local);
-    await drag("Local", "Remote");
+    await dragFile("Local", "Remote", name);
     const upload = await visible(d, By.css(uploadDialog));
     await upload.findElement(By.xpath('.//button[normalize-space()="Upload 1 item"]')).click();
-    await visible(d, fileCell("Remote"));
+    await visible(d, fileCell("Remote", name));
     await localPath(downloadDir);
-    await drag("Remote", "Local");
+    await dragFile("Remote", "Local", name);
     const download = await visible(d, By.css(downloadDialog));
     await download.findElement(By.xpath('.//button[normalize-space()="Download 1 item"]')).click();
-    await visible(d, fileCell("Local"));
+    await visible(d, fileCell("Local", name));
     assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
     await click(d, label("Show local panel"));
   });
@@ -562,7 +577,7 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     const cell = await visible(d, By.css(`table[aria-label="Remote file list"] td[title="${name}"]`));
     await cell.click();
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Edit with review"]'));
+    await click(d, h.menuItem("Edit with review"));
     await visible(d, text("Draft pending"));
     await click(d, button("Review changes"));
     const review = await visible(d, modal);
@@ -629,6 +644,62 @@ describe("FTP (real ProFTPD server)", { skip: skipFtp }, () => {
     await profileMenu("e2e-ftp", "FTP");
     await submitPassword(labPassword);
     await remoteFolderRoundTrip(dir);
+    await closeAllTabs();
+  });
+
+  step("3 dragged files that exist on the server: each one is asked about and replaced", async (context) => {
+    const local = mkdtempSync(join(tmpdir(), "xaxa-ftp-"));
+    context.after(() => rmSync(local, { recursive: true, force: true }));
+    cleanupAfter(context);
+    const back = join(local, "back");
+    const upload = join(local, "upload");
+    for (const folder of [back, upload]) mkdirSync(folder);
+    const names = ["a", "b", "c"].map((n) => `xaxa-ui-${process.pid}-${n}.txt`);
+    const write = (version) => names.forEach((name) => writeFileSync(join(upload, name), `${version} ${name}\n`));
+    const selectAll = async (side) => {
+      await click(d, By.xpath(`//table[@aria-label="${side} file list"]//tr[td[@title="${names[0]}"]]/td[2]`));
+      for (const name of names.slice(1)) {
+        const cell = await visible(d, By.xpath(`//table[@aria-label="${side} file list"]//tr[td[@title="${name}"]]/td[2]`));
+        await d.actions().keyDown(Key.CONTROL).click(cell).keyUp(Key.CONTROL).perform();
+      }
+    };
+    const send = async (from, to, title, confirm) => {
+      await selectAll(from);
+      await dragFile(from, to, names[0]);
+      const dialog = await visible(d, By.css(`dialog[aria-label="${title}"]`));
+      await dialog.findElement(By.xpath(`.//button[normalize-space()="${confirm}"]`)).click();
+    };
+
+    write("old");
+    await profileMenu("e2e-ftp", "FTP");
+    await submitPassword(labPassword);
+    await remotePaneReady();
+    await localPath(upload);
+    await send("Local", "Remote", "Confirm upload", "Upload 3 items");
+    for (const name of names) await visible(d, fileCell("Remote", name), { timeout: 30_000 });
+
+    write("new");
+    await send("Local", "Remote", "Confirm upload", "Upload 3 items");
+    await overwriteEach(d, names, (dialog) => dialog.findElement(By.xpath('.//button[normalize-space()="Overwrite"]')).click());
+
+    // The files on the server, read back
+    await localPath(back);
+    await waitFor(
+      async () => {
+        rmSync(back, { recursive: true, force: true });
+        mkdirSync(back);
+        await (await visible(d, label("Local files"))).findElement(label("Refresh")).click();
+        await waitFor(async () => !(await d.findElements(fileCell("Local", names[0]))).length, { message: "local folder empty" });
+        await send("Remote", "Local", "Confirm download", "Download 3 items");
+        for (const name of names) await visible(d, fileCell("Local", name), { timeout: 30_000 });
+        return names.every((name) => readFileSync(join(back, name), "utf8") === `new ${name}\n`);
+      },
+      { timeout: 60_000, interval: 1000, message: "all 3 files on the server are the new ones" },
+    );
+    await selectAll("Remote");
+    await d.actions().sendKeys(Key.DELETE).perform();
+    await click(d, button("Delete 3 items"));
+    await waitFor(async () => !(await d.findElements(fileCell("Remote", names[2]))).length, { timeout: 30_000, message: "remote files deleted" });
     await closeAllTabs();
   });
 });

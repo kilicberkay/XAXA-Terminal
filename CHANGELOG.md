@@ -4,6 +4,41 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.40]
+
+### Added
+
+- **A key menu for everything.** `Ctrl+Shift+K` (`⌘⇧K` on macOS) opens a small menu from anywhere, also from a terminal; the next one or two keys run an action: `G P` pulls, `G N` creates a branch, `T R` renames the tab, `F C` copies files to the other side. It has groups for Git, tabs, panes, files, sessions, transfers, side panels and remote desktops, lists only what works right now, and the leader key can be changed in Settings. `Z` in it runs the action of the last message, such as Undo.
+- **Moving between tabs with the arrows**: `Ctrl+Shift+Left` / `Ctrl+Shift+Right`, or `T` in the key menu and then the arrows. Text fields and remote screens keep these keys. On every tab strip the arrows, `Home` and `End` move, `Enter` or `Down` goes into the content.
+- **Git changes by keyboard**: `Ctrl+Shift+G` opens the changes of the current project. In the dialog the arrows choose a file, `Space` stages, `Enter` opens the diff, `D` discards after a question, and the letters of the Git group work alone. They also work on a focused project in the sidebar.
+- **New branch**: in the Git changes dialog, the project menu and the key menu. The project menu also has Pull and Push.
+- **Keys are shown where the actions are**: in menus, tooltips, the command palette and the shortcut list, in the form of your system. File menus also have Copy, Cut and Paste.
+- **More in the command palette**: file, remote desktop and toolbar commands of the tab in view, all tabs, the active tab's menu, session search and quick connect.
+
+### Changed
+
+- A view-only remote screen lets the app's shortcuts through. While a remote screen keeps the keyboard, its toolbar says how to release it.
+- Reconnecting a live session and opening something else in a busy pane ask first in the same cases as closing a tab. So do more than 10 logins at once, and line breaks typed into a remote desktop.
+
+### Fixed
+
+- **File conflicts**: every conflict in a batch is asked about. Before, only the first was, and the rest were skipped. Files left out, also inside merged folders, are always reported with their number.
+- **Moving files** deletes the original only on the connection that copied it, and says when it was kept. When a closing panel cuts an action short, a message says how many items are left. Retry is offered only where it can help, and a file that already exists offers Overwrite.
+- **Unsaved text**: pressing `Esc` several times no longer closes the editor or a form without its question. What you type while a save runs is kept. An edit conflict leads to its review, also with the file panel closed.
+- **Double clicks**: a double click on Discard no longer deletes the file, one on X no longer throws a form away, and one on Trust no longer trusts the next server's key unread.
+- **Late answers**: a code, host key or restore that comes back late no longer touches the next dialog, and nothing opens over the lock screen.
+- **Tabs** survive a lock while they connect, a tiled tab stays when its first server fails, and dragging a tab or using its menu follows that tab when others close.
+- **Sessions**: group defaults, bulk delete and bulk edit survive a failed save and name what is left. A key or proxy password changed in the form takes effect on Save. A link or quick connect no longer changes an open form.
+- **Git**: the first push of a new branch works: it creates the branch on the remote and tracks it (Git 2.37 or newer). Worktree dialogs stay open while git works and say what happened. An unsent commit message is kept until the app closes.
+- **Terminal and Multi-exec**: a paste question in a hidden pane no longer blocks the shortcuts, a second paste keeps the first text, and a pane that reconnects joins the broadcast at the next line. Snippets with variables go to the terminal they were started for.
+- **Tunnels**: one that fails is reported without the Tunnels tab open, and the form no longer changes to another server.
+- **Undo**: a deleted snippet, session, clipboard entry or recipe can be brought back, also after its panel closed. Messages work while a dialog is open.
+- **Git changes with large files**: going from one file to the next no longer stalls. The lines in view are drawn first, the neighboring files are read ahead, and a file you come back to shows at once.
+- **Git changes: switching branches** asks for a choice from a menu. Before, an arrow key on the list was enough to check out another branch.
+- **Animations turned off in the system**: a terminal takes the keyboard again right after a tab switch. What you typed could be lost, often on remote and virtual Windows machines.
+- **Shortcuts** also work with keys that another program sends, such as macro or dictation software.
+- **Quitting**: installing an update asks the same question as closing the window.
+
 ## [0.9.39]
 
 ### Fixed

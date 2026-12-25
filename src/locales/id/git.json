@@ -21,6 +21,7 @@
   "git.newWorktree": "Worktree baru…",
   "git.newWorktreeTitle": "Worktree baru",
   "git.branchName": "Branch baru",
+  "git.branchField": "Nama branch",
   "git.base": "Mulai dari",
   "git.worktreeWhere": "Dibuat di folder {folder} di samping repositori lalu dibuka di tab baru.",
   "git.worktrees": "Worktree yang ada",
@@ -31,6 +32,8 @@
   "git.removeBody": "Folder {name} dihapus beserta file yang diabaikan (hasil build, dependensi). Branch tetap disimpan. git menolak jika ada perubahan yang belum di-commit.",
   "git.remove": "Hapus",
   "git.removed": "Worktree dihapus",
+  "git.removeFailed": "\"{name}\" tidak dihapus: {error}",
+  "git.removeFailedClosed": "\"{name}\" tidak dihapus, tetapi terminalnya sudah ditutup: {error}",
   "git.removeDirty": "{name} memiliki perubahan yang belum di-commit: commit atau buang dulu. Tidak ada terminal yang ditutup.",
   "git.branchKept": "Branch tetap disimpan: {error}",
   "git.closeAndRemove": "Tutup terminal dan hapus",
@@ -77,5 +80,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Kustom",
-  "git.customCommand": "Perintah"
+  "git.customCommand": "Perintah",
+  "git.branchCreated": "{name}: sekarang di branch baru {branch}",
+  "git.commit": "Commit"
 }

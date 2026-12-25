@@ -16,5 +16,6 @@
   "overwrite.applyRemaining": {
     "other": "Bu aktarımda kalan {count} çakışmaya da uygula"
   },
-  "overwrite.closeSkipsAll": "Bu pencereyi kapatmak bu öğeyi ve kalan tüm çakışmaları atlar."
+  "overwrite.closeSkipsAll": "Bu pencereyi kapatmak bu öğeyi ve kalan tüm çakışmaları atlar.",
+  "overwrite.queued": "Zaten aktarım kuyruğunda"
 }

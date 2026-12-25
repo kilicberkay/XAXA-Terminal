@@ -18,7 +18,7 @@ vi.hoisted(() => {
 
 import type { Profile } from "../lib/api";
 import { flushSync } from "svelte";
-import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
+import { answer, app, beforeLock, beforeQuit, prompt } from "../lib/app.svelte";
 import { history } from "../lib/history.svelte";
 import { settings } from "../lib/settings.svelte";
 import { pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
@@ -75,7 +75,11 @@ beforeEach(() => {
   toasts.length = 0;
 });
 
-afterEach(() => clearMocks());
+afterEach(async () => {
+  // A pending delete outlives the component
+  await Promise.all([...beforeLock].map((f) => f()));
+  clearMocks();
+});
 
 const nav = () => screen.getByRole("navigation", { name: "Session list" });
 const profileButton = (name: string) => within(nav()).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -237,24 +241,45 @@ describe("Sidebar — opening sessions", () => {
   });
 });
 
+describe("Sidebar — keyboard", () => {
+  it("Down goes from the view switch and from the search into the list; Home and End switch the view", async () => {
+    render(Sidebar);
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const list = screen.getByRole("navigation", { name: "Session list" });
+    radio("Connections").focus();
+    await fireEvent.keyDown(radio("Connections"), { key: "ArrowDown" });
+    expect(list.contains(document.activeElement)).toBe(true);
+    const search = document.getElementById("sessions-search")!;
+    search.focus();
+    await fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(list.contains(document.activeElement)).toBe(true);
+    const before = app.sidebarView;
+    await fireEvent.keyDown(radio("Connections"), { key: "Home" });
+    const first = app.sidebarView;
+    await fireEvent.keyDown(screen.getAllByRole("radio")[0], { key: "End" });
+    expect(new Set([first, app.sidebarView])).toEqual(new Set(["connections", "projects"]));
+    app.sidebarView = before;
+  });
+});
+
 describe("Sidebar — context menu", () => {
   it("right-click opens the menu; the first item gets focus; Esc closes it", async () => {
     render(Sidebar);
     await fireEvent.contextMenu(screen.getByText("web-1"));
     const menu = screen.getByRole("menu");
-    const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
-      "SSH terminal",
+      "SSH terminal Enter",
       "SFTP",
-      "Edit",
-      "Duplicate",
+      "Edit F2",
+      "Duplicate Ctrl+D",
       "Add to favorites",
       "Color label",
       "Copy ssh command",
       "Copy host",
       "Move to group…",
       "Remove from group",
-      "Delete",
+      "Delete Delete",
     ]);
     expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "SSH terminal" }));
     await fireEvent.keyDown(menu, { key: "Escape" });
@@ -428,11 +453,21 @@ describe("Sidebar — delete with Undo", () => {
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }, { id: "p1" }]);
   });
 
-  it("unmounting and quitting commit a pending delete", async () => {
+  it("hiding the sidebar keeps Undo; quitting commits the delete, also while it is hidden", async () => {
     const { unmount } = render(Sidebar);
     await deleteViaMenu("nas");
     unmount();
     await vi.advanceTimersByTimeAsync(0);
+    expect(ipc.called("profile_delete")).toBe(false);
+    undoToast()!.action!.run();
+    const again = render(Sidebar);
+    expect(within(nav()).getByRole("button", { name: /^nas/ })).toBeTruthy();
+
+    await deleteViaMenu("nas");
+    again.unmount();
+    render(Sidebar);
+    expect(within(nav()).queryByRole("button", { name: /^nas/ })).toBeNull();
+    await Promise.all([...beforeQuit].map((f) => f()));
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
   });
 
@@ -468,6 +503,20 @@ describe("Sidebar — delete with Undo", () => {
     expect(app.recent).toEqual(["p4"]);
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "delete failed"]]);
     expect(within(nav()).getByRole("button", { name: /^nas/ })).toBeTruthy();
+  });
+
+  it("a bulk delete goes on after a failure and says which session failed and how many are gone", async () => {
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_delete: ({ id }) => (id === "p2" ? Promise.reject("in use") : null),
+    });
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.keyDown(profileButton("nas"), { key: "Delete" });
+    await expire();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }, { id: "p4" }]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "1 of 2 sessions deleted. db-1: in use"]]);
   });
 
   it("the Delete key deletes the focused row, or the selection it belongs to", async () => {
@@ -905,8 +954,8 @@ describe("Sidebar — multi-select and grouping", () => {
     expect(actions.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(actions);
     expect(actions.getAttribute("aria-expanded")).toBe("true");
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(items).toContain("Delete (2)");
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toContain("Delete (2) Delete");
   });
 
   it("with multi-select the context menu shows bulk actions; Move to group saves the selection in order", async () => {
@@ -914,7 +963,7 @@ describe("Sidebar — multi-select and grouping", () => {
     await fireEvent.click(profileButton("db-1"));
     await fireEvent.click(profileButton("nas"), { ctrlKey: true });
     await fireEvent.contextMenu(screen.getByText("nas"));
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
       "Open all",
       "Color label",
@@ -924,7 +973,7 @@ describe("Sidebar — multi-select and grouping", () => {
       "Copy as ~/.ssh/config",
       "Move to group (2)…",
       "Remove from group",
-      "Delete (2)",
+      "Delete (2) Delete",
     ]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Move to group (2)…" }));
     const dlg = screen.getByRole("dialog", { name: "Move to group" });
@@ -999,7 +1048,7 @@ describe("Sidebar — multi-select and grouping", () => {
     ]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.keyDown(header(/^Üretim/), { key: "F10", shiftKey: true });
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
     expect(items).toEqual([
       "Connect all",
       "Select all",
@@ -1024,6 +1073,11 @@ describe("Sidebar — multi-select and grouping", () => {
     await flush();
     expect(ipc.called("profile_save")).toBe(false);
     expect(within(dlg).getByRole("alert").textContent).toContain('"Dev" already exists');
+    // Merge is where Save was: the second half of a double click (or a second Enter) does not answer
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(ipc.called("profile_save")).toBe(false);
+    await new Promise((r) => setTimeout(r, 420));
     await fireEvent.click(within(dlg).getByRole("button", { name: "Merge" }));
     await flush();
     expect(saves().map((p) => [p.id, p.group])).toEqual([
@@ -1147,7 +1201,7 @@ describe("Sidebar — multi-select and grouping", () => {
 describe("Sidebar — bulk actions and copy", () => {
   const saves = () => ipc.argsOf("profile_save").map((a) => a.profile as Record<string, unknown>);
   const header = (name: RegExp) => within(nav()).getByRole("button", { name });
-  const menuItems = () => within(screen.getAllByRole("menu").at(-1)!).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const menuItems = () => within(screen.getAllByRole("menu").at(-1)!).getAllByRole("menuitem").map((b) => b.textContent?.replace(/\s+/g, " ").trim());
   let writeText: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -1300,6 +1354,56 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(screen.getByRole("menuitem", { name: "Remove from favorites" })).toBeTruthy();
   });
 
+  it("two quick bulk actions both stay: the second one starts from what the first one saved", async () => {
+    let release = () => {};
+    const slow = new Promise<void>((done) => (release = done));
+    Object.assign(ipc, mockApi({
+      profiles_list: () => structuredClone(saved),
+      profile_save: async (a) => {
+        await slow;
+        const p = a.profile as Profile;
+        // As the backend does: the whole record is replaced
+        saved = saved.map((x) => (x.id === p.id ? { ...p, hasSecret: x.hasSecret } : x));
+        return p;
+      },
+    }));
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Red (production)" }));
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Add to favorites" }));
+    release();
+    await flush();
+    await flush();
+    for (const id of ["p2", "p4"]) expect(saved.find((p) => p.id === id)).toMatchObject({ color: "red", favorite: true });
+  });
+
+  it("Tiled opens the first 9 terminals and names the sessions it left out", async () => {
+    app.profiles = [
+      ...Array.from({ length: 11 }, (_, i) => prof({ id: `s${i}`, name: `srv-${String(i).padStart(2, "0")}` })),
+      prof({ id: "f", name: "files", protocol: "ftp", port: 21 }),
+    ];
+    render(Sidebar);
+    await selectAndOpenMenu("srv-00", ...app.profiles.slice(1).map((p) => p.name));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }));
+    expect(app.tabs[0].panes).toHaveLength(9);
+    expect(toasts.map((x) => x.message)).toEqual([expect.stringMatching(/^3 sessions not opened in the tiled tab: .*files.*\./)]);
+  });
+
+  it("Tiled with every login cancelled leaves neither the tab nor broadcast input behind", async () => {
+    app.multiExec = false;
+    mockApi({ profiles_list: () => saved, ssh_connect: () => Promise.reject("err.ssh.refused") });
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }));
+    await flush();
+    expect(app.tabs).toEqual([]);
+    expect(app.multiExec).toBe(false);
+  });
+
   it("Open all › Each in a new tab opens one tab per profile", async () => {
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas");
@@ -1402,6 +1506,24 @@ describe("Sidebar — bulk actions and copy", () => {
     ]);
   });
 
+  it("a bulk edit that failed for some sessions comes back for those, as typed", async () => {
+    app.vault = "unlocked";
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_save: ({ profile }) => ((profile as { id: string }).id === "p2" ? Promise.reject("disk full") : profile),
+    });
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit fields…" }));
+    const dlg = screen.getByRole("dialog", { name: "Edit 2 sessions" });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Add tags" }));
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Add tags" }), { target: { value: "web" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    const again = screen.getByRole("dialog", { name: /^Edit 1 session/ });
+    expect((within(again).getByRole("textbox", { name: "Add tags" }) as HTMLInputElement).value).toBe("web");
+  });
+
   it("bulk edit of the user name leaves S3 access keys and identity logins alone and says so", async () => {
     app.profiles = app.profiles.map((p) =>
       p.id === "p4" ? { ...p, protocol: "s3", username: "AKIAEXAMPLE", s3: { endpoint: "https://s3.example", region: "us-east-1", bucket: null, pathStyle: false } } : p,
@@ -1482,6 +1604,20 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(app.tabs).toEqual([]);
     await fireEvent.contextMenu(screen.getByText("nas"));
     expect(screen.queryByRole("menuitem", { name: "Go to session" })).toBeNull();
+  });
+
+  it("opening more than 10 sessions at once asks first", async () => {
+    app.profiles = Array.from({ length: 11 }, (_, i) => ({ ...structuredClone(PROFILES[0]), id: `m${i}`, name: `m-${i}`, group: "Many" }));
+    app.vault = "unlocked";
+    render(Sidebar);
+    for (const yes of [false, true]) {
+      await fireEvent.contextMenu(header(/^Many/));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Connect all" }));
+      expect(prompt.current).toMatchObject({ type: "confirm", title: "Open 11 sessions?" });
+      answer(prompt.current!, yes);
+      await flush();
+      expect(app.tabs).toHaveLength(yes ? 11 : 0);
+    }
   });
 
   it("group header: Set color for all, Connect all, Select all, New session in this group", async () => {
@@ -1804,6 +1940,32 @@ describe("Sidebar — group defaults", () => {
     expect(await rename(/^Dev/, "Test")).toMatchObject({ kind: "groups", defaults: { from: "Dev", to: "Test" } });
     credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" }, Spare: { username: "own" } } });
     expect(await rename(/^Üretim/, "Spare")).not.toHaveProperty("defaults");
+  });
+
+  it("defaults stay with the group while a session could not leave it", async () => {
+    app.vault = "unlocked";
+    history.loaded = true;
+    credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" } } });
+    ipc = mockApi({
+      profiles_list: () => saved,
+      profile_save: ({ profile }) => ((profile as { id: string }).id === "p2" ? Promise.reject("disk full") : profile),
+    });
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Remove group" })).getByRole("button", { name: "Remove group" }));
+    await flush();
+    expect(ipc.argsOf("profile_save")).toHaveLength(2);
+    expect(ipc.called("group_defaults_move")).toBe(false);
+
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename group" }));
+    const dlg = screen.getByRole("dialog", { name: "Rename group" });
+    await fireEvent.input(within(dlg).getByLabelText("Group name"), { target: { value: "Test" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(ipc.called("group_defaults_move")).toBe(false);
+    expect(history.events.at(-1)!.restore).not.toHaveProperty("defaults");
   });
 
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {

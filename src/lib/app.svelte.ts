@@ -54,7 +54,7 @@ import {
 import { tabWindow } from "./windowRole";
 import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
-import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
+import { CONTROL_CHARS, fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, RISKY_COMMAND, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { projectDir } from "./projectContext";
 import { dismiss, errorText, toast, toasts, UNDO_MS } from "./toast.svelte";
@@ -260,7 +260,7 @@ export function writeStore(key: string, value: string | null): boolean {
   }
 }
 const FOLLOW_KEY = "xaxa.follow";
-const MAX_PANES = 9;
+export const MAX_PANES = 9;
 /** Max panes in a single row (side by side or stacked); more switch to a grid */
 const MAX_LINE = 4;
 
@@ -574,6 +574,15 @@ export function lockVault(): void {
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
 let lockedEditor: typeof app.editor = null;
 
+/**
+ * Opens the profile editor for a request that can arrive while one is open (toast, link, quick connect). The open form
+ * stays: the dialog would ignore the new session but take over what its save does.
+ */
+function openEditor(editor: NonNullable<typeof app.editor>): void {
+  if (app.editor) toast(tr("profile.editorBusy", { name: editor.profile?.name ?? editor.draft?.name ?? "" }), "info");
+  else app.editor = editor;
+}
+
 /** ProfileDialog hands over its form when a lock closes it (the dialog would show vault data over the lock screen) */
 export function keepEditorForm(form: object): void {
   if (lockedEditor) lockedEditor.form = form;
@@ -616,7 +625,7 @@ function cancelPrompts(): void {
 }
 
 /** No vault is open (locked, or deleted and not set up again): the backend rejects connections and transfers */
-const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setup";
+export const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setup";
 
 /**
  * Deletes the vault and its contents; errors are thrown to the caller. The backend ends every live session (they belong
@@ -1240,7 +1249,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
+      openEditor({ profile: null, draft: { name: host, protocol: "rdp", host, port } });
       return true;
     }
     const hostPort = portGiven && port !== 3389 ? `${bracketHost(host)}:${port}` : host;
@@ -1261,7 +1270,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
+      openEditor({ profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } });
       return true;
     }
     const s3Req: S3ConnectRequest = {
@@ -1288,7 +1297,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
+      openEditor({ profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } });
       return true;
     }
     const webdavReq: WebDavConnectRequest = {
@@ -1312,7 +1321,7 @@ export function quickConnect(text: string): boolean {
       return true;
     }
     if (!username) {
-      app.editor = { profile: null, draft: { name: host, protocol, host, port } };
+      openEditor({ profile: null, draft: { name: host, protocol, host, port } });
       return true;
     }
     openQuickFtp(protocol, host, port, username, remote);
@@ -1326,7 +1335,7 @@ export function quickConnect(text: string): boolean {
     return true;
   }
   if (!username) {
-    app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
+    openEditor({ profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } });
     return true;
   }
   openQuickSsh(host, port, username, keyPath, sftp, sftp ? remote : undefined);
@@ -1365,7 +1374,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
       return;
     }
     if (!req.username) {
-      app.editor = { profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } };
+      openEditor({ profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } });
       return;
     }
     openQuickFtp(req.protocol, req.host, req.port, req.username, fmPaths);
@@ -1382,10 +1391,10 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     return;
   }
   if (!req.username) {
-    app.editor = {
+    openEditor({
       profile: null,
       draft: { name: req.host, host: req.host, port: req.port, ...(req.keyPath ? { auth: "key", keyPath: req.keyPath } : {}) },
-    };
+    });
     return;
   }
   openQuickSsh(req.host, req.port, req.username, req.keyPath, req.sftp, fmPaths);
@@ -1508,7 +1517,7 @@ const hasAgent = (pane: Pane): boolean => livePane(pane) && !!pane.agent && !pan
 const hasAgentTabs = (tabs: Tab[]): boolean => tabs.some((tab) => tab.panes.some(hasAgent));
 
 const hasLiveTabs = (tabs: Tab[]): boolean =>
-  tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected"));
+  tabs.some((t) => t.panes.some(livePane) || ((t.kind === "ssh" || t.kind === "vnc" || t.kind === "rdp") && tabStatus(t) === "connected"));
 
 /** Running agents and work that would be lost need confirmation regardless of the general close setting */
 export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
@@ -1516,6 +1525,12 @@ export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
 }
 
 let askingClose = false;
+
+/**
+ * The window can show an in-app question, which starts on Cancel. The native one, whose default button may be Yes, is
+ * for a locked vault and a window that is hidden or minimized.
+ */
+const canAskHere = (): boolean => !vaultClosed() && !document.hidden;
 
 /** beforeAsk runs only when the dialog is shown (quitting, which has its own guard) */
 async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?: () => Promise<void>): Promise<boolean> {
@@ -1525,11 +1540,11 @@ async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?
   askingClose = true;
   // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
   await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
+  const title = tr("tabs.confirmCloseTitle");
+  const body = work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody");
   try {
-    return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
-      title: tr("tabs.confirmCloseTitle"),
-      kind: "warning",
-    });
+    if (!beforeAsk && canAskHere()) return !!(await ask<boolean>({ type: "confirm", title, body, action: tr("tabMenu.close") }));
+    return await askDialog(body, { title, kind: "warning" });
   } catch (e) {
     console.error("Failed to ask before closing", e);
     return !work && !agent;
@@ -1610,21 +1625,35 @@ export const closeCost = () => ({
   work: pendingWork(null),
 });
 
+let askingQuit = false;
+
 /**
- * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
- * uses anymore (offline external edit drafts, kept editor text).
+ * The question before anything that ends the app (window close, tray Quit, update restart and install): asked like closing
+ * every tab. Everything is counted, also work of connections no tab uses anymore (offline external edit drafts, kept
+ * editor text) and the other windows. False also while it is already being asked.
  */
-export async function requestQuit(): Promise<void> {
-  // Close button and tray Quit can fire again while the dialog is open
-  if (quitting) return;
-  quitting = true;
+export async function confirmQuit(): Promise<boolean> {
+  if (askingQuit) return false;
+  askingQuit = true;
   try {
     // The window may be hidden in the tray: shown only when there is something to ask
     const others = [...otherWindows.values()];
     const live = hasLiveTabs(app.tabs) || others.some((w) => w.live);
     const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
     const agent = hasAgentTabs(app.tabs) || others.some((w) => w.agent || w.waiting || w.working);
-    if (!(await confirmLive(live, work, agent, api.appShow))) return;
+    return await confirmLive(live, work, agent, api.appShow);
+  } finally {
+    askingQuit = false;
+  }
+}
+
+/** Window close / tray Quit */
+export async function requestQuit(): Promise<void> {
+  // Close button and tray Quit can fire again while the dialog is open
+  if (quitting) return;
+  quitting = true;
+  try {
+    if (!(await confirmQuit())) return;
     await settleBeforeQuit();
     session.closing = true; // the tab windows go first: their tabs stay in the record
     await api.appQuit();
@@ -1696,6 +1725,7 @@ export function closeTab(id: string, remember = true): void {
   if (!tab) return;
   for (const p of tab.panes) cancelPaneCommand(p.id);
   tabErrorToasts.delete(id);
+  reopened.delete(id);
   if (remember) rememberClosed(tab);
   if (remember && (tabReq(tab) || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
@@ -2283,6 +2313,8 @@ export function duplicateTab(tab: Tab): void {
 const MAX_CLOSED = 10;
 export type ClosedTab = LaunchParams & { projectSpace?: boolean; renamed: boolean; color: ProfileColor | null };
 const closedTabs = $state<ClosedTab[]>([]);
+/** Tab id → what it was reopened from */
+const reopened = new Map<string, ClosedTab>();
 export const closedTabCount = (): number => closedTabs.length;
 
 type SecretField = "secret" | "saveSecret" | "jumpSecrets" | "proxySecret" | "saveProxySecret";
@@ -2321,17 +2353,28 @@ function closedSnapshot(tab: Tab): ClosedTab {
   };
 }
 
-function rememberClosed(tab: Tab): void {
-  if (tab.kind === "forwards") return;
-  closedTabs.push(closedSnapshot(tab));
+function pushClosed(snapshot: ClosedTab): void {
+  closedTabs.push(snapshot);
   if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
+}
+
+function rememberClosed(tab: Tab): void {
+  if (tab.kind !== "forwards") pushClosed(closedSnapshot(tab));
+}
+
+/** Closes a tab that never connected. One that was reopened can be reopened again: the next try is not an older tab */
+export function closeUnconnected(tab: Tab): void {
+  const again = reopened.get(tab.id);
+  closeTab(tab.id, false);
+  if (again) pushClosed(again);
 }
 
 /** Opens the most recently closed tab again with the same source, name and color */
 export function reopenClosedTab(): void {
   const src = closedTabs.pop();
   if (!src) return void toast(tr("tabs.noClosedTabs"));
-  reopenTab(src);
+  const tab = reopenTab(src);
+  if (tab) reopened.set(tab.id, src);
 }
 
 /** After a terminal closed: a new shell in the same place (what ran in it is gone) */
@@ -2340,7 +2383,7 @@ function offerReopen(run: () => void): void {
 }
 
 /** Opens a closed tab from its snapshot (reopen shortcut, History); secrets are asked for as usual */
-export function reopenTab(snapshot: ClosedTab): void {
+export function reopenTab(snapshot: ClosedTab): Tab | undefined {
   const src: ClosedTab = {
     ...snapshot,
     req: snapshot.req && { ...snapshot.req, secret: null, saveSecret: false },
@@ -2355,6 +2398,7 @@ export function reopenTab(snapshot: ClosedTab): void {
   if (src.projectSpace === true && tab.kind === "local") tab.projectSpace = true;
   if (src.renamed) renameTab(tab.id, src.title);
   if (src.color) tab.color = src.color;
+  return tab;
 }
 
 export const inProjects = (tab: Tab): boolean =>
@@ -2562,13 +2606,9 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
         action: tr("terminal.closeHiddenAction"),
       });
   if (!ok || !app.tabs.includes(tab)) return;
-  // The layout may have changed while the dialog was open: close the current hidden ones
-  const keep = tab.panes.slice(0, capacity(tab.layout));
-  const dropped = tab.panes.slice(keep.length).map(paneConn);
-  tab.panes = keep;
-  for (const c of new Set(dropped)) if (c) releaseConn(c);
-  if (!keep.some((p) => p.id === tab.focusedPane)) tab.focusedPane = keep[0].id;
-  if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
+  // Those the question was about and that are still hidden: the layout may have changed meanwhile
+  const now = hiddenPanes(tab);
+  for (const p of hidden) if (now.includes(p)) closePane(tab, p.id);
 }
 
 /** Closing the last pane asks as for closing the whole tab. `reopenToast`: offer to open the closed terminal again */
@@ -2699,6 +2739,13 @@ export function showProjects(): void {
   app.sidebarOpen = true;
   app.sidebarView = "projects";
   void tick().then(() => document.getElementById("projects-filter")?.focus());
+}
+
+/** The sessions view with the focus in its search or in Quick connect */
+export function showSessions(field: "sessions-search" | "quick-connect"): void {
+  app.sidebarOpen = true;
+  app.sidebarView = "connections";
+  void tick().then(() => document.getElementById(field)?.focus());
 }
 
 /** Where the last agent jump started; jumping back swaps it with the current place, so a second jump back returns */
@@ -3236,6 +3283,12 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   return true;
 }
 
+/** openInPane from the pane's menu: asks like closing the pane, whose shell and connection it replaces */
+export async function requestOpenInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<void> {
+  const ok = await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])), hasAgent(pane));
+  if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) await openInPane(tab, pane, target);
+}
+
 /** Opens the selected source in a new pane (empty cell or split); the pane closes if the SSH connection fails */
 export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
   if (target.kind !== "ssh") {
@@ -3361,6 +3414,24 @@ export function inputFor(modes: InputModes, data: string, paste: boolean): strin
   return key ? `\x1b${modes.appCursor ? "O" : "["}${key[1]}` : data;
 }
 
+/** Between two broadcast lines null; while one is typed, the shell each pane had when it began */
+let broadcastLine: Map<string, string | null> | null = null;
+
+/**
+ * The joined panes that have the whole line so far: one that reconnected in the middle of it waits for the next line.
+ * The pane typed into always has it: with a new shell there (after Ctrl+D, or `q` in less, no line had ended) a new line begins.
+ */
+function wholeLine(pane: Pane, members: Pane[], data: string, seen: boolean): Pane[] {
+  const shell = (p: Pane) => (p.connecting ? null : p.termId);
+  if (broadcastLine?.has(pane.id) && broadcastLine.get(pane.id) !== shell(pane)) broadcastLine = null;
+  // A terminal reply or mouse report does not begin a line
+  if (!seen && !broadcastLine) return members;
+  const line = (broadcastLine ??= new Map());
+  for (const p of members) if (!line.has(p.id)) line.set(p.id, shell(p));
+  if (/[\r\x03]$/.test(data)) broadcastLine = null;
+  return members.filter((p) => line.get(p.id) === shell(p));
+}
+
 /** seen: the data is the user's input, which answers a finished agent in every pane it reaches */
 function writeAll(targets: Pane[], data: string, seen = false, encode?: (pane: Pane) => string): void {
   for (const p of targets) {
@@ -3404,8 +3475,9 @@ export function sendInput(pane: Pane, data: string, broadcast = true, seen = fal
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   // The pane typed into counts even if its shell has ended
   if (seen) markAgentSeen(pane);
+  if (!app.multiExec) broadcastLine = null;
   if (!members.includes(pane)) return writeAll([pane], data, seen);
-  writeAll(members, data, seen, (p) => {
+  writeAll(wholeLine(pane, members, data, seen), data, seen, (p) => {
     const modes = p === pane ? undefined : paneActions.get(p.id)?.modes?.();
     return modes ? inputFor(modes, data, paste) : data;
   });
@@ -3420,7 +3492,8 @@ export async function runSnippet(
 ): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
-  if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
+  if (!tab || !pane?.termId) return toast(tr("session.openTerminalFirst"));
+  const { termId, exited } = pane;
   // For a command with {{variables}} the values are asked first
   const vars = snippetVars(command);
   if (vars.length) {
@@ -3428,12 +3501,18 @@ export async function runSnippet(
     if (!values) return;
     command = fillSnippet(command, values);
   }
-  // The tab or focus may have changed while the dialog was open: get the current focused pane again
-  const targetTab = activeTab();
-  const targetPane = targetTab && focusedPane(targetTab);
-  if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
+  // The question a paste of the same text gets on a production pane; a broadcast was confirmed by the caller
+  const lines = /[\r\n]/.test(command);
+  const risky = RISKY_COMMAND.test(command) || (lines && settings.confirmMultilinePaste);
+  if (risky && (execute || lines) && isProdPane(tab, pane) && !(broadcast && app.multiExec && pane.joined)) {
+    const title = name || tr("snippets.broadcastRun");
+    if (!(await ask<boolean>({ type: "confirm", title, body: tr("terminal.riskyProdBody"), action: tr("snippets.broadcastRun") }))) return;
+  }
+  // Another tab may be in front by now, or the terminal gone: the command goes where it was started or nowhere
+  if (!app.tabs.includes(tab) || !tab.panes.includes(pane) || pane.termId !== termId || pane.exited !== exited)
+    return toast(tr("snippets.targetGone"), "error");
   // A command run from a focused pane removed from the group must not go to the other servers
-  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast, true);
+  sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast, true);
   // Only the name: the command may hold the values typed for its {{variables}}
   record("snippet.run", name);
 }
@@ -3612,6 +3691,34 @@ export function disconnectSession(session: LiveSession): void {
   if (session.tabId) closeTab(session.tabId);
 }
 
+/** Where a saved session is open: its own tabs, and its panes in other tabs */
+export const profileSessions = (id: string): { tab: Tab; pane?: Pane }[] =>
+  app.tabs.flatMap((tab): { tab: Tab; pane?: Pane }[] =>
+    tabProfileId(tab) === id ? [{ tab }] : tab.panes.filter((p) => paneProfileId(tab, p) === id).map((pane) => ({ tab, pane })),
+  );
+
+/** Disconnects a saved session everywhere; terminals of other servers in the same tab stay open */
+export async function disconnectProfile(id: string): Promise<void> {
+  const open = profileSessions(id);
+  const own = (tab: Tab) => tab.panes.filter((p) => paneProfileId(tab, p) === id);
+  const mixed = open.filter((s) => !s.pane && own(s.tab).length < s.tab.panes.length).map((s) => s.tab);
+  const tabs = open.filter((s) => !s.pane && !mixed.includes(s.tab)).map((s) => s.tab);
+  const panes = [...open.filter((s) => s.pane), ...mixed.flatMap((tab) => own(tab).map((pane) => ({ tab, pane })))] as { tab: Tab; pane: Pane }[];
+  const list = panes.map((s) => s.pane);
+  const conns = connsClosedWith(tabs, list);
+  for (const tab of mixed) if (tab.connId) conns.add(tab.connId);
+  const live = hasLiveTabs(tabs) || mixed.some((tab) => tabStatus(tab) === "connected") || list.some(livePane);
+  if (!(await confirmLive(live, pendingWork(conns), hasAgentTabs(tabs) || list.some(hasAgent)))) return;
+  for (const tab of tabs) closeTab(tab.id);
+  for (const { tab, pane } of panes) if (tab.panes.includes(pane)) closePane(tab, pane.id);
+  for (const tab of mixed) {
+    const connId = tab.connId;
+    if (!connId || !app.tabs.includes(tab)) continue;
+    tab.connId = null;
+    trackConnClose(releaseConn(connId));
+  }
+}
+
 /** A connection closed for good: its transfers and kept editor text go with it (resolves after part cleanup) */
 function dropConn(connId: string): Promise<void> {
   for (let i = strandedEditors.length - 1; i >= 0; i--) if (strandedEditors[i].connId === connId) strandedEditors.splice(i, 1);
@@ -3702,6 +3809,18 @@ export function reconnectState(tab: Tab): "reconnect" | "force" | null {
   return null;
 }
 
+/** Reconnect from a menu: replacing a live connection ends every shell on it, in other tabs too, so it asks like closing them */
+export async function requestReconnect(tab: Tab): Promise<void> {
+  const { connId } = tab;
+  if (connId && reconnectState(tab) === "force") {
+    const panes = app.tabs.flatMap((t) => t.panes.filter((p) => paneConnId(t, p) === connId));
+    if (!(await confirmLive(panes.some(livePane), 0, panes.some(hasAgent)))) return;
+    // Closed or reconnected by itself while the question was open
+    if (!app.tabs.includes(tab) || tab.connId !== connId) return;
+  }
+  reconnectTab(tab);
+}
+
 /** Reconnects SSH/SFTP/FTP tabs; terminal tabs (local, telnet, serial) restart their ended panes */
 export function reconnectTab(tab: Tab): void {
   if (tab.kind === "ftp") void connectFtpTab(tab);
@@ -3718,6 +3837,11 @@ export function reconnectTab(tab: Tab): void {
  * session. Cancelling its prompt still closes it.
  */
 function keepsFailed(tab: Tab): boolean {
+  // The lock took the question away, the user did not cancel it. An interrupted session restore opens its tab again itself.
+  if (vaultClosed() && tab.restored !== "connecting") {
+    tab.lastError ??= tr("session.lockedWhileConnecting");
+    return true;
+  }
   if (tab.restored === "connecting" && tab.lastError) tab.restored = "kept";
   return tab.restored === "kept";
 }
@@ -3739,7 +3863,9 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId || !attachConn(tab, connId, req)) {
-    if (!tab.connId && !keepsFailed(tab)) closeTab(tab.id, false); // don't leave a tab that never connected
+    const kept = keepsFailed(tab);
+    // Don't leave a tab that never connected, unless panes with their own server are open in it
+    if (!tab.connId && !kept && !tab.panes.some((p) => p.source || p.connecting)) closeUnconnected(tab);
   } else {
     record("conn.open", tab.title, { target: paneTarget(tab) });
   }
@@ -3790,8 +3916,8 @@ function noteTabError(tabId: string, message: string): void {
 }
 
 /** The target password dialog of an own-connection tab (FTP, S3, WebDAV, VNC, RDP); saving needs a profile */
-const askTargetSecret = (tab: Tab, profileId: string | null, error: string | null) =>
-  ask<SecretAnswer>({ type: "secret", kind: "password", hop: "target", target: tab.title, error, canSave: !!profileId }, tab.id);
+const askTargetSecret = (tab: Tab, profileId: string | null, error: string | null, save: boolean) =>
+  ask<SecretAnswer>({ type: "secret", kind: "password", hop: "target", target: tab.title, error, canSave: !!profileId, save }, tab.id);
 
 /**
  * After an own-connection connect attempt: a tab closed meanwhile drops the new connection and a tab that never
@@ -3805,8 +3931,9 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, req: N
   if (!connId) {
     // vncMeta: a desktop tab that was connected and then disconnected by the user or the idle timeout
     // A remote desktop that failed stays with its error (wake the host, edit the profile, retry); a cancelled one closes
+    const kept = keepsFailed(tab);
     const keepError = (kind === "vnc" || kind === "rdp") && tab.lastError;
-    if (!tab.connId && !tab.vncMeta && !keepError && !keepsFailed(tab)) closeTab(tab.id, false);
+    if (!tab.connId && !tab.vncMeta && !keepError && !kept) closeUnconnected(tab);
     return;
   }
   const old = tab.connId;
@@ -3871,7 +3998,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
         if (raw.includes("err.ftp.auth")) {
           const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
           const showErr = askedSecret || !!profile?.hasSecret;
-          const a = await askTargetSecret(tab, base.profileId, showErr ? errorText(e) : null);
+          const a = await askTargetSecret(tab, base.profileId, showErr ? errorText(e) : null, saveSecret);
           if (!a) {
             connId = null;
             break;
@@ -3919,7 +4046,7 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -3971,7 +4098,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4202,7 +4329,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
           await api.vncTrustCert(res.host, res.port, res.fingerprint);
           continue;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4304,7 +4431,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
           await api.rdpTrustCert(res.host, res.port, res.fingerprint);
           continue;
         }
-        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null, saveSecret);
         if (!a) {
           connId = null;
           break;
@@ -4375,6 +4502,7 @@ export async function launchNativeRdp(
           target: label,
           error: refused ? tr("err.ssh.badPassword") : null,
           canSave: !!req.profileId,
+          save: cur.saveSecret,
         });
         if (!ans) return "cancelled";
         askSecret = false;
@@ -4571,7 +4699,7 @@ function showWarning(key: string, label: string | undefined, profileId: string |
     label ? `${FSI}${label}${PDI}: ${text}` : text,
     key.startsWith("err.x11.noCookie") ? "info" : "error",
     15000,
-    edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
+    edit && { label: tr("profile.editTitle"), run: () => openEditor({ profile: edit }) },
   );
 }
 
@@ -4580,7 +4708,10 @@ export async function handleSshSign(e: SignRequest): Promise<void> {
   if (!app.connections[e.connId]) return;
   let allow = false;
   if (app.vault === "unlocked") {
-    allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
+    const body = tr("profile.signConfirm", { host: e.host, key: e.fingerprint });
+    allow = canAskHere()
+      ? !!(await ask<boolean>({ type: "confirm", title: tr("profile.signTitle"), body, action: tr("profile.signAllow") }))
+      : await askDialog(body, { kind: "warning" }).catch(() => false);
   }
   await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
 }
@@ -5172,6 +5303,8 @@ function newRestoreProgress() {
     next: 0,
     activeId: null as string | null,
     pending: [] as { tabId: string; paneId: string; profileId: string }[],
+    /** Tabs left out: their session was deleted, or the entry is damaged */
+    skipped: 0,
   };
 }
 let restoreProgress = newRestoreProgress();
@@ -5452,6 +5585,7 @@ async function openSavedTabs(
     if (i < progress.next) continue;
     if (interrupted()) return true;
     progress.next = i + 1;
+    progress.skipped++; // until its tab is open
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
     const known = new Set(app.tabs.map((t) => t.id));
@@ -5489,10 +5623,12 @@ async function openSavedTabs(
       await pending;
       if (interrupted()) {
         if (!created()) progress.next = i;
+        progress.skipped--;
         return true;
       }
       tab = created();
     }
+    progress.skipped--; // a FreeRDP window needs no tab
     if (!tab) continue;
     if (!tab.connId && tab.connecting) tab.restored = "connecting";
     if (tab.kind === "local" || tab.kind === "ssh") {
@@ -5640,8 +5776,11 @@ addEventListener("storage", (e) => {
 /**
  * Saves the current open tabs and split-pane layouts as a new workspace. A taken name gets a number ("bash (2)").
  * At the limit the oldest workspace is dropped: returned so the caller can say so; undo() takes the save back.
+ * skipped: this window's tabs that are not in it (quick connections have no session to open again).
  */
-export function saveWorkspace(rawName: string): { ws: SavedWorkspace; dropped: SavedWorkspace | null; undo: () => void } | null {
+export function saveWorkspace(
+  rawName: string,
+): { ws: SavedWorkspace; dropped: SavedWorkspace | null; skipped: number; undo: () => void } | null {
   const base = rawName.trim().slice(0, 60);
   if (!base) return null;
   const snap = snapshot();
@@ -5665,7 +5804,8 @@ export function saveWorkspace(rawName: string): { ws: SavedWorkspace; dropped: S
     if (dropped && !workspaces.some((w) => w.id === dropped.id)) workspaces.push(dropped);
     persistWorkspaces();
   };
-  return { ws, dropped, undo };
+  const elsewhere = [...otherWindows.values()].reduce((n, w) => n + (w.tabs?.length ?? 0), 0);
+  return { ws, dropped, skipped: app.tabs.length + elsewhere - snap.tabs.length, undo };
 }
 
 /** Deletes a workspace; the returned undo puts it back in its place (null if not found) */
@@ -5684,8 +5824,11 @@ export function deleteWorkspace(id: string): (() => void) | null {
 export async function openWorkspace(id: string): Promise<boolean> {
   const ws = workspaces.find((w) => w.id === id);
   if (!ws || app.vault !== "unlocked") return false;
-  await openSavedTabs(ws.session);
-  return true;
+  const progress = newRestoreProgress();
+  const locked = await openSavedTabs(ws.session, progress);
+  const missing = progress.skipped + (locked ? ws.session.tabs.length - progress.next : 0);
+  if (missing) toast(tr("palette.workspaceMissing", { count: missing, name: ws.name }), "info", locked ? 0 : 10_000);
+  return !locked;
 }
 
 // ---- Connect flow and dialogs ----
@@ -5711,7 +5854,8 @@ export type Prompt =
   | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
   /** Answer: true (pin this certificate) or false */
   | { type: "tlsCert"; info: TlsCertInfo }
-  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
+  /** save: "Save to vault" as answered before a rejected secret; the dialog starts with it */
+  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean; save?: boolean }
   | {
       type: "interactive";
       hop: Hop;
@@ -5735,7 +5879,7 @@ class PromptState {
 export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
-function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
+export function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
   if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner) && !profileWaiters.has(owner))) {
     return Promise.resolve(null);
   }
@@ -5846,6 +5990,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
               error: res.status === "authFailed" ? errorText(res.message) : null,
               // The backend saves it to the target profile only (a jump host's proxy password: its own dialog)
               canSave: hop === "target" && !!base.profileId,
+              save: saveProxySecret,
             }, owner);
             if (!a) return null;
             proxySecret = a.secret;
@@ -5872,7 +6017,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
               tr("session.labeledError", { label: label(hop), error: errorText(res.message) }),
               "error",
               undefined,
-              profile && { label: tr("profile.editTitle"), run: () => (app.editor = { profile }) },
+              profile && { label: tr("profile.editTitle"), run: () => openEditor({ profile }) },
             );
             return null;
           }
@@ -5885,6 +6030,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
             // The contract has no field to save the jump host password: it is saved from that profile's own dialog
             canSave: hop === "target" && !!base.profileId,
+            save: hop === "target" && saveSecret,
           }, owner);
           if (!a) return null;
           if (hop === "jump") jumpSecrets = { ...jumpSecrets, [jumpId]: a.secret };

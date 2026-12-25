@@ -240,6 +240,30 @@ describe("ScreenshotAnnotator", () => {
     expect(onclose).toHaveBeenCalled();
   });
 
+  it("asks before unsaved annotations are discarded, not after they were copied", async () => {
+    const onclose = vi.fn();
+    const { container } = render(ScreenshotAnnotator, { imageUrl: "data:image/png;base64,source", onsave: vi.fn(), oncopy: vi.fn(), onclose });
+    const canvas = container.querySelector("canvas") as HTMLCanvasElement;
+    setupCanvasGeometry(canvas);
+    await waitFor(() => expect(ctx.drawImage).toHaveBeenCalled());
+    const draw = async (pointerId: number) => {
+      await fireEvent.pointerDown(canvas, { button: 0, pointerId, clientX: 50, clientY: 50 });
+      await fireEvent.pointerMove(canvas, { button: 0, pointerId, clientX: 200, clientY: 180 });
+      await fireEvent.pointerUp(canvas, { button: 0, pointerId, clientX: 200, clientY: 180 });
+    };
+    const close = () => fireEvent.click(screen.getByText("Close").closest("button")!);
+    await draw(1);
+    await close();
+    // The second half of a double click is no answer
+    await fireEvent.click(screen.getByText("Close").closest("button")!, { detail: 2 });
+    expect(onclose).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await close();
+    expect(onclose).toHaveBeenCalled();
+  });
+
   it("saves the source image while it is still loading instead of a blank canvas", async () => {
     globalThis.Image = class {
       onload: (() => void) | null = null;

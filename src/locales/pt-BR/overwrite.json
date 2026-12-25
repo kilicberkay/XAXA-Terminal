@@ -18,5 +18,6 @@
     "many": "Aplicar aos {count} de conflitos restantes desta transferência",
     "other": "Aplicar aos {count} conflitos restantes desta transferência"
   },
-  "overwrite.closeSkipsAll": "Fechar esta janela ignora este item e todos os conflitos restantes."
+  "overwrite.closeSkipsAll": "Fechar esta janela ignora este item e todos os conflitos restantes.",
+  "overwrite.queued": "Já está na fila de transferências"
 }

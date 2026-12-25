@@ -7,9 +7,10 @@
     draftRecipeFromProject,
     getRecipe,
     hasRecipeCommands,
+    saveRecipe,
     type ProjectRecipe,
   } from "../lib/projectRecipes.svelte";
-  import { toast } from "../lib/toast.svelte";
+  import { toast, UNDO_MS } from "../lib/toast.svelte";
   import type { MenuItem } from "./ContextMenu.svelte";
 
   const shown = $state<{
@@ -66,7 +67,10 @@
               danger: true,
               run: () => {
                 deleteRecipe(g.cwd!, distro);
-                toast(t("sidebar.recipeDeleted", { name: existing.name }), "info");
+                toast(t("sidebar.recipeDeleted", { name: existing.name }), "info", UNDO_MS, {
+                  label: t("common.undo"),
+                  run: () => void (getRecipe(g.cwd!, distro) ?? saveRecipe(existing)),
+                });
               },
             } satisfies MenuItem,
           ]
@@ -81,7 +85,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipeCommands, saveRecipe } from "../lib/projectRecipes.svelte";
+  import { recipeCommands } from "../lib/projectRecipes.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -123,6 +127,7 @@
   function handleSave(e: SubmitEvent): void {
     e.preventDefault();
     if (!shown.recipe) return;
+    const before = getRecipe(shown.recipe.path, shown.recipe.distro);
     const saved = saveRecipe({
       ...shown.recipe,
       name: recipeName.trim() || shown.recipe.name,
@@ -132,7 +137,10 @@
       })),
     });
     close();
-    toast(t("sidebar.recipeSaved", { name: saved.name }), "success");
+    const message = t("sidebar.recipeSaved", { name: saved.name });
+    // The project's earlier recipe was replaced
+    if (before) toast(message, "success", UNDO_MS, { label: t("common.undo"), run: () => void saveRecipe(before) });
+    else toast(message, "success");
   }
 
   function handleConfirm(runCommands: boolean): void {

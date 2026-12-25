@@ -104,7 +104,7 @@
   "settings.startMinimized": "Démarrer réduit dans la barre d’état",
   "settings.startMinimizedHelp": "Garde la fenêtre masquée dans la barre d’état au démarrage automatique.",
   "settings.confirmCloseTab": "Confirmer avant de fermer les onglets actifs",
-  "settings.confirmCloseTabHelp": "Demande confirmation avant de fermer un onglet avec un shell ou une session SSH active.",
+  "settings.confirmCloseTabHelp": "Demande confirmation avant de fermer un onglet avec un shell, une session SSH ou un bureau distant actif.",
   "settings.notifications": "Notifications de bureau",
   "settings.notifyDisconnect": "Déconnexion",
   "settings.notifyDisconnectHelp": "Notifie en cas de perte de connexion en arrière-plan.",
@@ -258,5 +258,9 @@
   "settings.desktopIdleActionHelp": "Choisissez un délai d’inactivité. Le verrouillage de l’écran est disponible en RDP interactif ; les sessions VNC et en lecture seule se déconnectent.",
   "settings.desktopGpuVideoUnavailable": "Le décodage vidéo par GPU nécessite FreeRDP 3. Cette installation utilise IronRDP.",
   "settings.displaySession": "Session d’affichage : {session}",
-  "settings.click": "Clic"
+  "settings.click": "Clic",
+  "settings.shortcutLeader": "Menu des touches",
+  "settings.shortcutGitChanges": "Modifications Git",
+  "settings.shortcutTabLeft": "Onglet de gauche",
+  "settings.shortcutTabRight": "Onglet de droite"
 }

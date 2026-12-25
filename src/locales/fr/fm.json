@@ -218,12 +218,12 @@
   "fm.copyDifferencesTitle": "Copie, depuis le dernier volet utilisé, les éléments absents, plus récents ou différents de l’autre côté",
   "fm.noDifferences": "Rien à copier : aucun élément absent, plus récent ou différent de ce côté.",
   "fm.bookmarkExists": "Ces dossiers ont déjà un signet.",
-  "fm.bookmarkAddTitle": "Ajouter un signet pour les dossiers actuels (Ctrl+D)",
+  "fm.bookmarkAddTitle": "Ajouter un signet pour les dossiers actuels ({key:Ctrl+D})",
   "fm.bookmarkOpenTitle": "Ouvrir ce signet",
   "fm.bookmarkUp": "Monter {name}",
   "fm.bookmarkDown": "Descendre {name}",
   "fm.bookmarkRemoveNamed": "Retirer le signet {name}",
-  "fm.bookmarksEmpty": "Aucun signet pour l’instant. Appuyez sur Ctrl+D pour ajouter les dossiers actuels.",
+  "fm.bookmarksEmpty": "Aucun signet pour l’instant. Appuyez sur {key:Ctrl+D} pour ajouter les dossiers actuels.",
   "fm.bookmarkName": "Nom (facultatif)",
   "fm.bookmarkNameHelp": "Sans nom, le signet affiche ses dossiers.",
   "fm.bookmarkSave": "Enregistrer le signet",
@@ -263,5 +263,15 @@
   "fm.mirrorBadName": "ce nom ne peut pas être synchronisé",
   "fm.mirrorOverwriteNewer": "Remplacer aussi les fichiers plus récents à la destination ({count})",
   "fm.mirrorDatesNotKept": "Ce serveur enregistre l'heure de l'envoi et non la date du fichier : les fichiers envoyés y sont considérés comme plus récents et sont ignorés jusqu'à leur modification ici.",
-  "fm.mirrorBadNames": "Certains noms ne sont pas utilisables de l’autre côté. Renommez ces éléments ou ajoutez-les à « {exclude} »."
+  "fm.mirrorBadNames": "Certains noms ne sont pas utilisables de l’autre côté. Renommez ces éléments ou ajoutez-les à « {exclude} ».",
+  "fm.moveSourceReconnected": "« {name} » a été transféré mais pas supprimé du serveur : la connexion a été remplacée pendant le transfert.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} sources ont été transférées mais pas supprimées du serveur : la connexion a été remplacée pendant le transfert."
+  },
+  "fm.pasteOtherConnection": "Ces éléments ne peuvent être collés que sur la connexion d’où ils ont été copiés.",
+  "fm.stoppedEarly": "Le panneau de fichiers s’est fermé avant la fin. Éléments non traités : {count}.",
+  "fm.dropBehindDialog": "Les fichiers déposés ont été ignorés car une boîte de dialogue est ouverte. Fermez-la et déposez-les à nouveau.",
+  "fm.focusList": "Aller à la liste des fichiers / à l’autre côté",
+  "fm.copyOther": "Copier vers l’autre côté",
+  "fm.moveOther": "Déplacer vers l’autre côté"
 }

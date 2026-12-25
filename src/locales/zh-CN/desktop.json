@@ -51,6 +51,12 @@
   "desktop.keyPrintScreen": "截屏键 (Print Screen)",
   "desktop.typeClipboard": "模拟键入剪贴板内容",
   "desktop.clipboardTyped": "已将剪贴板内容键入到远程",
+  "desktop.clipboardEmpty": "剪贴板中没有可键入的文本。",
+  "desktop.typeLines": "每个换行都会作为回车键入，远程命令提示符会逐行执行。",
+  "desktop.typeStopped": "键入提前停止：已离开标签页或连接已更改。",
+  "desktop.typeSkipped": {
+    "other": "已键入剪贴板内容；{count} 个没有对应按键的字符已略过。"
+  },
   "desktop.clipboardSync": "剪贴板同步",
   "desktop.clipboardSyncOn": "剪贴板同步已开启",
   "desktop.clipboardSyncOff": "剪贴板同步已暂停",
@@ -118,5 +124,6 @@
   "desktop.lockRequested": "已发送锁定请求",
   "desktop.clipboardTextOnly": "远程计算机上只能粘贴文本。在此处复制的图片和文件不会发送。",
   "desktop.resizeUnsupported": "此服务器无法在会话期间更改桌面大小。",
-  "desktop.clipboardUnsupported": "此会话没有共享剪贴板。"
+  "desktop.clipboardUnsupported": "此会话没有共享剪贴板。",
+  "desktop.sendCtrlAltDel": "发送 Ctrl+Alt+Del"
 }

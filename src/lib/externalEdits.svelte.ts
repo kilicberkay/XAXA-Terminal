@@ -3,7 +3,7 @@ import { api, onExternalEdit, type ExternalEditEvent, type ExternalEditStatus } 
 import { settings } from "./settings.svelte";
 import { t } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
-import { app, connTarget } from "./app.svelte";
+import { app, connTarget, focusPane, paneConnId } from "./app.svelte";
 import { endFileEdit, recordFileEdit, recordTooLargeEdit } from "./fileEdits";
 
 export interface ExternalEdit {
@@ -57,6 +57,18 @@ function keepVersion(e: ExternalEditEvent): void {
   // Binary: not kept and not recorded
 }
 
+/** The review opens in the connection's file panel: brings up the tab and panel, or undefined if they are in view */
+function reviewPlace(connId: string): (() => void) | undefined {
+  const tab = app.tabs.find((x) => x.connId === connId || x.panes.some((p) => paneConnId(x, p) === connId));
+  if (!tab || (tab.id === app.activeId && (tab.kind === "sftp" || tab.sidePanel))) return undefined;
+  return () => {
+    app.activeId = tab.id;
+    if (tab.kind !== "sftp") tab.sidePanel = true;
+    const pane = tab.panes.find((p) => paneConnId(tab, p) === connId);
+    if (pane) focusPane(tab, pane);
+  };
+}
+
 function listen(): Promise<unknown> {
   listening ??= onExternalEdit((e) => {
     if (e.status === "closed") {
@@ -97,7 +109,9 @@ function listen(): Promise<unknown> {
       toast(t("session.labeledError", { label: x.name, error: x.message }), "error");
     } else if (e.status === "conflict") {
       x.conflict = true;
-      toast(t("externalEdit.conflict", { name: x.name }), "info", 6000);
+      const show = reviewPlace(e.connId);
+      toast(t("externalEdit.conflict", { name: x.name }), "info", show ? undefined : 6000,
+        show && { label: t("fmEditor.reviewInspect"), run: show });
     } else if (e.status === "blocked") {
       // Re-sent after a failed overwrite: one toast per block
       if (!wasBlocked) toast(t("externalEdit.blocked", { name: x.name }), "info", 8000);

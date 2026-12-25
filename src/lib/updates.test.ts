@@ -428,6 +428,58 @@ describe("install", () => {
   });
 });
 
+describe("the quit question", () => {
+  const asked = () => io.of("plugin:dialog|message").length;
+  let app: typeof import("./app.svelte");
+  beforeEach(async () => {
+    app = await import("./app.svelte");
+    app.unsavedEditors.push("c1");
+  });
+  afterEach(() => void (app.unsavedEditors.length = 0));
+
+  it("Restart asks about unsaved work first, once", async () => {
+    let answer!: (v: string) => void;
+    io.handlers["plugin:dialog|message"] = () => new Promise((r) => (answer = r));
+    const first = m.restart();
+    await settle();
+    // Closing the window meanwhile is the same question
+    await app.requestQuit();
+    expect(asked()).toBe(1);
+    answer("No");
+    await first;
+    expect(h.relaunch).not.toHaveBeenCalled();
+    expect(io.of("app_quit")).toEqual([]);
+
+    io.handlers["plugin:dialog|message"] = () => "Yes";
+    await m.restart();
+    expect(h.relaunch).toHaveBeenCalledOnce();
+  });
+
+  it("the Windows install asks before it ends the app; the download is kept", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    io.handlers["plugin:dialog|message"] = () => "No";
+    const { u, fn, install } = fakeUpdate([{ event: "Finished" }]);
+    m.updates.available = u;
+    await m.downloadAndInstall();
+    expect(asked()).toBe(1);
+    expect(install).not.toHaveBeenCalled();
+    expect(m.updates.phase).toBe("ready");
+
+    io.handlers["plugin:dialog|message"] = () => "Yes";
+    await m.downloadAndInstall();
+    expect(fn).toHaveBeenCalledOnce();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  it("elsewhere the install does not end the app and does not ask", async () => {
+    const { u, install } = fakeUpdate([]);
+    m.updates.available = u;
+    await m.downloadAndInstall();
+    expect(asked()).toBe(0);
+    expect(install).toHaveBeenCalledOnce();
+  });
+});
+
 describe("restart", () => {
   it("calls relaunch", async () => {
     await m.restart();

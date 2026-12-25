@@ -153,6 +153,18 @@ describe("hand-off", () => {
     await moving;
   });
 
+  it("the new window goes again when the tab closed while it opened", async () => {
+    a.io.handlers.tab_window_open = () => "tab-3";
+    const tab = localTab("t1");
+    const moving = tw.moveTabToWindow(tab);
+    await settle();
+    a.closeTab(tab.id);
+    await a.io.emit("tab-window-ready", "tab-3");
+    await moving;
+    expect(emitsTo("tab-move")).toEqual([]);
+    expect(a.io.of("tab_window_close")).toEqual([{ label: "tab-3" }]);
+  });
+
   it("a tab that moves here does not join Multi command by itself", async () => {
     const moved = a.packTab(localTab("t1"));
     expect(moved.tab.panes[0].joined).toBe(true);

@@ -4,7 +4,7 @@
   import { tick, untrack } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
-  import { app, loadShells } from "../lib/app.svelte";
+  import { app, loadShells, vaultClosed } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { history } from "../lib/history.svelte";
   import { AVAILABLE, isRtl, locale, t } from "../lib/i18n.svelte";
@@ -282,7 +282,7 @@
     focusRow(row);
   }
 
-  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends */
+  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends, Enter goes into the category */
   // Narrow window: the tabs lie on top (matches the @xl container query below); arrows follow the tab direction
   const NARROW_REM = 36;
   let layoutEl: HTMLDivElement | undefined = $state();
@@ -297,6 +297,11 @@
   });
 
   function tabKey(e: KeyboardEvent, i: number): void {
+    if (e.key === "Enter" || (narrow && e.key === "ArrowDown")) {
+      e.preventDefault();
+      panel?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      return;
+    }
     const n = visibleCategories.length;
     const nextKey = narrow ? (isRtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
     const prevKey = narrow ? (isRtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
@@ -433,7 +438,10 @@
     try {
       const path = await openFile({ title: t("settings.importSettings"), multiple: false, directory: false, filters: settingsFilters() });
       if (typeof path !== "string") return;
-      importPreview = previewSettingsImport(await api.fsReadText(path));
+      const preview = previewSettingsImport(await api.fsReadText(path));
+      // Locked while the file picker was open: a dialog would open on top of the lock screen
+      if (vaultClosed()) return;
+      importPreview = preview;
       if (!importPreview) toast(t("settings.importInvalid"), "error");
     } catch (e) {
       toast(errorText(e), "error");
@@ -563,7 +571,7 @@
           : updates.newer
             ? `${t("update.installed")} ${t("update.newerAfterRestart", { version: updates.newer })}`
             : t("update.installed");
-      if (u) updates.dialogOpen = true;
+      if (u && !vaultClosed()) updates.dialogOpen = true;
     } catch (e) {
       toast(t("settings.updateCheckFailed", { error: errorText(e) }), "error");
     }
@@ -1509,7 +1517,12 @@
                     recording = null;
                     toast(t("settings.shortcutsResetDone"), "info", UNDO_MS, {
                       label: t("common.undo"),
-                      run: () => Object.assign(settings.shortcuts, prev),
+                      // Not over a shortcut set meanwhile, nor onto keys taken meanwhile
+                      run: () => {
+                        const now = { ...settings.shortcuts };
+                        const taken = Object.values(now);
+                        Object.assign(settings.shortcuts, Object.fromEntries(Object.entries(prev).filter(([k, v]) => !(k in now) && !(v && taken.includes(v)))));
+                      },
                     });
                   }}
                 >

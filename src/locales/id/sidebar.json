@@ -92,10 +92,14 @@
     "other": "{count} sesi diperbarui"
   },
   "sidebar.updatedPartial": "{done} dari {count} sesi diperbarui: {error}",
+  "sidebar.deletedPartial": "{done} dari {count} sesi dihapus. {error}",
   "sidebar.copied": "Disalin ke papan klip",
   "sidebar.openAll": "Buka semua",
   "sidebar.openEachTab": "Masing-masing di tab baru",
   "sidebar.openTiled": "Berdampingan dalam satu tab (multi-eksekusi)",
+  "sidebar.tiledLeftOut": {
+    "other": "{count} sesi tidak dibuka di tab berubin: {names}. Satu tab memuat hingga 9 terminal SSH atau Telnet."
+  },
   "sidebar.bulkEdit": "Edit kolom…",
   "sidebar.bulkEditTitle": {
     "other": "Edit {count} sesi"
@@ -110,6 +114,10 @@
   "sidebar.copySshCommand": "Salin perintah ssh",
   "sidebar.copyHost": "Salin host",
   "sidebar.connectAll": "Hubungkan semua",
+  "sidebar.openManyTitle": {
+    "other": "Buka {count} sesi?"
+  },
+  "sidebar.openManyBody": "Masing-masing terbuka di tab sendiri, dan semuanya masuk sekaligus.",
   "sidebar.selectAll": "Pilih semua",
   "sidebar.colorAll": "Atur warna untuk semua",
   "sidebar.newSessionInGroup": "Sesi baru di grup ini",

@@ -23,6 +23,7 @@
   "git.newWorktree": "Nouvel arbre de travail…",
   "git.newWorktreeTitle": "Nouvel arbre de travail",
   "git.branchName": "Nouvelle branche",
+  "git.branchField": "Nom de la branche",
   "git.base": "À partir de",
   "git.worktreeWhere": "Créé dans le dossier {folder} à côté du dépôt, puis ouvert dans un nouvel onglet.",
   "git.worktrees": "Arbres de travail existants",
@@ -33,6 +34,8 @@
   "git.removeBody": "Le dossier {name} est supprimé avec ses fichiers ignorés (résultats de compilation, dépendances). La branche est conservée. git refuse s'il reste des modifications non validées.",
   "git.remove": "Supprimer",
   "git.removed": "Arbre de travail supprimé",
+  "git.removeFailed": "« {name} » n’a pas été supprimé : {error}",
+  "git.removeFailedClosed": "« {name} » n’a pas été supprimé, mais ses terminaux ont été fermés : {error}",
   "git.removeDirty": "{name} contient des modifications non validées : validez-les ou annulez-les d'abord. Aucun terminal n'a été fermé.",
   "git.branchKept": "La branche a été conservée : {error}",
   "git.closeAndRemove": "Fermer les terminaux et supprimer",
@@ -81,5 +84,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Personnalisé",
-  "git.customCommand": "Commande"
+  "git.customCommand": "Commande",
+  "git.branchCreated": "{name} : maintenant sur la nouvelle branche {branch}",
+  "git.commit": "Commit"
 }

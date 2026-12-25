@@ -4,7 +4,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectResult, Profile } from "./api";
 import { OSC7_HOOK } from "./shell";
 import { type Snippet } from "./snippets";
-import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { answering, deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -162,6 +162,87 @@ describe("broadcast input", () => {
     await cancelled;
     await settle();
     expect(writes()).toEqual([["t3", "systemctl restart nginx && journalctl -u nginx\r"]]);
+  });
+
+  it("runSnippet: after its questions the command goes to the terminal it was started for, or nowhere", async () => {
+    const [p1] = threePanes();
+    const [one, two] = a.app.tabs;
+    a.app.activeId = one.id;
+    const started = a.focusedPane(one)!;
+    const run = a.runSnippet("echo {{x}}", true);
+    a.app.activeId = two.id;
+    a.answer(a.prompt.current!, { x: "1" });
+    await run;
+    await settle();
+    expect(writes()).toEqual([[started.termId, "echo 1\r"]]);
+
+    a.app.activeId = one.id;
+    a.focusPane(one, p1);
+    const gone = a.runSnippet("echo {{x}}", true);
+    a.closePane(one, p1.id);
+    a.answer(a.prompt.current!, { x: "2" });
+    await gone;
+    await settle();
+    expect(writes()).toHaveLength(1);
+    expect(lastToast()?.message).toBe("Not sent: the terminal it was meant for has closed.");
+  });
+
+  it("runSnippet: a shell that was restarted in its pane during the questions gets nothing", async () => {
+    const [p1] = threePanes();
+    a.app.activeId = a.app.tabs[0].id;
+    a.focusPane(a.app.tabs[0], p1);
+    const run = a.runSnippet("echo {{x}}", true);
+    a.setPaneTerm(p1, "t9");
+    a.answer(a.prompt.current!, { x: "1" });
+    await run;
+    await settle();
+    expect(writes()).toEqual([]);
+    expect(lastToast()?.message).toBe("Not sent: the terminal it was meant for has closed.");
+  });
+
+  it("runSnippet: a risky or multi-line command asks before it runs on a production pane", async () => {
+    threePanes();
+    a.setTabColor(tab(), "red");
+    expect(await answering(a, a.runSnippet("sudo reboot", true, "Reboot"), false)).toContain("production session");
+    expect(await answering(a, a.runSnippet("a\nb", false), false)).not.toBeNull();
+    expect(await answering(a, a.runSnippet("uptime", true), false)).toBeNull();
+    expect(await answering(a, a.runSnippet("sudo reboot", false), false)).toBeNull(); // only typed, not run
+    await answering(a, a.runSnippet("sudo reboot", true), true);
+    await settle();
+    expect(writes()).toEqual([["t3", "uptime\r"], ["t3", "sudo reboot"], ["t3", "sudo reboot\r"]]);
+  });
+
+  it("a pane that reconnects while a broadcast line is typed gets nothing until the next line", async () => {
+    const [p1, p2, p3] = threePanes();
+    a.setMultiExec(true);
+    for (const p of [p1, p2, p3]) a.setJoined(p, true);
+    a.app.tabs[0].layout = { cols: 2, rows: 1 };
+    a.sendInput(p1, "rm old", true, true);
+    await settle();
+    a.setPaneTerm(p2, "t2b");
+    for (const data of [".log\r", "ls\r"]) {
+      a.sendInput(p1, data, true, true);
+      await settle();
+    }
+    const got = (id: string) => writes().filter(([t]) => t === id).map(([, d]) => d);
+    expect(got("t1")).toEqual(["rm old", ".log\r", "ls\r"]);
+    expect(got("t3")).toEqual(["rm old", ".log\r", "ls\r"]);
+    expect(got("t2b")).toEqual(["ls\r"]);
+  });
+
+  it("the pane typed into gets a new line when its own shell was replaced in the middle of one (Ctrl+D)", async () => {
+    const [p1, p2, p3] = threePanes();
+    a.setMultiExec(true);
+    for (const p of [p1, p2, p3]) a.setJoined(p, true);
+    a.app.tabs[0].layout = { cols: 2, rows: 1 };
+    a.sendInput(p1, "\x04", true, true);
+    await settle();
+    a.setPaneTerm(p1, "t1b");
+    a.setPaneTerm(p2, "t2b");
+    a.sendInput(p1, "ls\r", true, true);
+    await settle();
+    const got = (id: string) => writes().filter(([t]) => t === id).map(([, d]) => d);
+    expect([got("t1b"), got("t2b"), got("t3")]).toEqual([["ls\r"], ["ls\r"], ["\x04", "ls\r"]]);
   });
 
   it("runSnippet: warns without a terminal", () => {
@@ -707,6 +788,7 @@ describe("quick connect", () => {
 
     const n = a.app.tabs.length;
     const draft = (text: string, d: Record<string, unknown>) => {
+      a.app.editor = null; // an open form is not replaced
       expect(a.quickConnect(text)).toBe(true);
       expect(a.app.editor).toEqual({ profile: null, draft: d });
     };

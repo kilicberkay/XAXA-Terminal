@@ -92,10 +92,14 @@
     "other": "已更新 {count} 个会话"
   },
   "sidebar.updatedPartial": "已更新 {done}/{count} 个会话：{error}",
+  "sidebar.deletedPartial": "已删除 {done}/{count} 个会话。{error}",
   "sidebar.copied": "已复制到剪贴板",
   "sidebar.openAll": "全部打开",
   "sidebar.openEachTab": "各自在新标签页中",
   "sidebar.openTiled": "在一个标签页中平铺（多终端同步）",
+  "sidebar.tiledLeftOut": {
+    "other": "{count} 个会话未在平铺标签页中打开：{names}。一个标签页最多容纳 9 个 SSH 或 Telnet 终端。"
+  },
   "sidebar.bulkEdit": "编辑字段…",
   "sidebar.bulkEditTitle": {
     "other": "编辑 {count} 个会话"
@@ -110,6 +114,10 @@
   "sidebar.copySshCommand": "复制 ssh 命令",
   "sidebar.copyHost": "复制主机",
   "sidebar.connectAll": "全部连接",
+  "sidebar.openManyTitle": {
+    "other": "打开 {count} 个会话？"
+  },
+  "sidebar.openManyBody": "每个会话都会在各自的标签页中打开，并同时登录。",
   "sidebar.selectAll": "全选",
   "sidebar.colorAll": "为全部设置颜色",
   "sidebar.newSessionInGroup": "在此分组中新建会话",

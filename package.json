@@ -1,6 +1,6 @@
 {
   "name": "xaxa-terminal",
-  "version": "0.9.39",
+  "version": "0.9.40",
   "description": "Local-only SSH, SFTP, FTP, S3, WebDAV, VNC, RDP and terminal client. No account. No cloud. No telemetry.",
   "author": "Berkay KILIÇ",
   "homepage": "https://github.com/kilicberkay/xaxa-terminal",

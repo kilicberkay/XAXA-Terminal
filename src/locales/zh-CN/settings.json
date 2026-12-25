@@ -104,7 +104,7 @@
   "settings.startMinimized": "启动时最小化到托盘",
   "settings.startMinimizedHelp": "自动启动时将窗口隐藏在系统托盘中。",
   "settings.confirmCloseTab": "关闭活动标签页前确认",
-  "settings.confirmCloseTabHelp": "关闭包含正在运行的 Shell 或 SSH 会话的标签页时请求确认。",
+  "settings.confirmCloseTabHelp": "关闭包含正在运行的 Shell、SSH 会话或远程桌面的标签页时请求确认。",
   "settings.notifications": "桌面通知",
   "settings.notifyDisconnect": "连接断开",
   "settings.notifyDisconnectHelp": "窗口在后台时连接断开时通知。",
@@ -256,5 +256,9 @@
   "settings.desktopIdleActionHelp": "选择空闲超时以启用此操作。交互式 RDP 支持锁屏；VNC 和仅查看会话将断开连接。",
   "settings.desktopGpuVideoUnavailable": "GPU 视频解码需要 FreeRDP 3。当前安装使用 IronRDP。",
   "settings.displaySession": "显示会话：{session}",
-  "settings.click": "点击"
+  "settings.click": "点击",
+  "settings.shortcutLeader": "按键菜单",
+  "settings.shortcutGitChanges": "Git 更改",
+  "settings.shortcutTabLeft": "左侧标签页",
+  "settings.shortcutTabRight": "右侧标签页"
 }

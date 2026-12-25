@@ -17,5 +17,6 @@
   "fmMenu.extractHere": "Распаковать сюда",
   "fmMenu.preview": "Просмотр",
   "fmMenu.showLinkTarget": "Показать цель ссылки",
-  "fmMenu.reveal": "Показать в файловом менеджере"
+  "fmMenu.reveal": "Показать в файловом менеджере",
+  "fmMenu.cut": "Вырезать"
 }

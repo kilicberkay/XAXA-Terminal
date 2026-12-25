@@ -1,8 +1,7 @@
 import { fireEvent, render } from "@testing-library/svelte";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
-import { app, openLocal, paneActions, workspaces } from "../lib/app.svelte";
+import { answer, app, openLocal, paneActions, prompt, quickConnect, workspaces } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { setCredentials } from "../lib/credentials.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
@@ -276,7 +275,6 @@ describe("CommandPalette", () => {
 
   it("Close tab asks for confirmation on a live tab; the tab stays if declined", async () => {
     settings.confirmCloseTab = true;
-    vi.mocked(ask).mockResolvedValue(false);
     openLocal(null);
     app.tabs[0].panes[0].termId = "t1";
     const { getByRole } = render(CommandPalette, { props: { open: true } });
@@ -286,9 +284,34 @@ describe("CommandPalette", () => {
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
-    expect(ask).toHaveBeenCalledOnce();
+    expect(prompt.current).toMatchObject({ type: "confirm", action: "Close" });
+    answer(prompt.current!, false);
+    await flush();
     expect(app.tabs).toHaveLength(1);
     settings.confirmCloseTab = false;
+  });
+
+  it("Reconnect (force) asks first on a running shell; its connection stays if declined", async () => {
+    const ipc = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c1" }) });
+    settings.confirmCloseTab = true;
+    try {
+      quickConnect("root@srv.example.com");
+      await flush();
+      app.tabs[0].panes[0].termId = "s1";
+      const { getByRole } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: "Reconnect (force)" } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      expect(prompt.current?.type).toBe("confirm");
+      answer(prompt.current!, false);
+      await flush();
+      expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+    } finally {
+      settings.confirmCloseTab = false;
+    }
   });
 
   it("Move to new window opens a tab window for a terminal tab; the main window offers no move back", async () => {
@@ -439,6 +462,22 @@ describe("CommandPalette", () => {
     } finally {
       platform.mockRestore();
     }
+  });
+
+  it("both lists show the key menu's keys: beside the shortcut in the shortcut list, instead of a missing one in the palette", async () => {
+    const caps = (o: Element) => [...o.querySelectorAll("kbd")].map((k) => k.textContent!.trim());
+    const list = render(CommandPalette, { props: { open: true, mode: "shortcuts" } });
+    await flush();
+    const row = (label: string) => list.getAllByRole("option").find((o) => o.textContent?.includes(label))!;
+    expect(caps(row("New local terminal tab"))).toEqual(["Ctrl+Shift+T", "Ctrl+Shift+K", "T", "N"]);
+    expect(caps(row("Push"))).toEqual(["Ctrl+Shift+K", "G", "Shift+P"]);
+    list.unmount();
+    await flush();
+    const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    await fireEvent.input(getByRole("combobox"), { target: { value: "History" } });
+    await flush();
+    expect(getAllByRole("option").map(caps)).toContainEqual(["Ctrl+Shift+K", "V", "H"]);
   });
 
   it("Shift+Enter on a profile opens an SFTP tab", async () => {

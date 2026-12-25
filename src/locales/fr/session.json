@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Ce nom de dossier ne peut pas être envoyé au terminal",
   "session.openTerminalFirst": "Ouvrez d’abord un terminal",
   "session.connectionLost": "{label} : connexion perdue",
+  "session.lockedWhileConnecting": "Le coffre a été verrouillé avant que la connexion soit prête",
   "session.connectionLostReason": "{label} : connexion perdue ({reason})",
   "session.terminalNotOpen": "Le terminal n’est pas ouvert",
   "session.saveLogTitle": "Enregistrer la session",

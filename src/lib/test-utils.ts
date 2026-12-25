@@ -91,6 +91,15 @@ export async function loadApp() {
 }
 export type AppCtx = Awaited<ReturnType<typeof loadApp>>;
 
+/** Answers the in-app question an action asks and waits for the action; the question's text, or null if it asked nothing */
+export async function answering(ctx: AppCtx, action: Promise<unknown>, yes: boolean): Promise<string | null> {
+  await settle();
+  const p = ctx.prompt.current;
+  if (p) ctx.answer(p, yes);
+  await action;
+  return p?.type === "confirm" ? p.body : null;
+}
+
 /** Silences module instances left from the previous test: closes tabs, flushes the pending session save */
 export async function disposeApp(ctx: AppCtx | undefined): Promise<void> {
   if (ctx) {

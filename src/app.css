@@ -826,6 +826,15 @@
   .modal[open] {
     animation: modal-in 160ms var(--ease-smooth);
   }
+  /* After a moment only: who knows the keys never sees the menu flash */
+  @media (prefers-reduced-motion: no-preference) {
+    .key-menu[open] {
+      animation: fade-in 80ms 200ms both;
+    }
+  }
+  .key-menu {
+    box-shadow: var(--shadow-pop);
+  }
   .modal[open]::backdrop {
     animation: fade-in 160ms var(--ease-smooth);
   }
@@ -877,7 +886,9 @@ html.theme-switching *::after {
   ::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not a tiny duration: every element would get one, also for the inherited visibility, and a shown tab would become
+       visible level by level, too late for the focus */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

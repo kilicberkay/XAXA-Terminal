@@ -24,6 +24,7 @@
   "git.newWorktree": "Новое рабочее дерево…",
   "git.newWorktreeTitle": "Новое рабочее дерево",
   "git.branchName": "Новая ветка",
+  "git.branchField": "Имя ветки",
   "git.base": "Начать с",
   "git.worktreeWhere": "Создаётся в папке {folder} рядом с репозиторием и открывается в новой вкладке.",
   "git.worktrees": "Существующие рабочие деревья",
@@ -34,6 +35,8 @@
   "git.removeBody": "Папка {name} удаляется вместе с игнорируемыми файлами (результаты сборки, зависимости). Ветка сохраняется. git откажется, если есть незафиксированные изменения.",
   "git.remove": "Удалить",
   "git.removed": "Рабочее дерево удалено",
+  "git.removeFailed": "«{name}» не удалено: {error}",
+  "git.removeFailedClosed": "«{name}» не удалено, но его терминалы закрыты: {error}",
   "git.removeDirty": "В {name} есть незафиксированные изменения: сначала зафиксируйте или отмените их. Терминалы не закрыты.",
   "git.branchKept": "Ветка сохранена: {error}",
   "git.closeAndRemove": "Закрыть терминалы и удалить",
@@ -83,5 +86,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "Своя",
-  "git.customCommand": "Команда"
+  "git.customCommand": "Команда",
+  "git.branchCreated": "{name}: теперь на новой ветке {branch}",
+  "git.commit": "Коммит"
 }

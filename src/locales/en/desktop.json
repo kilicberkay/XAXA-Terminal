@@ -51,6 +51,13 @@
   "desktop.keyPrintScreen": "Print Screen",
   "desktop.typeClipboard": "Type clipboard (keystrokes)",
   "desktop.clipboardTyped": "Clipboard typed to remote",
+  "desktop.clipboardEmpty": "The clipboard has no text to type.",
+  "desktop.typeLines": "Each line break is typed as Enter, so a remote command prompt runs the lines one by one.",
+  "desktop.typeStopped": "Typing stopped before the end: the tab was left or the connection changed.",
+  "desktop.typeSkipped": {
+    "one": "Clipboard typed; {count} character has no key and was left out.",
+    "other": "Clipboard typed; {count} characters have no key and were left out."
+  },
   "desktop.clipboardSync": "Clipboard sync",
   "desktop.clipboardSyncOn": "Clipboard sync enabled",
   "desktop.clipboardSyncOff": "Clipboard sync paused",
@@ -118,5 +125,6 @@
   "desktop.lockRequested": "Lock request sent",
   "desktop.clipboardTextOnly": "Only text can be pasted on the remote computer. Images and files copied here are not sent.",
   "desktop.resizeUnsupported": "This server cannot change the desktop size during a session.",
-  "desktop.clipboardUnsupported": "This session has no shared clipboard."
+  "desktop.clipboardUnsupported": "This session has no shared clipboard.",
+  "desktop.sendCtrlAltDel": "Send Ctrl+Alt+Del"
 }

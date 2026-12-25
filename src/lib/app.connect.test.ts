@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectRequest, ConnectResult, Profile, Protocol } from "./api";
 import type { Tab } from "./app.svelte";
-import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { answering, deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -206,10 +206,10 @@ describe("connected", () => {
     await a.openProfile(jump);
     a.io.handlers.ssh_sign_reply = () => null;
     a.app.vault = "unlocked";
-    a.io.handlers["plugin:dialog|message"] = () => "Yes";
-    await a.handleSshSign({ id: "s1", connId: "c1", host: "h", fingerprint: "SHA256:k" });
-    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
-    expect(a.io.of("ssh_sign_reply")).toEqual([{ id: "s1", allow: true }]);
+    const ask = () => a.handleSshSign({ id: "s1", connId: "c1", host: "h", fingerprint: "SHA256:k" });
+    expect(await answering(a, ask(), true)).toContain("SHA256:k");
+    await answering(a, ask(), false);
+    expect(a.io.of("ssh_sign_reply")).toEqual([{ id: "s1", allow: true }, { id: "s1", allow: false }]);
   });
 
   it("connect warnings: one labeled toast each, once per successful connect (noCookie is info, 15 s)", async () => {
@@ -994,6 +994,51 @@ describe("errors and dialog answers", () => {
     a.answer(second, { secret: "b", save: false });
     expect(await p).toBe("c1");
     expect(a.prompt.current).toBeNull();
+  });
+
+  it("a rejected password is asked again with its save choice", async () => {
+    script([
+      { status: "needSecret", kind: "password", hop: "target" },
+      { status: "authFailed", message: "wrong", hop: "target" },
+      connected,
+    ]);
+    const p = a.connectSsh(base(), "web-1");
+    await reply({ type: "secret", save: false }, { secret: "a", save: true });
+    await reply({ type: "secret", error: "wrong", save: true }, { secret: "b", save: true });
+    await p;
+    expect(reqs()[2]).toMatchObject({ secret: "b", saveSecret: true });
+  });
+
+  it("a lock takes the questions away but the waiting tabs stay with the reason, without secrets, and reconnect", async () => {
+    a.app.vault = "unlocked";
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
+    a.io.handlers.s3_connect = (args) =>
+      (args.req as { secret: string | null }).secret ? { status: "authFailed", message: "Access denied" } : { status: "needSecret" };
+    const s3: Profile = { ...jump, id: "s", name: "files", protocol: "s3", host: "192.0.2.10", port: 443 };
+    void a.openProfile(s3);
+    await reply({ type: "secret", target: "files" }, { secret: "typed-secret", save: true });
+    void a.openProfile({ ...jump, auth: "password" });
+    await settle();
+    expect(a.app.tabs).toHaveLength(2);
+
+    a.vaultLocked();
+    await settle();
+    expect(a.prompt.current).toBeNull();
+    expect(a.app.tabs.map((t) => [t.title, t.connecting, t.lastError])).toEqual([
+      ["files", false, "The vault was locked before the connection was ready"],
+      ["bastion", false, "The vault was locked before the connection was ready"],
+    ]);
+    expect(JSON.stringify(a.app.tabs)).not.toContain("typed-secret");
+
+    a.app.vault = "unlocked";
+    script([connected]);
+    await a.connectTab(a.app.tabs[1]!);
+    expect(a.app.tabs[1]).toMatchObject({ connId: "c1", lastError: null });
+    // Cancelling the question still closes a tab that never connected
+    void a.connectS3Tab(a.app.tabs[0]!);
+    await reply({ type: "secret", target: "files", save: false }, null);
+    await settle();
+    expect(a.app.tabs.map((t) => t.title)).toEqual(["bastion"]);
   });
 
   it("concurrent SSH prompts are queued FIFO; the second shows once the first is answered", async () => {

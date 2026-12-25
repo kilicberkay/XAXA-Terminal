@@ -12,6 +12,8 @@
   import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
+  import { actionKeys, viewAction } from "../../lib/leaderKeys";
+  import { keyHint } from "../../lib/settings.svelte";
   import { copyText, errorText } from "../../lib/toast.svelte";
   import {
     classify,
@@ -43,6 +45,7 @@
     restartTransfers,
     resumeAll,
     canOverwrite,
+    canRetryFailed,
     overwriteTransfer,
     resumeTransfer,
     resumeTransfers,
@@ -369,7 +372,7 @@
     resumeTransfers(failed);
   }
 
-  const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
+  const canRetry = (x: Transfer) => x.status === "cancelled" || canRetryFailed(x);
   /** Failed, with an automatic retry scheduled: still pausable and cancellable */
   const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
   /** S3/WebDAV cannot resume, so they offer only cancel */
@@ -454,6 +457,12 @@
     } else if (e.key.toLowerCase() === "r" && !mod) {
       e.preventDefault();
       retry(targets(x));
+    } else if (viewAction(e, "Q")) {
+      e.preventDefault();
+      const id = viewAction(e, "Q");
+      if (id === "pauseTransfers") (anyPausable ? pauseAll : resumeAll)(connId);
+      else if (id === "clearTransfers") clearTransfers(connId, "finished");
+      else if (id === "cancelTransfers" && activeN) cancelAllOpen = true;
     } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -476,7 +485,7 @@
     if (replaceable.length)
       items.push({ label: many(t("fm.overwrite"), replaceable), icon: "upload", run: () => replaceable.forEach((y) => overwriteTransfer(y.id)) });
     if (retryable.length)
-      items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retry(retryable) });
+      items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", keys: "R", run: () => retry(retryable) });
     const resumable = sel.filter((y) => stateOf(y) === "paused");
     if (sel.length > 1) {
       const running = sel.filter(pausable);
@@ -506,7 +515,7 @@
       if (canReveal(x)) items.push({ label: t("fmTransfers.reveal"), icon: "folder", run: () => reveal(x) });
     }
     const removable = sel.filter(isFinished);
-    if (removable.length) items.push({ label: many(t("fmTransfers.remove"), removable), icon: "trash", sep: true, run: () => remove(removable) });
+    if (removable.length) items.push({ label: many(t("fmTransfers.remove"), removable), icon: "trash", sep: true, keys: "Delete", run: () => remove(removable) });
     const cancellable = sel.filter(isActive);
     if (cancellable.length)
       items.push({
@@ -656,7 +665,7 @@
         </span>
       {/if}
       <div class="ms-auto flex shrink-0 items-center gap-1">
-        {#if failedN}
+        {#if failedN && list.some(canRetryFailed)}
           <button
             type="button"
             class="btn btn-ghost btn-xs"
@@ -674,7 +683,7 @@
             type="button"
             class="btn-icon size-6"
             aria-label={t("transferQueue.pauseAll")}
-            title={t("transferQueue.pauseAll")}
+            title={keyHint(t("transferQueue.pauseAll"), actionKeys("pauseTransfers"))}
             onclick={() => pauseAll(connId)}
           >
             <Icon name="pause" size={14} />
@@ -685,7 +694,7 @@
             type="button"
             class="btn-icon size-6"
             aria-label={t("transferQueue.resumeAll")}
-            title={t("transferQueue.resumeAll")}
+            title={keyHint(t("transferQueue.resumeAll"), actionKeys("pauseTransfers"))}
             onclick={() => resumeAll(connId)}
           >
             <Icon name="play" size={14} />
@@ -696,7 +705,7 @@
             type="button"
             class="btn btn-ghost btn-xs"
             aria-label={t("fmTransfers.clearFinished")}
-            title={t("fmTransfers.clearFinished")}
+            title={keyHint(t("fmTransfers.clearFinished"), actionKeys("clearTransfers"))}
             onclick={() => clearTransfers(connId, "finished")}
           >
             <Icon name="trash" size={12} />
@@ -708,7 +717,7 @@
             type="button"
             class="btn-icon size-6"
             aria-label={t("fmTransfers.cancelAll")}
-            title={t("fmTransfers.cancelAll")}
+            title={keyHint(t("fmTransfers.cancelAll"), actionKeys("cancelTransfers"))}
             onclick={() => (cancelAllOpen = true)}
           >
             <Icon name="x" size={14} />
@@ -1020,8 +1029,13 @@
                     {/each}
                   {/if}
                   <div class="flex flex-wrap items-center gap-1">
+                    {#if canOverwrite(x)}
+                      <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => overwriteTransfer(x.id)}>
+                        <Icon name="upload" size={12} />{t("fm.overwrite")}
+                      </button>
+                    {/if}
                     {#each info?.actions ?? [] as a (a)}
-                      {#if a === "retry"}
+                      {#if a === "retry" && canRetry(x)}
                         <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => retry([x])}>
                           <Icon name="refresh" size={12} />{t("transferQueue.retry")}
                         </button>
@@ -1208,7 +1222,7 @@
         <dt class="text-subtle">{t("fmTransfers.transferred")}</dt>
         <dd class="tabular-nums">{x.status === "done" ? size(x.total) : `${size(x.done)} / ${size(x.total)}`}</dd>
       {/if}
-      {#if x.files !== undefined}
+      {#if x.files !== undefined || x.skippedByPolicy}
         <dt class="text-subtle">{t("fmTransfers.fileList")}</dt>
         <dd class="flex flex-wrap items-center gap-x-3 tabular-nums">
           {#if okCount(x, failed) !== null}
@@ -1273,7 +1287,7 @@
           <Icon name="upload" size={14} />{t("fm.overwrite")}
         </button>
       {/if}
-      {#if x.status === "error"}
+      {#if canRetryFailed(x)}
         <button
           type="button"
           class="btn btn-primary btn-sm"

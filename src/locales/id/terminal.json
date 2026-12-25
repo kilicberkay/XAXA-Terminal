@@ -13,7 +13,7 @@
   "terminal.closePane": "Tutup panel",
   "terminal.searchPlaceholder": "Cari",
   "terminal.search": "Cari di terminal",
-  "terminal.searchTitle": "Cari (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Cari ({key:Ctrl+Shift+F})",
   "terminal.searchError": "kesalahan",
   "terminal.caseSensitive": "Cocokkan huruf besar/kecil",
   "terminal.caseSensitiveShort": "Aa",
@@ -21,7 +21,7 @@
   "terminal.regex": "Ekspresi reguler",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Kecocokan sebelumnya",
-  "terminal.prevMatchTitle": "Sebelumnya (Shift+Enter)",
+  "terminal.prevMatchTitle": "Sebelumnya ({key:Shift+Enter})",
   "terminal.nextMatch": "Kecocokan berikutnya",
   "terminal.nextMatchTitle": "Berikutnya (Enter)",
   "terminal.closeSearch": "Tutup pencarian",
@@ -113,6 +113,7 @@
   "terminal.riskyPasteBody": {
     "other": "Multi-eksekusi aktif: perintah sudo / rm -rf ini akan dikirim ke {count} terminal."
   },
+  "terminal.riskyProdBody": "Ini sesi produksi (merah): perintah dijalankan di sana.",
   "terminal.pasteOneLineNote": "Tanpa jeda baris, baris-baris digabung dengan spasi menjadi satu perintah; tidak ada yang berjalan sampai Anda menekan Enter.",
   "terminal.commandDoneMany": {
     "other": "Perintah selesai di {count} tab"
@@ -137,5 +138,6 @@
   "terminal.agentErrorMany": {
     "other": "Agen dengan galat: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Samakan ukuran panel"
 }

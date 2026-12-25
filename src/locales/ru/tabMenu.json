@@ -17,5 +17,6 @@
   "tabMenu.notify": "Уведомить меня",
   "tabMenu.notifyActivity": "При новом выводе",
   "tabMenu.notifySilence": "Когда вывод прекратится (30 с)",
-  "tabMenu.notifyCommand": "Когда команда завершится"
+  "tabMenu.notifyCommand": "Когда команда завершится",
+  "tabMenu.open": "Меню вкладки"
 }

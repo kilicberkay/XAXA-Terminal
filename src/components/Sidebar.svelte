@@ -1,5 +1,23 @@
+<script module lang="ts">
+  interface PendingDelete {
+    list: Profile[];
+    undo: () => void;
+  }
+  // Outside the component: the delete and its Undo go on while the sidebar is hidden
+  let hiddenIds = $state<string[]>([]);
+  let pendingDelete: PendingDelete | null = null;
+  let flushingDelete: Promise<void> = Promise.resolve();
+  let flushHook: (() => Promise<void>) | null = null;
+  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
+  $effect.root(() => {
+    $effect(() => {
+      if (app.vault !== "unlocked") untrack(() => pendingDelete?.undo());
+    });
+  });
+</script>
+
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     api,
     PROFILE_COLORS,
@@ -16,6 +34,7 @@
     type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
+  import { actionKeys } from "../lib/leaderKeys";
   import { isMac, keyHint, shortcut } from "../lib/settings.svelte";
   import {
     activeTab,
@@ -24,11 +43,17 @@
     beforeQuit,
     closeTab,
     COLOR_CLASS,
-    confirmCloseTabs,
+    ask,
+    disconnectProfile,
     forgetRecent,
     launchInNewPane,
     loadProfiles,
+    MAX_PANES,
     otherWaiting,
+    profileSessions,
+    showPane,
+    type Pane,
+    type Tab,
     openLocal,
     openProfile,
     openSerial,
@@ -340,28 +365,42 @@
    * Saves a change for many profiles one by one (change null = nothing to do for that one), then refreshes the list once.
    * A failed save does not stop the rest; a partial result is reported as "X of N updated".
    */
-  async function saveMany(
+  function saveMany(
     list: Profile[],
     change: (p: Profile) => Partial<ProfileInput> | null,
     done: (count: number) => string,
   ): Promise<Set<string>> {
-    const todo = list.flatMap((p) => {
-      const c = change(p);
-      return c ? [{ id: p.id, input: { ...profileInput(p), ...c } }] : [];
-    });
+    const run = saving.then(() => saveEach(list, change, done));
+    saving = run.catch(() => {});
+    return run;
+  }
+  /** A save replaces the whole profile: the next action waits for the one before it and its reload */
+  let saving: Promise<unknown> = Promise.resolve();
+
+  async function saveEach(
+    list: Profile[],
+    change: (p: Profile) => Partial<ProfileInput> | null,
+    done: (count: number) => string,
+  ): Promise<Set<string>> {
     const saved = new Set<string>();
-    if (!todo.length) return saved;
+    let count = 0;
     let error: unknown = null;
-    for (const { id, input } of todo) {
+    for (const { id } of list) {
+      // As it is now: `list` may be older than another action or a sync
+      const p = app.profiles.find((x) => x.id === id);
+      const c = p && change(p);
+      if (!c) continue;
+      count++;
       try {
-        await api.profileSave(input);
+        await api.profileSave({ ...profileInput(p), ...c });
         saved.add(id);
       } catch (e) {
         error ??= e;
       }
     }
+    if (!count) return saved;
     if (error === null) toast(done(saved.size), "success");
-    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count: todo.length, error: errorText(error) }), "error");
+    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count, error: errorText(error) }), "error");
     else toast(errorText(error), "error");
     await loadProfiles();
     return saved;
@@ -385,6 +424,7 @@
     return Object.fromEntries(Object.keys(ownDefaults(p)).map((k) => [k, p[k as keyof ProfileInput] ?? null]));
   }
 
+  /** False when some of the sessions could not be saved */
   async function setGroup(
     list: Profile[],
     group: string | ((p: Profile) => string),
@@ -392,19 +432,26 @@
     type: HistoryType = "group.move",
     name = typeof group === "string" ? group : "",
     defaults?: { from: string; to: string },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
+    // Read now: removing a group deletes the defaults its sessions take along
+    const plan = new Map(list.map((p) => [p.id, { to: target(p), own: ownDefaults(p), before: ownBefore(p) }]));
     // History restores each profile's old group and the fields leaving it copied in
-    const moves = list
-      .filter((p) => (p.group?.trim() || null) !== target(p))
-      .map((p) => ({ id: p.id, group: p.group ?? null, ...(!target(p) && { before: ownBefore(p) }) }));
+    const moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[] = [];
     const saved = await saveMany(
       list,
-      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p), ...(!target(p) && ownDefaults(p)) }),
+      (p) => {
+        const { to, own, before } = plan.get(p.id)!;
+        if ((p.group?.trim() || null) === to) return null;
+        moves.push({ id: p.id, group: p.group ?? null, ...(!to && { before }) });
+        return { group: to, ...(!to && own) };
+      },
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));
-    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves, ...(defaults && { defaults }) } });
+    const all = doneMoves.length === moves.length;
+    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves, ...(all && defaults && { defaults }) } });
+    return all;
   }
 
   const updated = (count: number): string => t("sidebar.updated", { count });
@@ -523,29 +570,39 @@
 
   const copy = (text: string, target?: string) => copyText(text, t("sidebar.copied"), "app", target);
 
-  const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
+  /** Above this many logins at once the user is asked */
+  const MANY = 10;
+  async function openEach(list: Profile[]): Promise<void> {
+    if (list.length > MANY) {
+      const title = t("sidebar.openManyTitle", { count: list.length });
+      if (!(await ask<boolean>({ type: "confirm", title, body: t("sidebar.openManyBody"), action: t("sidebar.connectAll") }))) return;
+    }
+    for (const p of list) void openProfile(p, "ssh");
+  }
 
   const tileable = (list: Profile[]): Profile[] => list.filter((p) => isSshProfile(p) || p.protocol === "telnet");
 
   /** SSH and Telnet profiles side by side in one tab with broadcast input on; the tab itself is the first SSH profile's */
-  function openTiled(list: Profile[]): void {
+  async function openTiled(list: Profile[]): Promise<void> {
     const all = tileable(list);
     const first = all.find(isSshProfile);
     if (!first) return;
-    void openProfile(first, "ssh");
+    const open = [first, ...all.filter((p) => p !== first)].slice(0, MAX_PANES);
+    const out = list.filter((p) => !open.includes(p));
+    if (out.length) {
+      const names = out.slice(0, 5).map((p) => p.name).join(", ") + (out.length > 5 ? ", …" : "");
+      toast(t("sidebar.tiledLeftOut", { count: out.length, names }), "info", 10_000);
+    }
+    const opening = [openProfile(first, "ssh")];
     const tab = activeTab();
     if (!tab) return;
-    for (const p of all)
-      if (p !== first) void launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p });
+    for (const p of open.slice(1)) opening.push(launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p }));
+    const before = app.multiExec;
     setMultiExec(true);
-  }
-
-  const profileTabs = (id: string) =>
-    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.rdpReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
-
-  async function disconnect(id: string): Promise<void> {
-    const tabs = profileTabs(id);
-    if (await confirmCloseTabs(tabs)) for (const tab of tabs) closeTab(tab.id);
+    await Promise.allSettled(opening);
+    // None of them connected (a lock keeps the tab with its reason): neither the tab nor broadcast input stays for the next terminals
+    if (app.vault !== "locked" && !tab.connId && !tab.connecting && !tab.panes.some((p) => p.source || p.connecting)) closeTab(tab.id, false);
+    if (!before && !app.tabs.includes(tab) && !app.tabs.some((x) => x.panes.some((p) => p.joined))) app.multiExec = false;
   }
 
   // ---- Bulk edit: only ticked fields are applied ----
@@ -596,29 +653,30 @@
   function submitBulk(e: SubmitEvent): void {
     e.preventDefault();
     if (!bulk || bulkError || !Object.values(bulk.on).some(Boolean)) return;
-    const b = bulk;
+    const b = $state.snapshot(bulk);
     bulk = null;
     // An S3 "user name" is its access key, and an identity brings its own login
     const takesUser = (p: Profile) => usesLogin(p.protocol) && !identityOf(p);
     const skipped = b.on.username ? b.list.filter((p) => !takesUser(p)).length : 0;
     if (skipped) toast(t("sidebar.usernameSkipped", { count: skipped }), "info");
-    void saveMany(
-      b.list,
-      (p) => {
-        const ssh = isSshProfile(p);
-        const c: Partial<ProfileInput> = {};
-        if (b.on.username && takesUser(p)) c.username = b.username.trim();
-        if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
-        if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
-        if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
-        if (ssh && b.on.agent) c.forwardAgent = b.agent;
-        if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
-        if (b.on.tagsAdd || b.on.tagsRemove)
-          Object.assign(c, retag(p, b.on.tagsAdd ? splitTags(b.tagsAdd) : [], b.on.tagsRemove ? splitTags(b.tagsRemove) : []));
-        return Object.keys(c).length ? c : null;
-      },
-      updated,
-    );
+    const change = (p: Profile): Partial<ProfileInput> | null => {
+      const ssh = isSshProfile(p);
+      const c: Partial<ProfileInput> = {};
+      if (b.on.username && takesUser(p)) c.username = b.username.trim();
+      if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
+      if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
+      if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
+      if (ssh && b.on.agent) c.forwardAgent = b.agent;
+      if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
+      if (b.on.tagsAdd || b.on.tagsRemove)
+        Object.assign(c, retag(p, b.on.tagsAdd ? splitTags(b.tagsAdd) : [], b.on.tagsRemove ? splitTags(b.tagsRemove) : []));
+      return Object.keys(c).length ? c : null;
+    };
+    void saveMany(b.list, change, updated).then((saved) => {
+      // The form comes back for the sessions that could not be saved
+      const failed = new Set(b.list.filter((p) => change(p) && !saved.has(p.id)).map((p) => p.id));
+      if (failed.size && !bulk && app.vault === "unlocked") bulk = { ...b, list: app.profiles.filter((p) => failed.has(p.id)) };
+    });
   }
 
   function submitMove(e: SubmitEvent): void {
@@ -629,9 +687,12 @@
     void setGroup(list, moveTarget);
   }
 
+  /** When the merge question came up: it takes the place of Save, so a double click or second Enter must not answer it */
+  let mergeAskedAt = -Infinity;
+
   function submitRename(e: SubmitEvent): void {
     e.preventDefault();
-    if (!renaming) return;
+    if (!renaming || (renaming.merge && performance.now() - mergeAskedAt < 400)) return;
     const { from } = renaming;
     const to = cleanPath(renaming.to);
     if (!to) return;
@@ -647,13 +708,14 @@
     // Renaming onto an existing group merges both: asked once
     if (!renaming.merge && app.profiles.some((p) => underGroup(groupPath(p), to) && !underGroup(groupPath(p), from))) {
       renaming.merge = true;
+      mergeAskedAt = performance.now();
       return;
     }
     renaming = null;
     // Undo moves the defaults back too, unless the new name had its own: the two cannot be told apart then
     const withDefaults = Object.keys(creds.groupDefaults);
     const tookDefaults = withDefaults.some((k) => underGroup(k, from)) && !withDefaults.some((k) => underGroup(k, to) && !underGroup(k, from));
-    moveGroupDefaults(from, to);
+    const moveDefaults = groupDefaultsMover(from, to);
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
     void setGroup(
       inGroup(from),
@@ -662,21 +724,25 @@
       "group.rename",
       `${from} → ${to}`,
       tookDefaults ? { from, to } : undefined,
-    );
+    ).then(moveDefaults);
   }
 
   function removeGroup(): void {
     if (removingGroup === null) return;
     const g = removingGroup;
     removingGroup = null;
-    moveGroupDefaults(g, "");
-    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g);
+    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g).then(groupDefaultsMover(g, ""));
   }
 
-  /** Group defaults follow a rename and go with a removal (`to` = "") */
-  function moveGroupDefaults(from: string, to: string): void {
-    if (!Object.keys(creds.groupDefaults).some((k) => underGroup(k, from))) return;
-    api.groupDefaultsMove(from, to).then(loadProfiles, (e) => toast(errorText(e), "error"));
+  /**
+   * Group defaults follow a rename and go with a removal (`to` = ""): called with the result of setGroup, as a session left
+   * behind still inherits them
+   */
+  function groupDefaultsMover(from: string, to: string): (all: boolean) => void {
+    const any = Object.keys(creds.groupDefaults).some((k) => underGroup(k, from));
+    return (all) => {
+      if (any && all) api.groupDefaultsMove(from, to).then(loadProfiles, (e) => toast(errorText(e), "error"));
+    };
   }
 
   // ---- Drag and drop: dropping a row (or the selection) on a group header changes its group ----
@@ -786,6 +852,16 @@
     serialOpen = false;
   }
 
+  /** Down (and Enter on the view switch) goes to the first row of the list, or its search while it is empty */
+  function intoList(e: KeyboardEvent): void {
+    const row =
+      undoScope?.querySelector<HTMLElement>("nav :is([data-header], [data-row], [data-inactive-project])") ??
+      undoScope?.querySelector<HTMLElement>("#sessions-search, #projects-filter");
+    if (!row || row === e.target) return;
+    e.preventDefault();
+    row.focus();
+  }
+
   function submitQuick(e: SubmitEvent): void {
     e.preventDefault();
     if (!quick.trim()) return;
@@ -831,8 +907,8 @@
             icon: "plug",
             label: t("sidebar.openAll"),
             children: [
-              { icon: "plus", label: t("sidebar.openEachTab"), run: () => openEach(list) },
-              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => openTiled(list) },
+              { icon: "plus", label: t("sidebar.openEachTab"), run: () => void openEach(list) },
+              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => void openTiled(list) },
             ],
           },
           colorItem,
@@ -841,7 +917,7 @@
           { icon: "pencil", label: t("sidebar.bulkEdit"), run: () => startBulk(list) },
           { icon: "copy", label: t("sidebar.copySshConfig"), disabled: !ssh.length, run: () => void copy(sshConfig(list)) },
           ...groupItems,
-          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, run: () => askDelete(list) },
+          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, keys: "Delete", run: () => askDelete(list) },
         ],
       };
       return;
@@ -849,15 +925,15 @@
     const meta = getProtocolMeta(p.protocol);
     const connectItems: MenuItem[] = meta.canSftp
       ? [
-          { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
+          { icon: "terminal", label: t("sidebar.sshTerminal"), keys: "Enter", run: () => openProfile(p, "ssh") },
           { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
-      : [{ icon: meta.icon, label: meta.label, run: () => openProfile(p, "ssh") }];
-    const live = profileTabs(p.id);
+      : [{ icon: meta.icon, label: meta.label, keys: "Enter", run: () => openProfile(p, "ssh") }];
+    const live = profileSessions(p.id);
     const liveItems: MenuItem[] = live.length
       ? [
-          { icon: "arrow-right", label: t("sidebar.goToSession"), run: () => (app.activeId = live[0].id) },
-          { icon: "unplug", label: t("sidebar.disconnect"), run: () => void disconnect(p.id) },
+          { icon: "arrow-right", label: t("sidebar.goToSession"), run: () => goTo(live[0]) },
+          { icon: "unplug", label: t("sidebar.disconnect"), run: () => void disconnectProfile(p.id) },
         ]
       : [];
     const sshItems: MenuItem[] = isSshProfile(p)
@@ -870,16 +946,22 @@
       items: [
         ...connectItems,
         ...liveItems,
-        { icon: "pencil", label: t("sidebar.edit"), sep: true, run: () => (app.editor = { profile: p }) },
-        { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
+        { icon: "pencil", label: t("sidebar.edit"), sep: true, keys: "F2", run: () => (app.editor = { profile: p }) },
+        { icon: "copy", label: t("sidebar.duplicate"), keys: "Ctrl+D", run: () => duplicate(p) },
         favItem,
         colorItem,
         ...sshItems,
         { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host, p.name) },
         ...groupItems,
-        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
+        { icon: "trash", label: t("common.delete"), danger: true, sep: true, keys: "Delete", run: () => askDelete([p]) },
       ],
     };
+  }
+
+  function goTo({ tab, pane }: { tab: Tab; pane?: Pane }): void {
+    app.activeId = tab.id;
+    if (pane) showPane(tab, pane);
+    app.focusSeq++;
   }
 
   /** Profiles under a header: the favorites, the ungrouped ones or a group with its subgroups */
@@ -913,7 +995,7 @@
       y,
       trigger,
       items: [
-        { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => openEach(members) },
+        { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => void openEach(members) },
         {
           icon: "list-checks",
           label: t("sidebar.selectAll"),
@@ -953,12 +1035,6 @@
   }
 
   // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
-  let hiddenIds = $state<string[]>([]);
-  interface PendingDelete {
-    list: Profile[];
-    undo: () => void;
-  }
-  let pendingDelete: PendingDelete | null = null;
 
   /** Other sessions using a deleted one as their jump host would block the delete: asked first, listing them */
   function askDelete(list: Profile[]): void {
@@ -1004,7 +1080,6 @@
     );
   }
 
-  let flushingDelete: Promise<void> = Promise.resolve();
   function flushDelete(): Promise<void> {
     const entry = pendingDelete;
     if (!entry) return flushingDelete;
@@ -1027,38 +1102,31 @@
       order.push(...next);
       rest = rest.filter((p) => !next.includes(p));
     }
-    try {
-      for (const p of order) {
+    let error = "";
+    let done = 0;
+    for (const p of order) {
+      try {
         await api.profileDelete(p.id);
+        done++;
         record("profile.delete", p.name, { target: `${p.host}:${p.port}`, restore: { kind: "profile", id: p.id } });
         forgetRecent(p.id);
+      } catch (e) {
+        error ||= order.length > 1 ? t("session.labeledError", { label: p.name, error: errorText(e) }) : errorText(e);
       }
-    } catch (e) {
-      // The rows come back; the reload drops the ones already deleted
-      toast(errorText(e), "error");
     }
+    // The rows come back; the reload drops the ones already deleted
+    if (error) toast(order.length > 1 ? t("sidebar.deletedPartial", { done, count: order.length, error }) : error, "error");
     await loadProfiles();
     const ids = entry.list.map((p) => p.id);
     hiddenIds = hiddenIds.filter((id) => !ids.includes(id));
   }
 
-  // Unmounting or quitting must not drop a delete the user already made
-  $effect(() => {
-    beforeQuit.add(flushDelete);
-    beforeLock.add(flushDelete);
-    return () => {
-      beforeQuit.delete(flushDelete);
-      beforeLock.delete(flushDelete);
-      void flushDelete();
-    };
-  });
-
-  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
-  $effect(() => {
-    if (app.vault === "unlocked" || !pendingDelete) return;
-    const entry = pendingDelete;
-    entry.undo();
-  });
+  // Quitting and locking commit it, also while the sidebar is hidden: the hook stays until the next sidebar's replaces it
+  for (const hooks of [beforeQuit, beforeLock]) {
+    if (flushHook) hooks.delete(flushHook);
+    hooks.add(flushDelete);
+  }
+  flushHook = flushDelete;
 
   /**
    * Ctrl/Cmd+Z in this panel (or with focus lost after the deleted row went) undoes the pending delete. Not from the
@@ -1106,10 +1174,12 @@
       role="radiogroup"
       aria-label={t("sidebar.view")}
       onkeydown={(e) => {
-        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+        if (e.key === "ArrowDown" || e.key === "Enter") return intoList(e);
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
         e.preventDefault();
         const group = e.currentTarget;
-        app.sidebarView = app.sidebarView === "projects" ? "connections" : "projects";
+        const at = e.key === "Home" ? 0 : e.key === "End" ? VIEWS.length - 1 : VIEWS.findIndex((v) => v.id !== app.sidebarView);
+        app.sidebarView = VIEWS[at].id;
         void tick().then(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
       }}
     >
@@ -1146,7 +1216,7 @@
     <div class="flex items-center gap-0.5">
     <div class="relative min-w-0 flex-1">
       <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-      <input class="field field-sm ps-7" type="search" placeholder={t("sidebar.search")} title={t("sidebar.searchHint")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
+      <input class="field field-sm ps-7" id="sessions-search" type="search" placeholder={t("sidebar.search")} title={keyHint(t("sidebar.searchHint"), actionKeys("sessionSearch"))} onkeydown={(e) => e.key === "ArrowDown" && !e.isComposing && intoList(e)} aria-label={t("sidebar.searchSessions")} bind:value={search} />
     </div>
     <!-- A single button that toggles between the two modes, to save space in the narrow sidebar -->
     <button
@@ -1171,7 +1241,7 @@
       type="button"
       class="btn-icon"
       aria-label={t("sidebar.newSession")}
-      title={t("sidebar.newSession")}
+      title={keyHint(t("sidebar.newSession"), actionKeys("newSession"))}
       onclick={() => (app.editor = { profile: null })}
     >
       <Icon name="plus" />
@@ -1181,13 +1251,14 @@
       <div class="relative">
         <Icon name="zap" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
         <input
+          id="quick-connect"
           class="field field-sm ps-7 font-mono text-xs"
           dir="ltr"
           placeholder={t("sidebar.quickPlaceholder")}
           aria-label={t("sidebar.quickLabel")}
           aria-invalid={quickError}
           aria-describedby={quickError ? "quick-error" : undefined}
-          title={t("sidebar.quickHelp")}
+          title={keyHint(t("sidebar.quickHelp"), actionKeys("quickConnect"))}
           spellcheck="false"
           autocomplete="off"
           bind:value={quick}

@@ -13,6 +13,7 @@
   "session.unsafeFolder": "Este nombre de carpeta no se puede enviar al terminal",
   "session.openTerminalFirst": "Abre primero un terminal",
   "session.connectionLost": "{label}: conexión perdida",
+  "session.lockedWhileConnecting": "La bóveda se bloqueó antes de que la conexión estuviera lista",
   "session.connectionLostReason": "{label}: conexión perdida ({reason})",
   "session.terminalNotOpen": "El terminal no está abierto",
   "session.saveLogTitle": "Guardar sesión",

@@ -26,6 +26,7 @@
   "git.newWorktree": "شجرة عمل جديدة…",
   "git.newWorktreeTitle": "شجرة عمل جديدة",
   "git.branchName": "فرع جديد",
+  "git.branchField": "اسم الفرع",
   "git.base": "البدء من",
   "git.worktreeWhere": "يُنشأ في المجلد {folder} بجوار المستودع ويُفتح في علامة تبويب جديدة.",
   "git.worktrees": "أشجار العمل الموجودة",
@@ -36,6 +37,8 @@
   "git.removeBody": "يُحذف المجلد {name} مع ملفاته المتجاهَلة (مخرجات البناء، الاعتماديات). يُحتفظ بالفرع. يرفض git إن وُجدت تغييرات غير مُودَعة.",
   "git.remove": "إزالة",
   "git.removed": "أُزيلت شجرة العمل",
+  "git.removeFailed": "لم تتم إزالة \"{name}\": {error}",
+  "git.removeFailedClosed": "لم تتم إزالة \"{name}\" لكن أُغلقت طرفياتها: {error}",
   "git.removeDirty": "في {name} تغييرات غير مُودَعة: أودِعها أو تجاهلها أولًا. لم تُغلَق أي طرفية.",
   "git.branchKept": "أُبقي على الفرع: {error}",
   "git.closeAndRemove": "إغلاق الطرفيات والإزالة",
@@ -87,5 +90,7 @@
   "git.launchAntigravity": "Antigravity",
   "git.launchGemini": "Gemini CLI",
   "git.launchCustom": "مخصص",
-  "git.customCommand": "الأمر"
+  "git.customCommand": "الأمر",
+  "git.branchCreated": "{name}: الآن على الفرع الجديد {branch}",
+  "git.commit": "حفظ"
 }

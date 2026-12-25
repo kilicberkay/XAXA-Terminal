@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Swiss Modernist system and security architecture SVG diagrams (dark & light)
-for XAXA Terminal v0.9.39 using verified brand tokens."""
+for XAXA Terminal v0.9.40 using verified brand tokens."""
 import os
 from html import escape
 
@@ -95,7 +95,7 @@ def render_system(mode):
     # Top title bar
     out.append(f'  <rect x="28" y="24" width="6" height="22" rx="2" fill="{t["pink"]}" />')
     out.append(f'  <text x="44" y="40" class="sans" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="{t["text"]}">XAXA Terminal — System Architecture</text>')
-    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.39 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
+    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.40 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
     out.append(f'  <line x1="28" y1="60" x2="{W-28}" y2="60" stroke="{t["border"]}" stroke-width="1" />')
 
     # LAYER 1: Frontend / WebView

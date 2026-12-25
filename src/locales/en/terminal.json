@@ -13,7 +13,7 @@
   "terminal.closePane": "Close pane",
   "terminal.searchPlaceholder": "Search",
   "terminal.search": "Search in terminal",
-  "terminal.searchTitle": "Search (Ctrl+Shift+F)",
+  "terminal.searchTitle": "Search ({key:Ctrl+Shift+F})",
   "terminal.searchError": "error",
   "terminal.caseSensitive": "Match case",
   "terminal.caseSensitiveShort": "Match case",
@@ -21,7 +21,7 @@
   "terminal.regex": "Regular expression",
   "terminal.regexShort": "Regex",
   "terminal.prevMatch": "Previous match",
-  "terminal.prevMatchTitle": "Previous (Shift+Enter)",
+  "terminal.prevMatchTitle": "Previous ({key:Shift+Enter})",
   "terminal.nextMatch": "Next match",
   "terminal.nextMatchTitle": "Next (Enter)",
   "terminal.closeSearch": "Close search",
@@ -115,6 +115,7 @@
     "one": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminal.",
     "other": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminals."
   },
+  "terminal.riskyProdBody": "This is a production session (red): the commands run on it.",
   "terminal.pasteOneLineNote": "Without line breaks the lines are joined with spaces into one command; nothing runs until you press Enter.",
   "terminal.commandDoneMany": {
     "other": "Command finished in {count} tabs"
@@ -139,5 +140,6 @@
   "terminal.agentErrorMany": {
     "other": "Agents with an error: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.equalPanes": "Make panes equal"
 }

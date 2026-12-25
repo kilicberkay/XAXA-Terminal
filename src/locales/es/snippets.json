@@ -1,5 +1,7 @@
 {
   "snippets.compose": "Borrador",
+  "snippets.targetGone": "No se envió: el terminal de destino se ha cerrado.",
+  "snippets.textDropped": "El comando que estabas escribiendo se descartó al bloquearse la aplicación.",
   "snippets.targets": "Panel activo de cada pestaña",
   "snippets.sendDraft": "Enviar ({count})",
   "snippets.new": "Nuevo fragmento",
