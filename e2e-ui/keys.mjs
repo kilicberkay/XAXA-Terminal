@@ -28,8 +28,17 @@ async function leader(d, ...keys) {
 const closed = (d) => waitFor(async () => !(await isOpen(d)), { message: "key menu closed" });
 const active = (d, index) => waitFor(async () => (await activeIndex(d)) === index, { message: `tab ${index + 1} active` });
 
+/** Records where the focus goes, for the message of a failure */
+const watchFocus = (d) =>
+  d.executeScript(`if (window.__focus) return; const log = (window.__focus = []);
+    const name = (el) => el === window ? "window" : [el?.tagName, el?.dataset?.tabPanel && "panel", el?.className?.toString().slice(0, 30), el?.closest?.("[inert]") && "inert"].filter(Boolean).join(" ");
+    for (const type of ["focus", "blur", "keydown"]) addEventListener(type, (e) => { log.push(Math.round(e.timeStamp) + " " + type + " " + (e.key ?? "") + " " + name(e.target)); if (log.length > 40) log.shift(); }, true);`);
+const focusLog = (d) =>
+  d.executeScript("const a = document.activeElement; return JSON.stringify({ at: a?.tagName + ' ' + a?.className, page: document.hasFocus(), log: window.__focus })");
+
 /** Needs no open tab; leaves three. */
 export async function tabKeys(d) {
+  await watchFocus(d);
   for (let i = 1; i <= 2; i++) {
     await click(d, label("New local terminal"));
     await waitFor(async () => (await count(d)) === i, { message: `${i} tabs` });
@@ -51,7 +60,9 @@ export async function tabKeys(d) {
   assert.equal(await isOpen(d), true, "the menu stays open while walking");
   await press(d, Key.ENTER);
   await closed(d);
-  await waitFor(() => inTerminal(d), { message: "the terminal has the focus after Enter" });
+  await waitFor(() => inTerminal(d), { message: "the terminal has the focus after Enter" }).catch(async (e) => {
+    throw new Error(`${e.message}: ${await focusLog(d)}`);
+  });
 
   await ctrlShift(d, Key.ARROW_RIGHT);
   await active(d, 2);

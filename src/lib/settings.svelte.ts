@@ -208,7 +208,8 @@ export function comboOf(e: KeyboardEvent): string | null {
   const ctrl = e.ctrlKey || e.metaKey;
   if (!ctrl && !e.altKey) return null;
   if (e.altKey && e.getModifierState?.("AltGraph")) return null;
-  const c = e.code || e.key; // code may be empty in synthetic events
+  // Keys sent by another program (macros, dictation) may have no code
+  const c = e.code || (/^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : /^\d$/.test(e.key) ? `Digit${e.key}` : e.key);
   // shortcut: with Alt (macOS Option types symbols) punctuation uses the physical US key; a layout-aware map would be exact
   const produced = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
   const punct = e.altKey ? (PHYSICAL_PUNCT[c] ?? produced) : produced;

@@ -863,6 +863,9 @@ describe("shortcuts", () => {
     const { comboOf } = await load();
     expect(comboOf(ev({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+T");
     expect(comboOf(ev({ code: "KeyT", key: "t", metaKey: true }))).toBe("Ctrl+T");
+    // Sent by another program, without a code
+    expect(comboOf(ev({ code: "", key: "K", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+K");
+    expect(comboOf(ev({ code: "", key: "3", ctrlKey: true }))).toBe("Ctrl+3");
     expect(comboOf(ev({ code: "Equal", key: "+", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+=");
     expect(comboOf(ev({ code: "Numpad0", key: "0", ctrlKey: true }))).toBe("Ctrl+0");
     expect(comboOf(ev({ code: "F5", key: "F5", ctrlKey: true }))).toBe("Ctrl+F5");
