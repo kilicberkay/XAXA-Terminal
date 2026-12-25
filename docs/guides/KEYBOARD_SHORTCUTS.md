@@ -9,16 +9,19 @@
 | Then | Group |
 | --- | --- |
 | `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `C` commit, `A` stage all, `B` switch branch, `N` new branch, `W` new worktree, `R` refresh |
-| `T` | Tabs: `N` new, `X` close, `R` rename, `U` reopen, `D` duplicate, `P` pin, `F` search, `M` multi-exec, `L` record |
+| `T` | Tabs: `N` new, `X` close, `R` rename, `U` reopen, `D` duplicate, `P` pin, `A` all tabs, `O` menu of the active tab, `F` search, `M` multi-exec, `L` record |
 | `W` | Panes: `R` split right, `B` split below, `X` close, `Z` zoom, `E` equal sizes |
 | `F` | Files, in a tab with the file manager: `T` file list / other side, `C` copy and `M` move to the other side, `N` new folder, `R` rename, `H` hidden files, `S` compare folders, `F` filter |
-| `S` | Sessions: `N` new, `C` reconnect, `E` edit |
+| `S` | Sessions: `N` new, `F` search, `Q` quick connect, `C` reconnect, `E` edit |
 | `Q` | Transfers: `Q` show, `P` pause / resume all, `X` cancel all (asks), `C` clear finished |
 | `V` | Side panels: `S` sidebar, `F` file panel, `H` command history, `C` clipboard history, `N` snippets, `T` tunnels, `X` close |
+| `D` | Remote desktop: `F` full screen, `S` screenshot, `V` view only, `C` send Ctrl+Alt+Del, `X` disconnect |
 | `P` `A` `L` `H` `,` `Space` | Projects, next waiting agent, lock, shortcut list, settings, command palette |
+| `Z` | The action of the last message, such as Undo |
 | `1` – `9`, arrows | Go to a tab, move the focus between panes |
 
 - After `T` the menu stays open for `←` / `→` (walk through the tabs) and `Shift+←` / `Shift+→` (move the tab); after `W` for the arrows (walk through the panes) and `Shift+Arrow` (resize). `Enter` or `Esc` ends it.
+- A focused remote screen keeps every key: release it with `Ctrl+Alt+Home` first. A view-only screen lets the app's shortcuts through.
 - `Backspace` goes back a level, `Esc` closes. An unknown key does nothing and never reaches the terminal.
 - What cannot run right now is not listed. The cheat sheet (`Ctrl+Shift+H`) lists every sequence.
 
@@ -81,7 +84,9 @@
 | `Ctrl+F` or `/` | File Manager | Filter file list |
 | `F2` / `F5` | File Manager | Rename selected item / Refresh pane |
 | `Ctrl+S` / `Ctrl+F` | Built-in Text Editor | Save file / Find in file |
-| `Shift+F10` | Tabs / Lists | Open context menu |
+| `Shift+F10` | Terminal / Tabs / Lists | Open context menu |
+| Arrows, `Home`, `End`, `Enter` / `Down` | Tab strips | Move, jump, go into the content |
+| `Enter` / `F2` / `Ctrl+D` / `Delete` | Session list | Connect / Edit / Duplicate / Delete |
 | `Ctrl+Alt+Home` | VNC / RDP Tab | Release grabbed keyboard from remote desktop |
 
 ## macOS Notes
