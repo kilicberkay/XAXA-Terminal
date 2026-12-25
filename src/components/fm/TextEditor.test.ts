@@ -352,6 +352,33 @@ describe("TextEditor", () => {
     expect(ipc.called("sftp_write_text")).toBe(false);
   });
 
+  it("repeated Esc never discards unsaved text, also when the browser closes the dialog by itself", async () => {
+    await setup();
+    await edit("x");
+    // Chromium closes on the second Esc unless the key press itself is taken
+    for (let i = 0; i < 3; i++) expect(await fireEvent.keyDown(area(), { key: "Escape" })).toBe(false);
+    dialog().close();
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("x");
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes.");
+  });
+
+  it("'Save and close' stays open for what was typed while saving", async () => {
+    let written!: () => void;
+    await setup({ sftp_write_text: () => new Promise<void>((r) => (written = r)) });
+    await edit("x");
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save and close" }));
+    await flush();
+    await edit("xy");
+    written();
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("xy");
+    expect(dirtyMark()).toBeTruthy();
+  });
+
   it("'Save and close' saves and closes; stays open if saving fails", async () => {
     let fail = true;
     const { ipc } = await setup({

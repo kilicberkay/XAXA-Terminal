@@ -101,6 +101,40 @@ describe("Modal", () => {
     expect(body().classList.contains("p-4")).toBe(false);
   });
 
+  it("with a guard Esc is taken as a key press: Chromium's second Esc closes a dialog without a refusable cancel", async () => {
+    let allow = false;
+    const onclose = vi.fn();
+    render(Modal, { open: true, title: "X", children, onBeforeClose: () => allow, onclose });
+    const field = screen.getByRole("textbox", { name: "Field" });
+    for (let i = 0; i < 3; i++) expect(await fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+    // An Esc the page never saw: closed by the browser, opened again by the guard
+    dialog().dispatchEvent(new Event("cancel"));
+    dialog().close();
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(onclose).not.toHaveBeenCalled();
+    allow = true;
+    await fireEvent.keyDown(field, { key: "Escape" });
+    await flush();
+    expect(dialog().open).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a guard ignores an Esc that a popup inside took or that belongs to a nested dialog", async () => {
+    const onBeforeClose = vi.fn(() => false);
+    const nested = createRawSnippet(() => ({ render: () => `<div><input aria-label="Popup" /><dialog open><input aria-label="Inner" /></dialog></div>` }));
+    render(Modal, { open: true, title: "X", children: nested, onBeforeClose });
+    const popup = screen.getByRole("textbox", { name: "Popup" });
+    popup.addEventListener("keydown", (e) => e.preventDefault());
+    await fireEvent.keyDown(popup, { key: "Escape" });
+    const inner = screen.getByRole("textbox", { name: "Inner" });
+    const stop = (e: Event) => e.stopPropagation();
+    document.body.addEventListener("keydown", stop); // the test dialog's own Esc handling is not wanted here
+    await fireEvent.keyDown(inner, { key: "Escape" });
+    document.body.removeEventListener("keydown", stop);
+    expect(onBeforeClose).not.toHaveBeenCalled();
+  });
+
   it("if onBeforeClose returns false, the Close button and Esc do not close", async () => {
     let allow = false;
     const onBeforeClose = vi.fn(() => allow);
