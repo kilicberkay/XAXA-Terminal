@@ -391,6 +391,8 @@
   function onKey(e: KeyboardEvent): void {
     touch();
     if (rdpMonitorParams) return;
+    // A question that opened above the key menu (a password, a host key) gets its keys: a letter of it must not run an action
+    if (keyMenuOpen && e.target instanceof Element && e.target.closest("dialog:not(.key-menu)")) keyMenuOpen = false;
     // The key menu takes every key: none may reach a shell or a text field
     if (keyMenuOpen && !locked) {
       e.preventDefault();

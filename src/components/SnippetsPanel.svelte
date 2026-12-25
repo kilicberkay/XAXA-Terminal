@@ -255,7 +255,7 @@
 </script>
 
 <!-- The second half of a double click on X or Cancel does not answer the question the first half asked -->
-<svelte:window onkeydown={undoKey} onclickcapture={(e) => confirmDiscard && e.detail > 1 && e.stopImmediatePropagation()} />
+<svelte:window onkeydown={undoKey} onclickcapture={(e) => (confirmDiscard || confirmDraft) && e.detail > 1 && e.stopImmediatePropagation()} />
 
 <div bind:this={undoScope} class="text-sm">
   <div class="flex flex-wrap items-center justify-end px-2 py-1">

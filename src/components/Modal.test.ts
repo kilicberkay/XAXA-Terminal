@@ -120,6 +120,16 @@ describe("Modal", () => {
     expect(onclose).toHaveBeenCalledTimes(1);
   });
 
+  it("a held Esc asks the guard once: its repeats do not answer the question", async () => {
+    const onBeforeClose = vi.fn(() => onBeforeClose.mock.calls.length > 1);
+    render(Modal, { open: true, title: "X", children, onBeforeClose });
+    const field = screen.getByRole("textbox", { name: "Field" });
+    await fireEvent.keyDown(field, { key: "Escape" });
+    for (let i = 0; i < 3; i++) expect(await fireEvent.keyDown(field, { key: "Escape", repeat: true })).toBe(false);
+    expect(onBeforeClose).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(true);
+  });
+
   it("a guard ignores an Esc that a popup inside took or that belongs to a nested dialog", async () => {
     const onBeforeClose = vi.fn(() => false);
     const nested = createRawSnippet(() => ({ render: () => `<div><input aria-label="Popup" /><dialog open><input aria-label="Inner" /></dialog></div>` }));

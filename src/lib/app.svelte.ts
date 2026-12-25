@@ -3417,11 +3417,15 @@ export function inputFor(modes: InputModes, data: string, paste: boolean): strin
 /** Between two broadcast lines null; while one is typed, the shell each pane had when it began */
 let broadcastLine: Map<string, string | null> | null = null;
 
-/** The joined panes that have the whole line so far: one that reconnected in the middle of it waits for the next line */
-function wholeLine(members: Pane[], data: string, seen: boolean): Pane[] {
+/**
+ * The joined panes that have the whole line so far: one that reconnected in the middle of it waits for the next line.
+ * The pane typed into always has it: with a new shell there (after Ctrl+D, or `q` in less, no line had ended) a new line begins.
+ */
+function wholeLine(pane: Pane, members: Pane[], data: string, seen: boolean): Pane[] {
+  const shell = (p: Pane) => (p.connecting ? null : p.termId);
+  if (broadcastLine?.has(pane.id) && broadcastLine.get(pane.id) !== shell(pane)) broadcastLine = null;
   // A terminal reply or mouse report does not begin a line
   if (!seen && !broadcastLine) return members;
-  const shell = (p: Pane) => (p.connecting ? null : p.termId);
   const line = (broadcastLine ??= new Map());
   for (const p of members) if (!line.has(p.id)) line.set(p.id, shell(p));
   if (/[\r\x03]$/.test(data)) broadcastLine = null;
@@ -3473,7 +3477,7 @@ export function sendInput(pane: Pane, data: string, broadcast = true, seen = fal
   if (seen) markAgentSeen(pane);
   if (!app.multiExec) broadcastLine = null;
   if (!members.includes(pane)) return writeAll([pane], data, seen);
-  writeAll(wholeLine(members, data, seen), data, seen, (p) => {
+  writeAll(wholeLine(pane, members, data, seen), data, seen, (p) => {
     const modes = p === pane ? undefined : paneActions.get(p.id)?.modes?.();
     return modes ? inputFor(modes, data, paste) : data;
   });
