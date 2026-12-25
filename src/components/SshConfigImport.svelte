@@ -229,6 +229,7 @@
     const expectedSource = source;
     loading = true;
     loadError = null;
+    const before = opts?.preserve ? rows : [];
     rows = [];
     query = "";
     if (!opts?.preserve) {
@@ -278,7 +279,14 @@
       if (destroyed || !open || seq !== loadSeq || source !== expectedSource) return;
       known = profiles;
       list.forEach((h, i) => Object.assign(mapped[i], { tunnels: h.tunnels, dropped: h.skipped }));
+      // The same file read again (with its passwords): the ticks and typed user names stay
+      const same = (a: ImportedHost, b: ImportedHost) => a.name === b.name && a.host === b.host && a.port === b.port && a.protocol === b.protocol;
+      mapped.forEach((r, i) => {
+        const b = before[i];
+        if (b && same(b.h, r.h)) Object.assign(r, { checked: b.checked, username: b.username });
+      });
       rows = mapped;
+      applyDefaultUser(defaultUser);
       skipped = res.skipped;
       scanned = true;
     } catch (e) {
@@ -400,6 +408,7 @@
     }
     busy = false;
     const failed = sel.length - ok;
+    if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
     if (failed) toast(t("sshImport.importedFailed", { count: ok, failed }), "error");
     else toast(t("sshImport.imported", { count: ok }), "success");
     if (ok) {
@@ -583,7 +592,7 @@
               if (e.isComposing) return;
               if (e.key === "Enter") {
                 e.preventDefault();
-                void load();
+                if (!loading && !busy) void load(undefined, { preserve: true });
               }
             }}
           />
