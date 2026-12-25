@@ -1315,11 +1315,15 @@ describe("Sidebar — bulk actions and copy", () => {
   });
 
   it("two quick bulk actions both stay: the second one starts from what the first one saved", async () => {
+    let release = () => {};
+    const slow = new Promise<void>((done) => (release = done));
     Object.assign(ipc, mockApi({
       profiles_list: () => structuredClone(saved),
-      profile_save: (a) => {
+      profile_save: async (a) => {
+        await slow;
         const p = a.profile as Profile;
-        saved = saved.map((x) => (x.id === p.id ? { ...x, ...p } : x));
+        // As the backend does: the whole record is replaced
+        saved = saved.map((x) => (x.id === p.id ? { ...p, hasSecret: x.hasSecret } : x));
         return p;
       },
     }));
@@ -1329,6 +1333,8 @@ describe("Sidebar — bulk actions and copy", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Red (production)" }));
     await fireEvent.contextMenu(screen.getByText("db-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Add to favorites" }));
+    release();
+    await flush();
     await flush();
     for (const id of ["p2", "p4"]) expect(saved.find((p) => p.id === id)).toMatchObject({ color: "red", favorite: true });
   });
