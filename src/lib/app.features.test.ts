@@ -187,6 +187,19 @@ describe("broadcast input", () => {
     expect(lastToast()?.message).toBe("Not sent: the terminal it was meant for has closed.");
   });
 
+  it("runSnippet: a shell that was restarted in its pane during the questions gets nothing", async () => {
+    const [p1] = threePanes();
+    a.app.activeId = a.app.tabs[0].id;
+    a.focusPane(a.app.tabs[0], p1);
+    const run = a.runSnippet("echo {{x}}", true);
+    a.setPaneTerm(p1, "t9");
+    a.answer(a.prompt.current!, { x: "1" });
+    await run;
+    await settle();
+    expect(writes()).toEqual([]);
+    expect(lastToast()?.message).toBe("Not sent: the terminal it was meant for has closed.");
+  });
+
   it("runSnippet: a risky or multi-line command asks before it runs on a production pane", async () => {
     threePanes();
     a.setTabColor(tab(), "red");

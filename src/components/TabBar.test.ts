@@ -565,6 +565,24 @@ describe("TabBar — tab menu", () => {
     expect(screen.queryAllByRole("group")).toHaveLength(0);
   });
 
+  it("Reconnect (force) asks first; the running shell keeps its connection if declined", async () => {
+    app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
+    settings.confirmCloseTab = true;
+    try {
+      render(TabBar, { onenter });
+      await fireEvent.contextMenu(tabButton("web-1"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Reconnect (force)" }));
+      await flush();
+      expect(prompt.current?.type).toBe("confirm");
+      answer(prompt.current!, false);
+      await flush();
+      expect(ipc.called("ssh_connect")).toBe(false);
+      expect(app.tabs[1].connId).toBe("c1");
+    } finally {
+      settings.confirmCloseTab = false;
+    }
+  });
+
   it("Shift+F10 opens the menu; closing with Esc returns focus to the tab", async () => {
     render(TabBar, { onenter });
     const b = tabButton("bash");
