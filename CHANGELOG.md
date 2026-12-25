@@ -16,7 +16,7 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Changed
 
 - A view-only remote screen lets the app's shortcuts through. While a remote screen keeps the keyboard, its toolbar says how to release it.
-- Reconnecting a live session and opening something else in a busy pane ask first, as closing does. So do more than 10 logins at once, and line breaks typed into a remote desktop.
+- Reconnecting a live session and opening something else in a busy pane ask first in the same cases as closing a tab. So do more than 10 logins at once, and line breaks typed into a remote desktop.
 
 ### Fixed
 
