@@ -203,7 +203,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
   <tr>
     <td width="50%" valign="top">
       <a href="docs/screenshots/keyboard-shortcuts-dark.png"><img alt="Keyboard shortcuts cheat sheet modal" src="docs/screenshots/keyboard-shortcuts-dark.png" width="100%"></a>
-      <p align="center"><b>Keyboard shortcuts cheat sheet</b> (<code>Ctrl+Shift+H</code> · 29 rebindable in Settings)</p>
+      <p align="center"><b>Keyboard shortcuts cheat sheet</b> (<code>Ctrl+Shift+H</code> · 33 rebindable in Settings)</p>
     </td>
     <td width="50%" valign="top">
       <a href="docs/screenshots/themes-settings-dark.png"><img alt="Settings dialog on Terminal tab showing font, scrollback, color scheme, default shell, and clipboard options" src="docs/screenshots/themes-settings-dark.png" width="100%"></a>

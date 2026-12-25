@@ -9,7 +9,7 @@ All preferences are managed inside **Settings** (`Ctrl+,` / `⌘,`), organized i
 5. **Files & Transfers** — Default remote file open behavior (built-in editor / external editor / ask), external editor command, parallel transfer limit (1–10), download/upload KiB/s speed limits, separate overwrite policies for uploads & downloads, file version history toggle & storage usage.
 6. **Security & Vault** — Master password change, auto-lock timeout (default 15 min), OS keyring ("Remember on this device"), vault directory path / BYO-Sync location, screenshot protection (Windows/macOS), encrypted vault export/import, clipboard history toggle.
 7. **Notifications** — Bell, finished transfer, disconnect, background long-command (≥ 10 s via OSC 133), and AI agent waiting/done/error notifications.
-8. **Shortcuts** — Live key recorder for all 29 rebindable shortcuts with conflict detection and one-click swap.
+8. **Shortcuts** — Live key recorder for all 33 rebindable shortcuts with conflict detection and one-click swap.
 9. **Backup & Restore** — Export and import UI settings as JSON with a diff preview, or reset them. Sessions from other clients are imported from the sidebar.
 10. **About & Updates** — Version, opt-in signed update checks, release notes, license info.
 
