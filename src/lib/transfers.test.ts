@@ -364,8 +364,10 @@ describe("progress and result", () => {
     const t = byName("dir");
     await io.emit("transfer-scan", { transferId: t.id, files: 7 });
     expect([t.files, t.paths]).toEqual([7, undefined]);
-    await io.emit("transfer-scan", { transferId: t.id, files: 9, paths: ["/remote/dir/a"] });
-    expect(t).toMatchObject({ files: 9, paths: ["/remote/dir/a"] });
+    await io.emit("transfer-scan", { transferId: t.id, files: 9, paths: ["/remote/dir/a"], skipped: 3 });
+    // A plan made again after a pause counts the files that are already done as skipped
+    await io.emit("transfer-scan", { transferId: t.id, files: 9, paths: ["/remote/dir/a"], skipped: 8 });
+    expect(t).toMatchObject({ files: 9, paths: ["/remote/dir/a"], skippedByPolicy: 3 });
     await progress(t.id, 100, 100);
     jobs.get(t.id)!.resolve();
     await settle();

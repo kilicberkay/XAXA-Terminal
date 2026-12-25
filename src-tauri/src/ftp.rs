@@ -4695,12 +4695,13 @@ async fn download<T: TokioTlsStream + Send>(
         }
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
-    // Other rules may still skip files, so the count is only final when everything is overwritten.
+    // Other rules may still skip files: their count is final only once they were applied (below).
     if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
             files.len(),
+            0,
             files.iter().map(|f| f.remote.as_str()),
         );
     }
@@ -4732,10 +4733,13 @@ async fn download<T: TokioTlsStream + Send>(
         _ => None,
     };
     let mut queue = VecDeque::new();
+    let mut by_rule = 0;
     for f in &files {
         let write = match tokio::fs::symlink_metadata(&f.local).await {
             Ok(m) if m.is_dir() => {
-                if policy != FolderPolicy::Skip {
+                if policy == FolderPolicy::Skip {
+                    by_rule += 1;
+                } else {
                     skipped.push((f.remote.clone(), is_dir(&f.local.display())));
                 }
                 false
@@ -4748,10 +4752,14 @@ async fn download<T: TokioTlsStream + Send>(
             {
                 false
             }
-            Ok(m) => policy.writes(
-                (f.mtime, Some(f.size)),
-                Some((local_mtime(&m), Some(m.len()))),
-            ),
+            Ok(m) => {
+                let write = policy.writes(
+                    (f.mtime, Some(f.size)),
+                    Some((local_mtime(&m), Some(m.len()))),
+                );
+                by_rule += usize::from(!write);
+                write
+            }
             Err(_) => true,
         };
         if write {
@@ -4763,6 +4771,15 @@ async fn download<T: TokioTlsStream + Send>(
         } else {
             prog.add(f.size, &f.name);
         }
+    }
+    if policy != FolderPolicy::Overwrite {
+        crate::sftp::emit_planned(
+            prog.app,
+            prog.id,
+            files.len() - by_rule,
+            by_rule,
+            queue.iter().map(|(_, f)| f.remote.as_str()),
+        );
     }
     let files = Files::new(queue, skipped);
     let extras = extra
@@ -4976,12 +4993,13 @@ async fn upload<T: TokioTlsStream + Send>(
         }
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
-    // Other rules may still skip files, so the count is only final when everything is overwritten.
+    // Other rules may still skip files: their count is final only once they were applied (below).
     if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
             files.len(),
+            0,
             files.iter().map(|f| f.remote.as_str()),
         );
     }
@@ -5056,6 +5074,7 @@ async fn upload<T: TokioTlsStream + Send>(
     // Names of the folders by lower case, made when a folder first needs them.
     let mut lower: HashMap<usize, HashMap<String, &FileEntry>> = HashMap::new();
     let mut queue = VecDeque::new();
+    let mut by_rule = 0;
     for f in &files {
         if blocked[f.parent] {
             prog.add(f.size, &f.name);
@@ -5066,7 +5085,9 @@ async fn upload<T: TokioTlsStream + Send>(
         let write = match existing {
             _ if resumed => true,
             Some(e) if e.kind == EntryKind::Dir => {
-                if policy != FolderPolicy::Skip {
+                if policy == FolderPolicy::Skip {
+                    by_rule += 1;
+                } else {
                     skipped.push((f.remote.clone(), is_dir(&f.remote)));
                 }
                 false
@@ -5075,7 +5096,11 @@ async fn upload<T: TokioTlsStream + Send>(
             Some(e) if e.size == f.size && finished.get(&f.remote) == Some(&(f.size, f.mtime)) => {
                 false
             }
-            Some(e) => policy.writes((f.mtime, Some(f.size)), Some((e.mtime, Some(e.size)))),
+            Some(e) => {
+                let write = policy.writes((f.mtime, Some(f.size)), Some((e.mtime, Some(e.size))));
+                by_rule += usize::from(!write);
+                write
+            }
             None => true,
         };
         if !write {
@@ -5097,6 +5122,15 @@ async fn upload<T: TokioTlsStream + Send>(
         } else {
             queue.push_back((f.size, (f, old)));
         }
+    }
+    if policy != FolderPolicy::Overwrite {
+        crate::sftp::emit_planned(
+            prog.app,
+            prog.id,
+            files.len() - by_rule,
+            by_rule,
+            queue.iter().map(|(_, (f, _))| f.remote.as_str()),
+        );
     }
     let files = Files::new(queue, skipped);
     let extras = extra
@@ -7569,6 +7603,13 @@ mod tests {
             .await
             .unwrap();
         let prog = Progress::new(bench::app(), "folder-in-the-way");
+        let (planned, plans) = std::sync::mpsc::channel();
+        tauri::Listener::listen_any(bench::app(), "transfer-scan", move |e| {
+            let e: serde_json::Value = serde_json::from_str(e.payload()).unwrap();
+            if e["transferId"] == "folder-in-the-way" && e["paths"].is_array() {
+                let _ = planned.send((e["files"].as_u64(), e["skipped"].as_u64()));
+            }
+        });
         let partial = StdMutex::new(None);
         let resume = Resume {
             on: false,
@@ -7594,6 +7635,15 @@ mod tests {
             )
             .await;
             std::fs::remove_file(root.join("data")).unwrap();
+            // What the rule left out is told once per run, for the transfer list
+            let plan = if reported {
+                (Some(1), None)
+            } else {
+                (Some(0), Some(1))
+            };
+            for _ in 0..2 {
+                assert_eq!(plans.recv_timeout(Duration::from_secs(5)).unwrap(), plan);
+            }
             for result in [down, up] {
                 if reported {
                     let e = result.unwrap_err();

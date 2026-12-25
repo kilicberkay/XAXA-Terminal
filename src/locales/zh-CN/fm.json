@@ -235,5 +235,12 @@
   "fm.mirrorBadName": "此名称无法同步",
   "fm.mirrorOverwriteNewer": "同时覆盖目标位置较新的文件（{count}）",
   "fm.mirrorDatesNotKept": "此服务器保存的是上传时间而不是文件自身的日期：已上传的文件在那里视为较新，在此处更改之前会被跳过。",
-  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。"
+  "fm.mirrorBadNames": "部分名称无法在另一侧使用。请重命名这些项目，或将其加入“{exclude}”。",
+  "fm.moveSourceReconnected": "“{name}”已传输，但未从服务器删除：传输期间连接已更换。",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} 个源项目已传输，但未从服务器删除：传输期间连接已更换。"
+  },
+  "fm.pasteOtherConnection": "这些项目只能粘贴到复制它们时所用的连接。",
+  "fm.stoppedEarly": "文件面板在全部完成之前已关闭。未处理的项目：{count} 个。",
+  "fm.dropBehindDialog": "由于有对话框打开，已忽略拖放的文件。请关闭对话框后重新拖放。"
 }

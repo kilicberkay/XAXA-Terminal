@@ -263,5 +263,12 @@
   "fm.mirrorBadName": "este nombre no se puede sincronizar",
   "fm.mirrorOverwriteNewer": "Sobrescribir también los archivos más recientes en el destino ({count})",
   "fm.mirrorDatesNotKept": "Este servidor guarda la hora de subida, no la fecha del archivo: los archivos subidos cuentan allí como más recientes y se omiten hasta que los cambies aquí.",
-  "fm.mirrorBadNames": "Algunos nombres no se pueden usar en el otro lado. Cambia el nombre de esos elementos o añádelos a «{exclude}»."
+  "fm.mirrorBadNames": "Algunos nombres no se pueden usar en el otro lado. Cambia el nombre de esos elementos o añádelos a «{exclude}».",
+  "fm.moveSourceReconnected": "“{name}” se transfirió, pero no se eliminó del servidor: la conexión se reemplazó durante la transferencia.",
+  "fm.moveSourceReconnectedMany": {
+    "other": "{count} orígenes se transfirieron, pero no se eliminaron del servidor: la conexión se reemplazó durante la transferencia."
+  },
+  "fm.pasteOtherConnection": "Estos elementos solo se pueden pegar en la conexión desde la que se copiaron.",
+  "fm.stoppedEarly": "El panel de archivos se cerró antes de terminar. Elementos sin procesar: {count}.",
+  "fm.dropBehindDialog": "Se ignoraron los archivos soltados porque hay un cuadro de diálogo abierto. Ciérralo y vuelve a soltarlos."
 }

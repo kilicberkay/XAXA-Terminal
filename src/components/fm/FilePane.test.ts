@@ -5,7 +5,7 @@ import type { FileEntry } from "../../lib/api";
 import { app } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
-import { transfers, type Transfer } from "../../lib/transfers.svelte";
+import { rebindConnTransfers, transfers, type Transfer } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, expectMenuToggles, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
@@ -1030,6 +1030,28 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(ipc.argsOf("fs_remove")).toEqual([{ path: "/h/b", recursive: false }]);
   });
 
+  it("a failed move to the Recycle Bin does not replace a delete question opened meanwhile", async () => {
+    let fail!: (e: string) => void;
+    mockApi({
+      fs_home: () => "/h",
+      fs_list: () => [ent("/h", "big", "file"), ent("/h", "other", "file")],
+      fs_trash: () => new Promise((_, r) => (fail = r)),
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("big"));
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Move to Recycle Bin" }));
+    await fireEvent.click(row("other"));
+    await key("Delete");
+    fail("no bin");
+    await flush();
+    expect(toastMessages()).toEqual(["no bin"]);
+    const dlg = modal("Move to Recycle Bin");
+    expect(within(dlg).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual(["other"]);
+    expect(within(dlg).getByRole("button", { name: "Move to Recycle Bin" })).toBeTruthy();
+  });
+
   it("a name with a backslash is rejected in a local Windows pane", async () => {
     const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: () => [] });
     render(FilePane, { side: "local", connId: "c1" });
@@ -1231,6 +1253,20 @@ describe("FilePane: context menu", () => {
     await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Extract here (overwrite)" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_extract").at(-1)).toEqual({ connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u" });
+  });
+
+  it("a finished Compress leaves a selection made meanwhile alone", async () => {
+    let finish!: () => void;
+    await remote({}, { ssh_remote_archive: () => new Promise<void>((r) => (finish = r)) });
+    await fireEvent.contextMenu(row("docs"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compress (.tar.gz)" }));
+    await flush();
+    await fireEvent.click(row("a.txt"));
+    tree["/home/u"].push(ent("/home/u", "docs.tar.gz", "file"));
+    finish();
+    await flush();
+    expect(row("docs.tar.gz")).toBeTruthy();
+    expect(selectedNames()).toEqual(["a.txt"]);
   });
 
   it("Compress never writes over an archive made after the listing was loaded", async () => {
@@ -1569,7 +1605,9 @@ describe("FilePane: dragging", () => {
     unmount();
     resolveList([]);
     await movePromise;
+    await flush();
     expect(ipc.called("sftp_rename")).toBe(false);
+    expect(toastMessages()).toEqual(["The file panel closed before everything was done. Items not processed: 1."]);
   });
 });
 
@@ -1714,9 +1752,50 @@ describe("FilePane: cut / copy / paste", () => {
       await flush();
       expect(onconflict).not.toHaveBeenCalled();
       expect(ipc.argsOf("fs_copy")).toEqual([{ from: "/h/grown.txt", to: "/h/d/grown.txt" }]);
+      expect(toastMessages()).toContain("1 skipped");
     } finally {
       settings.overwriteDownload = settings.overwriteUpload = "ask";
     }
+  });
+
+  it("a cut survives a skipped conflict; the rule 'Resume' asks, since a move has nothing to resume", async () => {
+    settings.overwriteUpload = "resume";
+    tree["/home/u/docs"].push(ent("/home/u/docs", "a.txt", "file"));
+    let policy: "skip" | "rename" = "skip";
+    const onconflict = vi.fn(async () => ({ policy, all: false }));
+    try {
+      const { ipc } = await remote({ onconflict }, { sftp_rename: () => null });
+      await fireEvent.click(row("a.txt"));
+      await key("x", { ctrlKey: true });
+      await fireEvent.dblClick(row("docs"));
+      await flush();
+      await key("v", { ctrlKey: true });
+      await flush();
+      expect(onconflict).toHaveBeenCalledOnce();
+      expect(toastMessages()).toEqual(["1 skipped"]);
+      policy = "rename";
+      await key("v", { ctrlKey: true });
+      await flush();
+      expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/docs/a (1).txt" }]);
+    } finally {
+      settings.overwriteUpload = "ask";
+    }
+  });
+
+  it("pasting on another connection says why nothing happens; after a reconnect it works", async () => {
+    const first = await remote({ connId: "c8" }, { sftp_rename: () => null });
+    await fireEvent.click(row("a.txt"));
+    await key("x", { ctrlKey: true });
+    first.unmount();
+    const { ipc } = await remote({ connId: "c9" }, { sftp_rename: () => null });
+    await fireEvent.dblClick(row("docs"));
+    await flush();
+    await key("v", { ctrlKey: true });
+    expect(toastMessages()).toEqual(["These items can only be pasted on the connection they were copied from."]);
+    rebindConnTransfers("c8", "c9");
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c9", from: "/home/u/a.txt", to: "/home/u/docs/a.txt" }]);
   });
 
   it("dragging onto a folder moves in the local pane too", async () => {
@@ -2096,6 +2175,22 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     await flush();
     expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
     expect(screen.queryByText(/Deleting…/)).toBeNull();
+  });
+
+  it("a delete cut short because the pane went away says how many items were left", async () => {
+    let finish!: () => void;
+    const { ipc, unmount } = await remote({}, { sftp_remove: () => new Promise<void>((r) => (finish = r)) });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("docs"), { ctrlKey: true });
+    await fireEvent.click(row("src"), { ctrlKey: true });
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
+    await flush();
+    unmount();
+    finish();
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
+    expect(toastMessages()).toEqual(["The file panel closed before everything was done. Items not processed: 2."]);
   });
 
   it("files are deleted 8 at a time, over FTP one by one", async () => {

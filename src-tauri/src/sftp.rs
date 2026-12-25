@@ -2835,6 +2835,9 @@ struct ScanProgress<'a> {
     /// Only on the final event: the first planned remote paths, for the transfer details.
     #[serde(skip_serializing_if = "Option::is_none")]
     paths: Option<Vec<&'a str>>,
+    /// Files the conflict rule leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<usize>,
 }
 
 /// Paths sent for a folder transfer's details (the frontend keeps them in memory).
@@ -2847,6 +2850,7 @@ pub(crate) fn emit_scanned(app: &AppHandle, transfer_id: &str, files: usize) {
         transfer_id,
         files,
         paths: None,
+        skipped: None,
     };
     let _ = app.emit("transfer-scan", p);
 }
@@ -2855,6 +2859,7 @@ pub(crate) fn emit_planned<'a>(
     app: &AppHandle,
     transfer_id: &str,
     files: usize,
+    skipped: usize,
     paths: impl Iterator<Item = &'a str>,
 ) {
     let paths = Some(paths.take(PLANNED_PATHS).collect());
@@ -2864,6 +2869,7 @@ pub(crate) fn emit_planned<'a>(
             transfer_id,
             files,
             paths,
+            skipped: (skipped > 0).then_some(skipped),
         },
     );
 }
@@ -3062,6 +3068,8 @@ struct Plan<S, D> {
     files: Vec<(S, D, u64)>,
     links: Vec<(String, D)>,
     skipped: Vec<(String, String)>,
+    /// Files the conflict rule leaves out.
+    by_rule: usize,
 }
 
 impl<S, D> Plan<S, D> {
@@ -3285,6 +3293,7 @@ async fn plan_download(
                         (attrs.mtime, attrs.size),
                         dst.map(|m| (file_mtime_secs(&m), Some(m.len()))),
                     ) {
+                        plan.by_rule += 1;
                         continue;
                     }
                 }
@@ -3723,6 +3732,7 @@ pub async fn sftp_download(
                 &app,
                 id,
                 plan.files.len(),
+                plan.by_rule,
                 plan.files.iter().map(|f| f.0.as_str()),
             );
         }
@@ -3913,6 +3923,7 @@ pub async fn sftp_upload(
                                 existing.get(&name).copied(),
                             )
                         {
+                            plan.by_rule += 1;
                             continue;
                         }
                         plan.files.push((e.path(), join(&rdir, &name), m.len()));
@@ -3947,6 +3958,7 @@ pub async fn sftp_upload(
                 &app,
                 id,
                 plan.files.len(),
+                plan.by_rule,
                 plan.files.iter().map(|f| f.1.as_str()),
             );
         }
@@ -4364,6 +4376,7 @@ pub async fn sftp_remote_copy(
                 &app,
                 id,
                 plan.files.len(),
+                plan.by_rule,
                 plan.files.iter().map(|f| f.0.as_str()),
             );
         }
@@ -5198,10 +5211,11 @@ mod tests {
 
     #[test]
     fn scan_progress_sends_paths_only_when_planned() {
-        let scan = |paths| {
+        let scan = |paths: Option<Vec<&'static str>>| {
             serde_json::to_value(super::ScanProgress {
                 transfer_id: "t",
                 files: 2,
+                skipped: paths.is_some().then_some(1),
                 paths,
             })
             .unwrap()
@@ -5212,7 +5226,7 @@ mod tests {
         );
         assert_eq!(
             scan(Some(vec!["/a", "/b"])),
-            serde_json::json!({ "transferId": "t", "files": 2, "paths": ["/a", "/b"] })
+            serde_json::json!({ "transferId": "t", "files": 2, "paths": ["/a", "/b"], "skipped": 1 })
         );
     }
 

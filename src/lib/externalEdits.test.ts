@@ -155,6 +155,16 @@ describe("events", () => {
     expect(m.externalEdits[0]).toMatchObject({ status: "draft", review: true });
   });
 
+  it("conflict with the file panel closed: the toast brings up the tab and its panel", async () => {
+    const { app } = await import("./app.svelte");
+    app.tabs.push({ id: "t1", kind: "ssh", connId: "c1", sidePanel: false, panes: [] } as unknown as (typeof app.tabs)[number]);
+    app.activeId = "other";
+    await ev({ status: "conflict" });
+    toasts.at(-1)!.action!.run();
+    expect(app.activeId).toBe("t1");
+    expect(app.tabs[0].sidePanel).toBe(true);
+  });
+
   it("a conflict records no file version or history entry", async () => {
     await ev({ status: "conflict" });
     expect(io.of("versions_put")).toEqual([]);
