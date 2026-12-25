@@ -197,6 +197,8 @@
 
   /** Arrow keys, Home and End move between tabs, the Projects tab included; Enter and Down go into the tab */
   function arrowKey(e: KeyboardEvent, i: number): void {
+    // Ctrl+Alt+Home, for one, releases a remote screen
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     if ((e.key === "Enter" || e.key === "ArrowDown") && !e.repeat) {
       e.preventDefault();
       return enter(ordered[i]);

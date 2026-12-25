@@ -649,6 +649,8 @@ describe("TabBar — colors, restart and indicators", () => {
     await fireEvent.keyDown(tabButton("bash"), { key: "Enter" });
     expect(app.activeId).toBe("t1");
     expect(onenter).toHaveBeenCalledTimes(2);
+    await fireEvent.keyDown(tabButton("bash"), { key: "End", ctrlKey: true, altKey: true });
+    expect(app.activeId).toBe("t1");
     runAction("allTabs");
     await tick();
     await fireEvent.click(screen.getByRole("menuitemradio", { name: "web-1" }));
