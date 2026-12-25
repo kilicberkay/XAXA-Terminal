@@ -886,7 +886,9 @@ html.theme-switching *::after {
   ::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not a tiny duration: every element would get one, also for the inherited visibility, and a shown tab would become
+       visible level by level, too late for the focus */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

@@ -18,6 +18,7 @@ vi.mock("../lib/app.svelte", async (orig) => ({
   loadShells: vi.fn(async () => {}),
 }));
 
+import css from "../app.css?raw";
 import App from "../App.svelte";
 import { activeTab, app, ask, openLocal } from "../lib/app.svelte";
 import { drawer } from "../lib/drawer.svelte";
@@ -316,6 +317,11 @@ describe("key menu", () => {
 });
 
 describe("moving between tabs with the arrow keys", () => {
+  it("reduced motion turns transitions off: a tiny duration made a shown tab visible too late for the focus", () => {
+    const block = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce) {\n  *,"));
+    expect(block.slice(0, block.indexOf("\n}"))).toMatch(/transition: none !important/);
+  });
+
   const right = (init: KeyboardEventInit = {}) => chord("ArrowRight", init);
   const at = () => app.order.indexOf(app.activeId!);
 

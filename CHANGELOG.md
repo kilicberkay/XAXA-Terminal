@@ -35,6 +35,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Undo**: a deleted snippet, session, clipboard entry or recipe can be brought back, also after its panel closed. Messages work while a dialog is open.
 - **Git changes with large files**: going from one file to the next no longer stalls. The lines in view are drawn first, the neighboring files are read ahead, and a file you come back to shows at once.
 - **Git changes: switching branches** asks for a choice from a menu. Before, an arrow key on the list was enough to check out another branch.
+- **Animations turned off in the system**: a terminal takes the keyboard again right after a tab switch. What you typed could be lost, often on remote and virtual Windows machines.
 - **Shortcuts** also work with keys that another program sends, such as macro or dictation software.
 - **Quitting**: installing an update asks the same question as closing the window.
 
