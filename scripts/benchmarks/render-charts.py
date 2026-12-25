@@ -310,20 +310,20 @@ def render_packages(env, mode):
     out = svg_open(W, H, f"XAXA Terminal Release Package Sizes ({mode})", t)
     chart_header(
         out, W,
-        "Published Release Artifact Sizes — v0.9.40",
-        "v0.9.40 GitHub Release · Exact byte sizes (MiB)",
+        "Published Release Artifact Sizes — v0.9.41",
+        "v0.9.41 GitHub Release · Exact byte sizes (MiB)",
         None, t
     )
 
-    # Exact byte sizes verified from the published v0.9.40 release assets
+    # Exact byte sizes verified from the published v0.9.41 release assets
     pkgs = [
-        ("Windows NSIS Installer (.exe)", 7199434 / (1024 * 1024), t["pink"], "Includes ConPTY"),
-        ("macOS Apple Silicon (.dmg)", 9401844 / (1024 * 1024), t["cyan"], "aarch64"),
-        ("Windows Portable (.zip)", 9428235 / (1024 * 1024), t["pink_soft"], "Zero-install"),
-        ("macOS Intel (.dmg)", 10102824 / (1024 * 1024), t["blue"], "x86_64"),
-        ("Linux Debian / Ubuntu (.deb)", 10718916 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
-        ("Linux Fedora / SUSE (.rpm)", 10728558 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
-        ("Linux Universal (.AppImage)", 88332792 / (1024 * 1024), t["slate"], "Bundles WebKitGTK"),
+        ("Windows NSIS Installer (.exe)", 7526748 / (1024 * 1024), t["pink"], "Includes ConPTY"),
+        ("macOS Apple Silicon (.dmg)", 9937664 / (1024 * 1024), t["cyan"], "aarch64"),
+        ("Windows Portable (.zip)", 9899916 / (1024 * 1024), t["pink_soft"], "Zero-install"),
+        ("macOS Intel (.dmg)", 10650854 / (1024 * 1024), t["blue"], "x86_64"),
+        ("Linux Debian / Ubuntu (.deb)", 11315774 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
+        ("Linux Fedora / SUSE (.rpm)", 11322717 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
+        ("Linux Universal (.AppImage)", 88861176 / (1024 * 1024), t["slate"], "Bundles WebKitGTK"),
     ]
 
     max_mb = 90.0
