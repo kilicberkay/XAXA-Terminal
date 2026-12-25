@@ -80,6 +80,7 @@
   /** Enter on a file: the focus goes to its diff once that is there */
   let toDiff = $state(false);
   let selectTimer: ReturnType<typeof setTimeout> | undefined;
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   let gen = 0;
   let loadGen = 0;
   let grid: HTMLElement | undefined = $state();
@@ -204,6 +205,8 @@
       stop(unlisten);
       clearTimeout(discardTimer);
       clearTimeout(selectTimer);
+      clearTimeout(hoverTimer);
+      gen++;
     };
   });
 
@@ -320,17 +323,36 @@
     else focusRow();
   });
 
+  /** The last read files, so going to one shows it at once; it is still read again then. Oldest first. */
+  const known = new Map<string, GitFileDiff>();
+  async function readDiff(f: GitChange): Promise<GitFileDiff> {
+    const diff = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
+    known.delete(f.path);
+    known.set(f.path, diff);
+    if (known.size > 20) known.delete(known.keys().next().value!);
+    return diff;
+  }
+  /** Ahead of the user, one git at a time. An error is told when the file is opened. */
+  async function readAhead(files: (GitChange | undefined)[], g = gen): Promise<void> {
+    for (const f of files) if (f && g === gen && !known.has(f.path)) await readDiff(f).catch(() => {});
+  }
+
   /** again: the same file is read again; its line selection and note stay */
   async function select(f: GitChange, again = false): Promise<void> {
     const g = ++gen;
     selected = f.path;
+    const last = known.get(f.path);
+    if (last && !again) shown = { path: f.path, diff: last, error: "" };
     if (!again) {
       selectedLine = null;
       feedbackNote = "";
     }
     try {
-      const diff = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
-      if (g === gen) shown = { path: f.path, diff, error: "" };
+      const diff = await readDiff(f);
+      if (g !== gen) return;
+      shown = { path: f.path, diff, error: "" };
+      const i = filteredFiles.findIndex((x) => x.path === f.path);
+      if (i >= 0) void readAhead([filteredFiles[i + 1], filteredFiles[i - 1]]);
     } catch (e) {
       if (g === gen) shown = { path: f.path, diff: null, error: errorText(e) };
     }
@@ -609,7 +631,16 @@
           <ul class="max-h-[clamp(8rem,calc(90vh-19rem),60vh)] space-y-0.5 md:max-h-none md:min-h-0 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
             {#each filteredFiles as f (f.path)}
               {@const parts = splitPath(f.path)}
-              <li class="group flex items-center gap-0.5" data-file={f.path}>
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+              <li
+                class="group flex items-center gap-0.5"
+                data-file={f.path}
+                onpointerenter={() => {
+                  clearTimeout(hoverTimer);
+                  hoverTimer = setTimeout(() => void readAhead([f]), 60);
+                }}
+                onpointerleave={() => clearTimeout(hoverTimer)}
+              >
                 <button
                   type="button"
                   data-file-row
