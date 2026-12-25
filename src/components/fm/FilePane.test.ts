@@ -1638,6 +1638,22 @@ describe("FilePane: cut / copy / paste", () => {
     expect(ipc.argsOf("sftp_rename")).toHaveLength(1);
   });
 
+  it("a second Ctrl+V before the first move has started does not move the items twice", async () => {
+    let listed!: () => void;
+    let slow: Promise<void> | undefined;
+    const { ipc } = await remote({}, { sftp_rename: () => null, sftp_list: async (a) => (await slow, lister(tree)(a)) });
+    await fireEvent.click(row("a.txt"));
+    await key("x", { ctrlKey: true });
+    await fireEvent.dblClick(row("docs"));
+    await flush();
+    slow = new Promise((r) => (listed = r));
+    await key("v", { ctrlKey: true });
+    await key("v", { ctrlKey: true });
+    listed();
+    await flush();
+    expect(ipc.argsOf("sftp_rename")).toHaveLength(1);
+  });
+
   it("remote SFTP: Ctrl+C / Ctrl+V queues a server-side copy; gets a new name in the same folder", async () => {
     const { ipc } = await remote({}, { sftp_remote_copy: () => null });
     await fireEvent.click(row("a.txt"));
@@ -1647,6 +1663,17 @@ describe("FilePane: cut / copy / paste", () => {
     expect(ipc.argsOf("sftp_remote_copy")).toMatchObject([
       { srcConnId: "c1", dstConnId: "c1", srcPath: "/home/u/a.txt", dstPath: "/home/u/a (1).txt" },
     ]);
+    transfers.splice(0);
+  });
+
+  it("a held Ctrl+V pastes once", async () => {
+    const { ipc } = await remote({}, { sftp_remote_copy: () => null });
+    await fireEvent.click(row("a.txt"));
+    await key("c", { ctrlKey: true });
+    await key("v", { ctrlKey: true });
+    await key("v", { ctrlKey: true, repeat: true });
+    await flush();
+    expect(ipc.argsOf("sftp_remote_copy")).toHaveLength(1);
     transfers.splice(0);
   });
 

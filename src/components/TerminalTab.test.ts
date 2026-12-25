@@ -769,6 +769,15 @@ describe("TerminalTab — first connection error", () => {
     expect(tab.panes[0].termId).toBe("t1");
   });
 
+  it("Cancel closes a tab that is still connecting for the first time", async () => {
+    mockApi({ ssh_connect: () => new Promise(() => {}) });
+    quickConnect("root@srv.example.com");
+    render(TerminalTab, { tab: app.tabs[0] });
+    await flush();
+    await fireEvent.click(btn("Cancel"));
+    expect(app.tabs).toEqual([]);
+  });
+
   it("shows Reconnect instead of an endless 'Connecting' if the connection fails", async () => {
     let n = 0;
     const ipc = mockApi({

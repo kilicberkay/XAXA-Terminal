@@ -686,6 +686,22 @@ describe("tab extras", () => {
     expect(a.closedTabCount()).toBe(1);
   });
 
+  it("a reopened FTP tab that never connects is offered again", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.openLocal(null);
+    a.closeTab(tab().id);
+    await a.openProfile(prof("p1", { protocol: "ftp", port: 21 }));
+    a.closeTab(tab().id);
+    a.io.handlers.ftp_connect = () => Promise.reject("unreachable");
+    a.reopenClosedTab();
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    a.io.handlers.ftp_connect = () => "ftp2";
+    a.reopenClosedTab();
+    await settle();
+    expect(tab()).toMatchObject({ kind: "ftp", connId: "ftp2" });
+  });
+
   it("serial tabs reopen but are not duplicated; tab color falls back to the profile", () => {
     a.openSerial("/dev/ttyUSB0", 9600);
     const s = tab();

@@ -2154,6 +2154,20 @@ describe("TerminalPane — font size and pane actions", () => {
     expect(paneActions.has(pane.id)).toBe(false);
   });
 
+  it("Open in this pane asks before it replaces a running shell", async () => {
+    settings.confirmCloseTab = true;
+    const { ipc, pane, container } = await mountLocal();
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open in this pane…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Local terminal" }));
+    await flush();
+    expect(prompt.current?.type).toBe("confirm");
+    answer(prompt.current!, false);
+    await flush();
+    expect(pane.termId).toBe("t1");
+    expect(ipc.argsOf("local_open")).toHaveLength(1);
+  });
+
   it("closing a pane: with the setting on, a live pane asks for confirmation and stays open if declined", async () => {
     settings.confirmCloseTab = true;
     const { tab } = await mountLocal();

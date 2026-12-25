@@ -370,6 +370,23 @@ describe("moving between tabs with the arrow keys", () => {
     expect(focused().tagName).toBe("TEXTAREA");
   });
 
+  it("a connected remote screen on the way does not take the keyboard", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    await start();
+    app.tabs.push({ shell: null, req: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: false, follow: false, offerSave: false, reconnect: null, id: "screen", kind: "vnc", title: "screen", connId: "v1", vncMeta: { width: 800, height: 600, name: "screen" } });
+    app.order.push("screen");
+    app.connections = { v1: { label: "screen", profileId: null, status: "connected" } };
+    await waitFor(() => expect(document.querySelector('[data-tab-panel="screen"] canvas')).toBeTruthy());
+    right();
+    await flush();
+    expect(app.activeId).toBe("screen");
+    expect(focused().getAttribute("data-tab-panel")).toBe("screen");
+    // The next press is the app's, not the remote computer's
+    expect(right().reached).toBe(false);
+    await flush();
+    expect(at()).toBe(0);
+  });
+
   it("held down: one tab per frame, nothing after the release, and quick single presses all count", async () => {
     let next: FrameRequestCallback | undefined;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => ((next = cb), 1));

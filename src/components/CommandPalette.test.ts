@@ -1,7 +1,7 @@
 import { fireEvent, render } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
-import { answer, app, openLocal, paneActions, prompt, workspaces } from "../lib/app.svelte";
+import { answer, app, openLocal, paneActions, prompt, quickConnect, workspaces } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { setCredentials } from "../lib/credentials.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
@@ -289,6 +289,29 @@ describe("CommandPalette", () => {
     await flush();
     expect(app.tabs).toHaveLength(1);
     settings.confirmCloseTab = false;
+  });
+
+  it("Reconnect (force) asks first on a running shell; its connection stays if declined", async () => {
+    const ipc = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c1" }) });
+    settings.confirmCloseTab = true;
+    try {
+      quickConnect("root@srv.example.com");
+      await flush();
+      app.tabs[0].panes[0].termId = "s1";
+      const { getByRole } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: "Reconnect (force)" } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      expect(prompt.current?.type).toBe("confirm");
+      answer(prompt.current!, false);
+      await flush();
+      expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+    } finally {
+      settings.confirmCloseTab = false;
+    }
   });
 
   it("Move to new window opens a tab window for a terminal tab; the main window offers no move back", async () => {

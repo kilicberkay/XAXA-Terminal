@@ -763,6 +763,21 @@ describe("TextEditor: switching to the external editor", () => {
     expect(dialog().open).toBe(false);
   });
 
+  it("dirty → Save and switch stays open for what was typed while saving", async () => {
+    let written!: () => void;
+    const { onOpenExternal } = await open({ sftp_write_text: () => new Promise<void>((r) => (written = r)) });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    await edit("a=23\n");
+    written();
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=23\n");
+  });
+
   it("dirty → Save and switch hits a conflict: no switch, the conflict banner takes over, the changes stay", async () => {
     const { onOpenExternal } = await open({
       sftp_write_text: () => {
