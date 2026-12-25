@@ -8,7 +8,7 @@
 
 | Then | Group |
 | --- | --- |
-| `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `C` commit, `A` stage all, `B` switch branch, `N` new branch, `W` new worktree, `R` refresh |
+| `G` | Git, for the project of the focused pane: `G` changes, `P` pull, `Shift+P` push, `F` fetch, `C` commit, `A` stage all, `B` switch branch (opens the list as a menu), `N` new branch, `W` new worktree, `R` refresh |
 | `T` | Tabs: `N` new, `X` close, `R` rename, `U` reopen, `D` duplicate, `P` pin, `A` all tabs, `O` menu of the active tab, `F` search, `M` multi-exec, `L` record |
 | `W` | Panes: `R` split right, `B` split below, `X` close, `Z` zoom, `E` equal sizes |
 | `F` | Files, in a tab with the file manager: `T` file list / other side, `C` copy and `M` move to the other side, `N` new folder, `R` rename, `H` hidden files, `S` compare folders, `F` filter |
@@ -76,7 +76,7 @@
 | Shortcut | Context | Action |
 | --- | --- | --- |
 | `G` letters (`C` `P` `Shift+P` `F` `A` `N` `B` `W` `R`) | Git changes, focused project | The same as after `Ctrl+Shift+K` `G`; not in text fields |
-| Arrows, `Space`, `Enter`, `D`, `/` | Git changes, file list | Move, stage / unstage, open the diff, discard (asks), filter |
+| Arrows, `Space`, `Enter`, `D`, `/` | Git changes, file list | Move, stage / unstage, open the diff, discard (asks), filter (shown from six files on) |
 | `Ctrl+Enter` | Git changes, message | Commit |
 | `P` / `X` / `C` / `R` / `Delete` | Transfers | Pause or resume all / cancel all (asks) / clear finished / retry / remove |
 | `F6` / `F7` / `Delete` / `Space` | File Manager | Copy to the other side / New folder / Delete / Preview |
