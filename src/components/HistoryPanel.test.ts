@@ -31,6 +31,8 @@ import RestoreDialog from "./RestoreDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 const DAY = 86_400_000;
+// Noon: just after midnight "a minute ago" is yesterday
+vi.useFakeTimers({ now: new Date().setHours(12, 0, 0, 0), toFake: ["Date"] });
 const now = Date.now();
 let seq = 0;
 const ev = (type: HistoryEvent["type"], label: string, extra: Partial<HistoryEvent> = {}): HistoryEvent => ({
