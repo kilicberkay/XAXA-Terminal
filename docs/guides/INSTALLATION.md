@@ -1,19 +1,19 @@
 # Installation
 
-Pre-built packages for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest); the v0.9.40 assets are listed on the [v0.9.40 release page](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.40) alongside `SHA256SUMS.txt`.
+Pre-built packages for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest); the v0.9.41 assets are listed on the [v0.9.41 release page](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.41) alongside `SHA256SUMS.txt`.
 
-## Pre-built packages (v0.9.40)
+## Pre-built packages (v0.9.41)
 
 | Platform | Artifact | Size | Install Method |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.40_x64-setup.exe` | 6.87 MiB (7,199,434 B) | Run installer (per-user, no admin required; bundles ConPTY) |
-| **Windows Portable (x64)** | `XAXA.Terminal_0.9.40_x64-portable.zip` | 8.99 MiB (9,428,235 B) | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
-| **macOS Apple Silicon** | `XAXA.Terminal_0.9.40_aarch64.dmg` | 8.97 MiB (9,401,844 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
-| **macOS Intel** | `XAXA.Terminal_0.9.40_x64.dmg` | 9.63 MiB (10,102,824 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **Windows (x64)** | `XAXA.Terminal_0.9.41_x64-setup.exe` | 7.18 MiB (7,526,748 B) | Run installer (per-user, no admin required; bundles ConPTY) |
+| **Windows Portable (x64)** | `XAXA.Terminal_0.9.41_x64-portable.zip` | 9.44 MiB (9,899,916 B) | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
+| **macOS Apple Silicon** | `XAXA.Terminal_0.9.41_aarch64.dmg` | 9.48 MiB (9,937,664 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **macOS Intel** | `XAXA.Terminal_0.9.41_x64.dmg` | 10.16 MiB (10,650,854 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
 | **macOS (Homebrew)** | `kilicberkay/tap/xaxa-terminal` | — | `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.40_amd64.deb` | 10.22 MiB (10,718,916 B) | `sudo apt install ./XAXA.Terminal_0.9.40_amd64.deb` |
-| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.40-1.x86_64.rpm` | 10.23 MiB (10,728,558 B) | `sudo dnf install ./XAXA.Terminal-0.9.40-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.40_amd64.AppImage` | 84.24 MiB (88,332,792 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.41_amd64.deb` | 10.79 MiB (11,315,774 B) | `sudo apt install ./XAXA.Terminal_0.9.41_amd64.deb` |
+| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.41-1.x86_64.rpm` | 10.80 MiB (11,322,717 B) | `sudo dnf install ./XAXA.Terminal-0.9.41-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.41_amd64.AppImage` | 84.74 MiB (88,861,176 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (attached to release) | — | Download `PKGBUILD` into an empty directory and run `makepkg -si` |
 
 ### Package manager manifests attached to releases
@@ -51,7 +51,7 @@ Download `SHA256SUMS.txt` alongside your installer and run:
 sha256sum -c SHA256SUMS.txt --ignore-missing
 
 # Windows (PowerShell)
-Get-FileHash .\XAXA.Terminal_0.9.40_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\XAXA.Terminal_0.9.41_x64-setup.exe -Algorithm SHA256
 ```
 
 ### 2. Verify GitHub SLSA build provenance
@@ -59,7 +59,7 @@ Get-FileHash .\XAXA.Terminal_0.9.40_x64-setup.exe -Algorithm SHA256
 Every release asset is attested by `actions/attest-build-provenance` during CI builds:
 
 ```sh
-gh attestation verify XAXA.Terminal_0.9.40_amd64.deb --repo kilicberkay/xaxa-terminal
+gh attestation verify XAXA.Terminal_0.9.41_amd64.deb --repo kilicberkay/xaxa-terminal
 ```
 
 ## Portable mode
