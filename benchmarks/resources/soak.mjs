@@ -6,7 +6,7 @@
 //
 // Usage:
 //   node benchmarks/resources/soak.mjs --app src-tauri/target/release/xaxa-terminal --out /tmp/soak.json \
-//     [--cycles 10] [--scenarios local,ssh,sftp,vnc,rdp|all] [--require-all] [--max-growth-mb 96]
+//     [--cycles 10] [--scenarios local,ssh,sftp,vnc,rdp|all] [--require-all] [--max-growth-mb 80]
 //     [--max-retention-mb 256] [--max-global-retention-mb 384]
 // Protocol env (from src-tauri/tests/docker/lab.sh env):
 //   XAXA_E2E_SSH/XAXA_E2E_USER/XAXA_E2E_PASSWORD (SSH + SFTP)
@@ -62,7 +62,7 @@ function usage() {
   --cycles <n>                 Open/close rounds per scenario (default: 10)
   --scenarios <list>           Comma list of: local,ssh,sftp,vnc,rdp or all (default: all)
   --require-all                Fail when a selected scenario's env vars are missing
-  --max-growth-mb <n>          Max last-round vs first-round closed total USS growth (default: 96)
+  --max-growth-mb <n>          Max closed total USS growth, median of the last rounds vs the early ones (default: 80)
   --max-retention-mb <n>       Max last-round closed total USS above baseline (default: 256)
   --max-app-retention-mb <n>   Max last-round closed app (Rust) USS above baseline (default: 64)
   --max-global-retention-mb <n> Max final closed total USS above the initial baseline across all scenarios (default: 384)
@@ -95,9 +95,10 @@ export function parseArgs(argv) {
     // (WebKit GC drops can go negative), while one-time lazy chunks + WebKit delayed release measured up to
     // ~213 MiB above the pre-scenario baseline (local seq 1M, 1 cycle). Leave headroom for GC timing;
     // per-scenario flags (--max-*-mb-<scenario>) or the workflow_dispatch inputs can tighten them.
-    // Debug WebKit GC timing moved a 5-cycle SSH run by 72 MiB (vs 15 MiB earlier); 96 still catches a
-    // per-cycle leak (5 cycles) while tolerating one delayed collection.
-    maxGrowthMb: 96,
+    // A delayed WebKit collection moves a single closed round by ~50 MiB, so growth compares medians (see
+    // growthWindows). Over 23 nightly runs of 10 cycles that gave at most 64 MiB (local) and 71 MiB (SSH).
+    // Medians catch a slow leak later than single rounds do; the closed-terminals check covers terminals.
+    maxGrowthMb: 80,
     maxRetentionMb: 256,
     // The Rust app process is not subject to WebKit's delayed GC. A FreeRDP/frame-buffer arena kept after
     // close measured ~134 MiB (v0.9.33 fix: malloc_trim); the 256 MiB total-USS limit alone missed that,
@@ -790,6 +791,7 @@ async function runLocalRound(roundNo) {
     });
     const open = settled.sample;
     const tOpen = Date.now();
+    await trackTerminals();
     await closeAllTabs();
     await sleep(CFG.closeWaitMs);
     const closedSettled = await settle(`round ${roundNo} closed`, { quietPct: 3 });
@@ -848,6 +850,7 @@ async function runSshRound(roundNo, profileName) {
     });
     const open = settled.sample;
     stopSampler();
+    await trackTerminals();
     await closeAllTabs();
     await sleep(CFG.closeWaitMs);
     const closedSettled = await settle(`round ${roundNo} closed`, { quietPct: 3 });
@@ -1047,6 +1050,48 @@ async function runDesktopRound(roundNo, profileName, protocol, password, entry) 
   }
 }
 
+/** How many closed terminals may still wait for garbage collection at the end of a scenario. */
+const MAX_LIVE_TERMINALS = 3;
+
+/** Remembers the open terminals weakly, to see after the scenario whether the closed ones were collected. */
+async function trackTerminals() {
+  await driver.executeScript(`
+    const seen = (window.__soakTerminals ??= []);
+    for (const el of document.querySelectorAll('.xterm')) {
+      if (!seen.some((ref) => ref.deref() === el)) seen.push(new WeakRef(el));
+    }
+  `);
+}
+/** Terminals opened and still in memory with every tab closed. Allocates garbage while over the limit: WebKit collects late when idle. */
+async function countTerminals({ timeout = 30_000 } = {}) {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const count = await driver.executeScript(`
+      const seen = window.__soakTerminals ?? [];
+      return { opened: seen.length, alive: seen.filter((ref) => ref.deref()).length };
+    `);
+    if (count.alive <= MAX_LIVE_TERMINALS || Date.now() >= until) return count;
+    await driver.executeScript("for (let i = 0; i < 20; i++) new Array(500000).fill(i).map((v) => ({ v }));");
+    await sleep(1000);
+  }
+}
+
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/**
+ * Rounds whose medians are compared for growth: up to three from the second round on, and as many at the end.
+ * The first round is left out because one-time lazy loading is not finished there. Too few rounds: first vs last.
+ */
+export function growthWindows(rounds) {
+  const size = Math.min(3, Math.floor((rounds.length - 1) / 2));
+  if (size < 1) return { early: rounds.slice(0, 1), late: rounds.slice(-1) };
+  return { early: rounds.slice(1, 1 + size), late: rounds.slice(-size) };
+}
+
 export function finalizeScenario(entry) {
   if (!entry.rounds.length) {
     entry.pass = false;
@@ -1056,7 +1101,9 @@ export function finalizeScenario(entry) {
   const first = entry.rounds[0].closed;
   const last = entry.rounds[entry.rounds.length - 1].closed;
   const base = entry.baselineSample ?? baseline;
-  const growthKb = last.total.ussKb - first.total.ussKb;
+  const { early, late } = growthWindows(entry.rounds);
+  const medianGrowth = (pick) => Math.round(median(late.map((r) => pick(r.closed))) - median(early.map((r) => pick(r.closed))));
+  const growthKb = medianGrowth((s) => s.total.ussKb);
   const retentionKb = last.total.ussKb - base.total.ussKb;
   const anonGrowthKb = last.total.rssAnonKb - first.total.rssAnonKb;
   const anonRetentionKb = last.total.rssAnonKb - base.total.rssAnonKb;
@@ -1080,7 +1127,7 @@ export function finalizeScenario(entry) {
     {
       name: "accumulation",
       metric: "total-uss",
-      description: "last round closed USS - first round closed USS",
+      description: "median closed USS of the last rounds - median closed USS of the early rounds",
       actualKb: growthKb,
       limitKb: maxGrowthKb,
       actualMiB: mib(growthKb),
@@ -1148,6 +1195,25 @@ export function finalizeScenario(entry) {
       pass: leftoverShells === 0,
     },
   ];
+  if (entry.terminals) {
+    entry.checks.push({
+      name: "closed-terminals",
+      metric: "live-terminals",
+      description: "closed terminals still in memory after the last round",
+      actual: entry.terminals.alive,
+      limit: MAX_LIVE_TERMINALS,
+      pass: entry.terminals.alive <= MAX_LIVE_TERMINALS,
+    });
+    // Without this a tracker that finds no terminal would pass forever
+    entry.checks.push({
+      name: "tracked-terminals",
+      metric: "rounds-without-terminal",
+      description: "rounds whose terminal was not tracked",
+      actual: Math.max(0, entry.rounds.length - entry.terminals.opened),
+      limit: 0,
+      pass: entry.terminals.opened >= entry.rounds.length,
+    });
+  }
   const byKindDelta = {};
   for (const kind of new Set([...Object.keys(first.byKind), ...Object.keys(last.byKind), ...Object.keys(base.byKind)])) {
     const f = first.byKind[kind];
@@ -1159,7 +1225,7 @@ export function finalizeScenario(entry) {
       firstClosedRssAnonKb: f?.rssAnonKb ?? 0,
       lastClosedUssKb: l?.ussKb ?? 0,
       lastClosedRssAnonKb: l?.rssAnonKb ?? 0,
-      growthKb: (l?.ussKb ?? 0) - (f?.ussKb ?? 0),
+      growthKb: medianGrowth((s) => s.byKind[kind]?.ussKb ?? 0),
       retentionKb: (l?.ussKb ?? 0) - (b?.ussKb ?? 0),
     };
   }
@@ -1240,6 +1306,7 @@ async function runScenario(id, entry) {
       await writeLargeFile(path.join(dir, sftpFile), bytes);
       sftpLocal = dir;
     }
+    if (id === "local" || id === "ssh") await driver.executeScript("window.__soakTerminals = [];");
     for (let r = 1; r <= CFG.cycles; r++) {
       entry.timings.setupMs = Date.now() - started;
       let result;
@@ -1257,6 +1324,10 @@ async function runScenario(id, entry) {
         `${id} round ${r}/${CFG.cycles}: closed total USS ${mib(c.ussKb).toFixed(1)} MiB, RssAnon ${mib(c.rssAnonKb).toFixed(1)} MiB, ` +
           `threads ${c.threads}, fds ${c.fds}, peak USS ${mib(result.summary.peak.total.ussKb).toFixed(1)} MiB`,
       );
+    }
+    if (id === "local" || id === "ssh") {
+      entry.terminals = await countTerminals();
+      log(`${id}: ${entry.terminals.alive} of ${entry.terminals.opened} closed terminals still in memory`);
     }
     finalizeScenario(entry);
     if (entry.status === "passed") {
@@ -1334,7 +1405,7 @@ function printSummary(rep) {
       shells: res ? String(res.leftoverShells) : "-",
     });
   }
-  console.log("\n=== soak summary (total USS MiB; growth last-first closed, retain last closed vs baseline) ===");
+  console.log("\n=== soak summary (total USS MiB; growth median of last vs early closed rounds, retain last closed vs baseline) ===");
   console.log("scenario  status   cycles  base    first   last    growth  limit  retain  limit  peak    threads            fds              shells");
   for (const r of rows) {
     if (r.status === "SKIPPED") {

@@ -16,7 +16,7 @@ on:
         type: string
         default: "local,ssh,sftp,vnc,rdp"
       max_growth_mb:
-        description: "Max last-vs-first closed total USS growth in MiB (empty = script default)"
+        description: "Max closed total USS growth in MiB, last rounds vs early rounds (empty = script default)"
         type: string
         default: ""
       max_retention_mb:
