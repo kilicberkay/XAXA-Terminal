@@ -1,0 +1,107 @@
+# Signed apt and rpm repositories on GitHub Pages, built from the packages of the latest stable releases.
+# release.yml starts it after a stable release; it can also be run by hand. Setup: packaging/linux/repo/README.md
+name: Linux repositories
+
+on:
+  workflow_dispatch:
+  # Builds and tests with a throwaway key; nothing is published.
+  pull_request:
+    paths:
+      - .github/workflows/linux-repo.yml
+      - packaging/linux/repo/**
+
+permissions: {}
+
+concurrency:
+  group: linux-repo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build & test
+    # Only main may publish; its secrets are not read for anything else.
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      publish: ${{ steps.key.outputs.publish }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Packages of the latest stable releases
+        run: |
+          # Older versions stay for a while, for computers whose package list is not up to date.
+          mapfile -t tags < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+            --jq '[.[] | select(.draft or .prerelease | not) | .tag_name | select(contains("-") | not)][:3][]')
+          (( ${#tags[@]} )) || { echo "::error::No stable release found"; exit 1; }
+          for tag in "${tags[@]}"; do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/packages" \
+              --pattern '*_amd64.deb' --pattern '*.x86_64.rpm'
+          done
+          # The signature vouches for these files: take only what the release workflow itself built.
+          for f in "$RUNNER_TEMP"/packages/*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c gnupg rpm
+
+      - name: Signing key
+        id: key
+        env:
+          KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.LINUX_REPO_GPG_KEY || '' }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          if [[ -n "$KEY" ]]; then
+            gpg --batch --quiet --import <<<"$KEY"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Building with a throwaway key; nothing is published. See packaging/linux/repo/README.md."
+            gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key 'Test key' rsa4096 sign 1d
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the repositories
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          echo "SITE_URL=$url" >> "$GITHUB_ENV"
+          bash packaging/linux/repo/build.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/site" "$url"
+
+      - name: Remove the signing key
+        if: always()
+        run: |
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpgconf --kill gpg-agent || true
+          rm -rf "$RUNNER_TEMP/gnupg"
+
+      - name: Install from the repositories in clean distributions
+        run: bash packaging/linux/repo/verify.sh "$RUNNER_TEMP/site" "$SITE_URL"
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.key.outputs.publish == 'true'
+        with:
+          path: ${{ runner.temp }}/site
+
+  publish:
+    name: publish to GitHub Pages
+    needs: build
+    if: ${{ needs.build.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

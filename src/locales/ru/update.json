@@ -1,5 +1,5 @@
 {
-  "update.managed": "Это приложение обновляется менеджером пакетов (например, pacman -Syu).",
+  "update.managed": "Это приложение обновляется менеджером пакетов (например, apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Не удалось установить обновление: {error}",
   "update.restartFailed": "Не удалось перезапустить: {error}",
   "update.badgeTitle": "Новая версия готова: подробности",

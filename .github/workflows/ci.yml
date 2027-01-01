@@ -123,7 +123,7 @@ jobs:
 
       - name: ShellCheck & packaging dry-runs
         run: |
-          shellcheck -x -e SC2154 packaging/arch/render.sh packaging/linux/*.sh
+          shellcheck -x -e SC2154 packaging/arch/render.sh packaging/linux/*.sh packaging/linux/repo/*.sh
           bash -n packaging/arch/PKGBUILD
           bash -n packaging/macos/smoke.sh
           dummy="$RUNNER_TEMP/XAXA.Terminal_0.0.1_amd64.deb"

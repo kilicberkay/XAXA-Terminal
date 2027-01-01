@@ -736,6 +736,26 @@ jobs:
           token: ${{ secrets.WINGET_TOKEN }}
           installers-regex: '_x64-setup\.exe$'
 
+  # Runs on main as its own workflow: GitHub Pages accepts deployments from the default branch only, not from a tag.
+  linux-repo:
+    name: apt / dnf repository
+    needs: finalize
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the repository update (when LINUX_REPO_GPG_KEY is configured)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.LINUX_REPO_GPG_KEY != '' }}
+        run: |
+          if [[ "$HAS_KEY" == true ]]; then
+            gh workflow run linux-repo.yml --repo "$GITHUB_REPOSITORY" --ref main
+          else
+            echo "::notice::LINUX_REPO_GPG_KEY is not set: the apt and dnf repositories are not updated. See packaging/linux/repo/README.md."
+          fi
+
   # Both Store jobs start after the release is public, so a failure here cannot hold it up.
   store-package:
     name: Microsoft Store package
