@@ -386,8 +386,8 @@ pub async fn ssh_copy_id(
         while let Some(msg) = ch.wait().await {
             match msg {
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
-                ChannelMsg::ExtendedData { data, .. } if stderr.len() < 4096 => {
-                    stderr.extend_from_slice(&data);
+                ChannelMsg::ExtendedData { data, .. } => {
+                    crate::scp::append_up_to(&mut stderr, &data, 4096);
                 }
                 ChannelMsg::Failure => {
                     return Err(crate::err!(

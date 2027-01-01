@@ -2329,6 +2329,11 @@ impl Hop {
         } else {
             32 * 1024
         };
+        // While one channel's queue is full russh reads nothing more from the connection. Unread data takes one place, but
+        // each window notice behind it takes another: a tunnel whose program sends without reading fills the default of
+        // 100 soon.
+        // shortcut: past 1024 places it still freezes, until russh keeps those notices out of the queue.
+        config.channel_buffer_size = 1024;
         config.keepalive_interval = keepalive_interval;
         config.keepalive_max = 3;
         config.nodelay = true;
@@ -3838,6 +3843,24 @@ async fn shell_reader(
     term::finished(&app, &id, code);
 }
 
+/// Most output kept while a shell is being set up.
+const EARLY_MAX: usize = 4 * 1024 * 1024;
+
+/// Keeps what arrived before the shell was ready; false if it is too much. Counted in bytes too, because russh joins
+/// unread packets into one message.
+fn keep_early(early: &mut VecDeque<ChannelMsg>, msg: ChannelMsg) -> bool {
+    let size = |msg: &ChannelMsg| match msg {
+        ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => data.len(),
+        _ => 0,
+    };
+    let kept: usize = early.iter().map(size).sum();
+    if early.len() >= 128 || kept + size(&msg) > EARLY_MAX {
+        return false;
+    }
+    early.push_back(msg);
+    true
+}
+
 /// Russh queues the request. The server's decision arrives as a separate channel message.
 async fn wait_channel_reply(
     channel: &mut russh::Channel<Msg>,
@@ -3853,10 +3876,9 @@ async fn wait_channel_reply(
             | ChannelMsg::ExitStatus { .. }
             | ChannelMsg::ExitSignal { .. } => {
                 let out = early.as_deref_mut().ok_or(russh::Error::WrongChannel)?;
-                if out.len() >= 128 {
+                if !keep_early(out, msg) {
                     return Err(russh::Error::Pending);
                 }
-                out.push_back(msg);
             }
             _ => {}
         }
@@ -4201,6 +4223,23 @@ mod tests {
             3389,
             "alice"
         ));
+    }
+
+    #[test]
+    fn early_output_is_limited_in_bytes_over_all_messages() {
+        let data = |len: usize| ChannelMsg::Data {
+            data: vec![0; len].into(),
+        };
+        let mut early = VecDeque::new();
+        assert!(keep_early(&mut early, data(EARLY_MAX - 1)));
+        assert!(!keep_early(&mut early, data(2)));
+        assert!(keep_early(&mut early, data(1)));
+        assert!(!keep_early(&mut early, data(1)));
+        assert!(keep_early(
+            &mut early,
+            ChannelMsg::ExitStatus { exit_status: 0 }
+        ));
+        assert_eq!(early.len(), 3);
     }
 
     #[test]
