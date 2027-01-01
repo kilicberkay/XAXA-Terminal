@@ -4,6 +4,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **Linux**: a single malformed D-Bus message can no longer cut the app off from desktop notifications and the single-instance check, or use up its memory (zbus update).
+
 ## [0.9.41]
 
 ### Added
