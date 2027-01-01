@@ -106,7 +106,10 @@ jobs:
 
           # An agent talks to xaxa-mcp over stdio through the alias.
           $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\xaxa-mcp.exe'
-          $reply = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | & $alias
+          # From a file through cmd: a pipe of Windows PowerShell starts with a byte order mark.
+          $request = Join-Path $env:RUNNER_TEMP 'request.json'
+          Set-Content $request '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' -Encoding ascii
+          $reply = cmd /c "`"$alias`" < `"$request`""
           Write-Host "xaxa-mcp: $reply"
           if ("$reply" -notmatch '"serverInfo"') { throw 'xaxa-mcp does not answer through its alias.' }
 
