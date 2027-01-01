@@ -7,6 +7,7 @@
   import { newPasswordErrors } from "../lib/password";
   import { settings } from "../lib/settings.svelte";
   import { errorText } from "../lib/toast.svelte";
+  import { updates } from "../lib/updates.svelte";
   import Icon from "./Icon.svelte";
   import OpenBackupDialog from "./security/OpenBackupDialog.svelte";
   import NewPassword from "./security/NewPassword.svelte";
@@ -26,6 +27,8 @@
   let checkUpdates = $state(true);
 
   const setup = $derived(app.vault === "setup");
+  /** Portable mode, a package manager or the Store updates the app: it never asks GitHub, so there is no consent to give */
+  const askChecks = $derived(!updates.managed || updates.packaged);
 
   // On mode change (loading → setup/lock, reset → setup) focus the first field; a password typed for the old mode is dropped
   $effect(() => {
@@ -80,7 +83,7 @@
     busy = true;
     try {
       await (setup ? api.vaultCreate(pw) : api.vaultUnlock(pw));
-      if (setup) settings.checkUpdates = checkUpdates;
+      if (setup && askChecks) settings.checkUpdates = checkUpdates;
       await vaultOpened();
     } catch (err) {
       error = errorText(err);
@@ -153,10 +156,12 @@
                 </p>
               {/if}
               <NewPassword id="lock-new" bind:value={password} bind:confirm {tried} disabled={busy} />
-              <label class="check items-start text-xs">
-                <input type="checkbox" class="mt-0.5" bind:checked={checkUpdates} disabled={busy} />
-                {t("lock.checkUpdates")}
-              </label>
+              {#if askChecks}
+                <label class="check items-start text-xs">
+                  <input type="checkbox" class="mt-0.5" bind:checked={checkUpdates} disabled={busy} />
+                  {t("lock.checkUpdates")}
+                </label>
+              {/if}
             {:else}
               <p class="text-center text-sm text-fg-2">
                 {t("lock.enterPassword")}

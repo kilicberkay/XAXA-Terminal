@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app, initVault, remember } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { updates } from "../lib/updates.svelte";
 import LockScreen from "./LockScreen.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
@@ -195,6 +196,23 @@ describe("LockScreen", () => {
       await flush();
       expect(settings.checkUpdates).toBe(false);
       expect(stored().checkUpdates).toBe(false);
+    });
+
+    it("does not ask about update checks when the Store updates the app", async () => {
+      updates.managed = updates.store = true;
+      try {
+        mockApi(OPENED);
+        render(LockScreen);
+        expect(screen.queryByRole("checkbox", { name: /Check for updates automatically/ })).toBeNull();
+        await type(field("Master password"), GOOD_PW);
+        await type(field("Repeat password"), GOOD_PW);
+        await fireEvent.click(button("Create vault"));
+        await flush();
+        expect(app.vault).toBe("unlocked");
+        expect(settings.checkUpdates).toBeNull();
+      } finally {
+        updates.managed = updates.store = false;
+      }
     });
 
     it("while the request runs the button shows 'Creating…' and fields are inactive", async () => {
