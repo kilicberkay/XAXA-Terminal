@@ -1,11 +1,12 @@
 name: Store package (MSIX)
 
-# Builds the Microsoft Store package and tries it on a throwaway runner. Nothing is published:
-# the artifact is unsigned, and it is uploaded to Partner Center by hand.
+# Builds the Microsoft Store package and tries it on a throwaway runner. Nothing is published here:
+# the artifact is unsigned. release.yml calls this workflow and sends the artifact to the Store.
 on:
   pull_request:
     paths: ['packaging/msix/**', '.github/workflows/msix.yml']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
