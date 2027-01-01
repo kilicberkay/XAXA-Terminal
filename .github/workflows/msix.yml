@@ -106,14 +106,12 @@ jobs:
           }
           if (-not $shown) { throw 'The app did not show a window.' }
           if (-not $shown.Path.StartsWith($pkg.InstallLocation)) { throw "Started from $($shown.Path)" }
-          Start-Sleep -Seconds 8
+          # The page is drawn, not only an empty window.
+          $seen = (./e2e-ui/windows-window.ps1 -Action watch -Seconds 60 -UntilContent -Shot (Join-Path $env:RUNNER_TEMP 'msix.png')) | Select-Object -Last 1
+          Write-Host "window: $seen"
+          if ($null -eq ($seen | ConvertFrom-Json).contentMs) { throw 'The window stays empty.' }
+          $shown.Refresh()
           if ($shown.HasExited) { throw 'The app closed by itself.' }
-
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
-          $bmp.Save((Join-Path $env:RUNNER_TEMP 'msix.png'))
 
           Write-Host 'Files written by the package:'
           Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)" -Recurse -Depth 4 -Directory | Select-Object -First 40 -ExpandProperty FullName
