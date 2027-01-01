@@ -459,15 +459,33 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
 
-/// None: the in-app updater installs updates. "external": portable mode or a package manager (Arch PKGBUILD
+/// Running from an MSIX package (Microsoft Store).
+#[cfg(windows)]
+pub(crate) fn store_package() -> bool {
+    use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut len = 0;
+    // Only asks for the length: any answer but "no package" means that there is one.
+    unsafe { GetCurrentPackageFullName(&mut len, None) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn store_package() -> bool {
+    false
+}
+
+/// None: the in-app updater installs updates. "store": the Microsoft Store does. "external": portable mode or a package manager (Arch PKGBUILD
 /// marker file) updates the app. "package": a non-AppImage Linux package (.deb/.rpm) with no repository behind
 /// it, so the app still checks for updates but only points at the release page.
 fn update_management(
+    store: bool,
     portable: bool,
     pacman_marker: bool,
     linux_package: bool,
 ) -> Option<&'static str> {
-    if portable || pacman_marker {
+    if store {
+        Some("store")
+    } else if portable || pacman_marker {
         Some("external")
     } else if linux_package {
         Some("package")
@@ -479,6 +497,7 @@ fn update_management(
 #[tauri::command]
 fn updates_managed_externally() -> Option<&'static str> {
     update_management(
+        store_package(),
         vault::portable_data_dir().is_some(),
         updates_managed_externally_at(std::path::Path::new(
             "/usr/share/xaxa-terminal/package-manager",
@@ -1533,11 +1552,24 @@ mod tests {
 
     #[test]
     fn update_management_kinds() {
-        assert_eq!(update_management(false, false, false), None);
-        assert_eq!(update_management(false, false, true), Some("package"));
+        assert_eq!(update_management(false, false, false, false), None);
+        assert_eq!(
+            update_management(false, false, false, true),
+            Some("package")
+        );
         // Portable mode and the pacman marker win over the generic Linux package guess
-        assert_eq!(update_management(true, false, true), Some("external"));
-        assert_eq!(update_management(false, true, true), Some("external"));
-        assert_eq!(update_management(true, false, false), Some("external"));
+        assert_eq!(
+            update_management(false, true, false, true),
+            Some("external")
+        );
+        assert_eq!(
+            update_management(false, false, true, true),
+            Some("external")
+        );
+        assert_eq!(
+            update_management(false, true, false, false),
+            Some("external")
+        );
+        assert_eq!(update_management(true, false, false, false), Some("store"));
     }
 }

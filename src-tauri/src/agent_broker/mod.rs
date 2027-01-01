@@ -1551,6 +1551,22 @@ fn mcp_binary_path(app: &AppHandle) -> (String, bool) {
     let Some(sibling) = sibling else {
         return (exe_name.to_owned(), false);
     };
+    // The folder of a Store package is named after the version: agents get the alias from AppxManifest.xml, which stays.
+    #[cfg(windows)]
+    if crate::store_package() {
+        let alias = std::env::var_os("LOCALAPPDATA")
+            .map(|dir| {
+                std::path::PathBuf::from(dir)
+                    .join(r"Microsoft\WindowsApps")
+                    .join(exe_name)
+            })
+            // An alias is a reparse point that only CreateProcess can follow, so `is_file()` fails on it.
+            .filter(|p| p.symlink_metadata().is_ok());
+        return match alias {
+            Some(alias) => (alias.to_string_lossy().into_owned(), true),
+            None => (exe_name.to_owned(), false),
+        };
+    }
     // An AppImage is mounted under a new name at every start: agents get a copy that stays.
     #[cfg(not(target_os = "linux"))]
     let _ = app;

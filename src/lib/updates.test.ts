@@ -16,7 +16,7 @@ let io: ReturnType<typeof ipc>;
 const MANAGED_TEXT = "This installation is updated by the package manager (e.g. pacman -Syu).";
 const DAY = 24 * 60 * 60 * 1000;
 
-async function load(managed: "package" | "external" | null | Error = null): Promise<void> {
+async function load(managed: "package" | "external" | "store" | null | Error = null): Promise<void> {
   vi.resetModules();
   io = ipc();
   io.handlers.updates_managed_externally = () => (managed instanceof Error ? Promise.reject(managed.message) : managed);
@@ -523,6 +523,13 @@ describe("links and release notes", () => {
     const url = new URL(m.bugReportUrl("1.2.3"));
     expect(url.searchParams.get("os")).toBe("Windows");
     expect(url.searchParams.get("install")).toBe("Windows portable (.zip)");
+  });
+
+  it("a Microsoft Store install is managed and leaves the install type empty", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await load("store");
+    expect(m.updates).toMatchObject({ managed: true, packaged: false, store: true });
+    expect(new URL(m.bugReportUrl("1.2.3")).searchParams.get("install")).toBeNull();
   });
 
   it("a managed Linux install leaves the install type empty", async () => {

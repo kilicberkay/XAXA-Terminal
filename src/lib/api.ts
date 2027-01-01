@@ -1426,7 +1426,7 @@ export const api = {
   snippetsSet: (snippets: Snippet[], base: Snippet[]) => invoke<Snippet[]>("snippets_set", { snippets, base }),
 
   /** null: in-app updates; "package": deb/rpm, release page only; "external": portable or a package manager */
-  updatesManagedExternally: () => invoke<"package" | "external" | null>("updates_managed_externally"),
+  updatesManagedExternally: () => invoke<"package" | "external" | "store" | null>("updates_managed_externally"),
 
   /** Hides the window content from screenshots/recording (Windows, macOS; no effect on Linux) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
