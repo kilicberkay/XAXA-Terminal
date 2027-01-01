@@ -197,6 +197,8 @@ jobs:
     needs: preflight
     permissions:
       contents: write
+      # SignPath reads the job details and downloads the artifact with this job's token.
+      actions: read
     strategy:
       fail-fast: false
       matrix:
