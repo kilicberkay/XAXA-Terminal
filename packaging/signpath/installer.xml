@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration, slug: installer. The NSIS installer, built from the already signed executables. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="*_x64-setup.exe" product-name="XAXA Terminal" product-version="${version}">
+      <authenticode-sign description="XAXA Terminal" description-url="https://github.com/kilicberkay/xaxa-terminal" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

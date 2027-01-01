@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration, slug: app-binaries. The executables that go into the installer and the portable zip. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="xaxa-terminal.exe" product-name="XAXA Terminal" product-version="${version}">
+      <authenticode-sign description="XAXA Terminal" description-url="https://github.com/kilicberkay/xaxa-terminal" />
+    </pe-file>
+    <pe-file path="xaxa-mcp.exe" product-name="XAXA Terminal" product-version="${version}">
+      <authenticode-sign description="XAXA Terminal" description-url="https://github.com/kilicberkay/xaxa-terminal" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
