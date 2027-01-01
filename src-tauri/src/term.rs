@@ -102,7 +102,7 @@ impl Output {
 /// Flow control: bytes sent to the webview that xterm has not processed yet. The local PTY reader waits
 /// above `FLOW_HIGH`, so fast output (e.g. `yes`) does not bloat webview memory, no chunks are dropped at
 /// xterm's 50 MB write limit, and back-pressure reaches the shell. The frontend reports processed bytes via `term_ack`.
-/// SSH waits only in a separate sender task (`wait`): a waiting channel reader would stall the whole russh connection.
+/// SSH waits only in a separate sender task (`wait`): a waiting channel reader would stop the program on the server.
 #[derive(Default)]
 pub struct Flow {
     /// Unacknowledged byte count

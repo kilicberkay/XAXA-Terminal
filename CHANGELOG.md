@@ -4,6 +4,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SSH**: a tunnel whose program stops reading no longer holds up the terminals and transfers of its connection, however much data waits. A server whose key changes in the middle of a session is disconnected.
+
 ## [0.9.41]
 
 ### Added

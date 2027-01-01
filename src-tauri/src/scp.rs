@@ -686,10 +686,9 @@ mod tests {
             sh,
             seen: seen.clone(),
         };
-        let config = Arc::new(server::Config {
-            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))];
+        let config = Arc::new(config);
         let (a, b) = tokio::io::duplex(1 << 20);
         tokio::spawn(async move {
             if let Ok(session) = server::run_stream(config, a, handler).await {

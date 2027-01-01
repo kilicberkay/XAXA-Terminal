@@ -59,7 +59,9 @@ const PROXY_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// Disconnect only queues a message, but the queue may be full when the network hangs.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// russh's default key exchange order plus ECDH-NIST, which OpenSSH also offers by default and network gear (Cisco,
-/// HP/Aruba) often needs; placed after curve25519 as in OpenSSH. SHA-1 key exchanges stay disabled.
+/// HP/Aruba) often needs; placed after curve25519 as in OpenSSH. DH groups 15-18, which russh 0.67 stopped offering
+/// because they cost a server much CPU, stay for hardened servers without elliptic curves. SHA-1 key exchanges stay
+/// disabled.
 const KEX_ORDER: &[russh::kex::Name] = &[
     russh::kex::MLKEM768X25519_SHA256,
     russh::kex::CURVE25519,
@@ -2314,29 +2316,24 @@ impl Hop {
                 russh::compression::NONE,
             ]);
         }
-        let config = Arc::new(client::Config {
-            // Room for 64 SFTP reads on long links (sftp::read_depth). Smaller windows were slower (100 MiB down from OpenSSH
-            // at 1 Gbit and 80 ms RTT: 6 MiB 3.07 s, 16 MiB 1.49 s, 32 MiB 1.33 s), and with 6 and 12 MiB the russh test
-            // server lost connections in folder downloads. At 20 ms RTT sshd was sometimes slower with 32 MiB (0.97-2.53 s).
-            window_size: if conservative_sftp { 2 } else { 32 } * 1024 * 1024,
-            // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
-            // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
-            // russh only writes a log line above 65535; the app has no logger.
-            maximum_packet_size: if self.label == HOP_JUMP {
-                256 * 1024
-            } else {
-                32 * 1024
-            },
-            // russh reads nothing more from the connection while one channel's queue is full. The default of 100 packets
-            // (3 MiB) froze every terminal when the program behind one tunnel stopped reading.
-            // shortcut: past 1024 packets (32 MiB) it still freezes, until russh ties the window to what was read.
-            channel_buffer_size: 1024,
-            keepalive_interval,
-            keepalive_max: 3,
-            nodelay: true,
-            preferred,
-            ..Default::default()
-        });
+        let mut config = client::Config::default();
+        // Room for 64 SFTP reads on long links (sftp::read_depth). Smaller windows were slower (100 MiB down from OpenSSH
+        // at 1 Gbit and 80 ms RTT: 6 MiB 3.07 s, 16 MiB 1.49 s, 32 MiB 1.33 s), and with 6 and 12 MiB the russh test
+        // server lost connections in folder downloads. At 20 ms RTT sshd was sometimes slower with 32 MiB (0.97-2.53 s).
+        config.window_size = if conservative_sftp { 2 } else { 32 } * 1024 * 1024;
+        // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
+        // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
+        // russh only writes a log line above 65535; the app has no logger.
+        config.maximum_packet_size = if self.label == HOP_JUMP {
+            256 * 1024
+        } else {
+            32 * 1024
+        };
+        config.keepalive_interval = keepalive_interval;
+        config.keepalive_max = 3;
+        config.nodelay = true;
+        config.preferred = preferred;
+        let config = Arc::new(config);
         // Only the hop that connects directly goes through its proxy (skipped if ProxyCommand is set).
         let proxy_password = match (via, &self.proxy_command, &self.proxy) {
             (None, None, Some(_)) => self.proxy_password().await,
@@ -3740,9 +3737,9 @@ async fn shell_reader(
     use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
 
     // Flow control lives in a separate task: the reader keeps draining the russh channel, because a waiting reader
-    // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
-    // holds what xterm has not taken yet; above SHELL_QUEUE_MAX the oldest chunks are dropped (the session log already
-    // has them), so after Ctrl+C on a flood the latest output and the prompt show within seconds.
+    // would stop the program on the server once the receive window is full. The queue holds what xterm has not taken
+    // yet; above SHELL_QUEUE_MAX the oldest chunks are dropped (the session log already has them), so after Ctrl+C on a
+    // flood the latest output and the prompt show within seconds.
     let queue = Arc::new(ShellQueue::default());
     let sender_queue = queue.clone();
     let log_output = out.clone();
@@ -3775,11 +3772,7 @@ async fn shell_reader(
         true
     };
 
-    loop {
-        // A file transfer must not lose data: while its disk is behind, the whole connection waits
-        queue
-            .room(|| log_output.capturing() && !sender.is_finished())
-            .await;
+    'read: loop {
         tokio::select! {
             biased;
             msg = async {
@@ -3789,18 +3782,26 @@ async fn shell_reader(
                 }
             } => match msg {
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    buf.extend_from_slice(&data);
-                    let recent = last_flush.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
-                    if buf.len() >= FLUSH_MAX_BYTES || (!recent && flush_timer.is_none()) {
-                        flush_timer = None;
-                        last_flush = Some(tokio::time::Instant::now());
-                        if !flush(&mut buf) {
-                            let _ = close_tx.send(true);
-                            break;
+                    // russh joins packets that wait to be read, up to the whole receive window: xterm and the queue
+                    // limit need them in pieces.
+                    for part in data.chunks(32 * 1024) {
+                        // A file transfer must not lose data: while its disk is behind, the channel waits
+                        queue
+                            .room(|| log_output.capturing() && !sender.is_finished())
+                            .await;
+                        buf.extend_from_slice(part);
+                        let recent = last_flush.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
+                        if buf.len() >= FLUSH_MAX_BYTES || (!recent && flush_timer.is_none()) {
+                            flush_timer = None;
+                            last_flush = Some(tokio::time::Instant::now());
+                            if !flush(&mut buf) {
+                                let _ = close_tx.send(true);
+                                break 'read;
+                            }
+                        } else if flush_timer.is_none() {
+                            let at = last_flush.map_or_else(tokio::time::Instant::now, |t| t + FLUSH_INTERVAL);
+                            flush_timer = Some(Box::pin(tokio::time::sleep_until(at)));
                         }
-                    } else if flush_timer.is_none() {
-                        let at = last_flush.map_or_else(tokio::time::Instant::now, |t| t + FLUSH_INTERVAL);
-                        flush_timer = Some(Box::pin(tokio::time::sleep_until(at)));
                     }
                 }
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
@@ -4215,7 +4216,9 @@ mod tests {
         assert!(pos(russh::kex::CURVE25519) < pos(russh::kex::ECDH_SHA2_NISTP256));
         assert!(pos(russh::kex::MLKEM768X25519_SHA256) < pos(russh::kex::ECDH_SHA2_NISTP256));
         assert!(pos(russh::kex::ECDH_SHA2_NISTP521) < pos(russh::kex::DH_GEX_SHA256));
-        assert_eq!(KEX_ORDER.len(), default.kex.len() + 3);
+        // The three ECDH-NIST curves and DH groups 15-18.
+        assert_eq!(KEX_ORDER.len(), default.kex.len() + 7);
+        assert!(KEX_ORDER.contains(&russh::kex::DH_G16_SHA512));
         assert!(!KEX_ORDER.iter().any(|k| k.as_ref().contains("sha1")));
     }
 

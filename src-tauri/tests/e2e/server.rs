@@ -228,15 +228,14 @@ impl TestServer {
             builder.valid_principal("127.0.0.1").unwrap();
             certificates.push(builder.sign(ca).unwrap());
         }
-        let config = Arc::new(server::Config {
-            certificates,
-            keys: vec![key],
-            methods,
-            auth_rejection_time: std::time::Duration::ZERO,
-            auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-            window_size: opts.window_size.unwrap_or(64 * 1024),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.certificates = certificates;
+        config.keys = vec![key];
+        config.methods = methods;
+        config.auth_rejection_time = std::time::Duration::ZERO;
+        config.auth_rejection_time_initial = Some(std::time::Duration::ZERO);
+        config.window_size = opts.window_size.unwrap_or(64 * 1024);
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let sessions = Arc::new(Mutex::new(Vec::new()));
