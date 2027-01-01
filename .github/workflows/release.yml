@@ -21,6 +21,7 @@ jobs:
     outputs:
       body: ${{ steps.notes.outputs.body }}
       auto: ${{ steps.notes.outputs.auto }}
+      sign: ${{ steps.signing.outputs.sign }}
     steps:
       - name: Tag check
         if: github.ref_type != 'tag'
@@ -119,6 +120,25 @@ jobs:
           print("nightly soak artifact verified: all 5 scenarios passed with full cycles and global retention")
           PY
 
+      # Nothing configured: unsigned release. Half configured: stop, rather than publish unsigned by accident.
+      - name: Windows signing configuration
+        id: signing
+        env:
+          ORG_ID: ${{ vars.SIGNPATH_ORG_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          if [[ -z "$ORG_ID" ]]; then
+            echo "::notice::SIGNPATH_ORG_ID is not set: the Windows packages will not be code-signed."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          elif [[ -z "$PROJECT" || -z "$POLICY" || "$HAS_TOKEN" != true ]]; then
+            echo "::error::SIGNPATH_ORG_ID is set, but SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG or the SIGNPATH_API_TOKEN secret is missing. See docs/CODE_SIGNING.md."
+            exit 1
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Version consistency
         run: |
           VER="${GITHUB_REF_NAME#v}"
@@ -195,9 +215,6 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
-    # Secrets are not allowed in step if:, and a step's own env is not visible there either.
-    env:
-      HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -243,7 +260,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: XAXA Terminal ${{ github.ref_name }}
           releaseBody: |
-            Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet and serial client for Windows, Linux and macOS. No account. No cloud. No telemetry. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
+            Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet and serial client for Windows, Linux and macOS. No account. No cloud. No telemetry. ${{ needs.preflight.outputs.sign == 'true' && 'The Windows packages are code-signed; the macOS and Linux packages are not.' || 'Packages are not OS code-signed.' }} In-app updates are signed with the XAXA updater key.
+
+            ${{ needs.preflight.outputs.sign == 'true' && format('[Code signing policy](https://github.com/{0}/blob/main/docs/CODE_SIGNING.md): Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).', github.repository) || '' }}
 
             Installation: https://github.com/${{ github.repository }}#install
 
@@ -317,6 +336,144 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f is missing from the install." }
           }
 
+      # Windows code signing (docs/CODE_SIGNING.md). SignPath cannot sign inside an NSIS installer, so there are
+      # two requests: the executables first, then the installer rebuilt from them. The steps above left an
+      # unsigned installer on the draft release; it is replaced below, and a failure here keeps the draft unpublished.
+      - name: Collect the executables to sign
+        id: unsigned
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $stage = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'unsigned-app')
+          # Taken from the installed app: these carry the "nsis" bundle type that the updater reads.
+          foreach ($f in 'xaxa-terminal.exe', 'xaxa-mcp.exe') {
+            Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "xaxa-install-test/$f") -Destination $stage
+          }
+          "version=$($env:TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the executables for signing
+        id: unsigned-app
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-app
+          path: ${{ runner.temp }}/unsigned-app/*.exe
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Sign the executables (SignPath.io)
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: app-binaries
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.unsigned.outputs.version }}"
+          # A maintainer approves every request by hand in SignPath.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ runner.temp }}/signed-app
+
+      - name: Rebuild the installer from the signed executables
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.unsigned.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($f in 'xaxa-terminal.exe', 'xaxa-mcp.exe') {
+            Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "signed-app/$f") -Destination 'src-tauri/target/release' -Force
+          }
+          Remove-Item 'src-tauri/target/release/bundle/nsis' -Recurse -Force
+          # Patching the bundle type in again would break the signature.
+          npx tauri bundle --bundles nsis --no-binary-patching
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
+          $stage = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'unsigned-installer')
+          # GitHub turns the space in the file name into a dot; use the release asset's name from here on.
+          Copy-Item -LiteralPath $installers[0].FullName -Destination (Join-Path $stage "XAXA.Terminal_${env:VERSION}_x64-setup.exe")
+
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-installer
+          path: ${{ runner.temp }}/unsigned-installer/*.exe
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Sign the installer (SignPath.io)
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.unsigned.outputs.version }}"
+          # A maintainer approves every request by hand in SignPath.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ runner.temp }}/signed-installer
+
+      # A test certificate is not trusted, so a test-signing run stops here and is never published.
+      - name: Verify the signed installer
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.unsigned.outputs.version }}
+        run: |
+          function Assert-Signed($path) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            Write-Host "$path`: $($sig.Status), $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$path has no valid signature: $($sig.StatusMessage)" }
+            if (-not $sig.TimeStamperCertificate) { throw "$path has no timestamp; the signature would expire with the certificate." }
+          }
+          $setup = Join-Path $env:RUNNER_TEMP "signed-installer/XAXA.Terminal_${env:VERSION}_x64-setup.exe"
+          Assert-Signed $setup
+
+          # Same folder as the unsigned test install, so the portable zip below picks up the signed files.
+          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-install-test'
+          Remove-Item $installDir -Recurse -Force
+          $process = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS install failed ($($process.ExitCode))." }
+          foreach ($f in 'xaxa-terminal.exe', 'xaxa-mcp.exe') {
+            $installed = Join-Path $installDir $f
+            Assert-Signed $installed
+            if ((Get-FileHash $installed).Hash -ne (Get-FileHash (Join-Path $env:RUNNER_TEMP "signed-app/$f")).Hash) {
+              throw "$f in the installer is not the signed file."
+            }
+          }
+
+      # The updater signature covers the installer's bytes, so it is made again. finalize copies it into latest.json.
+      - name: Replace the installer on the release
+        if: runner.os == 'Windows' && needs.preflight.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.unsigned.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $setup = Join-Path $env:RUNNER_TEMP "signed-installer/XAXA.Terminal_${env:VERSION}_x64-setup.exe"
+          npx tauri signer sign --app-version $env:VERSION $setup
+          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY --clobber $setup "$setup.sig"
+
       - name: Package Windows portable zip
         if: runner.os == 'Windows'
         shell: pwsh
@@ -342,18 +499,6 @@ jobs:
           $zipPath = Join-Path $env:RUNNER_TEMP "XAXA.Terminal_${ver}_x64-portable.zip"
           Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
           gh release upload "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --clobber "$zipPath"
-
-      - name: Sign Windows artifacts (SignPath.io)
-        if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && env.HAS_SIGNPATH_TOKEN == 'true'
-        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ''
-          wait-for-completion: true
-          output-artifact-directory: ${{ runner.temp }}/signed
 
   arch:
     name: Arch PKGBUILD
@@ -478,18 +623,22 @@ jobs:
               "*_aarch64.app.tar.gz": ["darwin-aarch64", "darwin-aarch64-app"],
               "*_x64.app.tar.gz": ["darwin-x86_64", "darwin-x86_64-app"],
           }
+          # The Windows entry is always rewritten: code signing replaces the installer after tauri-action wrote
+          # latest.json, which leaves the old updater signature and the URL of the deleted asset there.
           for pattern, keys in bundles.items():
               files = glob.glob(pattern)
               if len(files) != 1:
                   sys.exit(f"::error::expected one {pattern}, found {files}")
               for key in keys:
-                  if key not in latest["platforms"]:
-                      latest["platforms"][key] = {
+                  if key not in latest["platforms"] or key.startswith("windows-"):
+                      entry = {
                           "signature": open(files[0] + ".sig").read(),
                           "url": browser_url(files[0]),
                       }
-                      changed = True
-                      print(f"added {key}", file=sys.stderr)
+                      if latest["platforms"].get(key) != entry:
+                          latest["platforms"][key] = entry
+                          changed = True
+                          print(f"set {key}", file=sys.stderr)
           if changed:
               json.dump(latest, open("latest.json", "w"), indent=2)
           print("changed" if changed else "unchanged")
