@@ -40,6 +40,6 @@ $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.*/x64
   Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
 if (-not $makeappx) { throw 'makeappx.exe not found: install the Windows SDK.' }
 $msix = Join-Path $OutDir "XAXA.Terminal_${version}_x64.msix"
-& $makeappx.FullName pack /o /d $stage /p $msix
+& $makeappx.FullName pack /o /d $stage /p $msix | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)." }
 Write-Output $msix

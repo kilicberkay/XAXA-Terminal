@@ -35,6 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # makeappx checks the manifest but not the programs, so a mistake shows before the long build.
+      - name: Check the manifest
+        shell: pwsh
+        run: |
+          $bin = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'stub')
+          foreach ($f in 'xaxa-terminal.exe', 'xaxa-mcp.exe') { Set-Content (Join-Path $bin $f) 'stub' }
+          ./packaging/msix/build.ps1 -BinDir $bin -OutDir (Join-Path $env:RUNNER_TEMP 'stub-msix')
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
