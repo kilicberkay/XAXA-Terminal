@@ -8,6 +8,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - **SSH**: a tunnel whose program stops reading holds up the terminals and transfers of its connection far less often. A server whose key changes in the middle of a session is disconnected.
 
+### Security
+
+- **Linux**: a single malformed D-Bus message can no longer cut the app off from desktop notifications and the single-instance check, or use up its memory (zbus update).
+
 ## [0.9.41]
 
 ### Added
