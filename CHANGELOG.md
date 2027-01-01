@@ -4,6 +4,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Linux**: package repositories for Debian, Ubuntu, Fedora and openSUSE. Add one once and new versions come with your system updates; the app then no longer asks you to download them. The commands are in the README.
+
 ### Fixed
 
 - **SSH**: a tunnel whose program stops reading holds up the terminals and transfers of its connection far less often. A server whose key changes in the middle of a session is disconnected.
