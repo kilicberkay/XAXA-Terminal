@@ -459,6 +459,27 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
 
+/// Files that add the project's apt, dnf and zypper repositories (packaging/linux/repo).
+const LINUX_REPO_FILES: &[&str] = &[
+    "/etc/apt/sources.list.d/xaxa-terminal.sources",
+    "/etc/yum.repos.d/xaxa-terminal.repo",
+    "/etc/zypp/repos.d/xaxa-terminal.repo",
+];
+
+/// Whether a .sources/.repo file is switched on: a distribution upgrade turns off third-party repositories, and
+/// then nobody would mention new versions.
+fn linux_repo_enabled(text: &str) -> bool {
+    !text.lines().any(|line| {
+        line.split_once([':', '=']).is_some_and(|(key, value)| {
+            key.trim().eq_ignore_ascii_case("enabled")
+                && matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "no" | "false" | "off" | "0"
+                )
+        })
+    })
+}
+
 /// Running from an MSIX package (Microsoft Store).
 #[cfg(windows)]
 pub(crate) fn store_package() -> bool {
@@ -474,18 +495,20 @@ pub(crate) fn store_package() -> bool {
     false
 }
 
-/// None: the in-app updater installs updates. "store": the Microsoft Store does. "external": portable mode or a package manager (Arch PKGBUILD
-/// marker file) updates the app. "package": a non-AppImage Linux package (.deb/.rpm) with no repository behind
-/// it, so the app still checks for updates but only points at the release page.
+/// None: the in-app updater installs updates. "store": the Microsoft Store does. "external": portable mode or a
+/// package manager updates the app (Arch PKGBUILD marker file, or a .deb/.rpm with its repository set up).
+/// "package": a non-AppImage Linux package (.deb/.rpm) with no repository behind it, so the app still checks for
+/// updates but only points at the release page.
 fn update_management(
     store: bool,
     portable: bool,
     pacman_marker: bool,
     linux_package: bool,
+    linux_repo: bool,
 ) -> Option<&'static str> {
     if store {
         Some("store")
-    } else if portable || pacman_marker {
+    } else if portable || pacman_marker || (linux_package && linux_repo) {
         Some("external")
     } else if linux_package {
         Some("package")
@@ -505,6 +528,9 @@ fn updates_managed_externally() -> Option<&'static str> {
         cfg!(target_os = "linux")
             && !cfg!(debug_assertions)
             && std::env::var_os("APPIMAGE").is_none(),
+        LINUX_REPO_FILES
+            .iter()
+            .any(|f| std::fs::read_to_string(f).is_ok_and(|text| linux_repo_enabled(&text))),
     )
 }
 
@@ -1552,24 +1578,44 @@ mod tests {
 
     #[test]
     fn update_management_kinds() {
-        assert_eq!(update_management(false, false, false, false), None);
+        assert_eq!(update_management(false, false, false, false, false), None);
         assert_eq!(
-            update_management(false, false, false, true),
+            update_management(false, false, false, true, false),
             Some("package")
         );
         // Portable mode and the pacman marker win over the generic Linux package guess
         assert_eq!(
-            update_management(false, true, false, true),
+            update_management(false, true, false, true, false),
             Some("external")
         );
         assert_eq!(
-            update_management(false, false, true, true),
+            update_management(false, false, true, true, false),
             Some("external")
         );
         assert_eq!(
-            update_management(false, true, false, false),
+            update_management(false, true, false, false, false),
             Some("external")
         );
-        assert_eq!(update_management(true, false, false, false), Some("store"));
+        assert_eq!(
+            update_management(true, false, false, false, false),
+            Some("store")
+        );
+        // With its repository set up, apt/dnf/zypper update the package; an AppImage next to it still updates itself
+        assert_eq!(
+            update_management(false, false, false, true, true),
+            Some("external")
+        );
+        assert_eq!(update_management(false, false, false, false, true), None);
+    }
+
+    #[test]
+    fn disabled_linux_repositories_do_not_count() {
+        assert!(linux_repo_enabled("Types: deb\nSuites: stable\n"));
+        assert!(linux_repo_enabled(
+            "[xaxa-terminal]\nenabled=1\ngpgcheck=1\n"
+        ));
+        // Written by Ubuntu's release upgrader, and by dnf/zypper when a repository is turned off
+        assert!(!linux_repo_enabled("Enabled: no\nTypes: deb\n"));
+        assert!(!linux_repo_enabled("[xaxa-terminal]\nenabled = 0\n"));
     }
 }

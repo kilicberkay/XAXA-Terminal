@@ -1,5 +1,5 @@
 {
-  "update.managed": "يتم تحديث هذا التثبيت بواسطة مدير الحزم (مثل pacman -Syu).",
+  "update.managed": "يتم تحديث هذا التثبيت بواسطة مدير الحزم (مثل apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "تعذّر تثبيت التحديث: {error}",
   "update.restartFailed": "تعذّرت إعادة التشغيل: {error}",
   "update.badgeTitle": "إصدار جديد جاهز: التفاصيل",

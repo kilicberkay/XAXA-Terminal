@@ -13,7 +13,7 @@ let settings: typeof import("./settings.svelte").settings;
 let toasts: typeof import("./toast.svelte").toasts;
 let io: ReturnType<typeof ipc>;
 
-const MANAGED_TEXT = "This installation is updated by the package manager (e.g. pacman -Syu).";
+const MANAGED_TEXT = "This installation is updated by the package manager (e.g. apt upgrade, dnf upgrade, pacman -Syu).";
 const DAY = 24 * 60 * 60 * 1000;
 
 async function load(managed: "package" | "external" | "store" | null | Error = null): Promise<void> {

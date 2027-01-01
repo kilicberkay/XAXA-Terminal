@@ -1,5 +1,5 @@
 {
-  "update.managed": "此安装由软件包管理器更新（例如 pacman -Syu）。",
+  "update.managed": "此安装由软件包管理器更新（例如 apt upgrade, dnf upgrade, pacman -Syu）。",
   "update.installFailed": "无法安装更新：{error}",
   "update.restartFailed": "无法重新启动：{error}",
   "update.badgeTitle": "新版本已就绪：查看详情",

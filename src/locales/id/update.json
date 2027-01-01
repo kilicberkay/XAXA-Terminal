@@ -1,5 +1,5 @@
 {
-  "update.managed": "Instalasi ini diperbarui oleh pengelola paket (mis. pacman -Syu).",
+  "update.managed": "Instalasi ini diperbarui oleh pengelola paket (mis. apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Tidak dapat memasang pembaruan: {error}",
   "update.restartFailed": "Tidak dapat memulai ulang: {error}",
   "update.badgeTitle": "Versi baru siap: detail",

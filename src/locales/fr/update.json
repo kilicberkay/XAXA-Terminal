@@ -1,5 +1,5 @@
 {
-  "update.managed": "Cette installation est mise à jour par le gestionnaire de paquets (p. ex. pacman -Syu).",
+  "update.managed": "Cette installation est mise à jour par le gestionnaire de paquets (p. ex. apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Impossible d’installer la mise à jour : {error}",
   "update.restartFailed": "Impossible de redémarrer : {error}",
   "update.badgeTitle": "Nouvelle version prête : détails",

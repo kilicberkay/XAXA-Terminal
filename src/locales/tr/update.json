@@ -1,5 +1,5 @@
 {
-  "update.managed": "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman -Syu).",
+  "update.managed": "Bu kurulum paket yöneticisiyle güncellenir (ör. apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Güncelleme kurulamadı: {error}",
   "update.restartFailed": "Yeniden başlatılamadı: {error}",
   "update.badgeTitle": "Yeni sürüm hazır: ayrıntılar",

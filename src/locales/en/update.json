@@ -1,5 +1,5 @@
 {
-  "update.managed": "This installation is updated by the package manager (e.g. pacman -Syu).",
+  "update.managed": "This installation is updated by the package manager (e.g. apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Could not install the update: {error}",
   "update.restartFailed": "Could not restart: {error}",
   "update.badgeTitle": "New version ready: details",

@@ -1,5 +1,5 @@
 {
-  "update.managed": "Esta instalação é atualizada pelo gerenciador de pacotes (ex.: pacman -Syu).",
+  "update.managed": "Esta instalação é atualizada pelo gerenciador de pacotes (ex.: apt upgrade, dnf upgrade, pacman -Syu).",
   "update.installFailed": "Não foi possível instalar a atualização: {error}",
   "update.restartFailed": "Não foi possível reiniciar: {error}",
   "update.badgeTitle": "Nova versão pronta: detalhes",
