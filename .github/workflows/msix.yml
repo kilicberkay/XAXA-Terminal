@@ -97,21 +97,27 @@ jobs:
           Write-Host "xaxa-mcp: $reply"
           if ("$reply" -notmatch '"serverInfo"') { throw 'xaxa-mcp does not answer through its alias.' }
 
-          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!XAXATerminal"
-          $shown = $null
+          # The watcher starts first: it minimizes every window that is already open.
+          $log = Join-Path $env:RUNNER_TEMP 'window.txt'
+          $shot = Join-Path $env:RUNNER_TEMP 'msix.png'
+          $watch = Start-Process powershell -PassThru -NoNewWindow -RedirectStandardOutput $log -ArgumentList `
+            "-NoProfile -ExecutionPolicy Bypass -File e2e-ui\windows-window.ps1 -Action watch -Seconds 90 -UntilContent -Shot $shot"
           foreach ($i in 1..60) {
+            if ((Get-Content $log -ErrorAction SilentlyContinue) -contains 'ready') { break }
             Start-Sleep -Seconds 1
-            $shown = Get-Process xaxa-terminal -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
-            if ($shown) { break }
           }
-          if (-not $shown) { throw 'The app did not show a window.' }
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!XAXATerminal"
+          if (-not $watch.WaitForExit(120000)) { throw 'The window watcher does not end.' }
+          $seen = Get-Content $log | Select-Object -Last 1
+          Write-Host "window: $seen"
+          $shown = Get-Process xaxa-terminal -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Host "process: $($shown.Id) $($shown.Path) window $($shown.MainWindowHandle) '$($shown.MainWindowTitle)'"
+          Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)", "$env:LOCALAPPDATA\com.xaxa.terminal" -Recurse -Filter startup.log -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName -Tail 30 | Write-Host }
+          if (-not $shown) { throw 'The app is not running.' }
           if (-not $shown.Path.StartsWith($pkg.InstallLocation)) { throw "Started from $($shown.Path)" }
           # The page is drawn, not only an empty window.
-          $seen = (./e2e-ui/windows-window.ps1 -Action watch -Seconds 60 -UntilContent -Shot (Join-Path $env:RUNNER_TEMP 'msix.png')) | Select-Object -Last 1
-          Write-Host "window: $seen"
           if ($null -eq ($seen | ConvertFrom-Json).contentMs) { throw 'The window stays empty.' }
-          $shown.Refresh()
-          if ($shown.HasExited) { throw 'The app closed by itself.' }
 
           Write-Host 'Files written by the package:'
           Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)" -Recurse -Depth 4 -Directory | Select-Object -First 40 -ExpandProperty FullName
