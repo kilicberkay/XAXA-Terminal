@@ -15,7 +15,7 @@ The Store signs the package, so people who install from the Store see no SmartSc
 
 ## Submitting
 
-1. Register at [storedeveloper.microsoft.com](https://storedeveloper.microsoft.com) as an individual. Check that your country is in the list before you go on; it cannot be changed later.
-2. Reserve the name "XAXA Terminal" in Partner Center and open *Product identity*.
-3. Run the workflow by hand with the three values from that page and download the `store-msix` artifact.
-4. Upload it in a new submission. Explain `runFullTrust`: a desktop terminal that starts local shells and reads SSH keys.
+Store ID: [9N2GLV2QWW82](https://apps.microsoft.com/detail/9N2GLV2QWW82). The identity in `build.ps1` is the one from Partner Center → *Product identity*.
+
+1. Run the `Store package (MSIX)` workflow on the release commit and download the `store-msix` artifact. Unzip it: Partner Center wants the `.msix` file.
+2. Upload it in a new submission. The Store signs it after certification.

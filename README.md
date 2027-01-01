@@ -325,7 +325,7 @@ XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS 
 
 ## Security & Privacy
 
-Deep cryptographic specification & threat boundaries: **[docs/guides/SECURITY_MODEL.md](docs/guides/SECURITY_MODEL.md)** · Vulnerability reporting: **[SECURITY.md](SECURITY.md)**.
+Deep cryptographic specification & threat boundaries: **[docs/guides/SECURITY_MODEL.md](docs/guides/SECURITY_MODEL.md)** · Vulnerability reporting: **[SECURITY.md](SECURITY.md)** · Privacy policy: **[PRIVACY.md](PRIVACY.md)**.
 
 | Control | Verified Implementation |
 | --- | --- |

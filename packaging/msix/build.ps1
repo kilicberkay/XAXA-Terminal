@@ -1,9 +1,10 @@
 # Packs a release build into an unsigned MSIX for the Microsoft Store, which signs it.
 # First: npm run tauri build -- --no-bundle
+# Name, Publisher and PublisherDisplay are the product identity in Partner Center. They are public: every package carries them.
 param(
-  [string]$Name = 'kilicberkay.XAXATerminal',
-  [string]$Publisher = 'CN=XAXA Terminal Test',
-  [string]$PublisherDisplay = 'Berkay KILIÇ',
+  [string]$Name = 'XAXASoftware.XAXATerminal',
+  [string]$Publisher = 'CN=C70B7746-CC48-4EE5-91AD-7A39F79673AC',
+  [string]$PublisherDisplay = 'XAXA Software',
   [string]$BinDir = 'src-tauri/target/release',
   [string]$OutDir = 'src-tauri/target/release/bundle/msix'
 )

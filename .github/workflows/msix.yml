@@ -6,19 +6,6 @@ on:
   pull_request:
     paths: ['packaging/msix/**', '.github/workflows/msix.yml']
   workflow_dispatch:
-    inputs:
-      name:
-        description: Package/Identity/Name from Partner Center
-        type: string
-        required: true
-      publisher:
-        description: Package/Identity/Publisher from Partner Center (CN=...)
-        type: string
-        required: true
-      publisher_display:
-        description: PublisherDisplayName from Partner Center
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -58,12 +45,8 @@ jobs:
       - name: Pack
         id: pack
         shell: pwsh
-        env:
-          NAME: ${{ inputs.name || 'kilicberkay.XAXATerminal' }}
-          PUBLISHER: ${{ inputs.publisher || 'CN=XAXA Terminal Test' }}
-          PUBLISHER_DISPLAY: ${{ inputs.publisher_display || 'XAXA Terminal Test' }}
         run: |
-          $out = ./packaging/msix/build.ps1 -Name $env:NAME -Publisher $env:PUBLISHER -PublisherDisplay $env:PUBLISHER_DISPLAY
+          $out = ./packaging/msix/build.ps1
           $out | Write-Host
           "msix=$($out | Select-Object -Last 1)" >> $env:GITHUB_OUTPUT
 
@@ -78,7 +61,7 @@ jobs:
         shell: powershell
         env:
           MSIX: ${{ steps.pack.outputs.msix }}
-          PUBLISHER: ${{ inputs.publisher || 'CN=XAXA Terminal Test' }}
+          PUBLISHER: CN=C70B7746-CC48-4EE5-91AD-7A39F79673AC
         run: |
           $ErrorActionPreference = 'Stop'
           $copy = Join-Path $env:RUNNER_TEMP 'test.msix'
@@ -97,11 +80,12 @@ jobs:
         shell: powershell
         timeout-minutes: 5
         env:
-          NAME: ${{ inputs.name || 'kilicberkay.XAXATerminal' }}
+          # From Partner Center; Windows derives it from the name and the publisher.
+          FAMILY: XAXASoftware.XAXATerminal_3atatmm5dp70g
         run: |
           $ErrorActionPreference = 'Stop'
-          $pkg = Get-AppxPackage -Name $env:NAME
-          if (-not $pkg) { throw 'The package is not installed.' }
+          $pkg = Get-AppxPackage | Where-Object PackageFamilyName -eq $env:FAMILY
+          if (-not $pkg) { throw "$env:FAMILY is not installed." }
           Write-Host "$($pkg.PackageFullName) in $($pkg.InstallLocation)"
 
           # An agent talks to xaxa-mcp over stdio through the alias.
