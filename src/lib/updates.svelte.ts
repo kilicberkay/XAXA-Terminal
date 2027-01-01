@@ -21,7 +21,7 @@ export function bugReportUrl(version: string): string {
   const os = isMac() ? "macOS" : onWindows() ? "Windows" : "Linux";
   const q = new URLSearchParams({ template: "bug_report.yml", version, os });
   // Only portable mode is certain from here; `managed` on Linux covers several package formats
-  if (os === "Windows" && updates.managed) q.set("install", "Windows portable (.zip)");
+  if (os === "Windows" && updates.managed && !updates.store) q.set("install", "Windows portable (.zip)");
   return `${REPO_URL}/issues/new?${q}`;
 }
 export const releaseUrl = (version: string): string => `${REPO_URL}/releases/tag/v${encodeURIComponent(version)}`;
@@ -85,13 +85,16 @@ export const updates = $state({
   managed: false,
   /** .deb/.rpm with no repository behind it: checks still run, the new version comes from the release page */
   packaged: false,
+  /** Microsoft Store package: the Store updates the app, and the registry autostart entry has no effect there */
+  store: false,
 });
 
-/** true: no checks at all (portable mode or a package manager updates the app) */
+/** true: no checks at all (portable mode, a package manager or the Microsoft Store updates the app) */
 const checksOff = api.updatesManagedExternally().then(
   (m) => {
     updates.managed = !!m;
     updates.packaged = m === "package";
+    updates.store = m === "store";
     return updates.managed && !updates.packaged;
   },
   () => false,

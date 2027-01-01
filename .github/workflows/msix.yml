@@ -1,0 +1,133 @@
+name: Store package (MSIX)
+
+# Builds the Microsoft Store package and tries it on a throwaway runner. Nothing is published:
+# the artifact is unsigned, and it is uploaded to Partner Center by hand.
+on:
+  pull_request:
+    paths: ['packaging/msix/**', '.github/workflows/msix.yml']
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Package/Identity/Name from Partner Center
+        type: string
+        required: true
+      publisher:
+        description: Package/Identity/Publisher from Partner Center (CN=...)
+        type: string
+        required: true
+      publisher_display:
+        description: PublisherDisplayName from Partner Center
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msix:
+    name: build and try
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - run: npm ci
+
+      - name: Build the app
+        run: npm run tauri build -- --no-bundle
+
+      - name: Pack
+        id: pack
+        shell: pwsh
+        env:
+          NAME: ${{ inputs.name || 'kilicberkay.XAXATerminal' }}
+          PUBLISHER: ${{ inputs.publisher || 'CN=XAXA Terminal Test' }}
+          PUBLISHER_DISPLAY: ${{ inputs.publisher_display || 'XAXA Terminal Test' }}
+        run: |
+          $out = ./packaging/msix/build.ps1 -Name $env:NAME -Publisher $env:PUBLISHER -PublisherDisplay $env:PUBLISHER_DISPLAY
+          $out | Write-Host
+          "msix=$($out | Select-Object -Last 1)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-msix
+          path: ${{ steps.pack.outputs.msix }}
+          if-no-files-found: error
+
+      # Windows PowerShell: the Appx module does not load in PowerShell 7 on every image.
+      - name: Install a test-signed copy
+        shell: powershell
+        env:
+          MSIX: ${{ steps.pack.outputs.msix }}
+          PUBLISHER: ${{ inputs.publisher || 'CN=XAXA Terminal Test' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $copy = Join-Path $env:RUNNER_TEMP 'test.msix'
+          Copy-Item $env:MSIX $copy
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $env:PUBLISHER -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $cer = Join-Path $env:RUNNER_TEMP 'test.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $copy
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed.' }
+          Add-AppxPackage -Path $copy
+
+      - name: Try the installed package
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          NAME: ${{ inputs.name || 'kilicberkay.XAXATerminal' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-AppxPackage -Name $env:NAME
+          if (-not $pkg) { throw 'The package is not installed.' }
+          Write-Host "$($pkg.PackageFullName) in $($pkg.InstallLocation)"
+
+          # An agent talks to xaxa-mcp over stdio through the alias.
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\xaxa-mcp.exe'
+          $reply = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | & $alias
+          Write-Host "xaxa-mcp: $reply"
+          if ("$reply" -notmatch '"serverInfo"') { throw 'xaxa-mcp does not answer through its alias.' }
+
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!XAXATerminal"
+          $shown = $null
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 1
+            $shown = Get-Process xaxa-terminal -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+            if ($shown) { break }
+          }
+          if (-not $shown) { throw 'The app did not show a window.' }
+          if (-not $shown.Path.StartsWith($pkg.InstallLocation)) { throw "Started from $($shown.Path)" }
+          Start-Sleep -Seconds 8
+          if ($shown.HasExited) { throw 'The app closed by itself.' }
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save((Join-Path $env:RUNNER_TEMP 'msix.png'))
+
+          Write-Host 'Files written by the package:'
+          Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)" -Recurse -Depth 4 -Directory | Select-Object -First 40 -ExpandProperty FullName
+          Stop-Process -Id $shown.Id -Force
+          Remove-AppxPackage $pkg.PackageFullName
+
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msix-screenshot
+          path: ${{ runner.temp }}/msix.png
+          if-no-files-found: ignore

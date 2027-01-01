@@ -90,7 +90,7 @@
     if (!app.settingsOpen) return;
     let stale = false;
     // Tab windows have no access to autostart and the updater: their rows are only in the main window
-    if (!tabWindow) {
+    if (!tabWindow && !updates.store) {
       autostartBusy = true;
       void isAutostartEnabled()
         .then((v) => { if (!stale) { autostart = v === true; autostartError = false; } })
@@ -777,7 +777,7 @@
                 bind:checked={() => platformState.trayAvailable !== false && settings.closeToTray, (on) => (settings.closeToTray = on)}
               />
             </div>
-            {#if !tabWindow}
+            {#if !tabWindow && !updates.store}
               <div class="flex items-start justify-between gap-4">
                 <div>
                   <label class="text-sm text-fg" for="st-autostart">{t("settings.autostart")}</label>
@@ -1603,7 +1603,7 @@
           {#if updates.packaged}
             <p class="help">{t("update.packageNote")}</p>
           {:else if updates.managed}
-            <p class="help">{t(onWindows() ? "update.portableNote" : "update.managed")}</p>
+            <p class="help">{t(updates.store ? "update.storeNote" : onWindows() ? "update.portableNote" : "update.managed")}</p>
           {/if}
           <div class="flex items-start justify-between gap-4">
             <div>
@@ -1679,7 +1679,7 @@
     if (resetBusy) return;
     resetBusy = true;
     const scope = resetKeys;
-    const resetAutostart = !tabWindow && (scope === undefined || scope === currentCategory.keys && active === "general" || scope?.length === 0);
+    const resetAutostart = !tabWindow && !updates.store && (scope === undefined || scope === currentCategory.keys && active === "general" || scope?.length === 0);
     let wasEnabled = false;
     try {
       if (resetAutostart) {

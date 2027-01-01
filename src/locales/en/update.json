@@ -29,5 +29,6 @@
   "update.apply": "Install",
   "update.packageNote": "Installed via a system package: download the new .deb or .rpm from the release page and install it.",
   "update.portableNote": "Portable version: download the new .zip from the release page and replace the app's files.",
+  "update.storeNote": "Microsoft Store version: the Store installs updates.",
   "update.openRelease": "Open release page"
 }

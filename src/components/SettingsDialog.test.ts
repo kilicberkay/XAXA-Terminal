@@ -1321,6 +1321,22 @@ describe("SettingsDialog — updates", () => {
     }
   });
 
+  it("Microsoft Store package: the Store note is shown and launch on startup is not offered", async () => {
+    updates.managed = updates.store = true;
+    const io = mockApi({ "plugin:autostart|is_enabled": () => true });
+    try {
+      render(SettingsDialog);
+      await flush();
+      expect(screen.queryByLabelText("Launch on system startup")).toBeNull();
+      expect(io.called("plugin:autostart|is_enabled")).toBe(false);
+      await openCat("About & Updates");
+      expect(screen.getByText(/the Store installs updates/)).toBeTruthy();
+      expect(btn("Check now").disabled).toBe(true);
+    } finally {
+      updates.managed = updates.store = false;
+    }
+  });
+
   it("switching the automatic check on checks right away", async () => {
     settings.checkUpdates = false;
     vi.mocked(check).mockResolvedValue(null);

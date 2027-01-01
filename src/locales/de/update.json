@@ -29,5 +29,6 @@
   "update.apply": "Installieren",
   "update.packageNote": "Über ein Systempaket installiert: Laden Sie die neue .deb- oder .rpm-Datei von der Release-Seite herunter und installieren Sie sie.",
   "update.portableNote": "Portable Version: Lade die neue .zip-Datei von der Release-Seite herunter und ersetze die App-Dateien.",
+  "update.storeNote": "Microsoft-Store-Version: Der Store installiert Updates.",
   "update.openRelease": "Release-Seite öffnen"
 }

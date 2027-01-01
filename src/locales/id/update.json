@@ -28,5 +28,6 @@
   "update.apply": "Pasang",
   "update.packageNote": "Dipasang melalui paket sistem: unduh .deb atau .rpm baru dari halaman rilis, lalu pasang.",
   "update.portableNote": "Versi portabel: unduh .zip baru dari halaman rilis lalu ganti file aplikasi.",
+  "update.storeNote": "Versi Microsoft Store: Store memasang pembaruan.",
   "update.openRelease": "Buka halaman rilis"
 }
