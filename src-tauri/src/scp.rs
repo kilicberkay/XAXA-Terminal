@@ -101,6 +101,15 @@ async fn stopped(state: &AtomicU8) -> String {
     }
 }
 
+/// Most of a command's stderr that an error message shows
+const STDERR_MAX: usize = 8192;
+
+/// Keeps the beginning of `data` until `buf` holds `max` bytes: russh may join many packets into one message.
+pub(crate) fn append_up_to(buf: &mut Vec<u8>, data: &[u8], max: usize) {
+    let room = max.saturating_sub(buf.len());
+    buf.extend_from_slice(&data[..data.len().min(room)]);
+}
+
 struct ChanReader<'a> {
     ch: Channel<Msg>,
     state: &'a AtomicU8,
@@ -164,8 +173,8 @@ impl<'a> ChanReader<'a> {
                 Some(ChannelMsg::Failure) => {
                     return Err(crate::err!("err.scp.error", error = "SCP channel failed"));
                 }
-                Some(ChannelMsg::ExtendedData { data, .. }) if self.stderr.len() < 8192 => {
-                    self.stderr.extend_from_slice(&data);
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    append_up_to(&mut self.stderr, &data, STDERR_MAX);
                 }
                 Some(ChannelMsg::ExitStatus { exit_status }) => self.exit = Some(exit_status),
                 Some(_) => {}
@@ -183,7 +192,9 @@ impl<'a> ChanReader<'a> {
                 msg = self.ch.wait() => msg,
             };
             match msg {
-                Some(ChannelMsg::ExtendedData { data, .. }) => self.stderr.extend_from_slice(&data),
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    append_up_to(&mut self.stderr, &data, STDERR_MAX);
+                }
                 Some(ChannelMsg::ExitStatus { exit_status }) => self.exit = Some(exit_status),
                 Some(ChannelMsg::Close) | None => break,
                 Some(_) => {}
@@ -551,6 +562,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn append_stops_at_the_limit_inside_a_message() {
+        let mut buf = b"ab".to_vec();
+        append_up_to(&mut buf, b"cdef", 4);
+        assert_eq!(buf, b"abcd");
+        append_up_to(&mut buf, b"g", 4);
+        assert_eq!(buf, b"abcd");
+    }
+
     const RUN: u8 = 0;
     const CANCEL: u8 = 1;
 
@@ -686,10 +706,9 @@ mod tests {
             sh,
             seen: seen.clone(),
         };
-        let config = Arc::new(server::Config {
-            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))];
+        let config = Arc::new(config);
         let (a, b) = tokio::io::duplex(1 << 20);
         tokio::spawn(async move {
             if let Ok(session) = server::run_stream(config, a, handler).await {
