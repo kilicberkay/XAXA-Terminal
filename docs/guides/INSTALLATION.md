@@ -16,6 +16,26 @@ Pre-built packages for every release are published on [GitHub Releases](https://
 | **Any Linux (x86_64)** | `XAXA.Terminal_0.9.41_amd64.AppImage` | 84.74 MiB (88,861,176 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (attached to release) | — | Download `PKGBUILD` into an empty directory and run `makepkg -si` |
 
+### Linux package repositories (apt, dnf, zypper)
+
+Add the repository once and new stable versions arrive with your system updates. If you already installed the `.deb` or `.rpm` by hand, the same commands move it to the repository. x86_64 only.
+
+```sh
+# Debian 12+ / Ubuntu 22.04+
+sudo wget -O /etc/apt/sources.list.d/xaxa-terminal.sources https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.sources
+sudo apt update && sudo apt install xaxa-terminal
+
+# Fedora
+sudo curl -fLo /etc/yum.repos.d/xaxa-terminal.repo https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.repo
+sudo dnf install xaxa-terminal
+
+# openSUSE
+sudo zypper addrepo https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.repo
+sudo zypper install xaxa-terminal
+```
+
+dnf and zypper ask you to trust the signing key the first time. Its fingerprint is `0447 EC57 DE29 7AC2 10F3 3BB6 1930 0412 ADCB 04BB`.
+
 ### Package manager manifests attached to releases
 
 - **Homebrew**: Automatically synced to [`kilicberkay/homebrew-tap`](https://github.com/kilicberkay/homebrew-tap) on stable releases (`xaxa-terminal.rb` is also attached directly to the release).
@@ -80,5 +100,6 @@ Update checks are **opt-in** (**Settings → About & Updates**) and query GitHub
 | Windows NSIS installer (`.exe`) | Yes | Passive signed installer update |
 | macOS `.dmg` / `.app` | Yes | Signed `.app.tar.gz` update |
 | Linux `.AppImage` | Yes | Signed AppImage replacement |
-| Linux `.deb` / `.rpm` | No (`package`) | Opens the release download page |
+| Linux `.deb` / `.rpm`, installed by hand | No (`package`) | Opens the release download page |
+| Linux `.deb` / `.rpm` with the [repository](#linux-package-repositories-apt-dnf-zypper) | No (`external`) | Updated by apt, dnf or zypper; up to v0.9.41 the app still points at the release page |
 | Arch `PKGBUILD` / Portable zip | No (`external`) | Managed by package manager or manual replace |

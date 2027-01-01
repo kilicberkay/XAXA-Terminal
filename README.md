@@ -54,6 +54,22 @@ Pre-built installers for every release are published on [GitHub Releases](https:
 | **Any Linux (x86_64)** | `XAXA.Terminal_0.9.41_amd64.AppImage` | 84.74 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
+On Debian / Ubuntu, Fedora and openSUSE you can add the [signed package repository](https://kilicberkay.github.io/XAXA-Terminal/) instead, and new versions come with your system updates:
+
+```sh
+# Debian 12+ / Ubuntu 22.04+
+sudo wget -O /etc/apt/sources.list.d/xaxa-terminal.sources https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.sources
+sudo apt update && sudo apt install xaxa-terminal
+
+# Fedora
+sudo curl -fLo /etc/yum.repos.d/xaxa-terminal.repo https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.repo
+sudo dnf install xaxa-terminal
+
+# openSUSE
+sudo zypper addrepo https://kilicberkay.github.io/XAXA-Terminal/xaxa-terminal.repo
+sudo zypper install xaxa-terminal
+```
+
 > [!IMPORTANT]
 > Releases are not OS code-signed yet (Windows SmartScreen: **More info → Run anyway**; macOS Gatekeeper: `xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"`). Verify downloads with `sha256sum -c SHA256SUMS.txt` or `gh attestation verify`. See [Installation Guide](docs/guides/INSTALLATION.md) and [Code Signing Policy](docs/CODE_SIGNING.md).
 
