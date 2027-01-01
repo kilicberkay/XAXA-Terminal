@@ -30,7 +30,8 @@
     <Resource Language="ar" />
   </Resources>
   <Applications>
-    <Application Id="XAXATerminal" Executable="xaxa-terminal.exe" EntryPoint="Windows.FullTrustApplication">
+    <!-- A console alias needs SupportsMultipleInstances. The app itself still runs once (single-instance plugin). -->
+    <Application Id="XAXATerminal" Executable="xaxa-terminal.exe" EntryPoint="Windows.FullTrustApplication" desktop4:SupportsMultipleInstances="true">
       <uap:VisualElements DisplayName="XAXA Terminal" Description="Local-only SSH, SFTP, FTP, S3, WebDAV, VNC and RDP client" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png" />
       </uap:VisualElements>
