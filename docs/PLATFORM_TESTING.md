@@ -43,8 +43,9 @@ libvirt bridge only.
 
 `benchmarks/resources/soak.mjs` runs repeated open/connect/close cycles for the local terminal
 (large output), SSH large output, SFTP transfer, VNC and RDP, measures the app and WebKit process
-tree (USS and `RssAnon`, threads and file descriptors) and fails when memory grows after the first
-cycle or stays above the baseline after all tabs close. Run it under an isolated D-Bus session:
+tree (USS and `RssAnon`, threads and file descriptors) and fails when memory grows over the cycles,
+when closed terminals stay in memory, or when memory stays above the baseline after all tabs close.
+Run it under an isolated D-Bus session:
 
 ```sh
 src-tauri/tests/docker/lab.sh up
@@ -56,13 +57,15 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24 -noreset" \
 
 The nightly workflow (`Nightly memory soak`, `.github/workflows/nightly.yml`) runs the same script
 against the protocol lab and uploads the JSON report. It defaults to `--cycles 10` and thresholds
-`--max-growth-mb 96` / `--max-retention-mb 256` / `--max-app-retention-mb 64` /
+`--max-growth-mb 80` / `--max-retention-mb 256` / `--max-app-retention-mb 64` /
 `--max-global-retention-mb 384` (the WebKit/GC delayed release is noisy; the Rust `app` process is
 gated separately by app USS retention). Per scenario, `soak.mjs` checks total-USS accumulation and
 retention, app USS retention (≤ 64 MiB above the scenario baseline), thread/fd accumulation (≤ 8
 between the first and last closed rounds), app thread/fd retention (≤ 8 above the scenario baseline)
-and no leftover shells. A clean run also needs the ≤ 384 MiB global total-USS retention check to
-pass. The release preflight requires the latest nightly run for the tagged `main` commit to be green
+and no leftover shells. Growth is the median of the last three closed rounds minus the median of rounds
+2-4, because one late WebKit collection moves a single round by about 50 MiB. After the local and SSH
+scenarios at most 3 closed terminals may still be in memory. A clean run also needs the ≤ 384 MiB
+global total-USS retention check to pass. The release preflight requires the latest nightly run for the tagged `main` commit to be green
 and at most 36 hours old, and downloads its `nightly-soak-report` artifact to verify that all five
 scenarios ran at least 5 cycles and passed all per-scenario checks plus global retention; use
 `workflow_dispatch` on `main` to run it before tagging when needed. Note that

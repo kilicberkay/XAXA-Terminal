@@ -1,7 +1,7 @@
 // Fixture tests for soak.mjs scenario checks. Run: node --test benchmarks/resources/soak-finalize.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finalizeScenario, parseArgs } from "./soak.mjs";
+import { finalizeScenario, growthWindows, parseArgs } from "./soak.mjs";
 
 const kib = (mib) => Math.round(mib * 1024);
 
@@ -53,7 +53,7 @@ function entryWith(base, closed) {
     status: "pending",
     pass: null,
     error: null,
-    thresholds: { maxGrowthMb: 96, maxRetentionMb: 256, maxAppRetentionMb: 64 },
+    thresholds: { maxGrowthMb: 80, maxRetentionMb: 256, maxAppRetentionMb: 64 },
     cyclesRequested: 3,
     cyclesCompleted: 3,
     baseline: null,
@@ -123,4 +123,62 @@ test("app retention threshold defaults to 64 MiB and accepts global/per-scenario
   const overridden = parseArgs(["--scenarios", "rdp", "--max-app-retention-mb", "48", "--max-app-retention-mb-rdp", "16"]);
   assert.equal(overridden.maxAppRetentionMb, 48);
   assert.equal(overridden.appRetentionByScenario.rdp, 16);
+});
+
+/** Closed rounds of the local scenario with the given total USS; only the WebView part differs. */
+function localEntry(totals) {
+  const entry = entryWith(baseRdp(), sample({ app: [45, 67, 62], web: [300, 65, 40], network: [10, 12, 27] }));
+  entry.id = "local";
+  entry.rounds = totals.map((total, i) => {
+    const closed = sample({ app: [45, 67, 62], web: [total - 55, 65, 40], network: [10, 12, 27] });
+    return { round: i + 1, open: closed, closed, peak: closed };
+  });
+  entry.thresholds.maxRetentionMb = 1000;
+  return entry;
+}
+// Nightly run 53128268448 (2027-01-01): the last round was 100.3 MiB above the first only because of GC timing.
+const noisyNight = [507.5, 578.8, 591.3, 538.1, 540.9, 584.0, 546.1, 547.4, 601.4, 607.8];
+const accumulation = (entry) => entry.checks.find((c) => c.name === "accumulation");
+
+test("a late garbage collection in the last round does not count as growth", () => {
+  const entry = localEntry(noisyNight);
+  finalizeScenario(entry);
+  assert.equal(accumulation(entry).actualMiB.toFixed(1), "22.6"); // median(547.4, 601.4, 607.8) - median(578.8, 591.3, 538.1)
+  assert.equal(entry.pass, true);
+});
+
+test("a leak in every round still fails under the same noise", () => {
+  const entry = localEntry(noisyNight.map((total, i) => total + 15 * i));
+  finalizeScenario(entry);
+  assert.equal(accumulation(entry).pass, false);
+  assert.equal(entry.pass, false);
+});
+
+test("growth windows never overlap and short runs compare first and last", () => {
+  const windows = (n) => {
+    const { early, late } = growthWindows(Array.from({ length: n }, (_, i) => i + 1));
+    return [early, late];
+  };
+  assert.deepEqual(windows(10), [[2, 3, 4], [8, 9, 10]]);
+  assert.deepEqual(windows(7), [[2, 3, 4], [5, 6, 7]]);
+  assert.deepEqual(windows(5), [[2, 3], [4, 5]]);
+  assert.deepEqual(windows(3), [[2], [3]]);
+  assert.deepEqual(windows(2), [[1], [2]]);
+  assert.deepEqual(windows(1), [[1], [1]]);
+});
+
+test("closed terminals that stay in memory fail the scenario, and so does a tracker that saw none", () => {
+  const failing = (terminals) => {
+    const entry = localEntry(noisyNight);
+    entry.terminals = terminals;
+    finalizeScenario(entry);
+    return entry.checks.filter((c) => !c.pass).map((c) => c.name);
+  };
+  assert.deepEqual(failing({ opened: 10, alive: 2 }), []);
+  assert.deepEqual(failing({ opened: 10, alive: 10 }), ["closed-terminals"]);
+  assert.deepEqual(failing({ opened: 0, alive: 0 }), ["tracked-terminals"]);
+});
+
+test("the growth limit defaults to 80 MiB", () => {
+  assert.equal(parseArgs(["--scenarios", "local"]).maxGrowthMb, 80);
 });
